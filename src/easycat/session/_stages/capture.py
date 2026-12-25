@@ -81,27 +81,9 @@ async def put_artifact_async(
 ) -> str | None:
     """Store ``payload`` in ``ctx.artifact_store`` and return its ref.
 
-    Returns ``None`` when there is no store, the payload is empty, the
-    journal is already degraded, or the store silently rejects the write
-    (over size cap). Callers should treat the ref as optional and fall back
-    to inline ``data``.
-
-    ``FilesystemArtifactStore.put`` does a sha256 plus a temp
-    write-and-rename (a blocking, fsync-class syscall). On the live audio
-    loop — where every mic/VAD/TTS frame runs through a stage's ``execute``
-    — doing that inline would stall the asyncio event loop, so for a
-    filesystem store the write runs on a worker thread via
-    :func:`asyncio.to_thread` and ``debug="full"`` still captures durably.
-
-    In-memory stores (``debug="light"``, the default) do a microsecond-scale
-    sha256 + lock + dict insert with no syscall, so the write runs inline: a
-    thread hop there is pure overhead (executor queue contention, GIL
-    ping-pong, an extra loop wakeup) at ~50 fps across every capture site.
-
-    Either way the write settles before this coroutine returns. If the
-    caller cancels a blocking write, this helper waits for the worker and,
-    when the store supports conditional cleanup tokens, removes an artifact
-    created by that write before propagating cancellation.
+    The ref is ``None`` if there is no store or it is full, and if audio may not
+    be kept. A store on disk writes in a thread, so that the audio does not wait
+    for it. If that is cancelled, what it wrote is removed.
     """
     store = ctx.artifact_store
     if (
@@ -288,15 +270,7 @@ def _capture_write_is_current(ctx: RunContext, started_epoch: int | None) -> boo
 
 
 def _writes_block(store: Any) -> bool:
-    """Whether ``store.put`` blocks on a syscall and should run off-loop.
-
-    A store can declare this itself via a ``writes_block`` attribute — the
-    escape hatch for custom ``ArtifactStore`` implementations (S3/NFS-backed,
-    wrappers around the filesystem store) whose ``put`` does I/O. Otherwise
-    only disk-backed stores (``FilesystemArtifactStore``) do fsync-class
-    I/O; in-memory backends insert into a dict and must run inline to avoid
-    a per-frame thread hop on the live audio loop.
-    """
+    """Whether ``store.put`` must run in a thread. A store of your own can say so itself."""
     declared = getattr(store, "writes_block", None)
     if declared is not None:
         return bool(declared)

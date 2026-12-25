@@ -10,17 +10,11 @@ from typing import Any, TypeGuard
 from easycat._internal.json import decode_json_object
 from easycat._internal.numeric import require_positive_int
 from easycat._internal.task_scope import BackgroundTaskScope
+from easycat.audio.dtmf_tones import VALID_DTMF_DIGITS, VALID_DTMF_OUTPUT_CHARS
 from easycat.events import DTMF, DTMFAggregated, EventBus, EventSubscription
 
 logger = logging.getLogger(__name__)
 
-# Valid DTMF digits per ITU-T Q.23
-VALID_DTMF_DIGITS = frozenset("0123456789*#ABCD")
-
-# Twilio's TwiML ``digits`` attribute also accepts pause markers. Keep this
-# transport-output policy beside the core DTMF alphabet so every serializer and
-# agent boundary uses the same all-or-nothing validation rule.
-VALID_DTMF_OUTPUT_CHARS = VALID_DTMF_DIGITS | frozenset("wW")
 _DTMF_TIMER_MEMBER = "dtmf_aggregate_timeout"
 
 

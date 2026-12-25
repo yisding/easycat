@@ -31,8 +31,6 @@ class UnitKind(enum.Enum):
     SPECIALIST = "specialist"
     WORKFLOW_NODE = "workflow_node"
     MODEL_NODE = "model_node"
-    TOOL_CALL = "tool_call"
-    USER_PROMPT = "user_prompt"
 
 
 # ── Data classes ─────────────────────────────────────────────────
@@ -46,12 +44,11 @@ class ExecutionCursor:
     unit_kind: UnitKind | str
     display_name: str = ""
     parent_unit_id: str | None = None
-    entered_at: int = 0  # monotonic_ns
     committable: bool = False
 
-    def with_committable(self, committable: bool) -> ExecutionCursor:
-        """Return a copy with a different ``committable`` flag."""
-        return replace(self, committable=committable)
+    def as_committable(self) -> ExecutionCursor:
+        """Return a copy that history may keep."""
+        return replace(self, committable=True)
 
 
 @dataclass(frozen=True)
@@ -159,21 +156,7 @@ class AgentRecorder(Protocol):
     def record_unit_exited(self, cursor: ExecutionCursor, reason: str | None = None) -> None: ...
 
     def safe_exit_cursor(self, cursor: ExecutionCursor, reason: str | None = "error") -> None:
-        """Close ``cursor`` defensively, swallowing recorder errors.
-
-        Used by bridges in their error / cancellation cleanup arms (where
-        ``AgentRunner``-injected ``CancelledError`` / ``GeneratorExit``
-        skips the normal exit) so the recorder's strict enter/exit stack
-        invariant is preserved without a recorder fault masking the
-        original exception.  Logs and continues on failure; never raises.
-        """
-        ...
-
-    @contextmanager
-    def unit(
-        self, cursor: ExecutionCursor, *, commit_on_exit: bool = True
-    ) -> Iterator[ExecutionCursor]:
-        """Context manager wrapping enter/exit with guaranteed cleanup."""
+        """Close ``cursor`` after an error or a cancel. A failure here is only logged."""
         ...
 
     @contextmanager
@@ -185,8 +168,6 @@ class AgentRecorder(Protocol):
         self,
         phase: Literal["start", "delta", "result", "error"],
         name: str,
-        args_ref: str | None = None,
-        result_ref: str | None = None,
         call_id: str | None = None,
     ) -> None: ...
 
@@ -244,12 +225,6 @@ class NullAgentRecorder:
         pass
 
     @contextmanager
-    def unit(
-        self, cursor: ExecutionCursor, *, commit_on_exit: bool = True
-    ) -> Iterator[ExecutionCursor]:
-        yield cursor
-
-    @contextmanager
     def turn_cursor(self, cursor: ExecutionCursor) -> Iterator[ExecutionCursor]:
         yield cursor
 
@@ -257,8 +232,6 @@ class NullAgentRecorder:
         self,
         phase: Literal["start", "delta", "result", "error"],
         name: str,
-        args_ref: str | None = None,
-        result_ref: str | None = None,
         call_id: str | None = None,
     ) -> None:
         pass
@@ -323,11 +296,8 @@ class AgentBridge(Protocol):
     producing text/tool events the voice pipeline consumes.
     """
 
-    # Declared as a *sync* method returning an async iterator: every
-    # implementation is an ``async def`` generator function, and calling
-    # such a function immediately returns the generator (no await).
-    # Declaring ``async def`` here would instead mean "coroutine that
-    # resolves to an iterator", which no implementation satisfies.
+    # Not ``async def``: an async generator function returns its iterator at once, without
+    # an ``await``.
     def invoke(
         self,
         turn_input: AgentTurnInput,
@@ -363,31 +333,20 @@ class AgentBridge(Protocol):
         ...
 
     def replace_last_assistant_text(self, text: str) -> None:
-        """Rewrite the last assistant entry in the bridge's history.
-
-        Called by Session after post-processing (e.g. Markdown stripping)
-        so that subsequent turns condition on the cleaned text rather
-        than the raw LLM output.  Bridges that do not maintain their
-        own message history may no-op.
-        """
+        """Replace the last reply in the history, for example by its text without Markdown."""
         ...
 
     def reset(self) -> None:
         """Clear all framework state for a fresh session."""
         ...
 
-    # NOTE: ``configure_runtime`` is an *optional* extension surface, not a
-    # protocol member — declaring it here would break ``isinstance`` checks
-    # because ``AgentBridge`` is ``@runtime_checkable`` and most
-    # bridges legitimately omit it.  The full contract lives in prose docs:
-    # see "The configure_runtime contract" in
-    # ``docs/teaching/14-bring-your-own-agent/README.md``.
+    # A bridge can also have these. They are not part of the protocol, since ``isinstance``
+    # would then refuse a bridge without them.
     #
-    # ``MANAGES_CONVERSATION_HISTORY`` is another optional extension marker.
-    # Stateful bridges that set it to true tell ``AgentRunner`` not to inject
-    # the runner's advisory shadow history into ``AgentTurnInput.context``.
-    # Bridges without the marker retain the historical default and receive
-    # runner-managed history.
+    # - ``configure_runtime()`` receives the ``mcp_servers`` of the session. Its contract is
+    #   in ``docs/teaching/14-bring-your-own-agent/README.md``.
+    # - ``MANAGES_CONVERSATION_HISTORY = True`` says that the bridge keeps the history, so
+    #   ``AgentRunner`` does not add its own to the context.
 
 
 # ── Errors ───────────────────────────────────────────────────────

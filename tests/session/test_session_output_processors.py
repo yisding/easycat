@@ -4,8 +4,6 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator
 
-import pytest
-
 from easycat.cancel import CancelToken
 from easycat.events import (
     TTSEvent,
@@ -45,7 +43,6 @@ def test_session_strip_markdown_does_not_inject_hidden_processor():
     assert session._tts_scheduler._output_processors == [processor]
 
 
-@pytest.mark.asyncio
 async def test_streaming_agent_strip_markdown_writes_journal_record():
     class MarkdownAgent:
         async def run(self, text: str) -> str:
@@ -55,21 +52,17 @@ async def test_streaming_agent_strip_markdown_writes_journal_record():
     session = Session(_full_config(agent=MarkdownAgent(), journal=journal, strip_markdown=True))
     session._turn = TurnContext("turn-markdown", CancelToken())
 
-    await session._turn_runner.run_streaming_agent("help", token=None)
+    await session._spoken_reply.run("help", token=None)
 
-    records = [record for record in journal.read() if record.name == "markdown_stripped"]
-    assert records, "expected a markdown_stripped record"
-    final_record = next(r for r in records if r.data.get("phase") == "streaming_final")
-    assert final_record.turn_id == "turn-markdown"
-    assert final_record.data == {
-        "phase": "streaming_final",
+    [record] = [record for record in journal.read() if record.name == "markdown_stripped"]
+    assert record.turn_id == "turn-markdown"
+    assert record.data == {
         "changed": True,
         "original_text": "Go to **Settings** first.",
         "stripped_text": "Go to Settings first.",
     }
 
 
-@pytest.mark.asyncio
 async def test_prepare_tts_payload_writes_journal_record():
     class PrefixProcessor:
         def process(self, payload: TTSInput, *, is_final: bool, is_streaming: bool) -> TTSInput:
@@ -103,7 +96,6 @@ async def test_prepare_tts_payload_writes_journal_record():
     }
 
 
-@pytest.mark.asyncio
 async def test_session_applies_output_processors_before_tts() -> None:
     class PrefixProcessor:
         def process(self, payload: TTSInput, *, is_final: bool, is_streaming: bool) -> TTSInput:
@@ -120,14 +112,13 @@ async def test_session_applies_output_processors_before_tts() -> None:
     )
 
     session._turn = TurnContext("turn-output-proc", CancelToken())
-    await session._turn_runner.run_streaming_agent("call me at 415-555-2671", token=None)
+    await session._spoken_reply.run("call me at 415-555-2671", token=None)
 
     assert tts.payloads
     assert tts.payloads[0].text.startswith("speak: ")
     assert tts.payloads[0].format == "plain"
 
 
-@pytest.mark.asyncio
 async def test_session_falls_back_to_plain_when_ssml_not_supported() -> None:
     tts = CaptureTTS()
     session = Session(
@@ -147,7 +138,7 @@ async def test_session_falls_back_to_plain_when_ssml_not_supported() -> None:
     )
 
     session._turn = TurnContext("turn-ssml-fallback", CancelToken())
-    await session._turn_runner.run_streaming_agent("call AT&T at 415-555-2671", token=None)
+    await session._spoken_reply.run("call AT&T at 415-555-2671", token=None)
 
     assert tts.payloads
     assert tts.payloads[0].format == "plain"
@@ -157,7 +148,6 @@ async def test_session_falls_back_to_plain_when_ssml_not_supported() -> None:
     assert "4 1 5" in tts.payloads[0].text
 
 
-@pytest.mark.asyncio
 async def test_session_falls_back_to_plain_unescapes_ssml_entities() -> None:
     tts = CaptureTTS()
     session = Session(
@@ -175,7 +165,7 @@ async def test_session_falls_back_to_plain_unescapes_ssml_entities() -> None:
     )
 
     session._turn = TurnContext("turn-ssml-unescape", CancelToken())
-    await session._turn_runner.run_streaming_agent("Call AT&T at 415-555-2671", token=None)
+    await session._spoken_reply.run("Call AT&T at 415-555-2671", token=None)
 
     assert tts.payloads
     assert tts.payloads[0].format == "plain"
@@ -183,7 +173,6 @@ async def test_session_falls_back_to_plain_unescapes_ssml_entities() -> None:
     assert "AT&amp;T" not in tts.payloads[0].text
 
 
-@pytest.mark.asyncio
 async def test_session_composes_phonetic_and_phone_processors() -> None:
     tts = CaptureTTS()
     session = Session(
@@ -202,7 +191,7 @@ async def test_session_composes_phonetic_and_phone_processors() -> None:
     )
 
     session._turn = TurnContext("turn-phonetic", CancelToken())
-    await session._turn_runner.run_streaming_agent("call Siobhan at 415-555-2671", token=None)
+    await session._spoken_reply.run("call Siobhan at 415-555-2671", token=None)
 
     assert tts.payloads
     # The default ellipsis style reaches a plain-text provider unchanged.
@@ -211,7 +200,7 @@ async def test_session_composes_phonetic_and_phone_processors() -> None:
     assert "4 ... 1 ... 5" in tts.payloads[0].text
 
 
-# ── Spoken terms are literal, not re.sub templates (gh 1101) ─────
+# ── Spoken terms are plain text, not patterns ─────
 
 
 def _spoken(replacements: dict[str, str], text: str) -> str:
@@ -220,12 +209,7 @@ def _spoken(replacements: dict[str, str], text: str) -> str:
 
 
 def test_phonetic_replacement_treats_a_backslash_spoken_term_literally() -> None:
-    """A backslash in a pronunciation must reach TTS as itself (gh 1101).
-
-    The spoken term used to be passed straight to ``re.sub`` as a replacement
-    *template*, so ``"\\alpha"`` emitted a BEL control character mid-sentence
-    and ``"\\1"`` injected the matched source text.
-    """
+    """As a ``re.sub`` template, ``"\\alpha"`` would put a BEL character in the sentence."""
     assert _spoken({"alpha": "\\alpha"}, "use the alpha function") == "use the \\alpha function"
     assert "\x07" not in _spoken({"alpha": "\\alpha"}, "use the alpha function")
     assert _spoken({"beta": "\\beta"}, "the beta path") == "the \\beta path"
@@ -237,9 +221,7 @@ def test_phonetic_replacement_does_not_expand_group_references() -> None:
 
 
 def test_phonetic_replacement_survives_an_invalid_escape() -> None:
-    """``"\\d"`` used to raise, and the fail-open handler then dropped the
-    processor for every later payload — one bad entry disabled all
-    pronunciations."""
+    """An error here would turn off the processor, and with it all other pronunciations."""
     assert _spoken({"alpha": "\\d"}, "the alpha function") == "the \\d function"
     assert _spoken({"alpha": "back\\"}, "the alpha function") == "the back\\ function"
 

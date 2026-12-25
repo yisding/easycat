@@ -84,6 +84,15 @@ class TurnPublication:
     identity: Lease[TurnContext | None] | None = None
     admission_rejected: bool = False
 
+    def owns(self, turn: TurnContext) -> bool:
+        """Whether ``turn`` is still the current one, and still in the same state."""
+        return bool(
+            self.identity is not None
+            and self.identity.holds(turn)
+            and self.activity is not None
+            and self.activity.guard()
+        )
+
 
 class TurnMode(enum.Enum):
     """Turn detection mode."""
@@ -109,73 +118,36 @@ def _normalize_turn_mode(mode: object) -> TurnMode:
 class TurnTakingConfig:
     """When a turn ends, and when the caller may interrupt the bot."""
 
-    # Grace period after VAD reports speech stopped before the turn ends.
-    # Keep this comfortably above ``VADConfig.min_speech_duration_ms``: on the
-    # plain-VAD path (no smart-turn) the only event that can cancel a pending
-    # endpoint is a *confirmed* VADStartSpeaking, which the default VAD emits
-    # only after 250 ms of continuous resumed speech plus frame quantization.
-    # This is also the fallback grace a smart-turn "incomplete" verdict
-    # grants, so a semantically mid-sentence user keeps the full window.
+    # How long the caller must be silent before the turn ends. Keep it well
+    # above ``VADConfig.min_speech_duration_ms``: a caller who goes on speaking
+    # is noticed only after that long.
     end_of_turn_silence_ms: int = 500
-    # Shorter silence timeout used when STT finalizes text with terminal
-    # punctuation during the pause. A trailing run of two or more full stops,
-    # or a Unicode ellipsis, reads as trailing off rather than finishing and
-    # keeps the full window. None disables punctuation-aware endpointing.
-    # Smart-turn incomplete/error decisions still receive the full
-    # end_of_turn_silence_ms grace period.
+    # The same, once the transcript ends a sentence. "..." does not, and a
+    # smart-turn model that says "not done" has the last word. None turns it off.
     punctuated_end_of_turn_silence_ms: int | None = 200
-    # Silence budget, after VAD stop, before finalizing the current STT segment.
-    # 0 means commit the segment immediately when VAD reports a pause.
-    #
-    # NOTE: This field is *not* read by TurnManager itself.  It is consumed by
-    # ``Session``, which forwards it to the ``STTCommitter`` as
-    # ``segment_silence_ms`` (see ``session/_components.py``, which wires it into
-    # ``STTCommitter``, and ``session/_stt_committer.py``, which reads it).
-    # Setting it on a bare ``TurnManager`` (constructed without a Session)
-    # therefore has no effect.  It lives here so the single
-    # ``TurnTakingConfig`` object stays the one place callers tune turn/STT
-    # segmentation timing.
+    # How long after a pause begins the STT is told to finish the segment.
+    # ``STTCommitter`` reads this one.
     stt_segment_silence_ms: int = 0
-    # Pre-roll buffer duration in milliseconds. The default covers the
-    # 250 ms VAD speech-confirmation gate plus 200 ms of onset context so the
-    # leading consonant is retained even with frame quantization/model attack.
+    # Audio from before the VAD noticed speech, for the STT. The default is the
+    # 250 ms that the VAD needs and 200 ms more, to keep the first consonant.
     pre_roll_ms: int = 450
-    # Turn detection mode
     mode: TurnMode = TurnMode.VAD
-    # Optional endpoint detector for smart turn-taking.
-    # When set, TurnManager queries it on silence to decide whether
-    # to end the turn immediately or wait the full timeout.
+    # A model that says, when the caller pauses, whether the caller is done.
     endpoint_detector: SmartTurnProvider | None = None
-    # Maximum captured turn-audio window in milliseconds.  Turn audio is retained
-    # for pre-roll priming and smart-turn endpoint detection, so it must stay
-    # bounded even if a client keeps a speech/noise turn active indefinitely.
+    # How much audio of one turn is kept for that model.
     max_turn_audio_ms: int = 8000
-    # Maximum number of retained chunks for the pre-roll and active-turn windows.
-    # These count caps bound memory even for very small positive-duration frames.
+    # The same two limits as a number of chunks, for clients that send tiny ones.
     max_pre_roll_chunks: int = 512
     max_turn_audio_chunks: int = 4096
-    # Optional decision threshold applied to the detector's *probability*.
-    # When set (not None), TurnManager ends the turn when
-    # ``result.probability > endpoint_threshold`` instead of trusting the
-    # provider-precomputed ``result.prediction``.  This lets callers tune
-    # endpoint sensitivity without reconstructing the provider.  When None
-    # (default), the provider's own ``prediction`` int is used.
-    # The comparison is strict-greater, matching the provider:
-    # ``probability == endpoint_threshold`` stays incomplete.
-    #
-    # Precedence: this manager-level threshold *wins* over the provider's
-    # ``SmartTurnConfig.threshold`` whenever it is set.  Leave it ``None`` in a
-    # ``VoiceApp``, and it follows ``smart_turn.threshold``, so the two cannot
-    # diverge by accident; setting both to different values logs a warning.
+    # The caller is done if the model's probability is above this. None leaves
+    # the decision to the model, and ``VoiceApp`` then uses ``smart_turn.threshold``.
     endpoint_threshold: float | None = None
 
     def __post_init__(self) -> None:
         self.validate()
 
     def validate(self) -> None:
-        """Normalize and validate mutable turn policy before runtime use."""
-        # Accept the serialized values used by YAML/JSON manifests, but store
-        # the enum so every downstream comparison has one canonical shape.
+        """Raise ``ValueError`` for a wrong value. ``mode`` may be the string of the enum."""
         self.mode = _normalize_turn_mode(self.mode)
         for name, value in (
             ("end_of_turn_silence_ms", self.end_of_turn_silence_ms),
@@ -225,26 +197,19 @@ class TurnManager:
         self._config = config or TurnTakingConfig()
         self._config.validate()
 
-        # Callback for barge-in: expected to perform the audible cutoff and
-        # arrange old-turn cleanup. The callback is the sole emitter of the
-        # Interruption event. Session installs its own via
-        # :meth:`set_cancel_callback`, because it builds this object first.
         self._cancel_turn_callback = cancel_turn_callback
 
-        # Activity phase. Every change, including an IDLE reset while already
-        # idle, routes through ``_transition`` after this initial publication.
+        # Only ``_transition`` publishes, and it also publishes a reset while idle.
         self._activity: Epoch[TurnManagerState] = Epoch(TurnManagerState.IDLE)
         self._mode = self._config.mode
 
-        # Pre-roll audio buffer (rolling window of recent audio frames)
         self._pre_roll_buffer: deque[AudioChunk] = deque()
         self._pre_roll_duration_ms: float = 0.0
 
-        # Captured audio for the current turn (pre-roll + speech audio)
+        # Includes the pre-roll.
         self._turn_audio: deque[AudioChunk] = deque()
         self._turn_audio_duration_ms: float = 0.0
 
-        # Silence timeout tracking
         self._silence_start_time: float | None = None
         self._silence_timer_task: asyncio.Task[None] | None = None
         self._silence_timer_tasks: set[asyncio.Task[None]] = set()
@@ -252,12 +217,9 @@ class TurnManager:
         self._punctuated_transcript_event = asyncio.Event()
         self._pause_epoch: Epoch[None] = Epoch(None)
 
-        # Cancel token for the current turn
         self._cancel_token: CancelToken | None = None
-        # Claim token for the asynchronous barge-in cutoff window. Manual PTT
-        # and VAD entry points can run in different tasks; without a synchronous
-        # claim both can observe BOT_SPEAKING/PROCESSING, await the same cutoff,
-        # then publish competing successor turns.
+        # Taken before the wait for the cutoff, so that push-to-talk and the VAD,
+        # which run in different tasks, cannot both start the next turn.
         self._barge_in_claim: object | None = None
 
         # Optional smart-turn model: is the user done, or only pausing?
@@ -266,17 +228,11 @@ class TurnManager:
             None if detector is None else detector.detect
         )
 
-        # Optional journal hook for state-transition records.  Session
-        # calls :meth:`bind_journal` during wiring; TurnManager stays
-        # self-contained (no hard dep on Session) and the hook is a
-        # simple callable so downstream consumers can wire their own
-        # recorder without pulling in the Session machinery.
         self._journal_state_change: Any = None
         self._turn_publication_callback: (
             Callable[[TurnPublication], Awaitable[TurnPublication]] | None
         ) = None
 
-        # Correlation identifiers
         self._session_id: str | None = None
         self._turn_counter = 0
         self._current_turn_id: str | None = None
@@ -305,17 +261,11 @@ class TurnManager:
 
     @property
     def turn_audio(self) -> list[AudioChunk]:
-        """Snapshot of audio chunks captured for the current turn (with pre-roll).
-
-        Returns a *copy* of the internal list so callers can safely iterate it
-        while awaiting (e.g. priming STT chunk-by-chunk) without risking
-        mutation if a future caller feeds ``on_audio_frame`` from another task.
-        The list is small (pre-roll + turn frames), so the copy is negligible.
-        """
+        """The audio of the current turn, with the pre-roll, as a copy."""
         return list(self._turn_audio)
 
     def discard_buffered_audio(self) -> None:
-        """Drop pre-decision audio when capture changes from denied to allowed."""
+        """Drop the audio from before the caller allowed it to be kept."""
         self._turn_audio.clear()
         self._turn_audio_duration_ms = 0.0
         self._pre_roll_buffer.clear()
@@ -331,10 +281,10 @@ class TurnManager:
         self._session_id = session_id
 
     def set_cancel_callback(self, callback: Any | None) -> None:
-        """Install (or replace) the barge-in cancel callback.
+        """Set what silences the bot when the caller interrupts.
 
-        The callback is expected to be awaitable and to return ``False``
-        when barge-in should be suppressed.
+        It is awaited, it alone emits ``Interruption``, and it returns ``False``
+        to let the bot go on.
         """
         self._cancel_turn_callback = callback
 
@@ -342,13 +292,7 @@ class TurnManager:
         self,
         hook: Any,
     ) -> None:
-        """Install a callable that journals each turn-state transition.
-
-        The hook is called as ``hook(from_state, to_state, reason, turn_id)``
-        at every state change.  Installed by Session during wiring.
-        Keeps TurnManager itself free of a hard journal dependency so
-        tests that drive it directly can skip the hook.
-        """
+        """Call ``hook(from_state, to_state, reason, turn_id)`` at each state change."""
         self._journal_state_change = hook
 
     def bind_turn_publication(
@@ -466,23 +410,14 @@ class TurnManager:
             await self._handle_speech_stop()
 
     def on_stt_final(self, text: str, *, pause: Lease[None]) -> None:
-        """Notify the originating pause that STT finalized a complete sentence.
+        """End the turn sooner if the transcript of this pause ends a sentence.
 
-        Only terminal punctuation from the active pause can shorten its fixed
-        endpoint timer. A trailing run of two or more full stops, or a Unicode
-        ellipsis, is a speaker trailing off rather than finishing, so those keep
-        the full grace window however the STT backend spells them ("..", "...",
-        "…", "….", "．．", "。。"). The lease guard prevents a delayed segment
-        final from an earlier pause from leaking into a later pause.
+        Two or more full stops or an ellipsis mean that the caller trails off,
+        in Latin and in CJK punctuation ("..", "…", "．．", "。。").
         """
         if self.state != TurnManagerState.USER_PAUSED or not pause.guard():
             return
         normalized = text.rstrip().rstrip("\"'”’)]}")
-        # Count the trailing full-stop run instead of matching a fixed literal:
-        # ".." is as much a trailing-off ellipsis as "..." is. Strip the
-        # fullwidth stop (U+FF0E) and the CJK ideographic full stop (U+3002)
-        # too so CJK transcripts get the same rule regardless of which stop
-        # character the STT backend emits.
         undotted = normalized.rstrip(".．。")
         if len(normalized) - len(undotted) >= 2 or undotted.endswith("…"):
             return
@@ -491,19 +426,11 @@ class TurnManager:
 
     async def _handle_speech_start(self) -> None:
         """Handle VAD speech start."""
-        if self.state == TurnManagerState.BOT_SPEAKING:
-            # Barge-in: user interrupted the bot
-            await self._handle_barge_in()
-            return
-
-        if self.state == TurnManagerState.PROCESSING:
-            # User spoke again while agent is processing — treat as barge-in
-            # to cancel the stale response and start a fresh turn.
+        if self.state in (TurnManagerState.PROCESSING, TurnManagerState.BOT_SPEAKING):
             await self._handle_barge_in()
             return
 
         if self.state == TurnManagerState.USER_PAUSED:
-            # Speech resumed before timeout — cancel silence timer
             self._cancel_silence_timer()
             self._transition(
                 TurnManagerState.USER_SPEAKING,
@@ -512,7 +439,6 @@ class TurnManager:
             return
 
         if self.state == TurnManagerState.IDLE:
-            # New turn starting
             await self._begin_turn("vad_speech_start")
 
     def _flush_pre_roll_into_turn_audio(self) -> None:
@@ -524,19 +450,9 @@ class TurnManager:
         self._pre_roll_duration_ms = 0.0
 
     async def _begin_turn(self, reason: str, *, cancel_previous_token: bool = False) -> None:
-        """Start a fresh user turn: the shared turn-start bookkeeping.
+        """Start a turn of the caller. Its audio is in place before anybody hears of it.
 
-        Canonical order (matching the historic VAD-IDLE path): flush the
-        pre-roll buffer into ``turn_audio`` *before* the state transition and
-        ``TurnStarted`` emit, so the turn's audio is populated the moment the
-        turn becomes observable.
-
-        ``cancel_previous_token`` is only set on the barge-in path: when the
-        barge-in interrupts a PROCESSING turn there is an in-flight agent run
-        bound to the prior token; cancelling it prevents a stale response from
-        leaking through once the new turn has started.  The VAD-IDLE and manual
-        (push-to-talk) paths start from a state with no live in-flight turn, so
-        they leave the (already-detached) prior token alone.
+        ``cancel_previous_token`` stops the agent run that the caller interrupts.
         """
         if self._shutting_down:
             return
@@ -569,11 +485,8 @@ class TurnManager:
                     assert publication.identity.value is not None
                     assert publication.identity.value.id == turn_id
             if publication.admission_rejected:
-                # The private Session publication can reject admission when a
-                # predecessor provider operation remains lifecycle-owned past
-                # its timeout. Roll back the manager epoch and token instead
-                # of exposing a TurnStarted that has no Session TurnContext or
-                # active STT stream behind it.
+                # The STT or TTS of the last turn did not let go in time, so no
+                # stream stands behind this turn. Nobody may see it start.
                 if activity.guard():
                     self.reset()
                 return
@@ -587,13 +500,8 @@ class TurnManager:
         """Transition to processing and emit the correlated turn-end event."""
         if self._shutting_down:
             return
-        # Every chunk still inside the pre-roll window was also appended to
-        # this turn's ``_turn_audio`` and already streamed to STT, so it is
-        # consumed audio, not pre-decision audio.  Dropping it here keeps a
-        # barge-in out of PROCESSING from flushing the finished turn's tail
-        # into the next turn and re-priming a fresh STT stream with it.  The
-        # window refills on its own: ``on_audio_frame`` keeps feeding the
-        # buffer in every state.
+        # The STT has heard this audio. If the caller interrupts now, the next
+        # turn must not begin with it.
         self._pre_roll_buffer.clear()
         self._pre_roll_duration_ms = 0.0
         self._transition(
@@ -629,14 +537,7 @@ class TurnManager:
         timer.add_done_callback(RuntimeScope.log_task_exception)
 
     def _detector_audio_window(self) -> list[AudioChunk]:
-        """Return the trailing audio the endpoint detector should consume.
-
-        Smart-turn models only look at the most recent few seconds of speech,
-        so we bound the window to the trailing ``_DETECTOR_WINDOW_MS`` instead
-        of the whole turn.  This keeps detection latency roughly constant
-        regardless of turn length (an unbounded window made a long turn slow to
-        score, which in turn ate into the post-pause grace budget).
-        """
+        """The end of the turn's audio. The models look at no more, and more takes longer."""
         chunks = self._turn_audio
         if not chunks:
             return []
@@ -651,17 +552,10 @@ class TurnManager:
         return list(window)
 
     async def _silence_timeout(self, pause: Lease[None]) -> None:
-        """Wait for end-of-turn silence timeout, then transition to Processing.
+        """End the turn when the caller has been silent for long enough.
 
-        When an endpoint detector is configured, it is queried first.  If the
-        detector predicts "complete", the turn ends immediately.  If it predicts
-        "incomplete" (or raises an error), falls back to the normal sleep.
-
-        The detector's own latency is **not** subtracted from the grace budget
-        on the "incomplete" path: a model that says "still talking" must grant
-        the user the full ``end_of_turn_silence_ms`` grace, and a slow detector
-        must never be able to nullify its own "incomplete" verdict by ending
-        the turn immediately.
+        If there is an endpoint detector and it says that the caller is done, the
+        turn ends at once. If it says no, or fails, the usual wait follows.
         """
         try:
             punctuated_endpoint = False
@@ -674,10 +568,6 @@ class TurnManager:
                         result.prediction,
                         result.probability,
                     )
-                    # When a manager-level threshold is configured, decide on
-                    # the raw probability (strict-greater) so endpoint
-                    # sensitivity is tunable without rebuilding the provider.
-                    # Otherwise trust the provider's precomputed prediction.
                     if self._config.endpoint_threshold is not None:
                         is_complete = result.probability > self._config.endpoint_threshold
                     else:
@@ -694,11 +584,7 @@ class TurnManager:
                     logger.exception("Endpoint detection failed, falling back to silence timeout")
 
             if detect is not None:
-                # Grant the full grace budget from the moment of the
-                # "incomplete" (or failed) decision — do not penalize the user
-                # for detector latency, which would let a slow model collapse
-                # the wait to zero. A model verdict also takes precedence over
-                # the punctuation hint.
+                # The whole wait starts now, or a slow model would shorten it.
                 await asyncio.sleep(self._config.end_of_turn_silence_ms / 1000.0)
             else:
                 punctuated_endpoint = await self._wait_for_fixed_endpoint()
@@ -760,16 +646,10 @@ class TurnManager:
     # ── Barge-in handling ───────────────────────────────────────
 
     async def _handle_barge_in(self) -> None:
-        """Handle user speech during bot playback (barge-in).
+        """Silence the bot, and start the next turn of the caller.
 
-        Triggers the cancel callback to cut off TTS and arrange old-turn
-        cleanup, then starts a new user turn. The callback is responsible for
-        emitting the ``Interruption`` event so it is emitted exactly once per
-        barge-in.
-
-        If the callback returns ``False``, barge-in is suppressed (e.g. a
-        queued session action has ``no_interrupt=True``).  In that case we
-        do **not** start a new turn — the current bot playback continues.
+        The cancel callback may refuse, as when the bot says something that must
+        not be interrupted. Then the bot goes on and no turn starts.
         """
         if self._barge_in_claim is not None:
             return
@@ -780,19 +660,14 @@ class TurnManager:
         claim = object()
         self._barge_in_claim = claim
         try:
-            # Cancel current bot output via the session callback.
-            # The callback is responsible for emitting the Interruption event.
             if self._cancel_turn_callback:
                 result = await self._cancel_turn_callback()
                 if result is False:
                     return
 
-            # Another live turn may have advanced the manager while the cutoff
-            # awaited transport/provider work. Never let this stale callback
-            # create a successor for that different turn. ``IDLE`` is the one
-            # expected state change: cancelling a silent application prompt
-            # releases its old turn before this callback returns, after which
-            # this already-claimed barge-in must install the voice successor.
+            # Another turn may have begun meanwhile, and this interruption is not
+            # for it. IDLE is fine: cancelling a prompt that says nothing ends its
+            # turn before the callback returns.
             if self.state is expected_state:
                 if (
                     self._current_turn_id != expected_turn_id
@@ -802,7 +677,6 @@ class TurnManager:
             elif self.state is not TurnManagerState.IDLE:
                 return
 
-            # Start new turn, cancelling the prior token (see ``_begin_turn``).
             await self._begin_turn("barge_in", cancel_previous_token=True)
         finally:
             if self._barge_in_claim is claim:
@@ -945,27 +819,22 @@ class TurnManager:
                 break
             completed = tuple(task for task in timers if task.done())
             if completed:
-                # Do not rely on done callbacks running before this coroutine
-                # resumes. On Python 3.14 an already-complete gather can resume
-                # synchronously and repeatedly observe the same retained task,
-                # starving its scheduled discard callback.
+                # Waiting for a finished task can return without a turn of the
+                # loop, so its done callback might never get to do this.
                 self._silence_timer_tasks.difference_update(completed)
             pending = tuple(task for task in timers if not task.done())
             if not pending:
                 continue
             for task in pending:
                 task.cancel()
-            # Bound the join so cancellation-resistant detectors do not hang shutdown (gh 995).
-            # A detector that suppresses CancelledError remains owned for a later retry.
+            # An endpoint detector may ignore its cancellation. The next
+            # shutdown() waits for it again.
             try:
                 await asyncio.wait_for(asyncio.wait(pending), timeout=1.0)
             except TimeoutError:
-                # Leave still-running tasks owned for a later retry instead of hanging.
                 still_pending = tuple(t for t in pending if not t.done())
                 pending_done = tuple(t for t in pending if t.done())
                 self._silence_timer_tasks.difference_update(pending_done)
-                # Do not discard still-pending; will be retried on next loop iteration, but
-                # break to avoid infinite hang if detector never completes.
                 if still_pending:
                     logger.warning(
                         "TurnManager.shutdown: %d silence timer(s) resisted cancellation; "

@@ -17,7 +17,6 @@ def _assert_bridge_install_hint(message: str, extra: str) -> None:
     assert f"From the EasyCat repo, use: uv sync --extra {extra} --group dev" in message
 
 
-@pytest.mark.asyncio
 async def test_openai_agents_bridge_missing_sdk_install_hint(monkeypatch):
     monkeypatch.setattr(openai_agents_module, "Runner", None)
     bridge = openai_agents_module.OpenAIAgentsBridge(agent=object())

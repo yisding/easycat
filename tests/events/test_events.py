@@ -7,7 +7,7 @@ from typing import Any
 import pytest
 
 import easycat.events as events_module
-from easycat.audio.format import PCM16_MONO_16K, AudioChunk
+from easycat import DebugConfig
 from easycat.events import (
     ALL_EVENTS,
     TELEPHONY_EVENTS,
@@ -26,18 +26,9 @@ from easycat.events import (
     STTPartial,
     ToolCallStarted,
 )
+from tests._sessions import make_text_session
 
 # ── Event dataclass tests ─────────────────────────────────────────
-
-_SHARED_CHUNK = AudioChunk(data=b"\x00\x00", format=PCM16_MONO_16K)
-
-
-def _is_shared_chunk(value: object) -> bool:
-    return value is _SHARED_CHUNK
-
-
-def _markers_len_1(value: object) -> bool:
-    return len(value) == 1  # type: ignore[arg-type]
 
 
 def test_agent_delta_can_describe_an_indexed_replacement() -> None:
@@ -220,7 +211,6 @@ def test_event_base_fields_are_keyword_only():
 # ── EventBus tests ─────────────────────────────────────────────────
 
 
-@pytest.mark.asyncio
 async def test_eventbus_subscribe_and_emit():
     bus = EventBus()
     received: list = []
@@ -236,7 +226,6 @@ async def test_eventbus_subscribe_and_emit():
     assert received[0].text == "hello"
 
 
-@pytest.mark.asyncio
 async def test_eventbus_async_handler():
     bus = EventBus()
     received: list = []
@@ -252,7 +241,6 @@ async def test_eventbus_async_handler():
     assert received[0].text == "async hello"
 
 
-@pytest.mark.asyncio
 async def test_eventbus_reserved_handler_precedes_public_observers() -> None:
     bus = EventBus()
     order: list[str] = []
@@ -274,7 +262,6 @@ async def test_eventbus_reserved_handler_precedes_public_observers() -> None:
     assert order == ["any"]
 
 
-@pytest.mark.asyncio
 async def test_eventbus_reserved_failure_prevents_public_observation() -> None:
     bus = EventBus(handler_error_policy="continue")
     observed: list[STTFinal] = []
@@ -292,7 +279,6 @@ async def test_eventbus_reserved_failure_prevents_public_observation() -> None:
     assert observed == []
 
 
-@pytest.mark.asyncio
 async def test_eventbus_multiple_handlers():
     bus = EventBus()
     results: list[str] = []
@@ -304,7 +290,6 @@ async def test_eventbus_multiple_handlers():
     assert results == ["a", "b"]
 
 
-@pytest.mark.asyncio
 async def test_eventbus_no_cross_event_dispatch():
     bus = EventBus()
     received: list = []
@@ -315,7 +300,6 @@ async def test_eventbus_no_cross_event_dispatch():
     assert len(received) == 0
 
 
-@pytest.mark.asyncio
 async def test_eventbus_subscription_token_unsubscribes_idempotently():
     bus = EventBus()
     received: list[STTFinal] = []
@@ -332,7 +316,6 @@ async def test_eventbus_subscription_token_unsubscribes_idempotently():
     assert received == []
 
 
-@pytest.mark.asyncio
 async def test_eventbus_handler_error_does_not_stop_others(caplog: pytest.LogCaptureFixture):
     bus = EventBus()
     received: list = []
@@ -383,7 +366,6 @@ def test_eventbus_rejects_oversized_int_slow_handler_threshold_with_value_error(
         EventBus(slow_handler_threshold_s=threshold)
 
 
-@pytest.mark.asyncio
 async def test_eventbus_raise_error_policy_stops_and_propagates(
     caplog: pytest.LogCaptureFixture,
 ):
@@ -407,7 +389,6 @@ async def test_eventbus_raise_error_policy_stops_and_propagates(
     assert "Error in handler bad_handler for event STTFinal" in caplog.text
 
 
-@pytest.mark.asyncio
 async def test_eventbus_raise_error_policy_propagates_async_handler_error(
     caplog: pytest.LogCaptureFixture,
 ):
@@ -428,7 +409,6 @@ async def test_eventbus_raise_error_policy_propagates_async_handler_error(
     assert "Error in handler bad_handler for event STTFinal" in caplog.text
 
 
-@pytest.mark.asyncio
 async def test_eventbus_handler_error_with_partial_logs_and_continues(
     caplog: pytest.LogCaptureFixture,
 ):
@@ -460,7 +440,6 @@ def test_subscribing_to_something_that_is_no_event_says_what_to_pass(not_an_even
         EventBus().subscribe(not_an_event, print)
 
 
-@pytest.mark.asyncio
 async def test_eventbus_event_subscriber_receives_telephony_helper_events():
     bus = EventBus()
     received: list[Event] = []
@@ -477,7 +456,6 @@ async def test_eventbus_event_subscriber_receives_telephony_helper_events():
     assert received == [screening, action, changed]
 
 
-@pytest.mark.asyncio
 async def test_eventbus_warns_for_slow_handlers(caplog: pytest.LogCaptureFixture):
     bus = EventBus(slow_handler_threshold_s=0.0)
 
@@ -493,3 +471,16 @@ async def test_eventbus_warns_for_slow_handlers(caplog: pytest.LogCaptureFixture
         "Slow handler handler for event STTFinal took" in record.getMessage()
         for record in caplog.records
     )
+
+
+async def test_a_session_does_not_warn_about_its_own_handlers(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Nobody but EasyCat can make those faster."""
+    session = make_text_session(debug=DebugConfig(slow_handler_threshold_s=0.0))
+
+    with caplog.at_level(logging.WARNING):
+        async with session:
+            await session.send_text("hello")
+
+    assert not [record for record in caplog.records if "Slow handler" in record.getMessage()]

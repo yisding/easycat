@@ -55,7 +55,7 @@ def _pydantic_graph_instance() -> Any:
 
     graph_builder = getattr(pydantic_graph, "GraphBuilder", None)
     if graph_builder is None:
-        pytest.fail("PydanticGraph exposes neither legacy Graph(nodes=...) nor GraphBuilder")
+        pytest.fail("PydanticGraph exposes neither Graph(nodes=...) nor GraphBuilder")
 
     from pydantic_graph import BaseNode, End, GraphRunContext
     from pydantic_graph.step import NodeStep
@@ -140,30 +140,16 @@ class TestAutoAdaptLangChain:
         assert isinstance(adapted, LangChainBridge)
         assert adapted._messages_input is True
 
-    def test_retried_chat_model_uses_messages_input(self):
-        """``.with_retry()`` returns a ``RunnableRetry`` (a
-        ``RunnableBindingBase`` sibling of ``RunnableBinding``, *not* a
-        subclass).  Its ``.bound`` must still be peeled so the bare chat
-        model is recognised and fed messages, not the dict payload that
-        crashes with ``Invalid input type <class 'dict'>``."""
+    @pytest.mark.parametrize("bound", [False, True])
+    def test_a_chat_model_inside_wrappers_gets_messages(self, bound):
+        """``.with_retry()`` returns a sibling of ``RunnableBinding``, not a subclass of it."""
         pytest.importorskip("langchain_core")
         from langchain_core.language_models.fake_chat_models import FakeListChatModel
 
         from easycat.agents.langchain import LangChainBridge
 
-        model = FakeListChatModel(responses=["hi"]).with_retry()
-        adapted = auto_adapt_agent(model)
-        assert isinstance(adapted, LangChainBridge)
-        assert adapted._messages_input is True
-
-    def test_bound_then_retried_chat_model_uses_messages_input(self):
-        """Nested wrappers (``.bind(...).with_retry()``) must all peel."""
-        pytest.importorskip("langchain_core")
-        from langchain_core.language_models.fake_chat_models import FakeListChatModel
-
-        from easycat.agents.langchain import LangChainBridge
-
-        model = FakeListChatModel(responses=["hi"]).bind(stop=["x"]).with_retry()
+        model = FakeListChatModel(responses=["hi"])
+        model = (model.bind(stop=["x"]) if bound else model).with_retry()
         adapted = auto_adapt_agent(model)
         assert isinstance(adapted, LangChainBridge)
         assert adapted._messages_input is True
@@ -179,12 +165,10 @@ class TestAutoAdaptLangChain:
         assert adapted._messages_input is False
 
     def test_model_first_sequence_uses_messages_input(self):
-        """``ChatOpenAI() | StrOutputParser()`` feeds the model the raw
-        input — the default dict payload would crash its first step with
-        ``Invalid input type <class 'dict'>``, so it must use messages
-        mode just like a bare model.  Also covers a bound model head
-        (``model.bind(...) | parser``), the shape ``with_structured_output``
-        compiles to."""
+        """A chain that begins with a model gets a list of messages. A model refuses a dict.
+
+        A bound model counts too: ``with_structured_output`` makes one.
+        """
         pytest.importorskip("langchain_core")
         from langchain_core.language_models.fake_chat_models import FakeListChatModel
         from langchain_core.output_parsers import StrOutputParser
@@ -215,10 +199,8 @@ class TestAutoAdaptLangChain:
         assert isinstance(adapted, LangChainBridge)
         assert adapted._messages_input is False
 
-    @pytest.mark.asyncio
     async def test_bare_chat_model_invokes_without_dict_crash(self):
-        """End-to-end: ``EasyConfig.mic(agent=ChatOpenAI(...))`` shape —
-        the first turn must not raise ``Invalid input type``."""
+        """A chat model that is the agent itself gets messages it accepts."""
         pytest.importorskip("langchain_core")
         from langchain_core.language_models.fake_chat_models import FakeListChatModel
 
@@ -238,11 +220,10 @@ class TestAutoAdaptLangChain:
 
 
 class TestAutoAdaptLangGraph:
-    """A compiled LangGraph graph — bare or wrapped by a generic
-    Runnable combinator — must route to ``LangGraphBridge``, never the
-    plain ``LangChainBridge`` (which would feed it
-    ``configurable.session_id`` instead of LangGraph's required
-    ``thread_id`` and crash a checkpointed graph on the first turn)."""
+    """A LangGraph graph gets the LangGraph bridge, also when a LangChain runnable is around it.
+
+    The LangChain bridge would send no ``thread_id``, and a graph with a checkpointer needs one.
+    """
 
     @pytest.fixture(autouse=True)
     def _requires_langgraph(self):
@@ -344,11 +325,7 @@ class TestAutoAdaptLangGraph:
     # ── Wrapper behaviour must survive, not be silently dropped ──────
 
     def test_bind_kwargs_survive_via_wrapper(self):
-        """``graph.bind(**kwargs)`` is a ``RunnableBinding`` whose
-        ``astream_events`` passes the bound kwargs through.  Peeling to
-        the bare graph would silently drop them; the bridge must instead
-        drive the wrapper (its attribute proxy still exposes the graph's
-        checkpointer/state API)."""
+        """The bridge runs the binding, because the graph inside knows nothing of the kwargs."""
         from langchain_core.runnables.base import RunnableBinding
 
         bound = self._compiled_graph().bind(configurable={"flag": "on"})

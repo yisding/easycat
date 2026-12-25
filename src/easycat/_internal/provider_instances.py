@@ -10,10 +10,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import Any
 
-# The duck-typed method tuples that discriminate a live provider *instance*
-# from a provider *config*.
-# ``tests/providers/test_provider_instances.py`` pins them against an independent
-# transcription and against the ``easycat.providers`` protocols.
+# A provider has all of these methods, and a config has none of them.
 STT_INSTANCE_METHODS: tuple[str, ...] = (
     "start_stream",
     "send_audio",

@@ -7,11 +7,11 @@ from typing import Any
 
 from easycat.session._run_context import RunContext
 from easycat.session._stages.capture import audio_input_capture_allowed
-from easycat.session._stages.provider_stage import DecisionStage
+from easycat.session._stages.provider_stage import ProviderStage
 from easycat.session._turn_context import TurnContext
 
 
-class TurnStage(DecisionStage):
+class TurnStage(ProviderStage):
     """Stage wrapper around :class:`SmartTurnProvider`.
 
     ``execute`` runs SmartTurn's endpoint classifier on an audio window.
@@ -38,7 +38,6 @@ class TurnStage(DecisionStage):
                 verdict = result
             elif dataclasses.is_dataclass(result) and not isinstance(result, type):
                 verdict = dataclasses.asdict(result)
-            self._last_decision = verdict.get("prediction", self._last_decision)
             call.fields = {
                 key: verdict[key] for key in ("prediction", "probability") if key in verdict
             }

@@ -1,13 +1,7 @@
-"""OpenAI Agents bridge barge-in cancellation tests.
+"""A barge-in cancels the run of the Agents SDK.
 
-Regression coverage for the bug where ``invoke()`` broke out of
-``result.stream_events()`` on a cancel-token barge-in without ever calling
-``result.cancel()``. ``Runner.run_streamed`` drives the agent loop in a
-background task, so abandoning the stream lets the run finish: post-cancel
-tool side-effects fire and ``to_input_list()`` is snapshotted from a
-still-mutating run. These tests assert the bridge now cancels the run with the
-right mode, no post-cancel side-effects fire, and the captured input-list is
-stable.
+The SDK runs the agent in a task of its own. When only the stream is dropped, tools go on
+running and ``to_input_list()`` still changes.
 """
 
 from __future__ import annotations
@@ -15,8 +9,6 @@ from __future__ import annotations
 from collections.abc import AsyncIterator, Callable
 from types import SimpleNamespace
 from typing import Any
-
-import pytest
 
 from easycat.agents.base import AgentTurnInput
 from easycat.agents.openai_agents import OpenAIAgentsBridge
@@ -31,14 +23,10 @@ class _Agent:
 
 
 class _CancellableRunResult:
-    """Fake ``RunResultStreaming`` that records cancel() and models the SDK.
+    """A run of the SDK that goes on, and calls a tool, unless ``cancel()`` was called.
 
-    ``stream_events()`` yields the supplied events; entries that are callables
-    are barge-in hooks (they fire the cancel token instead of being yielded).
-    ``cancel(mode)`` records the mode. ``to_input_list()`` models the SDK's
-    ``finally`` awaiting the background run to completion: if the run was never
-    cancelled, the still-running loop fires post-cancel tool side-effects and
-    mutates the snapshot; once cancelled it returns the settled list unchanged.
+    ``stream_events()`` calls the entries that are functions, to interrupt at that point.
+    ``to_input_list()`` waits for the run as the SDK does, so it shows what the tool changed.
     """
 
     def __init__(
@@ -145,7 +133,6 @@ def test_empty_current_turn_postprocessing_does_not_rewrite_prior_assistant() ->
     assert bridge._previous_response_id == "resp-current"
 
 
-@pytest.mark.asyncio
 async def test_barge_in_with_pending_tool_cancels_after_turn(monkeypatch):
     import easycat.agents.openai_agents as openai_agents_module
 
@@ -193,7 +180,6 @@ async def test_barge_in_with_pending_tool_cancels_after_turn(monkeypatch):
     assert "text_delta" not in kinds
 
 
-@pytest.mark.asyncio
 async def test_barge_in_mid_text_cancels_immediate(monkeypatch):
     import easycat.agents.openai_agents as openai_agents_module
 
@@ -233,13 +219,8 @@ async def test_barge_in_mid_text_cancels_immediate(monkeypatch):
     assert texts == ["Hel"]
 
 
-@pytest.mark.asyncio
 async def test_generator_close_strips_dangling_tool_calls(monkeypatch):
-    """A hard aclose() mid-tool-call must not poison the captured history.
-
-    The snapshot can contain a ``function_call`` whose output never arrived;
-    replaying that input list is rejected by the Responses API, so the bridge
-    drops the unmatched call."""
+    """A tool call without an answer leaves the history. The Responses API refuses it."""
     import easycat.agents.openai_agents as openai_agents_module
 
     agent = _Agent()
@@ -267,7 +248,6 @@ async def test_generator_close_strips_dangling_tool_calls(monkeypatch):
     assert bridge._message_history == [settled[0], settled[2], settled[3]]
 
 
-@pytest.mark.asyncio
 async def test_generator_close_survives_cancel_error(monkeypatch):
     """An SDK error from cancel() must not supersede the GeneratorExit —
     that would turn a clean barge-in aclose() into
@@ -294,7 +274,6 @@ async def test_generator_close_survives_cancel_error(monkeypatch):
     await agen.aclose()  # must not raise
 
 
-@pytest.mark.asyncio
 async def test_generator_close_cancels_run(monkeypatch):
     import easycat.agents.openai_agents as openai_agents_module
 
@@ -318,7 +297,6 @@ async def test_generator_close_cancels_run(monkeypatch):
     assert result.side_effects == []
 
 
-@pytest.mark.asyncio
 async def test_generator_close_closes_sdk_event_stream(monkeypatch):
     """A hard barge-in closes the SDK event iterator after cancelling it."""
     import easycat.agents.openai_agents as openai_agents_module

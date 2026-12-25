@@ -46,7 +46,7 @@ and the resampling cases in
 ## 3.2 Ingress Pipeline
 
 The live ingress owner is
-[`AudioRouter._process_chunk`](../../src/easycat/session/_audio_router.py):
+[`AudioInput._process_chunk`](../../src/easycat/session/_audio_input.py):
 
 ```mermaid
 flowchart LR
@@ -173,9 +173,11 @@ It emits `TurnStarted` and `TurnEnded`. It does **not** emit `STTFinal` or run
 the agent. Those are downstream responsibilities.
 
 The exhaustive transition cases live in
-[`tests/session/test_turn_manager.py`](../../tests/session/test_turn_manager.py);
-duration and chunk-count bounds are in
-[`tests/session/test_turn_manager_buffer_limits.py`](../../tests/session/test_turn_manager_buffer_limits.py).
+[`tests/session/test_turn_manager.py`](../../tests/session/test_turn_manager.py),
+those of the end of a turn in
+[`tests/session/test_end_of_turn.py`](../../tests/session/test_end_of_turn.py),
+and the limits of its audio in
+[`tests/session/test_turn_audio.py`](../../tests/session/test_turn_audio.py).
 
 ## 3.5 Pre-Roll and Stream Priming
 
@@ -184,10 +186,10 @@ the consonant or word before the recognition threshold would be lost.
 
 ```mermaid
 sequenceDiagram
-    participant R as AudioRouter
+    participant R as AudioInput
     participant TM as TurnManager
     participant V as VAD
-    participant TR as TurnRunner
+    participant TR as TurnStart
     participant C as STTCommitter
     participant P as STTProvider
 
@@ -271,7 +273,7 @@ the identity that requested it and re-check that identity at the effect.
 
 ## 3.7 STT Commitment
 
-On turn start, [`TurnRunner.on_turn_publication`](../../src/easycat/session/_turn_runner.py)
+On turn start, [`TurnStart.on_turn_publication`](../../src/easycat/session/_turn_start.py)
 begins the provider stream, primes pre-roll/turn audio through the STT stage,
 and then hands the open stream to the committer's event consumer.
 [`STTCommitter`](../../src/easycat/session/_stt_committer.py) owns the STT
@@ -294,7 +296,7 @@ alive into the next turn.
 ## 3.8 Outbound Audio and Backpressure
 
 Agent text is converted into typed TTS inputs, then TTS events become chunks
-queued for `AudioRouter`:
+queued for `AudioOutput`:
 
 ```mermaid
 flowchart LR
@@ -335,14 +337,14 @@ loop leaves the next chunk in the session's queue
 ([`transports/pacing.py`](../../src/easycat/transports/pacing.py)), where a
 barge-in can still flush it.
 
-The router counts a chunk as in flight before awaiting the send lock, so a
+`AudioOutput` counts a chunk as in flight before awaiting the send lock, so a
 dequeued-but-contended chunk cannot disappear from both queue depth and drain
 accounting. See
-[`tests/session/test_audio_router.py`](../../tests/session/test_audio_router.py).
+[`tests/session/test_audio_output.py`](../../tests/session/test_audio_output.py).
 
 The turn is not over when the queue is empty. TTS makes speech faster than it is
 spoken, so a transport, browser or phone provider usually still holds seconds of
-the reply. `AudioRouter.await_playout()` waits for that too, and
+the reply. `AudioOutput.await_playout()` waits for that too, and
 `TTSScheduler.finalize_speaking_turn()` keeps the manager in `BOT_SPEAKING`
 until it returns, so that speech over the tail takes the barge-in path and
 clears the buffer. A transport that knows its own buffer reports it through
@@ -354,7 +356,7 @@ audio, such as ending the call, wait the same way. See
 There is one exception. Where the STT ends the turns and no VAD works, nothing can
 notice speech over the tail, and the session hears the caller again only from
 idle. The turn then ends without waiting for playback that is only estimated;
-`TTSScheduler.finalize_speaking_turn()` calls `AudioRouter.await_drain()` instead.
+`TTSScheduler.finalize_speaking_turn()` calls `AudioOutput.await_drain()` instead.
 
 ## 3.9 Accepted, Delivered, and Heard
 

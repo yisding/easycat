@@ -20,7 +20,6 @@ from easycat.testing.scripted import (
 )
 
 
-@pytest.mark.asyncio
 async def test_scripted_turn_providers_drive_one_local_turn() -> None:
     providers = scripted_turn_providers(
         transcript="hello",
@@ -70,7 +69,6 @@ def test_scripted_providers_reject_empty_direct_chunk_scripts() -> None:
         ScriptedTTS(())
 
 
-@pytest.mark.asyncio
 async def test_scripted_agent_supports_fixed_and_echo_replies() -> None:
     assert await ScriptedAgent().run("hi") == "Echo: hi"
     assert await ScriptedAgent("fixed").run("hi") == "fixed"

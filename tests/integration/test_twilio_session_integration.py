@@ -8,7 +8,6 @@ from collections.abc import Callable
 import pytest
 import websockets
 
-from easycat.config import create_session
 from easycat.events import DTMF, PlaybackMarkAck, STTFinal
 from easycat.transports import TwilioConnectionTransport
 from easycat.transports.twilio import pcm16_to_mulaw
@@ -19,13 +18,12 @@ from .harness import (
     ScriptedSTT,
     ScriptedVAD,
     make_chunk,
-    make_test_config,
-    patch_provider_factories,
     twilio_dtmf_message,
     twilio_mark_message,
     twilio_media_message,
     twilio_start_message,
     twilio_stop_message,
+    voice_session,
 )
 
 
@@ -34,23 +32,20 @@ class BasicAgent:
         return f"Reply: {text}"
 
 
-@pytest.mark.asyncio
 @pytest.mark.integration_socket
-async def test_create_session_twilio_emits_dtmf_and_playback_ack(
-    monkeypatch: pytest.MonkeyPatch,
+async def test_a_twilio_call_reports_dtmf_and_played_marks(
     unused_tcp_port_factory: Callable[[], int],
 ) -> None:
     stt = ScriptedSTT(["hello twilio"])
     tts = RecordingTTS(chunk_sizes=(4096,))
     vad = ScriptedVAD(["start", "stop"])
-    patch_provider_factories(monkeypatch, stt=stt, tts=tts, vad=vad)
 
     port = unused_tcp_port_factory()
     server_result: asyncio.Future[dict[str, object]] = asyncio.get_running_loop().create_future()
 
     async def handler(ws: object) -> None:
         transport = TwilioConnectionTransport(ws)
-        session = create_session(make_test_config(transport=transport, agent=BasicAgent()))
+        session = voice_session(transport, BasicAgent(), stt=stt, tts=tts, vad=vad)
         collector = EventCollector(session.event_bus)
         collector.subscribe(DTMF, PlaybackMarkAck, STTFinal)
 

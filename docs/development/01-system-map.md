@@ -57,10 +57,10 @@ The table below is an ownership map, not a marketing list.
 | Friendly configuration and presets | [`config/easy.py`](../../src/easycat/config/easy.py) | [EasyConfig reference](../reference/easyconfig.md) |
 | Choosing the parts of a session | [`session/_resolve.py`](../../src/easycat/session/_resolve.py) | [`tests/session/test_resolve.py`](../../tests/session/test_resolve.py) |
 | Session construction | [`session/_build.py`](../../src/easycat/session/_build.py) | [`session/_types.py`](../../src/easycat/session/_types.py) |
-| Audio ingress/egress | [`session/_audio_router.py`](../../src/easycat/session/_audio_router.py) | [`audio/format.py`](../../src/easycat/audio/format.py) |
+| Audio in and out | [`session/_audio_input.py`](../../src/easycat/session/_audio_input.py), [`session/_audio_output.py`](../../src/easycat/session/_audio_output.py) | [`audio/format.py`](../../src/easycat/audio/format.py) |
 | Turn detection and smart endpointing | [`session/turn_manager.py`](../../src/easycat/session/turn_manager.py), [`smart_turn/`](../../src/easycat/smart_turn/) | [`tests/session/test_turn_manager.py`](../../tests/session/test_turn_manager.py) |
 | Agent and workflow support | [`agents/`](../../src/easycat/agents) | [`tests/agents/`](../../tests/agents) |
-| Streaming speech output | [`session/_streaming.py`](../../src/easycat/session/_streaming.py), [`session/_tts_scheduler.py`](../../src/easycat/session/_tts_scheduler.py) | [`tts/input.py`](../../src/easycat/tts/input.py) |
+| Streaming speech output | [`session/_streaming.py`](../../src/easycat/session/_streaming.py), [`session/_sentence_buffer.py`](../../src/easycat/session/_sentence_buffer.py), [`session/_tts_scheduler.py`](../../src/easycat/session/_tts_scheduler.py) | [`tts/input.py`](../../src/easycat/tts/input.py) |
 | Tools and session actions | [`session/actions.py`](../../src/easycat/session/actions.py) | [`events.py`](../../src/easycat/events.py) |
 | Debug journals and replay | [`journal/`](../../src/easycat/journal), [`bundles/`](../../src/easycat/bundles) | [journal record reference](../reference/journal-records.md) |
 | Browser debugger | [`debugger/`](../../src/easycat/debugger) | [observability guide](../observability.md) |
@@ -151,7 +151,8 @@ violate that rule.
 The data, control, and evidence planes introduced in the book overview map to
 specific code:
 
-- Data: [`session/_audio_router.py`](../../src/easycat/session/_audio_router.py),
+- Data: [`session/_audio_input.py`](../../src/easycat/session/_audio_input.py),
+  [`session/_audio_output.py`](../../src/easycat/session/_audio_output.py),
   [`session/_streaming.py`](../../src/easycat/session/_streaming.py), and the
   provider protocols.
 - Control: [`session/turn_manager.py`](../../src/easycat/session/turn_manager.py),

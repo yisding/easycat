@@ -2,7 +2,7 @@
 
 Walks the runtime behind the canonical ``VoiceApp`` quickstart advertised in README:
 
-    VoiceApp -> EasyConfig -> Session -> one turn -> stop -> export bundle
+    VoiceApp -> Session -> one turn -> stop -> export bundle
 
 If this test breaks, the README's quickstart is also broken — that is
 the entire point of having it. It uses the existing scripted-provider
@@ -16,7 +16,6 @@ from pathlib import Path
 
 import pytest
 
-from easycat.config import EasyConfig, create_session
 from easycat.events import AgentFinal, STTFinal, TTSAudio
 
 from .integration.harness import (
@@ -26,8 +25,7 @@ from .integration.harness import (
     ScriptedSTT,
     ScriptedVAD,
     make_chunk,
-    make_test_config,
-    patch_provider_factories,
+    voice_session,
 )
 
 
@@ -38,7 +36,6 @@ class EchoAgent:
 
 @pytest.mark.integration_local
 async def test_quickstart_happy_path_one_turn_with_bundle(
-    monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
     """End-to-end: build session, run one turn, export a debug bundle.
@@ -51,20 +48,7 @@ async def test_quickstart_happy_path_one_turn_with_bundle(
     stt = ScriptedSTT(["hello world"])
     tts = RecordingTTS(chunk_sizes=(640, 640))
     vad = ScriptedVAD(["start", "stop"])
-    patch_provider_factories(monkeypatch, stt=stt, tts=tts, vad=vad)
-
-    config = make_test_config(transport=transport, agent=EchoAgent())
-    # Override debug=off default so export_debug_bundle has a journal.
-    config = EasyConfig(
-        stt=config.stt,
-        tts=config.tts,
-        transport=transport,
-        agent=EchoAgent(),
-        turn_taking=config.turn_taking,
-        debug="light",
-    )
-
-    session = create_session(config)
+    session = voice_session(transport, EchoAgent(), stt=stt, tts=tts, vad=vad)
 
     collector = EventCollector(session.event_bus)
     collector.subscribe(STTFinal, AgentFinal, TTSAudio)

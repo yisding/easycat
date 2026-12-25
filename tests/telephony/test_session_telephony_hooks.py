@@ -61,6 +61,9 @@ class _AnsweredOnConnectTransport(FakeTransport):
         super().__init__()
         self._event_bus: EventBus | None = None
 
+    def set_event_bus(self, event_bus: EventBus) -> None:
+        self._event_bus = event_bus
+
     async def connect(self) -> None:
         await super().connect()
         assert self._event_bus is not None

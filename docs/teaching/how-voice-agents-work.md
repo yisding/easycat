@@ -218,10 +218,10 @@ while it talks.
 | Question | Who answers it in `src/easycat/` |
 |---|---|
 | Whose turn is it? | `session/turn_manager.py` |
-| In what order is each chunk cleaned, checked and transcribed? | `session/_audio_router.py` |
-| What happens once the user stops? | `session/_turn_runner.py` |
+| In what order is each chunk cleaned, checked and transcribed? | `session/_audio_input.py` |
+| What happens once the user stops? | `session/_turn_runner.py`, then `session/_spoken_reply.py` |
 | How does text become queued sound? | `session/_tts_scheduler.py` |
-| How does everything stop? | `cancel_turn` in `session/_session.py` |
+| How does everything stop? | `session/_cancellation.py` |
 | What did the user hear? | `session/interruption.py` |
 
 ## Words you will meet

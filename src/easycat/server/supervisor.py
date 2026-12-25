@@ -23,7 +23,8 @@ from websockets.exceptions import ConnectionClosed
 from easycat._internal.event_tasks import RuntimeEventTaskScope, RuntimeTaskScope
 from easycat._internal.json import decode_json_object
 from easycat._internal.net import constant_time_strings_equal, normalize_auth_token
-from easycat._internal.task_scope import RuntimeScope, RuntimeTaskAction
+from easycat._internal.task_cohort import RuntimeTaskAction
+from easycat._internal.task_scope import RuntimeScope
 from easycat.audio.format import AudioChunk
 from easycat.events import (
     AudioIn,
@@ -32,6 +33,7 @@ from easycat.events import (
     SupervisorListenerAttached,
     SupervisorListenerDetached,
 )
+from easycat.session._types import SUPERVISOR_STREAM_COHORT
 
 if TYPE_CHECKING:
     from easycat.session._session import Session
@@ -43,7 +45,6 @@ SupervisorTrack = Literal["caller", "assistant"]
 _SUPERVISOR_EVENT_TASK_NAME = "supervisor_audit_emit"
 _SUPERVISOR_EVENT_COHORT = "supervisor-events"
 _SUPERVISOR_EVENT_OWNER_ATTR = "_supervisor_event_tasks"
-_SUPERVISOR_STREAM_COHORT = "supervisor-streams"
 _SUPERVISOR_STREAM_COUNTER_ATTR = "_supervisor_stream_counter"
 
 
@@ -312,7 +313,7 @@ def _supervisor_stream_tasks(session: Session) -> RuntimeTaskScope:
     tasks = RuntimeTaskScope(
         owner_label="supervisor-stream",
         member_name=f"supervisor_stream_{counter}",
-        cohort=_SUPERVISOR_STREAM_COHORT,
+        cohort=SUPERVISOR_STREAM_COHORT,
         logger=logger,
         failure_message="Supervisor stream worker failed",
         graceful_action=RuntimeTaskAction.CANCEL,

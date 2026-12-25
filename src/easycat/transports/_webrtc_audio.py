@@ -312,7 +312,7 @@ class OutboundAudioSource:
         )
         if delivered_data and self._aec_reference_enabled:
             # Keep the bytes and their true pre-resample format together.  A
-            # bare-byte queue forced AudioRouter to guess the format from the
+            # bare-byte queue forced the session to guess the format from the
             # near-end mic chunk, silently defeating AEC's rate-mismatch guard
             # whenever advanced callers disabled TTS/transport alignment.
             self._aec_ref_queue.append(delivered_chunk)

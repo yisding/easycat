@@ -37,12 +37,7 @@ from tests.session._session_core_helpers import (
 
 
 def test_stt_segment_silence_ms_forwarded_to_committer():
-    """``TurnTakingConfig.stt_segment_silence_ms`` is read by Session, not
-    TurnManager, and forwarded to the STTCommitter as ``segment_silence_ms``.
-
-    Guards the (intentional) cross-component wiring documented on the field so
-    it cannot silently regress into a dead config value.
-    """
+    """The field is in ``TurnTakingConfig``, and the STT committer is who reads it."""
     session = Session(
         _full_config(
             turn_taking=TurnTakingConfig(
@@ -55,13 +50,7 @@ def test_stt_segment_silence_ms_forwarded_to_committer():
 
 
 def test_enable_noise_reduction_with_passthrough_does_not_raise():
-    """enable_noise_reduction=True + a passthrough reducer must not crash.
-
-    Graceful degradation when no optional backend is installed mirrors
-    PassthroughAEC: ``create_noise_reducer`` already logs an actionable
-    warning, so the Session must warn-and-continue rather than reject the
-    passthrough at construction (the former noop-guard contradiction).
-    """
+    """No noise reducer is installed. ``create_noise_reducer`` has warned, and the call goes on."""
     session = Session(
         _full_config(
             noise_reducer=PassthroughNoiseReducer(),
@@ -71,19 +60,11 @@ def test_enable_noise_reduction_with_passthrough_does_not_raise():
     assert session is not None
 
 
-@pytest.mark.asyncio
 async def test_schedule_turn_ended_cancels_inflight_stt_commit():
-    """Regression test for plan-7 flakiness.
+    """The end of a turn cancels a commit of the STT that is already on its way.
 
-    When VADStopSpeaking fires, ``STTCommitter.schedule`` creates
-    a task that calls ``stt.commit_segment``.  If SmartTurn immediately
-    declares the turn complete, ``TurnEnded`` fires before the commit
-    task has a chance to cancel — and previously ``schedule_turn_ended``
-    only cancelled the *scheduled* task, not the *in-flight* one.  That
-    left ``commit_segment`` racing with ``handle_end_of_speech``'s
-    ``end_stream`` which issues its own commit: the first commit
-    cleared the STT server's buffer and the second commit failed with
-    "buffer too small".
+    ``end_stream`` commits as well. The first commit empties the buffer of the provider, which
+    then refuses the second with "buffer too small".
     """
     config = _full_config()
     session = Session(config)
@@ -118,7 +99,7 @@ async def test_schedule_turn_ended_cancels_inflight_stt_commit():
 
     session.stt = _RaceSTT()
 
-    session._stt_committer.schedule(VADStopSpeaking(), turn=session._turn)
+    session._stt_committer.schedule(VADStopSpeaking())
     await asyncio.wait_for(commit_started.wait(), timeout=1.0)
     commit_task = session._stt_committer._segment_commit_task
     assert commit_task is not None
@@ -135,7 +116,6 @@ async def test_schedule_turn_ended_cancels_inflight_stt_commit():
     )
 
 
-@pytest.mark.asyncio
 async def test_flux_auto_turn_does_not_start_on_silence_frames():
     transport = FakeTransport(chunks=[_make_chunk(), _make_chunk(), _make_chunk()])
     session = Session(
@@ -144,12 +124,11 @@ async def test_flux_auto_turn_does_not_start_on_silence_frames():
     session._is_running = True
     session._turn_manager.start_turn = AsyncMock()  # type: ignore[method-assign]
 
-    await session._audio_router._run_pipeline()
+    await session._audio_input._run_pipeline()
 
     session._turn_manager.start_turn.assert_not_called()  # type: ignore[attr-defined]
 
 
-@pytest.mark.asyncio
 async def test_flux_auto_turn_does_not_barge_in_during_bot_playback():
     transport = FakeTransport(chunks=[_make_loud_chunk(), _make_loud_chunk(), _make_loud_chunk()])
     session = Session(
@@ -159,12 +138,11 @@ async def test_flux_auto_turn_does_not_barge_in_during_bot_playback():
     session._turn_manager._transition(TurnManagerState.BOT_SPEAKING, reason="test", observe=False)
     session._turn_manager.start_turn = AsyncMock()  # type: ignore[method-assign]
 
-    await session._audio_router._run_pipeline()
+    await session._audio_input._run_pipeline()
 
     session._turn_manager.start_turn.assert_not_called()  # type: ignore[attr-defined]
 
 
-@pytest.mark.asyncio
 async def test_flux_auto_turn_starts_once_and_ends_on_stt_final():
     chunks = [_make_loud_chunk(), _make_loud_chunk(), _make_loud_chunk()]
     transport = FakeTransport(chunks=chunks)
@@ -205,7 +183,6 @@ async def test_flux_auto_turn_starts_once_and_ends_on_stt_final():
         await session.stop()
 
 
-@pytest.mark.asyncio
 async def test_pipeline_noise_reduction():
     chunk = _make_chunk()
     transport = FakeTransport(chunks=[chunk])
@@ -235,7 +212,6 @@ async def test_pipeline_noise_reduction():
     assert nr.processed
 
 
-@pytest.mark.asyncio
 async def test_handle_end_of_speech_clears_turn_id_on_stt_timeout():
     session = Session(_full_config())
     session._turn = TurnContext("turn-stale", CancelToken())
@@ -252,7 +228,6 @@ async def test_handle_end_of_speech_clears_turn_id_on_stt_timeout():
     assert session.turn_state == TurnState.IDLE
 
 
-@pytest.mark.asyncio
 async def test_handle_end_of_speech_clears_turn_id_on_empty_transcript():
     session = Session(_full_config())
     session._turn = TurnContext("turn-stale", CancelToken())
@@ -263,7 +238,6 @@ async def test_handle_end_of_speech_clears_turn_id_on_empty_transcript():
     assert session.turn_state == TurnState.IDLE
 
 
-@pytest.mark.asyncio
 async def test_pause_commit_keeps_turn_open_but_collects_segment_final():
     stt = SegmentingSTT(["hello"])
     session = Session(
@@ -279,10 +253,10 @@ async def test_pause_commit_keeps_turn_open_but_collects_segment_final():
     session._turn.stt_has_uncommitted_audio = True
     session._stt_committer.mark_active()
     session._turn_manager._transition(TurnManagerState.USER_PAUSED, reason="test", observe=False)
-    session._stt_committer.start_event_loop(session._turn)
+    session._stt_committer.start_event_loop(session._turn_lifecycle.capture_identity())
 
     try:
-        session._stt_committer.schedule(VADStopSpeaking(), turn=session._turn)
+        session._stt_committer.schedule(VADStopSpeaking())
         pause_task = session._stt_committer._pause_commit_task
         assert pause_task is not None
         await pause_task
@@ -297,7 +271,6 @@ async def test_pause_commit_keeps_turn_open_but_collects_segment_final():
         await session._stt_committer.cancel(session._turn)
 
 
-@pytest.mark.asyncio
 async def test_handle_end_of_speech_no_duplicate_stt_final():
     """handle_end_of_speech must not re-emit per-segment STTFinals."""
     session = Session(_full_config())
@@ -318,7 +291,6 @@ async def test_handle_end_of_speech_no_duplicate_stt_final():
     assert agent_finals[0].text == "HELLO WORLD"
 
 
-@pytest.mark.asyncio
 async def test_pipeline_skips_empty_transcript():
     chunks = [_make_chunk(), _make_chunk()]
     transport = FakeTransport(chunks=chunks)
@@ -349,14 +321,10 @@ async def test_pipeline_skips_empty_transcript():
     assert not agent_ran
 
 
-@pytest.mark.asyncio
 async def test_active_turn_gated_to_non_idle_state():
-    """``_active_turn`` and the correlation/TTS scheduler share one IDLE gate.
+    """The session keeps a finished turn for the playback marks of gated audio.
 
-    The live ``self._turn`` pointer is deliberately kept alive past IDLE for
-    gated-TTS playback-mark bookkeeping, but it must not count as the active
-    turn (no stale turn_id stamping, no stale TTS correlation) once the turn
-    manager has returned to IDLE.
+    It is not the active turn then: no event or log line carries its id.
     """
     session = Session(_full_config())
     session._turn = TurnContext("turn-active", CancelToken())

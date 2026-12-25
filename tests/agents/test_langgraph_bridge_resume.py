@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
+from typing import Any
+
+import pytest
+
+from easycat.agents.base import AgentTurnInput
+from easycat.agents.langgraph import LangGraphBridge
+from easycat.journal import InMemoryRingBuffer
 from tests.agents._recorder_support import make_recorder
 
 from ._langgraph_bridge_support import (
-    AgentTurnInput,
-    Any,
-    InMemoryRingBuffer,
-    LangGraphBridge,
     _BoundConfigGraph,
     _ConfigRecordingGraph,
     _MockCompiledGraph,
@@ -17,58 +20,52 @@ from ._langgraph_bridge_support import (
     _model_stream,
     _node_end,
     _node_start,
-    pytest,
 )
 
 
 class TestLangGraphBridgeResumeBaseline:
-    """Constructing with an explicit ``thread_id`` resumes an existing
-    thread whose checkpointer may already hold a long history.  The
-    trail baseline must be seeded from the thread's current checkpoint at
-    construction so the first turn records only its *own* new checkpoints
-    instead of re-walking (and duplicating) the entire persisted
-    history."""
+    """The first turn of a resumed thread records its own checkpoints, not the whole history."""
 
     def test_fresh_thread_has_no_seeded_baseline(self):
         graph = _MockCompiledGraph([], state=_MockState(checkpoint_id="cp-1"))
         bridge = LangGraphBridge(graph)
         assert bridge._last_checkpoint_id is None
 
-    def test_resumed_thread_seeds_baseline_at_construction(self):
-        graph = _MockCompiledGraph([], state=_MockState(checkpoint_id="cp-prev"))
-        bridge = LangGraphBridge(graph, thread_id="existing-thread")
-        assert bridge._last_checkpoint_id == "cp-prev"
-
-    def test_resume_seed_failure_degrades_to_none(self):
+    async def test_resume_seed_failure_is_recorded_and_the_turn_runs(self):
         class _NoStateGraph(_MockCompiledGraph):
-            def get_state(self, config: dict[str, Any]) -> _MockState:
+            async def aget_state(self, config: dict[str, Any]) -> _MockState:
                 raise RuntimeError("transient checkpointer error")
 
         bridge = LangGraphBridge(_NoStateGraph([]), thread_id="existing-thread")
-        assert bridge._last_checkpoint_id is None
-
-    @pytest.mark.asyncio
-    async def test_seeded_baseline_excludes_preexisting_history(self):
-        graph = _MockCompiledGraph(
-            [_node_start("p", "n1"), _node_end("p", "n1")],
-            state=_MockState(checkpoint_id="cp-prev"),
-            state_history=[
-                _MockState(checkpoint_id="cp-prev"),
-                _MockState(checkpoint_id="cp-old"),
-            ],
-        )
-        bridge = LangGraphBridge(graph, thread_id="existing-thread")
-        assert bridge._last_checkpoint_id == "cp-prev"
-
-        # First turn produces cp-new; only it is recorded — cp-prev /
-        # cp-old already existed on the resumed thread and must not be
-        # re-recorded as if this turn created them.
-        graph._state = _MockState(checkpoint_id="cp-new")
-        graph.state_history = [
-            _MockState(checkpoint_id="cp-new"),
-            _MockState(checkpoint_id="cp-prev"),
-            _MockState(checkpoint_id="cp-old"),
+        j = InMemoryRingBuffer(capacity=1000)
+        events = [
+            ev async for ev in bridge.invoke(AgentTurnInput.from_text("x"), make_recorder(j))
         ]
+
+        assert bridge._last_checkpoint_id is None
+        assert events[-1].kind == "done"
+        assert j.read()[0].name == "framework_error"
+
+    @pytest.mark.parametrize("bound", [False, True], ids=["thread_id", "bound config"])
+    async def test_seeded_baseline_excludes_preexisting_history(self, bound: bool):
+        old = [_MockState(checkpoint_id="cp-prev"), _MockState(checkpoint_id="cp-old")]
+
+        class _GrowingGraph(_MockCompiledGraph):
+            """The turn itself adds a checkpoint."""
+
+            def astream_events(self, input: Any, **kwargs: Any) -> Any:
+                self._state = _MockState(checkpoint_id="cp-new")
+                self.state_history = [self._state, *old]
+                return super().astream_events(input, **kwargs)
+
+        graph = _GrowingGraph(
+            [_node_start("p", "n1"), _node_end("p", "n1")], state=old[0], state_history=old
+        )
+        if bound:
+            graph.config = {"configurable": {"thread_id": "existing-thread"}}
+        bridge = LangGraphBridge(graph, thread_id=None if bound else "existing-thread")
+
+        # Only cp-new is recorded: the others already existed on the resumed thread.
         j = InMemoryRingBuffer(capacity=1000)
         async for _ in bridge.invoke(AgentTurnInput.from_text("x"), make_recorder(j)):
             pass
@@ -96,32 +93,18 @@ class TestLangGraphBridgeBoundThreadId:
         bridge = LangGraphBridge(graph=_MockCompiledGraph([]))
         assert bridge._thread_id and bridge._thread_id != "resume-thread"
 
-    def test_bound_thread_seeds_resume_baseline(self):
-        # A bound thread id is a resume just like an explicit one: its
-        # prior-history checkpoint baseline must be seeded too, so the
-        # first turn doesn't re-walk the whole persisted history.
-        graph = _BoundConfigGraph("resume-thread", state=_MockState(checkpoint_id="cp-prev"))
-        bridge = LangGraphBridge(graph=graph)
-        assert bridge._last_checkpoint_id == "cp-prev"
-
 
 class TestLangGraphBridgeBoundCheckpointId:
-    """A caller may bind ``configurable.checkpoint_id`` (a LangGraph
-    resume/time-travel config: "run from this checkpoint").  LangGraph
-    treats a pinned ``checkpoint_id`` as "fork from here", so reusing it
-    every turn keeps forking the original snapshot and ``get_state``
-    reads stale state — losing all conversation progress after the first
-    resumed turn.  It must be a one-shot cursor: the construction
-    baseline seed + first turn's stream, then dropped."""
+    """A ``checkpoint_id`` in the config is where the first turn starts, and only the first.
+
+    LangGraph starts at it every time it sees it, so the conversation would never move on.
+    """
 
     def test_resume_cursor_captured_at_construction(self):
         graph = _ConfigRecordingGraph("t-resume", "cp-pinned")
         bridge = LangGraphBridge(graph=graph)
         assert bridge._thread_id == "t-resume"
         assert bridge._resume_checkpoint_id == "cp-pinned"
-        # Baseline seed read the pinned checkpoint (so a time-travel
-        # resume doesn't re-walk the forked-from history).
-        assert graph.get_state_cps == ["cp-pinned"]
 
     def test_config_does_not_pin_bound_checkpoint(self):
         # _config() is the current-state config: it must neutralise the
@@ -130,21 +113,20 @@ class TestLangGraphBridgeBoundCheckpointId:
         bridge = LangGraphBridge(graph=_ConfigRecordingGraph("t", "cp-pinned"))
         assert bridge._config()["configurable"]["checkpoint_id"] is None
 
-    @pytest.mark.asyncio
     async def test_resume_cursor_is_one_shot_across_turns(self):
         graph = _ConfigRecordingGraph(
             "t-resume", "cp-pinned", state=_MockState(checkpoint_id="cp-new")
         )
         bridge = LangGraphBridge(graph=graph)
-        graph.get_state_cps.clear()  # drop the construction-seed read
 
         async for _ in bridge.invoke(AgentTurnInput.from_text("one"), make_recorder()):
             pass
         # First turn forks from the pinned checkpoint…
         assert graph.astream_cps == ["cp-pinned"]
-        # …but its post-stream get_state reads the latest (not the pin),
-        # and the cursor is consumed.
-        assert graph.get_state_cps and all(cp is None for cp in graph.get_state_cps)
+        # …and so does the read of the baseline before it, so that the
+        # forked-from history is not recorded again.  The read after the
+        # stream asks for the latest checkpoint, and the cursor is consumed.
+        assert graph.get_state_cps == ["cp-pinned", None]
         assert bridge._resume_checkpoint_id is None
 
         graph.astream_cps.clear()
@@ -162,12 +144,7 @@ class TestLangGraphBridgeBoundCheckpointId:
 
 
 class TestLangGraphBridgeBaselineAfterStateWrite:
-    """``replace_last_assistant_text`` / ``apply_interruption`` /
-    interruption notes call ``update_state`` *between* turns,
-    creating a fresh checkpoint.  The trail baseline must advance to it
-    so the next turn's checkpoint trail doesn't re-record that
-    rewrite/interruption checkpoint as a ``state_snapshot`` belonging to
-    the *following* user turn."""
+    """A checkpoint that the bridge itself makes between two turns belongs to neither."""
 
     def _turn_one_graph(self) -> _MockCompiledGraph:
         state = _MockState(
@@ -186,7 +163,6 @@ class TestLangGraphBridgeBaselineAfterStateWrite:
         ]
         return _MockCompiledGraph(scripted, state=state)
 
-    @pytest.mark.asyncio
     async def test_replace_last_assistant_text_advances_baseline(self):
         graph = self._turn_one_graph()
         bridge = LangGraphBridge(graph)
@@ -198,13 +174,11 @@ class TestLangGraphBridgeBaselineAfterStateWrite:
         # Markdown cleanup writes a new checkpoint between turns; the
         # baseline must move to it (``update_state`` → cp-2).
         bridge.replace_last_assistant_text("raw md")
+        await bridge.aclose()  # Writes the staged change.
         assert graph.update_state_calls  # the rewrite actually fired
         assert bridge._last_checkpoint_id == "cp-2"
 
-        # Turn 2: history grew to [cp-3, cp-2, cp-1] (newest→oldest).
-        # With the advanced baseline the walk stops at cp-2, so only
-        # this turn's cp-3 is recorded — the rewrite's cp-2 is *not*
-        # misattributed to turn 2.
+        # The rewrite made cp-2, so only cp-3 is of the second turn.
         graph._state = _MockState(checkpoint_id="cp-3")
         graph.state_history = [
             _MockState(checkpoint_id="cp-3"),
@@ -217,7 +191,6 @@ class TestLangGraphBridgeBaselineAfterStateWrite:
         refs2 = [r.data["state_ref"] for r in j2.read() if r.name == "state_snapshot"]
         assert refs2 == ["langgraph:cp-3"]
 
-    @pytest.mark.asyncio
     async def test_apply_interruption_advances_baseline(self):
         graph = self._turn_one_graph()
         bridge = LangGraphBridge(graph)
@@ -227,10 +200,10 @@ class TestLangGraphBridgeBaselineAfterStateWrite:
         assert bridge._last_checkpoint_id == "cp-1"
 
         bridge.apply_interruption("raw")
+        await bridge.aclose()  # Writes the staged change.
         assert graph.update_state_calls
         assert bridge._last_checkpoint_id == "cp-2"
 
-    @pytest.mark.asyncio
     async def test_interruption_note_advances_baseline(self):
         graph = self._turn_one_graph()
         bridge = LangGraphBridge(graph)
@@ -240,5 +213,6 @@ class TestLangGraphBridgeBaselineAfterStateWrite:
         assert bridge._last_checkpoint_id == "cp-1"
 
         bridge.apply_interruption("", note="[user interrupted]")
+        await bridge.aclose()  # Writes the staged change.
         assert graph.update_state_calls
         assert bridge._last_checkpoint_id == "cp-2"

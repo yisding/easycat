@@ -79,21 +79,12 @@ _PLAYBACK_MARK_ACK = PLAYBACK_MARK_ACK_RECORD_NAME
 
 
 def drain_ack_indices(names: Sequence[str]) -> frozenset[int]:
-    """Indices of the ``playback_mark_ack`` records that mean playback drained.
+    """Return which ``playback_mark_ack`` records mean that the bot went quiet.
 
-    *names* is the record names of one turn in wall-clock order; the returned
-    indices point into that same sequence.
-
-    A transport that acknowledges playback marks emits an ack every
-    ``_playback_mark_bytes_interval`` bytes (~125ms) while the bot is still
-    streaming, plus a final one when the send queue drains
-    (``easycat.session._audio_router``).  Both carry the same record name, so a
-    single ack is not evidence that the bot stopped talking — an ack with
-    another ack behind it in the same playback run was emitted mid-utterance,
-    with more audio still to come.  Only the LAST ack of a run is a drain ack.
-
-    ``bot_started_speaking`` and ``bot_stopped_speaking`` bound a playback run,
-    so the last ack before either one is a drain ack as well.
+    ``names`` holds the record names of one turn in the order of their time, and the result
+    holds positions in it. A transport that confirms playback writes such a record about
+    every 125 ms while the bot speaks, and one more when everything was played. They have
+    the same name, so only the last one before the bot starts or stops counts.
     """
     drain: set[int] = set()
     ack_follows = False

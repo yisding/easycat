@@ -10,7 +10,6 @@ from easycat.agents.base import AgentBridgeEvent
 from easycat.agents.runner import AgentRunner, AgentRunnerConfig
 from easycat.audio.format import PCM16_MONO_16K, AudioChunk
 from easycat.cancel import CancelToken
-from easycat.config import create_session
 from easycat.events import (
     AgentDelta,
     AgentFinal,
@@ -40,8 +39,7 @@ from .harness import (
     ScriptedVAD,
     UpperAgent,
     make_chunk,
-    make_test_config,
-    patch_provider_factories,
+    voice_session,
 )
 
 pytestmark = pytest.mark.integration_local
@@ -77,27 +75,6 @@ class FailingAgent:
         raise RuntimeError("agent exploded")
 
 
-class EmptyResponseAgent:
-    """Agent that returns empty string."""
-
-    async def run(self, text: str) -> str:
-        return ""
-
-
-class WhitespaceOnlyAgent:
-    """Agent that returns only whitespace."""
-
-    async def run(self, text: str) -> str:
-        return "   \n  \t  "
-
-
-class NewlineAgent:
-    """Agent that returns newlines between words."""
-
-    async def run(self, text: str) -> str:
-        return "Hello\n\nWorld"
-
-
 class SlowStreamingAgent(_TestBridgeBase):
     """Streaming agent with configurable delay between chunks."""
 
@@ -119,23 +96,6 @@ class SlowStreamingAgent(_TestBridgeBase):
         yield AgentBridgeEvent(kind="done", text=accumulated)
 
 
-class MultiSentenceStreamingAgent(_TestBridgeBase):
-    """Streaming agent yielding word-by-word deltas for sentence boundary testing."""
-
-    async def invoke(
-        self, turn_input, recorder, cancel_token: CancelToken | None = None
-    ) -> AsyncIterator[AgentBridgeEvent]:
-        words = ["Hello", "world.", "How", "are", "you?", "I", "am", "fine."]
-        accumulated = ""
-        for i, word in enumerate(words):
-            if cancel_token and cancel_token.is_cancelled:
-                break
-            token = word if i == 0 else " " + word
-            accumulated += token
-            yield AgentBridgeEvent(kind="text_delta", text=token)
-        yield AgentBridgeEvent(kind="done", text=accumulated)
-
-
 class StreamingAgentWithToolCall(_TestBridgeBase):
     """Streaming agent that makes a tool call mid-response."""
 
@@ -150,27 +110,6 @@ class StreamingAgentWithToolCall(_TestBridgeBase):
             return
         yield AgentBridgeEvent(kind="text_delta", text="After tool.")
         yield AgentBridgeEvent(kind="done", text="Before tool. After tool.")
-
-
-class StreamingWhitespaceAgent(_TestBridgeBase):
-    """Streaming agent that produces only whitespace deltas."""
-
-    async def invoke(
-        self, turn_input, recorder, cancel_token: CancelToken | None = None
-    ) -> AsyncIterator[AgentBridgeEvent]:
-        yield AgentBridgeEvent(kind="text_delta", text="   ")
-        yield AgentBridgeEvent(kind="text_delta", text="\n\t")
-        yield AgentBridgeEvent(kind="done", text="   \n\t")
-
-
-class StreamingEmptyDoneAgent(_TestBridgeBase):
-    """Streaming agent that yields deltas but DONE has empty text."""
-
-    async def invoke(
-        self, turn_input, recorder, cancel_token: CancelToken | None = None
-    ) -> AsyncIterator[AgentBridgeEvent]:
-        yield AgentBridgeEvent(kind="text_delta", text="Hello")
-        yield AgentBridgeEvent(kind="done", text="")
 
 
 class SlowToolCallAgent(_TestBridgeBase):
@@ -188,27 +127,6 @@ class SlowToolCallAgent(_TestBridgeBase):
             return
         yield AgentBridgeEvent(kind="text_delta", text="After.")
         yield AgentBridgeEvent(kind="done", text="Before. After.")
-
-
-class StreamingMultiSentenceAgent(_TestBridgeBase):
-    """Streaming agent that yields text word by word."""
-
-    def __init__(self, text: str = "First sentence. Second sentence."):
-        super().__init__()
-        self._text = text
-
-    async def invoke(
-        self, turn_input, recorder, cancel_token: CancelToken | None = None
-    ) -> AsyncIterator[AgentBridgeEvent]:
-        words = self._text.split(" ")
-        accumulated = ""
-        for i, word in enumerate(words):
-            if cancel_token and cancel_token.is_cancelled:
-                break
-            token = word if i == 0 else " " + word
-            accumulated += token
-            yield AgentBridgeEvent(kind="text_delta", text=token)
-        yield AgentBridgeEvent(kind="done", text=accumulated)
 
 
 class ZeroAudioTTS:
@@ -237,17 +155,14 @@ class ZeroAudioTTS:
 # ── Turn lifecycle ───────────────────────────────────────────────────
 
 
-@pytest.mark.asyncio
-async def test_basic_turn_lifecycle(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_basic_turn_lifecycle() -> None:
     """One whole turn: every event, in order, with its ids, and the state it leaves behind."""
     transport = QueueTransport()
     stt = ScriptedSTT(["hello world"], partials=[["hel", "hello"]])
     tts = RecordingTTS(chunk_sizes=(640, 640))
     vad = ScriptedVAD(["start", "stop"])
-    patch_provider_factories(monkeypatch, stt=stt, tts=tts, vad=vad)
 
-    config = make_test_config(transport=transport, agent=UpperAgent(), turn_taking=FAST_TURN)
-    session = create_session(config)
+    session = voice_session(transport, UpperAgent(), stt=stt, tts=tts, vad=vad)
     states: dict[str, str] = {}
     session.event_bus.subscribe(
         Event, lambda event: states.setdefault(type(event).__name__, session.turn_state.value)
@@ -302,8 +217,7 @@ async def test_basic_turn_lifecycle(monkeypatch: pytest.MonkeyPatch) -> None:
 # ── Barge-in and interruption ────────────────────────────────────────
 
 
-@pytest.mark.asyncio
-async def test_barge_in_during_bot_speaking(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_barge_in_during_bot_speaking() -> None:
     """User speaks while bot is playing TTS -> should emit Interruption and start new turn."""
     transport = QueueTransport()
     stt = ScriptedSTT(["first", "second"])
@@ -311,10 +225,8 @@ async def test_barge_in_during_bot_speaking(monkeypatch: pytest.MonkeyPatch) -> 
     # First two chunks: start, stop. After waiting for bot to start speaking,
     # third chunk triggers barge-in start, fourth triggers stop.
     vad = ScriptedVAD(["start", "stop", "start", "stop"])
-    patch_provider_factories(monkeypatch, stt=stt, tts=tts, vad=vad)
 
-    config = make_test_config(transport=transport, agent=EchoAgent(), turn_taking=FAST_TURN)
-    session = create_session(config)
+    session = voice_session(transport, EchoAgent(), stt=stt, tts=tts, vad=vad)
     collector = EventCollector(session.event_bus)
     collector.subscribe(TurnStarted, Interruption, AgentFinal, BotStartedSpeaking)
 
@@ -342,20 +254,17 @@ async def test_barge_in_during_bot_speaking(monkeypatch: pytest.MonkeyPatch) -> 
 # ── Streaming agents ─────────────────────────────────────────────────
 
 
-@pytest.mark.asyncio
-async def test_streaming_agent_with_tool_call(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_streaming_agent_with_tool_call() -> None:
     """Streaming agent with tool calls should emit tool events and complete normally."""
     transport = QueueTransport()
     stt = ScriptedSTT(["lookup something"])
     tts = RecordingTTS(chunk_sizes=(640,))
     vad = ScriptedVAD(["start", "stop"])
-    patch_provider_factories(monkeypatch, stt=stt, tts=tts, vad=vad)
 
     from easycat.events import ToolCallResult, ToolCallStarted
 
     agent = StreamingAgentWithToolCall()
-    config = make_test_config(transport=transport, agent=agent, turn_taking=FAST_TURN)
-    session = create_session(config)
+    session = voice_session(transport, agent, stt=stt, tts=tts, vad=vad)
     collector = EventCollector(session.event_bus)
     collector.subscribe(ToolCallStarted, ToolCallResult, AgentFinal, AgentDelta)
 
@@ -376,24 +285,15 @@ async def test_streaming_agent_with_tool_call(monkeypatch: pytest.MonkeyPatch) -
         await session.stop()
 
 
-@pytest.mark.asyncio
-async def test_streaming_agent_interrupted_mid_tool_call(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+async def test_streaming_agent_interrupted_mid_tool_call() -> None:
     """Barge-in during a tool call should drain the tool then stop."""
     transport = QueueTransport()
     stt = ScriptedSTT(["start tool"])
     tts = RecordingTTS(chunk_sizes=(640, 640), chunk_delay_s=0.02)
     # start, stop (first turn), then start (barge-in during TTS/tool)
     vad = ScriptedVAD(["start", "stop", "start"])
-    patch_provider_factories(monkeypatch, stt=stt, tts=tts, vad=vad)
 
-    config = make_test_config(
-        transport=transport,
-        agent=SlowToolCallAgent(),
-        turn_taking=FAST_TURN,
-    )
-    session = create_session(config)
+    session = voice_session(transport, SlowToolCallAgent(), stt=stt, tts=tts, vad=vad)
     collector = EventCollector(session.event_bus)
     collector.subscribe(TurnStarted, BotStartedSpeaking, Interruption, Error)
 
@@ -418,19 +318,18 @@ async def test_streaming_agent_interrupted_mid_tool_call(
 # ── Push-to-talk ─────────────────────────────────────────────────────
 
 
-@pytest.mark.asyncio
-async def test_push_to_talk_mode(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_push_to_talk_mode() -> None:
     """Push-to-talk mode should ignore VAD and only respond to manual start/end."""
     transport = QueueTransport()
     stt = ScriptedSTT(["manual turn"])
     tts = RecordingTTS(chunk_sizes=(640,))
     # VAD events that should be ignored in PTT mode
     vad = ScriptedVAD(["start", "stop", "start", "stop"])
-    patch_provider_factories(monkeypatch, stt=stt, tts=tts, vad=vad)
 
     ptt_config = TurnTakingConfig(end_of_turn_silence_ms=1, mode=TurnMode.PUSH_TO_TALK)
-    config = make_test_config(transport=transport, agent=UpperAgent(), turn_taking=ptt_config)
-    session = create_session(config)
+    session = voice_session(
+        transport, UpperAgent(), stt=stt, tts=tts, vad=vad, turn_taking=ptt_config
+    )
     collector = EventCollector(session.event_bus)
     collector.subscribe(TurnStarted, AgentFinal)
 
@@ -463,26 +362,17 @@ async def test_push_to_talk_mode(monkeypatch: pytest.MonkeyPatch) -> None:
 # ── Session lifecycle ────────────────────────────────────────────────
 
 
-@pytest.mark.asyncio
-async def test_agent_runner_history_across_turns(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+async def test_agent_runner_history_across_turns() -> None:
     """AgentRunner should maintain conversation history across turns."""
     transport = QueueTransport()
     stt = ScriptedSTT(["first message", "second message"])
     tts = RecordingTTS(chunk_sizes=(640,))
     vad = ScriptedVAD(["start", "stop", "noop", "noop", "start", "stop"])
-    patch_provider_factories(monkeypatch, stt=stt, tts=tts, vad=vad)
 
     inner_agent = UpperAgent()
     runner = AgentRunner(inner_agent, AgentRunnerConfig(timeout=5.0))
 
-    config = make_test_config(
-        transport=transport,
-        agent=runner,
-        turn_taking=FAST_TURN,
-    )
-    session = create_session(config)
+    session = voice_session(transport, runner, stt=stt, tts=tts, vad=vad)
     collector = EventCollector(session.event_bus)
     collector.subscribe(AgentFinal, BotStoppedSpeaking)
 
@@ -517,26 +407,17 @@ async def test_agent_runner_history_across_turns(
         await session.stop()
 
 
-@pytest.mark.asyncio
-async def test_agent_runner_history_cleared_on_reset(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+async def test_agent_runner_history_cleared_on_reset() -> None:
     """reset_state() should clear agent conversation history."""
     transport = QueueTransport()
     stt = ScriptedSTT(["hello", "world"])
     tts = RecordingTTS(chunk_sizes=(640,))
     vad = ScriptedVAD(["start", "stop", "noop", "noop", "start", "stop"])
-    patch_provider_factories(monkeypatch, stt=stt, tts=tts, vad=vad)
 
     inner_agent = UpperAgent()
     runner = AgentRunner(inner_agent, AgentRunnerConfig(timeout=5.0))
 
-    config = make_test_config(
-        transport=transport,
-        agent=runner,
-        turn_taking=FAST_TURN,
-    )
-    session = create_session(config)
+    session = voice_session(transport, runner, stt=stt, tts=tts, vad=vad)
     collector = EventCollector(session.event_bus)
     collector.subscribe(AgentFinal, BotStoppedSpeaking)
 
@@ -576,10 +457,7 @@ async def test_agent_runner_history_cleared_on_reset(
 # ── Edge cases ───────────────────────────────────────────────────────
 
 
-@pytest.mark.asyncio
-async def test_auto_turn_from_stt_final_mode(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+async def test_auto_turn_from_stt_final_mode() -> None:
     """auto_turn_from_stt_final: STT final should trigger turn end."""
     transport = QueueTransport()
 
@@ -600,6 +478,9 @@ async def test_auto_turn_from_stt_final_mode(
                 await self._events.put(STTEvent(type=STTEventType.FINAL, text="auto turn"))
                 await self._events.put(None)
 
+        async def commit_segment(self) -> bool:
+            return False
+
         async def end_stream(self) -> None:
             if not self._events.empty():
                 return
@@ -615,12 +496,9 @@ async def test_auto_turn_from_stt_final_mode(
     stt = AutoTurnSTT()
     tts = RecordingTTS(chunk_sizes=(640,))
     vad = ScriptedVAD([])  # VAD disabled in auto_turn mode
-    patch_provider_factories(monkeypatch, stt=stt, tts=tts, vad=vad)
-
-    config = make_test_config(transport=transport, agent=UpperAgent(), turn_taking=FAST_TURN)
 
     # Manually set auto_turn mode
-    session = create_session(config)
+    session = voice_session(transport, UpperAgent(), stt=stt, tts=tts, vad=vad)
     session._auto_turn_from_stt_final = True
     session._enable_vad = False
 
@@ -643,23 +521,14 @@ async def test_auto_turn_from_stt_final_mode(
         await session.stop()
 
 
-@pytest.mark.asyncio
-async def test_tts_produces_no_audio(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+async def test_tts_produces_no_audio() -> None:
     """TTS producing markers but no audio should not crash or hang."""
     transport = QueueTransport()
     stt = ScriptedSTT(["hello"])
     tts = ZeroAudioTTS()
     vad = ScriptedVAD(["start", "stop"])
-    patch_provider_factories(monkeypatch, stt=stt, tts=tts, vad=vad)
 
-    config = make_test_config(
-        transport=transport,
-        agent=UpperAgent(),
-        turn_taking=FAST_TURN,
-    )
-    session = create_session(config)
+    session = voice_session(transport, UpperAgent(), stt=stt, tts=tts, vad=vad)
     collector = EventCollector(session.event_bus)
     collector.subscribe(AgentFinal, BotStoppedSpeaking, Error)
 

@@ -1,8 +1,8 @@
 """Shared behaviour for stages that wrap one provider.
 
 Concrete stages own what is specific to them: how the provider is called and
-which inputs and outputs are captured. Journal records, failures, latency
-samples, and state snapshots are the same for every stage and live here.
+which inputs and outputs are captured. Journal records, failures and latency
+samples are the same for every stage and live here.
 """
 
 from __future__ import annotations
@@ -22,11 +22,7 @@ from easycat.session._stages.capture import (
     captures_verbose_stage_io,
     store_audio,
 )
-from easycat.session._stages.records import (
-    StageStateSnapshot,
-    journal_append_event,
-    journal_append_event_async,
-)
+from easycat.session._stages.records import journal_append_event, journal_append_event_async
 from easycat.session._turn_context import TurnContext
 
 
@@ -80,7 +76,6 @@ class ProviderStage:
         """
         record = always or captures_verbose_stage_io(ctx)
         started = time.perf_counter()
-        state_before = self.snapshot_state() if record else None
         sequence: int | None = None
         if record:
             audio_allowed = audio_allowed and audio_capture_allowed(ctx, audio)
@@ -89,7 +84,6 @@ class ProviderStage:
                 stage=self.name,
                 name="stage_start",
                 turn_id=turn.id,
-                state_before=state_before,
                 input_ref=await store_audio(ctx, audio, allowed=audio_allowed),
                 data_extra={**_audio_fields(audio), **(fields or {})},
             )
@@ -112,8 +106,6 @@ class ProviderStage:
                 stage=self.name,
                 name="stage_complete",
                 turn_id=turn.id,
-                state_before=state_before,
-                state_after=self.snapshot_state(),
                 output_ref=output_ref,
                 data_extra={
                     **_audio_fields(call.audio),
@@ -165,7 +157,6 @@ class ProviderStage:
             stage=self.name,
             name="stage_error",
             turn_id=turn_id,
-            state_before=self.snapshot_state(),
             data_extra=data,
         )
 
@@ -185,26 +176,6 @@ class ProviderStage:
     def _span_if_tracing(self, span_name: str) -> AbstractContextManager[Any]:
         """Return a span, or nothing at all on hot streams when tracing is unavailable."""
         return self._span(span_name) if telemetry.tracing_available() else nullcontext()
-
-    def _state_fields(self) -> dict[str, Any]:
-        return {"provider": type(self._provider).__name__}
-
-    def snapshot_state(self) -> StageStateSnapshot:
-        return StageStateSnapshot(stage_name=self.name, fields=self._state_fields())
-
-
-class DecisionStage(ProviderStage):
-    """A detector stage whose snapshots carry its most recent decision."""
-
-    def __init__(self, provider: Any) -> None:
-        super().__init__(provider)
-        self._last_decision: Any = None
-
-    def _state_fields(self) -> dict[str, Any]:
-        fields = super()._state_fields()
-        if self._last_decision is not None:
-            fields["decision"] = self._last_decision
-        return fields
 
 
 def _audio_fields(audio: Any) -> dict[str, Any]:

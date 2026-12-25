@@ -281,8 +281,8 @@ async def test_cancelled_real_session_start_rolls_back_before_manager_untracks()
     assert manager.get("cancelled") is None
     assert not session.is_running
     assert transport.disconnected
-    assert session._audio_router.pipeline_task is None
-    assert session._audio_router.outbound_task is None
+    assert session._audio_input.task is None
+    assert session._audio_output.task is None
 
 
 @pytest.mark.asyncio

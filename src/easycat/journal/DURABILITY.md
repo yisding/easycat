@@ -209,7 +209,7 @@ cleanly-closed journal shows `bundle`.  Inspecting an errored crash dump
 EasyCat performs logical finalization and physical backend teardown as one
 internally owned operation:
 
-- `Session._finalize_debug_backends()` writes the journal's clean-close marker,
+- `Session.stop()` writes the journal's clean-close marker,
   closes the journal and the artifact store, then installs the preserved
   read-only postmortem view.
 - `await session.stop()` is the one public teardown verb: `force=False`

@@ -13,6 +13,7 @@ import os
 import sys
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
+from pathlib import Path
 
 
 def is_truthy(value: str | None) -> bool:
@@ -51,3 +52,8 @@ def temporary_environ(overrides: Mapping[str, str]) -> Iterator[None]:
                 os.environ.pop(name, None)
             else:
                 os.environ[name] = value
+
+
+def data_root(data_dir: str | Path | None = None) -> Path:
+    """Return the folder of the journals, their audio and the recordings."""
+    return Path(data_dir or os.environ.get("EASYCAT_DATA_DIR") or ".easycat")

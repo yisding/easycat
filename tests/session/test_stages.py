@@ -1,8 +1,7 @@
-"""Tests for WS3: Stage abstraction, RunContext, and Session text mode."""
+"""The pipeline stages: what each one calls, records and captures."""
 
 from __future__ import annotations
 
-import ast
 import hashlib
 import struct
 from collections.abc import AsyncIterator
@@ -24,10 +23,7 @@ from easycat.session._run_context import RunContext
 from easycat.session._stages.agent import AgentStage
 from easycat.session._stages.audio import AudioStage
 from easycat.session._stages.capture import put_artifact_async
-from easycat.session._stages.records import (
-    StageStateSnapshot,
-    journal_append_event,
-)
+from easycat.session._stages.records import journal_append_event
 from easycat.session._stages.stt import STTStage
 from easycat.session._stages.transport import TransportStage
 from easycat.session._stages.tts import TTSStage
@@ -60,7 +56,6 @@ def _make_turn() -> TurnContext:
     return TurnContext(turn_id="turn-1", cancel_token=CancelToken())
 
 
-@pytest.mark.asyncio
 async def test_stage_capture_skips_artifact_puts_when_journal_is_degraded(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -183,45 +178,7 @@ class TestRunContext:
             )
 
 
-# ── StageStateSnapshot ───────────────────────────────────────────
-
-
-# ── What every stage has in common ───────────────────────────────
-
-
-_STAGE_CLASSES = [
-    (STTStage, _StubSTT),
-    (TTSStage, _StubTTS),
-    (AgentStage, _StubAgent),
-    (TransportStage, _StubTransport),
-    (VADStage, _StubVAD),
-    (TurnStage, _StubSmartTurn),
-]
-
-
-class TestEveryStage:
-    @pytest.mark.parametrize(
-        "stage_cls,provider_cls",
-        _STAGE_CLASSES,
-        ids=[c[0].__name__ for c in _STAGE_CLASSES],
-    )
-    def test_snapshot_state(self, stage_cls, provider_cls):
-        stage = stage_cls(provider_cls())
-        snap = stage.snapshot_state()
-        assert isinstance(snap, StageStateSnapshot)
-        assert snap.stage_name == stage.name
-
-
 class TestAudioStage:
-    """AudioStage has extra ctor params; test separately."""
-
-    def test_snapshot_state(self):
-        stage = AudioStage(_StubNoiseReducer(), echo_canceller=_StubEchoCanceller())
-        snap = stage.snapshot_state()
-        assert snap.stage_name == "audio"
-        assert "noise_reducer" in snap.fields
-        assert "echo_canceller" in snap.fields
-
     async def test_execute(self):
         stage = AudioStage(_StubNoiseReducer(), echo_canceller=_StubEchoCanceller())
         ctx = _make_ctx()
@@ -646,11 +603,6 @@ class TestStageExecuteRecording:
         """The live agent path avoids replay-only work when journaling is disabled."""
         stage = AgentStage(_StubAgent())
         monkeypatch.setattr(
-            stage,
-            "snapshot_state",
-            lambda: pytest.fail("snapshot_state should not run without a journal"),
-        )
-        monkeypatch.setattr(
             "easycat.session._stages.agent.journal_append_event",
             lambda *args, **kwargs: pytest.fail("journal_append_event should not run"),
         )
@@ -658,24 +610,6 @@ class TestStageExecuteRecording:
         result = await stage.execute("hello", _make_ctx(), _make_turn())
 
         assert result == "reply:hello"
-
-    @pytest.mark.parametrize(
-        "stage", [TTSStage(_StubTTS()), TransportStage(_StubTransport())], ids=["tts", "transport"]
-    )
-    async def test_tts_output_stages_skip_snapshots_without_capture(self, monkeypatch, stage):
-        """The live path avoids snapshot work when there is no journal to write it to."""
-        monkeypatch.setattr(
-            stage,
-            "snapshot_state",
-            lambda: pytest.fail("snapshot_state should not run without a journal"),
-        )
-
-        result = await stage.execute("hello", _make_ctx(), _make_turn())
-
-        if isinstance(stage, TTSStage):
-            assert [event.audio.data async for event in result] == [b"hello"]
-        else:
-            assert result is True
 
     async def test_streaming_tts_skips_frame_inspection_without_capture(self, monkeypatch):
         class _OpaqueEvent:
@@ -1129,35 +1063,6 @@ class TestDecisionStages:
         assert len(result) == VADStage._MAX_EVENTS_PER_CHUNK
         assert provider.closed is True
 
-    def test_vad_snapshot_has_no_decision_before_run(self):
-        assert "decision" not in VADStage(_StubVAD()).snapshot_state().fields
-
-    async def test_vad_snapshot_carries_last_event_type(self):
-        from easycat.events import VADStartSpeaking
-
-        class _SpeakingVAD:
-            async def process(self, chunk):
-                yield VADStartSpeaking(turn_id="t-1")
-
-            def configure(self, **kwargs):
-                pass
-
-        ctx = _make_ctx(journal=None)
-        turn = _make_turn()
-        stage = VADStage(_SpeakingVAD())
-        await stage.execute(b"\x00\x00", ctx, turn)
-        assert stage.snapshot_state().fields["decision"] == "VADStartSpeaking"
-
-    def test_turn_snapshot_has_no_decision_before_run(self):
-        assert "decision" not in TurnStage(_StubSmartTurn()).snapshot_state().fields
-
-    async def test_turn_snapshot_carries_last_prediction(self):
-        ctx = _make_ctx(journal=None)
-        turn = _make_turn()
-        stage = TurnStage(_StubSmartTurn())
-        await stage.execute([b"\x00\x00"], ctx, turn)
-        assert stage.snapshot_state().fields["decision"] == 1
-
     async def test_turn_stage_materializes_generator_input_once_for_detection(self):
         chunk = AudioChunk(data=b"\x01\x02", format=PCM16_MONO_16K)
         seen: list[AudioChunk] = []
@@ -1184,26 +1089,6 @@ class TestDecisionStages:
         assert start.input_ref is not None
         assert artifacts.get(start.input_ref) == chunk.data
 
-    async def test_turn_stage_journals_current_prediction_in_state_after(self):
-        journal = InMemoryRingBuffer(capacity=100)
-        ctx = _make_ctx(journal=journal)
-        turn = _make_turn()
-        stage = TurnStage(_StubSmartTurn())
-
-        await stage.execute([b"\x00\x00"], ctx, turn)
-
-        complete = next(r for r in journal.read() if r.name == "stage_complete")
-        state_after = complete.data.get("state_after")
-        assert isinstance(state_after, str)
-        snapshot_expr = ast.parse(state_after, mode="eval").body
-        assert isinstance(snapshot_expr, ast.Call)
-        fields_expr = next(
-            keyword.value for keyword in snapshot_expr.keywords if keyword.arg == "fields"
-        )
-        fields = ast.literal_eval(fields_expr)
-        assert isinstance(fields, dict)
-        assert fields["decision"] == 1
-
     async def test_turn_stage_records_dataclass_result(self):
         """``detect`` may return a dataclass; ``stage_complete`` still records
         the prediction/probability keys."""
@@ -1228,24 +1113,6 @@ class TestDecisionStages:
         assert complete.data.get("prediction") == 1
         assert complete.data.get("probability") == pytest.approx(0.87)
         assert "unrelated" not in complete.data
-
-
-# ── Text mode (create_text_session / send_text) ──────────────────
-
-
-class TestTextMode:
-    async def test_send_text_raises_in_chained_mode(self):
-        """send_text must raise RuntimeError when not in text_session mode."""
-        # We can't easily create a chained_pipeline Session without
-        # real providers, so we directly test the guard by constructing
-        # a text_session and then overriding the mode.
-        from easycat.config import create_text_session
-        from easycat.session._silent import NoopAgent
-
-        session = create_text_session(agent=NoopAgent(), wrap_agent=False)
-        session._runtime_mode = "chained_pipeline"
-        with pytest.raises(RuntimeError, match="text session"):
-            await session.send_text("hi")
 
 
 # ── Guardrails ───────────────────────────────────────────────────

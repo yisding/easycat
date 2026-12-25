@@ -346,13 +346,13 @@ look.
 | You built | In chapter | EasyCat | What the real one adds |
 |---|---|---|---|
 | `MiniTurnDetector` | 4 to 10 | `TurnManager` in `session/turn_manager.py` | five states, the endpoint timer, barge-in detection |
-| `run_turn` | 5 to 8 | `TurnRunner` in `session/_turn_runner.py` | timeouts, failures, turns that overlap |
+| `run_turn` | 5 to 8 | `TurnRunner` in `session/_turn_runner.py` and `SpokenReply` in `session/_spoken_reply.py` | timeouts, failures, turns that overlap |
 | `finish_stt_turn` | 9, 10 | `STTCommitter` in `session/_stt_committer.py` | several finals in one turn, a final that never comes |
-| `stream_sentences_to_tts` | 6, 8 | `_SentenceStreamBuffer` in `session/_streaming.py` | abbreviations, decimals, markdown, text without punctuation |
+| `stream_sentences_to_tts` | 6, 8 | `SentenceBuffer` in `session/_sentence_buffer.py` | abbreviations, decimals, markdown, text without punctuation |
 | `drain_to_speaker` | 9, 10 | `TTSScheduler` in `session/_tts_scheduler.py` | output processors, timeouts, a queue with a limit |
-| `route_barge_in` | 9, 10 | `TurnManager._handle_barge_in`, then `Session._begin_barge_in` in `session/_session.py` | first checks whether a queued hang-up forbids the interruption, then stops agent, TTS and playback together |
+| `route_barge_in` | 9, 10 | `TurnManager._handle_barge_in`, then `TurnCancellation.begin_barge_in` in `session/_cancellation.py` | first checks whether a queued hang-up forbids the interruption, then stops agent, TTS and playback together |
 | `TurnLedger` | 9, 10 | `session/interruption.py` | uses confirmations from the far end when there are any |
-| `clean_audio_pipeline` | 10 | `AudioStage` in `session/_stages/audio.py`, `AudioRouter` in `session/_audio_router.py` | feeds the canceller what was really played |
+| `clean_audio_pipeline` | 10 | `AudioStage` in `session/_stages/audio.py`, `EchoReference` in `session/_echo_reference.py` | feeds the canceller what was really played |
 | the journal | 11 | `SessionJournalSink` in `session/_journal_sink.py`, `journal/` | redaction, storage on disk |
 
 Between them runs an event bus. A provider reports "final text", the turn manager reports "turn

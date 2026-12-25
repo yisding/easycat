@@ -105,7 +105,7 @@ Useful read-only commands include:
 
 ```bash
 rg "class Session|def create_session" src/easycat tests
-uv run pytest tests/session/test_session_lifecycle_teardown.py
+uv run pytest tests/session/test_session_stop.py
 ```
 
 If a named test file changes, use `rg` to find its current focused successor.

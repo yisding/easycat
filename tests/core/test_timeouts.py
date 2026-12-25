@@ -38,6 +38,10 @@ async def _collect(ait):
     return result
 
 
+def _audio(data: bytes) -> TTSEvent:
+    return TTSEvent(TTSEventType.AUDIO, audio=AudioChunk(data=data, format=PCM16_MONO_16K))
+
+
 async def _wait_forever() -> None:
     """Wait until cancelled by the timeout under test."""
     await asyncio.Event().wait()
@@ -187,8 +191,8 @@ class TestTTSTimeout:
 
         async def source():
             try:
-                yield b"chunk1"
-                yield b"chunk2"
+                yield _audio(b"chunk1")
+                yield _audio(b"chunk2")
             finally:
                 closed.append(True)
 
@@ -199,14 +203,14 @@ class TestTTSTimeout:
         assert closed == [True]
 
     async def test_no_timeout_when_audio_arrives(self):
-        events = _slow_iter([b"chunk1", b"chunk2"], delay=0.0)
+        events = _slow_iter([_audio(b"chunk1"), _audio(b"chunk2")], delay=0.0)
         result = await _collect(with_tts_timeout(events, timeout=1.0))
-        assert result == [b"chunk1", b"chunk2"]
+        assert [event.audio.data for event in result] == [b"chunk1", b"chunk2"]
 
     async def test_timeout_fires_when_first_byte_delayed(self):
         async def slow_first_byte():
             await _wait_forever()
-            yield b"chunk1"
+            yield _audio(b"chunk1")
 
         with pytest.raises(TTSTimeoutError) as exc_info:
             await _collect(with_tts_timeout(slow_first_byte(), timeout=0.05))
@@ -217,13 +221,13 @@ class TestTTSTimeout:
         """After the first byte arrives, a slow later event remains eligible."""
 
         async def source():
-            yield b"chunk1"
+            yield _audio(b"chunk1")
             await asyncio.sleep(0.02)
-            yield b"chunk2"
+            yield _audio(b"chunk2")
 
         result = await _collect(with_tts_timeout(source(), timeout=0.005))
 
-        assert result == [b"chunk1", b"chunk2"]
+        assert [event.audio.data for event in result] == [b"chunk1", b"chunk2"]
 
     async def test_marker_does_not_satisfy_first_audio_timeout(self):
         async def marker_then_stall():
@@ -254,7 +258,7 @@ class TestTTSTimeout:
         async def source():
             nonlocal source_task
             source_task = asyncio.current_task()
-            yield b"chunk1"
+            yield _audio(b"chunk1")
 
         await _collect(with_tts_timeout(source(), timeout=1.0))
 
@@ -271,7 +275,7 @@ class TestTTSTimeout:
 
         async def stalling():
             await _wait_forever()
-            yield b"never"
+            yield _audio(b"never")
 
         with pytest.raises(TTSTimeoutError):
             await _collect(
@@ -292,8 +296,8 @@ class TestTTSTimeout:
 
         async def source():
             try:
-                yield b"chunk1"
-                yield b"chunk2"
+                yield _audio(b"chunk1")
+                yield _audio(b"chunk2")
             finally:
                 finalized.set()
 
@@ -315,7 +319,7 @@ class TestTTSTimeout:
 
         async def stalling():
             await _wait_forever()
-            yield b"never"
+            yield _audio(b"never")
 
         with pytest.raises(TTSTimeoutError):
             await _collect(
@@ -338,7 +342,7 @@ class TestTTSTimeout:
 
         async def provider_events():
             raise provider_error
-            yield b"unreachable"
+            yield _audio(b"unreachable")
 
         with pytest.raises(TimeoutError) as exc_info:
             await _collect(

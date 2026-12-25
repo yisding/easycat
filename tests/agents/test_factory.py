@@ -94,9 +94,7 @@ class _FakeBinding(_FakeBindingBase):
 
 
 def test_auto_adapt_agent_returns_plain_run_agents_unchanged():
-    # Plain ``async run(text)`` agents are returned as-is so that
-    # ``create_session`` can apply ``config.agent_runner`` / ``wrap_agent``
-    # rather than being silently pre-wrapped with default config.
+    # The session wraps it, with the ``agent_runner`` settings of the app.
     agent = _CustomAgent()
     adapted = auto_adapt_agent(agent)
     assert adapted is agent

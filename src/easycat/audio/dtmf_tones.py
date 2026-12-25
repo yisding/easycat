@@ -38,6 +38,8 @@ __all__ = [
     "DTMF_SAMPLE_RATE",
     "MAX_DTMF_DIGITS",
     "MAX_DTMF_INTER_DIGIT_DELAY_MS",
+    "VALID_DTMF_DIGITS",
+    "VALID_DTMF_OUTPUT_CHARS",
     "DTMFPlaybackCancelled",
     "DTMFPlaybackOutcome",
     "DTMFToneConfig",
@@ -69,10 +71,15 @@ DTMF_FREQUENCIES: Mapping[str, tuple[int, int]] = MappingProxyType(
 DTMF_PAUSES_MS: Mapping[str, int] = MappingProxyType({"w": 500, "W": 1000})
 """Pause markers (Twilio ``<Play digits>`` semantics): ``w`` = 0.5 s, ``W`` = 1 s."""
 
-# Mirrors ``easycat.session.actions`` (which mirrors the telephony limits) so
-# this module does not import either package. A test guards against drift.
+VALID_DTMF_DIGITS = frozenset(DTMF_FREQUENCIES)
+VALID_DTMF_OUTPUT_CHARS = VALID_DTMF_DIGITS | frozenset(DTMF_PAUSES_MS)
+"""What the bot may send: keys, and pauses between them."""
+
 MAX_DTMF_DIGITS = 128
 MAX_DTMF_INTER_DIGIT_DELAY_MS = 10_000
+
+#: Playback marks with this prefix belong to EasyCat: they report when tones were heard.
+DTMF_MARK_PREFIX = "easycat_dtmf_"
 
 # Peak amplitude of a 0 dBm0 sine in 16-bit linear PCM for G.711 mu-law.
 _ZERO_DBM0_PEAK = 22662.0
@@ -246,9 +253,8 @@ def _validate_digits(digits: object) -> str:
         raise ValueError("DTMF digits must not be empty")
     if len(digits) > MAX_DTMF_DIGITS:
         raise ValueError(f"DTMF digits must be {MAX_DTMF_DIGITS} characters or fewer")
-    for char in digits:
-        if char not in DTMF_FREQUENCIES and char not in DTMF_PAUSES_MS:
-            raise ValueError(_INVALID_DIGITS_MESSAGE)
+    if not VALID_DTMF_OUTPUT_CHARS.issuperset(digits):
+        raise ValueError(_INVALID_DIGITS_MESSAGE)
     return digits
 
 

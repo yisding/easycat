@@ -3,8 +3,6 @@ from __future__ import annotations
 from types import SimpleNamespace
 from typing import Any
 
-import pytest
-
 from easycat.agents._helpers import record_usage_from_result
 
 
@@ -16,7 +14,6 @@ class _UsageRecorder:
         self.calls.append(kwargs)
 
 
-@pytest.mark.asyncio
 async def test_usage_extraction_continues_after_malformed_accessor() -> None:
     class Result:
         @property
@@ -37,7 +34,6 @@ async def test_usage_extraction_continues_after_malformed_accessor() -> None:
     assert recorder.calls[0]["output_tokens"] == 2
 
 
-@pytest.mark.asyncio
 async def test_usage_extraction_does_not_await_provider_accessor() -> None:
     class Result:
         async def usage(self) -> dict[str, int]:
@@ -56,7 +52,6 @@ async def test_usage_extraction_does_not_await_provider_accessor() -> None:
     assert recorder.calls[0]["input_tokens"] == 4
 
 
-@pytest.mark.asyncio
 async def test_usage_extraction_omits_zero_and_invalid_cached_counts() -> None:
     zero_recorder = _UsageRecorder()
     await record_usage_from_result(

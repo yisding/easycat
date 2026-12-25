@@ -50,12 +50,12 @@ reader may inspect.
 | `agent_failure_fallback` | `EVENT` | `text: str`, `error_type: str` | - |
 | `agent_usage` | `EVENT` | `run_id: str`; at least one token-count key | `provider: str`, `model: str`, `input_tokens: int`, `output_tokens: int`, `cached_input_tokens: int` |
 | `interruption_note` | `EVENT` | `stage: str`, `note: str` | - |
-| `markdown_stripped` | `EVENT` | `phase: str`, `changed: bool`, `original_text: str`, `stripped_text: str` | - |
+| `markdown_stripped` | `EVENT` | `changed: bool`, `original_text: str`, `stripped_text: str` | - |
 | `provider_versions` | `EVENT` | - | Dynamic provider-role keys such as `stt`, `tts`, `transport`, `vad`, `noise_reducer`, `echo_canceller`, and `agent`; each value is a version-info mapping. |
 | `replace_last_assistant_text` | `EVENT` | `stage: str`, `text: str` | - |
-| `stage_complete` | `EVENT` | `stage: str` | `state_before: str`, `state_after: str`, `elapsed_ms: number`, `response: str`, `audio_bytes: int`, audio-format keys, `delivered: bool`, `events: list`, `prediction: Any`, `probability: number`, `frame_count: int`, `total_bytes: int` |
-| `stage_error` | `EVENT` | `stage: str`, `error: str`, `elapsed_ms: number` | `state_before: str`, `input_sequence: int`, `input_record_ref: str` |
-| `stage_start` | `EVENT` | `stage: str` | `state_before: str`, `input: Any`, `input_format: str`, `audio_bytes: int`, `sample_rate: int`, `channels: int`, `sample_width: int`, `encoding: str` |
+| `stage_complete` | `EVENT` | `stage: str` | `elapsed_ms: number`, `response: str`, `audio_bytes: int`, audio-format keys, `delivered: bool`, `events: list`, `prediction: Any`, `probability: number`, `frame_count: int`, `total_bytes: int` |
+| `stage_error` | `EVENT` | `stage: str`, `error: str`, `elapsed_ms: number` | `input_sequence: int`, `input_record_ref: str` |
+| `stage_start` | `EVENT` | `stage: str` | `input: Any`, `input_format: str`, `audio_bytes: int`, `sample_rate: int`, `channels: int`, `sample_width: int`, `encoding: str` |
 | `stt_segment_commit_requested` | `EVENT` | `segment_index: int`, `transcript_text: str`, `pending_commit_bytes: int or null` | - |
 | `stt_segment_commit_result` | `EVENT` | `segment_index: int`, `committed: bool`, `transcript_text: str` | - |
 | `stt_segment_final` | `EVENT` | `segment_index: int`, `text: str`, `track: str or null`, `transcript_text: str` | `confidence: number`, `word_timestamps: list` |
@@ -135,7 +135,7 @@ Every bridge record includes `run_id: str` in `data`.
 | `interruption_apply_failed` | `FRAMEWORK_TRANSITION` | `run_id: str`, `mutation_kind: str`, `pre_state_ref: str or null`, `post_state_ref: str or null` | Top-level `error` can be present. |
 | `state_committed` | `FRAMEWORK_TRANSITION` | `run_id: str`, `mutation_kind: str`, `pre_state_ref: str or null`, `post_state_ref: str or null`, `direction: str` | - |
 | `state_snapshot` | `FRAMEWORK_TRANSITION` | `run_id: str`, `state_ref: str` | `output_ref` points at captured snapshot bytes when stored. |
-| `tool_phase_changed` | `FRAMEWORK_TRANSITION` | `run_id: str`, `phase: str`, `tool_name: str`, `args_ref: str or null`, `result_ref: str or null`, `call_id: str or null` | - |
+| `tool_phase_changed` | `FRAMEWORK_TRANSITION` | `run_id: str`, `phase: str`, `tool_name: str`, `call_id: str or null` | - |
 | `unit_entered` | `FRAMEWORK_TRANSITION` | `run_id: str`, `unit_id: str`, `unit_kind: str`, `display_name: str`, `parent_unit_id: str or null`, `committable: bool`, `direction: str` | - |
 | `unit_exited` | `FRAMEWORK_TRANSITION` | `run_id: str`, `unit_id: str`, `unit_kind: str`, `display_name: str`, `committable: bool`, `exit_reason: str or null`, `direction: str` | - |
 

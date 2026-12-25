@@ -235,9 +235,7 @@ There are two supported construction cases:
 2. A prebuilt live instance implements `set_event_bus(event_bus)`. `Session`
    calls it before work starts.
 
-An explicitly configured provider bus wins. Do not guess and mutate private
-attributes in new code; compatibility probes for older providers are a
-fallback, not the contract.
+An explicitly configured provider bus wins.
 
 STT and TTS providers yield provider-scoped normal events, while provider
 failures may publish session `Error` events through the injected bus.

@@ -566,7 +566,7 @@ class TestLocalTransport:
         """
         np = pytest.importorskip("numpy")
         transport = LocalTransport()
-        # A consumer (AudioRouter) has attached: the first drain arms capture.
+        # A consumer (the session) has attached: the first drain arms capture.
         transport.drain_aec_reference_frames()
         frame_samples = transport._frame_samples
         frame_bytes = frame_samples * transport._audio_format.frame_size
@@ -626,7 +626,7 @@ class TestLocalTransport:
         """
         np = pytest.importorskip("numpy")
         transport = LocalTransport()
-        # A consumer (AudioRouter) has attached: the first drain arms capture.
+        # A consumer (the session) has attached: the first drain arms capture.
         transport.drain_aec_reference_frames()
         frame_samples = transport._frame_samples
         outdata = np.ones((frame_samples, 1), dtype=np.float32)

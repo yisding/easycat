@@ -12,12 +12,8 @@ from typing import Any, TypeVar
 import httpx
 
 from easycat._internal.concurrency import shielded_cleanup
-from easycat._internal.task_scope import (
-    RuntimeMemberPolicy,
-    RuntimeScope,
-    RuntimeTaskAction,
-    RuntimeTaskPolicy,
-)
+from easycat._internal.task_cohort import RuntimeMemberPolicy, RuntimeTaskAction, RuntimeTaskPolicy
+from easycat._internal.task_scope import RuntimeScope
 from easycat.audio.convert import pcm_to_wav
 from easycat.audio.format import AudioChunk, AudioFormat
 from easycat.events import STTEvent, WordTimestamp
@@ -35,36 +31,30 @@ _AUDIO_SEND_TASK = "stt_audio_send"
 _STT_RUNTIME_CANCEL_POLICY = RuntimeTaskPolicy(
     graceful=RuntimeMemberPolicy(
         cohort="stt-runtime",
-        signal_token=False,
         task_action=RuntimeTaskAction.CANCEL,
     ),
     force=RuntimeMemberPolicy(
         cohort="stt-runtime",
-        signal_token=False,
         task_action=RuntimeTaskAction.CANCEL,
     ),
 )
 _STT_RUNTIME_FINISH_POLICY = RuntimeTaskPolicy(
     graceful=RuntimeMemberPolicy(
         cohort="stt-runtime",
-        signal_token=False,
         task_action=RuntimeTaskAction.FINISH,
     ),
     force=RuntimeMemberPolicy(
         cohort="stt-runtime",
-        signal_token=False,
         task_action=RuntimeTaskAction.FINISH,
     ),
 )
 _STT_RECEIVE_FINISH_POLICY = RuntimeTaskPolicy(
     graceful=RuntimeMemberPolicy(
         cohort="stt-receive",
-        signal_token=False,
         task_action=RuntimeTaskAction.FINISH,
     ),
     force=RuntimeMemberPolicy(
         cohort="stt-receive",
-        signal_token=False,
         task_action=RuntimeTaskAction.FINISH,
     ),
 )
@@ -79,7 +69,7 @@ class AudioBufferLimitExceeded(Exception):
     duration) than the configured cap allows — e.g. a long-talking caller on
     a held-open turn. Providers catch it to gracefully finalize the current
     utterance and start a fresh buffer, so the per-chunk pipeline error policy
-    in ``session/_audio_router.py`` never sees it and the live call is not
+    in ``session/_audio_input.py`` never sees it and the live call is not
     torn down.
     """
 

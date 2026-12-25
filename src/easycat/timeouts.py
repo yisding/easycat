@@ -1,9 +1,4 @@
-"""Timeout wrappers for pipeline stages.
-
-Provides configurable timeouts for STT response, agent run, and TTS
-first-byte latency. Each timeout emits a typed error event and allows
-session recovery.
-"""
+"""How long a session waits for the STT, the agent and the first audio of the TTS."""
 
 from __future__ import annotations
 
@@ -15,31 +10,19 @@ from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from typing import Any
 
-from easycat._internal.numeric import is_finite_number
+from easycat._internal.numeric import require_finite_positive_float
 from easycat.errors import EasyCatError
-from easycat.events import TTSEventType
+from easycat.events import TTSEvent, TTSEventType
 
 logger = logging.getLogger(__name__)
 
 
 class _TTSFirstByteDeadlineExceeded(TimeoutError):
-    """Private marker for expiry of this wrapper's first-byte deadline."""
-
-
-def _finite_positive_timeout(value: Any, *, name: str) -> float:
-    """Validate one public timeout boundary without accepting booleans."""
-    if not is_finite_number(value) or value <= 0:
-        raise ValueError(f"{name} must be a finite positive number")
-    return float(value)
+    """The deadline of :func:`with_tts_timeout`, not a timeout of the provider."""
 
 
 def resolve_provider_name(provider: Any, fallback: str) -> str:
-    """Derive a provider's reported name from ``version_info()``.
-
-    ``version_info()`` is optional. Without it, or when it has no usable
-    ``provider`` name, fall back to the generic stage label so timeout
-    diagnostics name the real backend when it is known.
-    """
+    """Return the name in the provider's optional ``version_info()``, or *fallback*."""
     version_info = getattr(provider, "version_info", None)
     if callable(version_info):
         try:
@@ -55,11 +38,7 @@ def resolve_provider_name(provider: Any, fallback: str) -> str:
 
 
 class STTTimeoutError(EasyCatError):
-    """STT provider did not produce a transcript within the timeout.
-
-    Carries the stable ``code`` ``EASYCAT_E301`` so journal ``Error``
-    records are machine-correlatable with ``easycat explain``.
-    """
+    """STT provider did not produce a transcript within the timeout."""
 
     code = "EASYCAT_E301"
 
@@ -75,11 +54,7 @@ class STTTimeoutError(EasyCatError):
 
 
 class AgentTimeoutError(EasyCatError):
-    """Agent did not respond within the timeout.
-
-    Carries the stable ``code`` ``EASYCAT_E302`` so journal ``Error``
-    records are machine-correlatable with ``easycat explain``.
-    """
+    """Agent did not respond within the timeout."""
 
     code = "EASYCAT_E302"
 
@@ -89,11 +64,7 @@ class AgentTimeoutError(EasyCatError):
 
 
 class TTSTimeoutError(EasyCatError):
-    """TTS provider did not produce audio within the timeout.
-
-    Carries the stable ``code`` ``EASYCAT_E303`` so journal ``Error``
-    records are machine-correlatable with ``easycat explain``.
-    """
+    """TTS provider did not produce audio within the timeout."""
 
     code = "EASYCAT_E303"
 
@@ -123,13 +94,9 @@ class TimeoutConfig:
         self.validate()
 
     def validate(self) -> None:
-        """Revalidate mutable timeout policy at a runtime build boundary."""
-        self.stt_timeout = _finite_positive_timeout(self.stt_timeout, name="stt_timeout")
-        self.agent_timeout = _finite_positive_timeout(self.agent_timeout, name="agent_timeout")
-        self.tts_first_byte_timeout = _finite_positive_timeout(
-            self.tts_first_byte_timeout,
-            name="tts_first_byte_timeout",
-        )
+        """Check the values again: the config is mutable."""
+        for name in ("stt_timeout", "agent_timeout", "tts_first_byte_timeout"):
+            setattr(self, name, require_finite_positive_float(name, getattr(self, name)))
 
 
 # ── Timeout-guarded functions ──────────────────────────────────────
@@ -141,13 +108,9 @@ async def with_agent_timeout(
     timeout: float,
     event_bus: Any | None = None,
 ) -> Any:
-    """Run an agent coroutine with a timeout.
-
-    If the agent doesn't respond within `timeout` seconds, emits an
-    error event and raises AgentTimeoutError.
-    """
+    """Await *coro*; past *timeout*, emit an ``Error`` and raise ``AgentTimeoutError``."""
     try:
-        timeout = _finite_positive_timeout(timeout, name="timeout")
+        timeout = require_finite_positive_float("timeout", timeout)
     except ValueError:
         # Close a bare coroutine so it is not left un-awaited. Tasks and
         # futures stay untouched: their owners settle them.
@@ -159,9 +122,7 @@ async def with_agent_timeout(
         async with timeout_context:
             return await coro
     except TimeoutError:
-        # A provider can raise its own ``TimeoutError`` before this wrapper's
-        # deadline. Preserve that failure rather than reporting a false
-        # EasyCat agent-deadline breach (and emitting a misleading Error).
+        # The agent may raise a TimeoutError of its own: that is not this deadline.
         if not timeout_context.expired():
             raise
         err = AgentTimeoutError(timeout)
@@ -173,7 +134,7 @@ async def with_agent_timeout(
         raise err from None
 
 
-async def _next_before_deadline(events_iter: AsyncIterator[Any], deadline: float) -> Any:
+async def _next_before_deadline(events_iter: AsyncIterator[TTSEvent], deadline: float) -> TTSEvent:
     """Read one event without extending an absolute event-loop deadline."""
     if deadline <= asyncio.get_running_loop().time():
         raise _TTSFirstByteDeadlineExceeded
@@ -182,31 +143,25 @@ async def _next_before_deadline(events_iter: AsyncIterator[Any], deadline: float
         async with timeout_context:
             return await events_iter.__anext__()
     except TimeoutError:
-        # Do not translate a provider-owned TimeoutError into a first-byte
-        # timeout. ``asyncio.Timeout.expired`` tells us whether this scope
-        # actually delivered the cancellation that became TimeoutError.
+        # The provider may raise a TimeoutError of its own: that is not this deadline.
         if timeout_context.expired():
             raise _TTSFirstByteDeadlineExceeded from None
         raise
 
 
 async def with_tts_timeout(
-    events_iter: AsyncIterator[Any],
+    events_iter: AsyncIterator[TTSEvent],
     *,
     timeout: float,
     provider_name: str = "tts",
     event_bus: Any | None = None,
-) -> AsyncIterator[Any]:
-    """Wrap a TTS events iterator with a first-byte timeout.
+) -> AsyncIterator[TTSEvent]:
+    """Pass TTS events through, and time out when the first audio takes too long.
 
-    The timeout applies until the first non-empty audio event. Marker and
-    empty-audio events are still yielded, but they do not disarm or reset the
-    original deadline. Generic iterators that do not yield ``TTSEvent``-like
-    values retain the historical behavior where their first item satisfies
-    the timeout.
+    Marker and empty-audio events pass through, but the deadline stays until audio comes.
     """
     try:
-        timeout = _finite_positive_timeout(timeout, name="timeout")
+        timeout = require_finite_positive_float("timeout", timeout)
     except ValueError:
         aclose = getattr(events_iter, "aclose", None)
         if callable(aclose):
@@ -224,7 +179,7 @@ async def with_tts_timeout(
                     if first_audio_received
                     else _next_before_deadline(events_iter, first_audio_deadline)
                 )
-                first_audio_received = first_audio_received or _is_tts_first_byte(event)
+                first_audio_received = first_audio_received or _is_first_audio(event)
                 yield event
             except StopAsyncIteration:
                 return
@@ -232,9 +187,7 @@ async def with_tts_timeout(
                 timed_out = True
                 break
     finally:
-        # Deterministically finalize the wrapped source on consumer break
-        # (barge-in / cancellation) or timeout, instead of leaving the
-        # provider's underlying stream generator (WS/HTTP) to GC.
+        # Close the provider's stream now, not when it is garbage collected.
         aclose = getattr(events_iter, "aclose", None)
         if callable(aclose):
             with contextlib.suppress(Exception):
@@ -252,15 +205,5 @@ async def with_tts_timeout(
         raise TTSTimeoutError(provider_name, timeout)
 
 
-def _is_tts_first_byte(event: Any) -> bool:
-    """Whether *event* satisfies a TTS first-audio-byte deadline."""
-    event_type = getattr(event, "type", None)
-    if event_type is TTSEventType.MARKERS:
-        return False
-    if event_type is TTSEventType.AUDIO:
-        audio = getattr(event, "audio", None)
-        return bool(getattr(audio, "data", b""))
-    # ``with_tts_timeout`` predates typed TTSEvents and remains useful for
-    # generic async iterators in callers/tests. Preserve that first-item
-    # behavior for values outside the provider event contract.
-    return True
+def _is_first_audio(event: TTSEvent) -> bool:
+    return event.type is TTSEventType.AUDIO and event.audio is not None and bool(event.audio.data)

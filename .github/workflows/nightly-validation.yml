@@ -162,7 +162,7 @@ jobs:
           EASYCAT_E2E_SAMPLES_PATH: latency-samples.jsonl
         run: >-
           uv run pytest -q
-          tests/e2e/test_plan_7_latency_benchmark.py::test_single_full_stack_latency_probe
+          tests/e2e/test_latency_benchmark.py::test_single_full_stack_latency_probe
           -m integration_live --fail-on-skip --tb=short --show-capture=no
       # Stage timings only: no transcripts, audio or provider responses.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2

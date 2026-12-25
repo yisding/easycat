@@ -234,7 +234,7 @@ and a WebSocket each have a class with the same methods, so `echo()` would work 
 
 | This chapter | EasyCat | What it prevents |
 |---|---|---|
-| `echo()` passes each chunk straight on | `AudioRouter` in `session/` takes each chunk through echo removal, noise reduction, voice detection and speech-to-text | the bot hearing itself or the room |
+| `echo()` passes each chunk straight on | `AudioInput` in `session/` takes each chunk through echo removal, noise reduction, voice detection and speech-to-text | the bot hearing itself or the room |
 | You notice drops in a counter | A full inbound queue also emits a `TransportDegraded` event, which ends up in the session's journal | "the bot ignored half my sentence" with no trace of why |
 | A 12-second reply sent at once loses its end | The session stays about 5 seconds ahead of the speaker and keeps the rest in a longer queue of its own | long answers that stop in the middle |
 | Whatever is in line gets played | `clear_audio()` empties the outbound queue | a bot that talks on for seconds after you interrupt |

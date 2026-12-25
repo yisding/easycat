@@ -1,10 +1,4 @@
-"""RemoteResponsesAPIBridge — remote agent bridge using the OpenAI Responses API.
-
-Speaks the ``/v1/responses`` HTTP+SSE protocol to a remote agent server,
-translating streamed events into :class:`AgentBridgeEvent` instances.
-Implements the full :class:`AgentBridge` protocol including
-N-1 chain interruption and four-step atomic mutation writes.
-"""
+"""Use a server that speaks the OpenAI Responses API as the agent of a call."""
 
 from __future__ import annotations
 
@@ -12,18 +6,17 @@ import asyncio
 import contextlib
 import logging
 import os
-import time
-from collections.abc import AsyncGenerator, AsyncIterator, Callable, Mapping
+from collections.abc import AsyncIterator, Mapping
 from typing import Any, ClassVar
 from urllib.parse import urlparse
 from uuid import uuid4
 
 import httpx
 
-from easycat._internal.event_tasks import RuntimeTaskScope
 from easycat._internal.teardown_budgets import (
     REMOTE_RESPONSES_COMPLETED_STREAM_DRAIN_TIMEOUT_S as _COMPLETED_STREAM_DRAIN_TIMEOUT_S,
 )
+from easycat.agents._cancellation import until_cancelled
 from easycat.agents._context import normalize_context_messages
 from easycat.agents._helpers import truncated_reply
 from easycat.agents._interruption import journal_interruption
@@ -46,18 +39,9 @@ from easycat.journal.records import ErrorInfo
 
 logger = logging.getLogger(__name__)
 
-_STREAM_RACE_TASK = "responses_stream_race"
-_STREAM_RACE_COHORT = "responses-stream-race"
-
-# The tool lifecycle.  These are also the only kinds that may still be yielded
-# once the caller has cancelled and the bridge is draining pending tool calls;
-# everything else (model text) is suppressed so post-cancel output cannot reach
-# TTS.
+# The events of a tool call. Only these are still yielded after a cancellation, while pending
+# calls finish. Text of the model would be spoken.
 _TOOL_LIFECYCLE_KINDS: frozenset[str] = frozenset({"tool_started", "tool_delta", "tool_result"})
-
-
-class _ResponseStreamCancelled(Exception):
-    """Internal control flow for cooperative cancellation of an idle SSE read."""
 
 
 def _response_id_from_event(data: Mapping[str, Any]) -> str | None:
@@ -127,119 +111,6 @@ def _update_tool_lifecycle(
         )
     if event.kind == "tool_result":
         pending_tool_calls.remove(call_id)
-
-
-async def _wait_for_cancel(cancel_token: CancelToken) -> None:
-    await cancel_token.wait()
-
-
-async def _aiter_lines_with_cancellation(
-    source: AsyncIterator[str],
-    cancel_token: CancelToken | None,
-    *,
-    should_drain: Callable[[], bool],
-) -> AsyncGenerator[str, None]:
-    """Yield SSE lines while waking an idle read when cancellation fires.
-
-    Once a tool call has started, ``should_drain`` keeps the stream alive until
-    the corresponding tool result arrives. Otherwise cancellation wins a race
-    with the next line read. Every task and the source iterator are cleaned up
-    on cooperative cancellation, hard task cancellation, or consumer close.
-    """
-    iterator = source.__aiter__()
-    exhausted = False
-    cancel_wait: asyncio.Task[None] | None = None
-    next_line: asyncio.Task[str] | None = None
-    race_tasks = RuntimeTaskScope(
-        owner_label="responses-api-stream-race",
-        member_name=_STREAM_RACE_TASK,
-        cohort=_STREAM_RACE_COHORT,
-        logger=logger,
-        failure_message="Responses API stream race task failed",
-        drop_if_closed=False,
-    )
-
-    if cancel_token is not None:
-        cancel_wait = race_tasks.create_task(
-            _wait_for_cancel(cancel_token),
-            task_name="easycat-responses-stream-cancel",
-        )
-        assert cancel_wait is not None
-
-    try:
-        while True:
-            if cancel_token is not None and cancel_token.is_cancelled:
-                if not should_drain():
-                    raise _ResponseStreamCancelled
-                try:
-                    line = await iterator.__anext__()
-                except StopAsyncIteration:
-                    exhausted = True
-                    return
-                yield line
-                continue
-
-            if cancel_wait is None:
-                try:
-                    line = await iterator.__anext__()
-                except StopAsyncIteration:
-                    exhausted = True
-                    return
-                yield line
-                continue
-
-            next_line = race_tasks.create_awaitable_task(
-                iterator.__anext__(),
-                task_name="easycat-responses-stream-next",
-            )
-            assert next_line is not None
-            await asyncio.wait(
-                (next_line, cancel_wait),
-                return_when=asyncio.FIRST_COMPLETED,
-            )
-            if cancel_token is not None and cancel_token.is_cancelled:
-                if not should_drain():
-                    raise _ResponseStreamCancelled
-                try:
-                    line = await next_line
-                except StopAsyncIteration:
-                    exhausted = True
-                    return
-            else:
-                try:
-                    line = await next_line
-                except StopAsyncIteration:
-                    exhausted = True
-                    return
-            race_tasks.discard_task(next_line)
-            next_line = None
-            yield line
-    finally:
-        try:
-            if next_line is not None:
-                if not next_line.done():
-                    next_line.cancel()
-                with contextlib.suppress(
-                    asyncio.CancelledError,
-                    StopAsyncIteration,
-                    Exception,
-                ):
-                    await next_line
-                race_tasks.discard_task(next_line)
-            if cancel_wait is not None:
-                cancel_wait.cancel()
-                with contextlib.suppress(asyncio.CancelledError):
-                    await cancel_wait
-                race_tasks.discard_task(cancel_wait)
-        finally:
-            try:
-                await race_tasks.release_standalone_if_empty()
-            finally:
-                if not exhausted:
-                    aclose = getattr(iterator, "aclose", None)
-                    if aclose is not None:
-                        with contextlib.suppress(Exception):
-                            await aclose()
 
 
 async def _drain_completed_stream(lines: AsyncIterator[str]) -> None:
@@ -327,7 +198,6 @@ class RemoteResponsesAPIBridge:
             unit_id=f"remote-{uuid4().hex[:8]}",
             unit_kind=UnitKind.AGENT,
             display_name=f"ResponsesAPI({self._model})",
-            entered_at=time.monotonic_ns(),
             committable=False,
         )
         self._last_user_text = turn_input.text
@@ -355,143 +225,123 @@ class RemoteResponsesAPIBridge:
         # async-generator close cannot expose the prior turn's tool history.
         self._last_accumulated_items = accumulated_items
 
-        # ``turn_cursor`` centralizes enter → error → BaseException → clean
-        # exit.  ``httpx.HTTPStatusError`` and the ``response.failed``
-        # ``RuntimeError`` are both ``Exception`` so the cm's single ``except
-        # Exception`` arm subsumes them; the ``BaseException`` arm closes the
-        # cursor on ``AgentRunner`` timeout / barge-in cancellation.  The
-        # post-loop chain-state updates stay inside the ``with`` block so the
-        # cm's clean ``unit_exited`` still fires last.
         with recorder.turn_cursor(agent_cursor):
             async with self._client.stream("POST", url, json=body, headers=headers) as response:
                 response.raise_for_status()
 
-                lines = _aiter_lines_with_cancellation(
+                lines = until_cancelled(
                     response.aiter_lines(),
                     cancel_token,
-                    should_drain=lambda: bool(pending_tool_calls),
+                    keep_reading=lambda: bool(pending_tool_calls),
                 )
-                try:
-                    async with contextlib.aclosing(lines):
-                        async for line in lines:
-                            parsed = parse_sse_line(line)
-                            if parsed is None:
-                                continue
+                async with contextlib.aclosing(lines):
+                    async for line in lines:
+                        parsed = parse_sse_line(line)
+                        if parsed is None:
+                            continue
 
-                            event_type, data = parsed
+                        event_type, data = parsed
 
-                            # Extract response_id from any event that carries it.
-                            event_response_id = _response_id_from_event(data)
-                            if event_response_id is not None:
-                                response_id = event_response_id
-                                self._last_turn_response_id = event_response_id
+                        # Extract response_id from any event that carries it.
+                        event_response_id = _response_id_from_event(data)
+                        if event_response_id is not None:
+                            response_id = event_response_id
+                            self._last_turn_response_id = event_response_id
 
-                            # A server-side failure is authoritative even after
-                            # local cancellation.  In particular, tool-drain
-                            # mode must not translate-and-ignore the terminal
-                            # event and then report the interrupted turn as
-                            # successful.
-                            if event_type == "response.failed":
-                                error_msg = _response_failure_message(data)
-                                recorder.record_framework_error(
-                                    ErrorInfo(
-                                        type="ResponsesAPIError",
-                                        message=error_msg,
-                                    )
+                        # A failure also counts after a cancel, while a tool call is still read.
+                        if event_type == "response.failed":
+                            error_msg = _response_failure_message(data)
+                            recorder.record_framework_error(
+                                ErrorInfo(
+                                    type="ResponsesAPIError",
+                                    message=error_msg,
                                 )
-                                # Raise so Session treats this as an agent error.
-                                # The recorder context handles unit-exit recording.
-                                raise RuntimeError(f"Responses API failed: {error_msg}")
-
-                            # A completed response cannot still owe a tool
-                            # result.  Accepting this terminal would commit an
-                            # incomplete chain, and cancellation previously
-                            # made that malformed boundary especially easy to
-                            # hide.
-                            if event_type == "response.completed":
-                                if event_response_id is None:
-                                    _raise_protocol_error(
-                                        recorder,
-                                        "Responses API response.completed arrived without "
-                                        "a nonblank string response id",
-                                    )
-                                if pending_tool_calls:
-                                    _raise_protocol_error(
-                                        recorder,
-                                        "Responses API response.completed arrived with "
-                                        "pending tool calls",
-                                    )
-
-                            # Handle cancellation.
-                            if cancel_token and cancel_token.is_cancelled:
-                                interrupted = True
-                                if pending_tool_calls:
-                                    # Drain: keep processing until tools complete.
-                                    bridge_ev = translate_sse_event(
-                                        event_type,
-                                        data,
-                                        recorder,
-                                        pending_tool_names,
-                                        tool_item_aliases,
-                                    )
-                                    if bridge_ev is not None:
-                                        _update_tool_lifecycle(
-                                            bridge_ev,
-                                            recorder,
-                                            pending_tool_calls,
-                                            seen_tool_call_ids,
-                                        )
-                                    if event_type == "response.output_item.done":
-                                        item = data.get("item")
-                                        if isinstance(item, Mapping):
-                                            accumulated_items.append(dict(item))
-                                    if bridge_ev is not None:
-                                        # Only the tool lifecycle leaves the
-                                        # drain. Post-cancel model text must
-                                        # not reach TTS after the caller has
-                                        # already interrupted, matching
-                                        # ``route_tool_cancellation_event`` and
-                                        # ``_BridgeToolDrain.route``.
-                                        if bridge_ev.kind in _TOOL_LIFECYCLE_KINDS:
-                                            yield bridge_ev
-                                        if not pending_tool_calls:
-                                            break
-                                    continue
-                                # Immediate stop.
-                                break
-
-                            # Normal event processing.
-                            if event_type == "response.completed":
-                                completed = True
-                                break
-
-                            bridge_ev = translate_sse_event(
-                                event_type,
-                                data,
-                                recorder,
-                                pending_tool_names,
-                                tool_item_aliases,
                             )
-                            if bridge_ev is not None:
-                                _update_tool_lifecycle(
-                                    bridge_ev,
-                                    recorder,
-                                    pending_tool_calls,
-                                    seen_tool_call_ids,
-                                )
-                                if bridge_ev.kind == "text_delta":
-                                    accumulated += bridge_ev.text
-                            if event_type == "response.output_item.done":
-                                item = data.get("item")
-                                if isinstance(item, Mapping):
-                                    accumulated_items.append(dict(item))
-                            if bridge_ev is not None:
-                                yield bridge_ev
-                        if completed:
-                            await _drain_completed_stream(lines)
-                except _ResponseStreamCancelled:
-                    interrupted = True
+                            # Raise so Session treats this as an agent error.
+                            # The recorder context handles unit-exit recording.
+                            raise RuntimeError(f"Responses API failed: {error_msg}")
 
+                        # The server would refuse the next turn, which continues from a response
+                        # with an open tool call.
+                        if event_type == "response.completed":
+                            if event_response_id is None:
+                                _raise_protocol_error(
+                                    recorder,
+                                    "Responses API response.completed arrived without "
+                                    "a nonblank string response id",
+                                )
+                            if pending_tool_calls:
+                                _raise_protocol_error(
+                                    recorder,
+                                    "Responses API response.completed arrived with "
+                                    "pending tool calls",
+                                )
+
+                        # Handle cancellation.
+                        if cancel_token and cancel_token.is_cancelled:
+                            interrupted = True
+                            if pending_tool_calls:
+                                # Drain: keep processing until tools complete.
+                                bridge_ev = translate_sse_event(
+                                    event_type,
+                                    data,
+                                    recorder,
+                                    pending_tool_names,
+                                    tool_item_aliases,
+                                )
+                                if bridge_ev is not None:
+                                    _update_tool_lifecycle(
+                                        bridge_ev,
+                                        recorder,
+                                        pending_tool_calls,
+                                        seen_tool_call_ids,
+                                    )
+                                if event_type == "response.output_item.done":
+                                    item = data.get("item")
+                                    if isinstance(item, Mapping):
+                                        accumulated_items.append(dict(item))
+                                if bridge_ev is not None:
+                                    # The user has interrupted, so no more text is spoken.
+                                    if bridge_ev.kind in _TOOL_LIFECYCLE_KINDS:
+                                        yield bridge_ev
+                                    if not pending_tool_calls:
+                                        break
+                                continue
+                            # Immediate stop.
+                            break
+
+                        # Normal event processing.
+                        if event_type == "response.completed":
+                            completed = True
+                            break
+
+                        bridge_ev = translate_sse_event(
+                            event_type,
+                            data,
+                            recorder,
+                            pending_tool_names,
+                            tool_item_aliases,
+                        )
+                        if bridge_ev is not None:
+                            _update_tool_lifecycle(
+                                bridge_ev,
+                                recorder,
+                                pending_tool_calls,
+                                seen_tool_call_ids,
+                            )
+                            if bridge_ev.kind == "text_delta":
+                                accumulated += bridge_ev.text
+                        if event_type == "response.output_item.done":
+                            item = data.get("item")
+                            if isinstance(item, Mapping):
+                                accumulated_items.append(dict(item))
+                        if bridge_ev is not None:
+                            yield bridge_ev
+                    if completed:
+                        await _drain_completed_stream(lines)
+
+            if not completed and cancel_token is not None and cancel_token.is_cancelled:
+                interrupted = True
             if pending_tool_calls:
                 pending = ", ".join(sorted(repr(call_id) for call_id in pending_tool_calls))
                 _raise_protocol_error(
@@ -591,18 +441,11 @@ class RemoteResponsesAPIBridge:
         )
 
     def _truncate_reply(self, delivered_text: str) -> None:
-        """Apply N-1 chain interruption.
+        """Send the interrupted turn again with the next request, cut to what the user heard.
 
-        Reconstructs the interrupted turn as input items for the next
-        ``invoke()`` call:
-        - Original user message
-        - Any completed tool calls from the interrupted turn
-        - Truncated assistant text
-        - A system note about the interruption
-
-        If the interrupted response had already completed generation, roll the
-        chain pointer back to its predecessor. The next invoke then chains from
-        N-1 while replaying the truncated N turn.
+        The server has the whole reply, or none of it. So the next request continues from the
+        turn before, and carries the user's message, the completed tool calls, the shortened
+        reply and a note about the interruption.
         """
         response_id = self._last_turn_response_id
         if (
@@ -694,12 +537,7 @@ class RemoteResponsesAPIBridge:
         model: str | None = None,
         api_key: str | None = None,
     ) -> None:
-        """Apply session-level model / api_key overrides.
-
-        Only non-empty values overwrite the construction-time settings so
-        an unset session field never blanks a value the bridge was built
-        with.  This bridge does not consume ``mcp_servers``.
-        """
+        """Take over the session's model and API key, if it has any."""
         if model:
             self._model = model
         if api_key:
@@ -751,10 +589,8 @@ class RemoteResponsesAPIBridge:
             )
         )
 
-        # If we have replay items from an interrupted turn, prepend them.
-        # Note: we do NOT clear _replay_items / _pending_interruption_note
-        # here — they are cleared in invoke() only after the request
-        # succeeds, so a transient HTTP failure doesn't lose them.
+        # The items and the note of an interrupted turn come first. ``invoke()`` clears them when
+        # the request has succeeded, so that a failed one does not lose them.
         if self._replay_items:
             input_items.extend(self._replay_items)
 

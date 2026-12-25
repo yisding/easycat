@@ -57,9 +57,9 @@ flowchart LR
 - making `async with` graceful, which can hang a test/script exit.
 
 **Evidence.** [`session/_session.py`](../../src/easycat/session/_session.py),
-[`tests/session/test_session_lifecycle_teardown.py`](../../tests/session/test_session_lifecycle_teardown.py),
+[`tests/session/test_session_stop.py`](../../tests/session/test_session_stop.py),
 and
-[`tests/integration/test_session_lifecycle_e2e.py`](../../tests/integration/test_session_lifecycle_e2e.py).
+[`tests/integration/test_hang_up.py`](../../tests/integration/test_hang_up.py).
 
 ## 9.3 Decision: Audible Cutoff Is Independent
 
@@ -206,7 +206,7 @@ flowchart LR
 
 **Evidence.** [`audio/format.py`](../../src/easycat/audio/format.py),
 [`audio/convert.py`](../../src/easycat/audio/convert.py),
-[`session/_audio_router.py`](../../src/easycat/session/_audio_router.py), and
+[`session/_audio_output.py`](../../src/easycat/session/_audio_output.py), and
 [`tests/audio/`](../../tests/audio).
 
 ## 9.7 Decision: Optional Dependencies Stay Optional

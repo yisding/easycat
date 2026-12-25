@@ -203,8 +203,8 @@ a product failure.
 During implementation:
 
 ```bash
-uv run pytest tests/session/test_audio_router.py
-uv run pytest tests/session/test_turn_manager.py::test_vad_stop_transitions_to_user_paused
+uv run pytest tests/session/test_audio_output.py
+uv run pytest tests/session/test_turn_manager.py::test_one_turn_goes_through_every_state
 uv run ruff check .
 uv run ruff format --check .
 ```

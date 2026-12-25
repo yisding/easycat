@@ -1,9 +1,4 @@
-"""Shared PydanticAI event translator.
-
-Maps ``pydantic_ai`` streaming events to ``AgentBridgeEvent`` and records
-tool phases to the ``AgentRecorder``.  Used by both Agent mode and Graph
-mode in ``PydanticAIBridge``.
-"""
+"""Translate the stream events of PydanticAI, and record its tool calls."""
 
 from __future__ import annotations
 
@@ -21,7 +16,7 @@ def _translate_part_start(
     _recorder: AgentRecorder | None,
 ) -> AgentBridgeEvent | None:
     part = getattr(event, "part", None)
-    if type(event).__name__ != "PartStartEvent" or type(part).__name__ != "TextPart":
+    if type(part).__name__ != "TextPart":
         return None
     content = getattr(part, "content", "") or ""
     part_index = getattr(event, "index", None)
@@ -84,15 +79,11 @@ def _translate_tool_result(
     event: Any,
     recorder: AgentRecorder | None,
 ) -> AgentBridgeEvent:
-    part = getattr(event, "part", None)
-    name = getattr(event, "tool_name", None) or getattr(part, "tool_name", "") or ""
-    call_id = getattr(event, "tool_call_id", None) or getattr(part, "tool_call_id", "") or ""
-    result = getattr(event, "result", None)
-    if result is None:
-        result = getattr(event, "content", None)
-    if result is None:
-        result = getattr(part, "content", "")
-    result_str = "" if result is None else str(result)
+    # ``event.content`` is what the tool adds to the conversation, not what it returned.
+    part = event.part
+    name = part.tool_name or ""
+    call_id = part.tool_call_id
+    result_str = "" if part.content is None else str(part.content)
     if recorder is not None:
         recorder.record_tool_call(phase="result", name=name, call_id=call_id)
     return AgentBridgeEvent(
@@ -103,27 +94,12 @@ def _translate_tool_result(
     )
 
 
-def _translate_final_result(
-    event: Any,
-    _recorder: AgentRecorder | None,
-) -> AgentBridgeEvent | None:
-    # PydanticAI v2's FinalResultEvent only identifies the output tool, so
-    # callers emit done later when the agent run exposes its result.
-    output = getattr(event, "result", None)
-    if output is None:
-        output = getattr(event, "output", None)
-    if output is None:
-        return None
-    return AgentBridgeEvent(kind="done", text=str(output), structured_output=output)
-
-
 _EVENT_TRANSLATORS: dict[str, _EventTranslator] = {
     "PartStartEvent": _translate_part_start,
     "FunctionToolCallEvent": _translate_tool_started,
     "FunctionToolResultEvent": _translate_tool_result,
     "OutputToolCallEvent": _translate_tool_started,
     "OutputToolResultEvent": _translate_tool_result,
-    "FinalResultEvent": _translate_final_result,
 }
 
 

@@ -12,7 +12,7 @@ from easycat.providers import (
     playback_acknowledgements,
     transport_reports_audio_delivery,
 )
-from easycat.session._audio_router import _PlayoutClock
+from easycat.session._audio_output import _PlayoutClock
 from easycat.transports.local import LocalTransport
 from easycat.transports.telnyx import TelnyxTransport
 from easycat.transports.twilio import TwilioTransport

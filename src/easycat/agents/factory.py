@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from functools import partial
 from typing import Any
 
+from easycat.agents._helpers import merge_runnable_configs
 from easycat.agents.base import AgentBridge, BridgeInputError
 
 
@@ -25,8 +26,6 @@ _MakeBridge = Callable[[], AgentBridge]
 _AgentAdapter = Callable[[Any, str | None], _MakeBridge | None]
 
 
-# Custom detectors run after the AgentRunner/bridge guards and before the
-# ordered built-in adapter pipeline.
 _AGENT_DETECTORS: list[_AgentDetector] = []
 
 
@@ -34,21 +33,11 @@ def register_agent_detector(
     predicate: Callable[[Any], bool],
     bridge_factory: Callable[[Any], AgentBridge],
 ) -> None:
-    """Register a custom detector for :func:`auto_adapt_agent`.
+    """Make ``VoiceApp`` accept an agent of your own framework.
 
-    ``predicate(agent)`` returning ``True`` routes ``agent`` to
-    ``bridge_factory(agent)``, which must return an
-    :class:`~easycat.agents.base.AgentBridge`
-    (e.g. a :class:`~easycat.agents.template.BridgeTemplate`
-    subclass).  Detectors are consulted in registration order, *after*
-    the ``AgentRunner`` unwrap and the bridge passthrough but *before*
-    the built-in framework branches — so a custom detector can claim an
-    object a built-in branch would otherwise match.
-
-    Registration is programmatic only (call this from your application
-    or plugin setup code); there is no entry-point or config-file
-    mechanism.  Predicate exceptions propagate — keep predicates cheap
-    and defensive (``isinstance`` / duck-type checks).
+    ``bridge_factory(agent)`` makes the bridge of each agent for which
+    ``predicate(agent)`` is true. Your detectors run in the order of registration, and
+    before the ones for the built-in frameworks.
     """
     _AGENT_DETECTORS.append(_AgentDetector(predicate, bridge_factory))
 
@@ -59,31 +48,11 @@ def clear_agent_detectors() -> None:
 
 
 def auto_adapt_agent(agent: Any, *, model: str | None = None) -> Any:
-    """Wrap known third-party agent objects in an :class:`AgentBridge`.
+    """Return the bridge for an agent of a known framework.
 
-    Supported auto-detected frameworks:
-
-    - URL string -> :class:`RemoteResponsesAPIBridge`
-    - ``AgentBridge`` -> pass-through
-    - any object matched by a :func:`register_agent_detector` predicate
-      -> that detector's ``bridge_factory(agent)``
-    - ``workflows.Workflow`` / LlamaIndex workflow -> :class:`LlamaAgentsBridge`
-    - workflow objects with ``on_user_turn(...)`` -> :class:`GenericWorkflowBridge`
-    - ``pydantic_graph.Graph`` -> raises :class:`BridgeInputError`
-      (requires explicit ``PydanticAIBridge(graph=..., ...)`` construction)
-    - ``pydantic_ai.Agent`` -> :class:`PydanticAIBridge` (Agent mode)
-    - ``agents.Agent`` (OpenAI Agents SDK) -> :class:`OpenAIAgentsBridge`
-    - ``langgraph.graph.state.CompiledStateGraph`` -> :class:`LangGraphBridge`
-    - ``langchain_core.runnables.Runnable`` -> :class:`LangChainBridge`
-
-    Plain objects with ``async run(text) -> str`` but no framework match
-    are returned unchanged — the caller (``create_session`` /
-    ``AgentStage``) is responsible for wrapping them in
-    :class:`AgentRunner` so that user-supplied ``agent_runner`` settings
-    (timeout, history, etc.) are honored rather than silently replaced
-    with defaults.
-
-    Unknown agent types are returned unchanged.
+    A bridge, an ``AgentRunner``, and an object with ``async def run(text)`` come back as
+    they are. Raises :class:`BridgeInputError` for an agent of a known framework that
+    cannot be used, such as a LangGraph graph without a checkpointer.
     """
     # An AgentRunner is a bridge itself, so this comes before the search for a bridge.
     # Otherwise ``AgentRunner(raw_framework_agent)`` would fail on the first turn, when
@@ -166,9 +135,8 @@ def _adapt_url(agent: Any, model: str | None) -> _MakeBridge | None:
         return None
     if model is None:
         raise BridgeInputError(
-            "auto_adapt_agent() requires model= when agent is a URL. "
-            "Pass model= explicitly or use create_session(agent=url, "
-            "agent_model=...) instead."
+            "A URL is not enough for an agent: its model is missing. Pass "
+            "RemoteResponsesAPIBridge(base_url=..., model=...) from easycat.agents."
         )
     from easycat.agents.responses_api import RemoteResponsesAPIBridge
 
@@ -183,81 +151,13 @@ def _adapt_llama_workflow(agent: Any, _model: str | None) -> _MakeBridge | None:
     return partial(LlamaAgentsBridge, workflow=agent)
 
 
-# GenericWorkflowBridge picks deep mode when ``on_user_turn`` declares
-# ``recorder``; only deep mode passes ``cancel_token``. Shallow mode passes
-# just ``text``, and only when it has no ``on_user_turn_streaming`` (which
-# shallow mode calls instead, leaving ``on_user_turn`` unused).
-_DEEP_MODE_WORKFLOW_KWARGS = frozenset({"recorder", "cancel_token"})
-
-
 def _adapt_generic_workflow(agent: Any, _model: str | None) -> _MakeBridge | None:
-    on_user_turn = getattr(agent, "on_user_turn", None)
-    if not callable(on_user_turn) or isinstance(agent, type):
+    if not callable(getattr(agent, "on_user_turn", None)) or isinstance(agent, type):
         return None
-    from easycat.agents.workflow import (
-        GenericWorkflowBridge,
-        has_streaming_entry_point,
-    )
+    from easycat.agents.workflow import GenericWorkflowBridge, check_workflow
 
-    if not _workflow_signature_is_supported(
-        on_user_turn, streaming=has_streaming_entry_point(agent)
-    ):
-        return None
+    check_workflow(agent)
     return partial(GenericWorkflowBridge, workflow=agent)
-
-
-def _workflow_signature_is_supported(
-    on_user_turn: Callable[..., Any], *, streaming: bool = False
-) -> bool:
-    try:
-        signature_parameters = inspect.signature(on_user_turn).parameters
-    except (ValueError, TypeError):
-        return True
-
-    parameters = signature_parameters.values()
-    deep_mode = "recorder" in signature_parameters
-    # Shallow mode with on_user_turn_streaming never calls on_user_turn, so the
-    # fallback may keep a required cancel_token without being rejected.
-    shallow_streaming = streaming and not deep_mode
-    bridge_supplied = _DEEP_MODE_WORKFLOW_KWARGS if deep_mode or shallow_streaming else frozenset()
-
-    positional = [
-        parameter
-        for parameter in parameters
-        if parameter.kind
-        in (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)
-        and parameter.default is inspect.Parameter.empty
-    ]
-    required_keyword_only = [
-        parameter
-        for parameter in parameters
-        if parameter.kind is inspect.Parameter.KEYWORD_ONLY
-        and parameter.default is inspect.Parameter.empty
-    ]
-    unsupplied_keyword_only = [
-        parameter for parameter in required_keyword_only if parameter.name not in bridge_supplied
-    ]
-    if len(positional) > 1:
-        raise BridgeInputError(
-            f"on_user_turn() has {len(positional)} required positional "
-            "parameters but GenericWorkflowBridge only passes (text). "
-            "Remove extra required parameters or construct the bridge explicitly."
-        )
-    if any(parameter.name == "cancel_token" for parameter in unsupplied_keyword_only):
-        raise BridgeInputError(
-            "on_user_turn() requires keyword-only parameter cancel_token, but "
-            "GenericWorkflowBridge supplies cancel_token only in deep mode. "
-            "Add a recorder parameter to opt into deep mode or give cancel_token "
-            "a default."
-        )
-    if unsupplied_keyword_only:
-        names = ", ".join(parameter.name for parameter in unsupplied_keyword_only)
-        raise BridgeInputError(
-            "on_user_turn() has required keyword-only parameter(s) "
-            f"({names}) that GenericWorkflowBridge cannot supply. "
-            "Remove required keyword-only parameters or construct the bridge explicitly."
-        )
-    return len(positional) == 1
 
 
 def _reject_pydantic_graph(agent: Any, _model: str | None) -> _MakeBridge | None:
@@ -339,9 +239,7 @@ _BUILTIN_AGENT_ADAPTERS: tuple[_AgentAdapter, ...] = (
 )
 
 
-# ``configurable`` keys that pin a runnable to one conversation. A bound value
-# for any of these is resolved identically by every per-session bridge, so the
-# spec cannot be safely shared across concurrent connections.
+# A runnable with one of these bound uses the same conversation in every session.
 _CONVERSATION_PIN_KEYS = ("thread_id", "checkpoint_id", "session_id")
 
 
@@ -352,14 +250,7 @@ class _RunnableLayer:
 
 
 def _runnable_pins_conversation(agent: Any) -> bool:
-    """Return ``True`` when a LangChain/LangGraph ``Runnable`` binds a
-    per-conversation key (``thread_id`` / ``checkpoint_id`` / ``session_id``)
-    via ``with_config(configurable={...})``.
-
-    Reuses the same SDK-free ``RunnableBinding`` walk the LangGraph bridge uses
-    to hoist a bound ``thread_id`` (:func:`._bound_config`), so the detection
-    here cannot drift from the value the bridge would actually resolve.
-    """
+    """Whether ``with_config()`` bound the runnable to one conversation."""
     from easycat.agents.langgraph import _bound_config
 
     configurable = _bound_config(agent).get("configurable")
@@ -369,55 +260,18 @@ def _runnable_pins_conversation(agent: Any) -> bool:
 
 
 def is_reusable_agent_spec(agent: Any) -> bool:
-    """Return ``True`` when *agent* is a declarative framework spec safe to
-    reuse across concurrent per-connection sessions.
+    """Whether several calls can use *agent* at the same time.
 
-    A per-connection server forwards the same ``agent`` value into a fresh
-    :class:`~easycat.config.EasyConfig` for every connection, and
-    :func:`auto_adapt_agent` runs again on each one.  That is safe for a
-    *declarative framework spec* — the OpenAI Agents SDK ``Agent``, a PydanticAI
-    ``Agent``, a LangChain ``Runnable`` (which also covers a compiled LangGraph
-    graph), or a LlamaIndex workflow — because the per-session *bridge*
-    (rebuilt from the spec for each connection) is what owns the mutable
-    per-session state, not the wrapped spec:
+    An agent of a framework is a description. The bridge, of which each session makes its
+    own, holds the conversation, and a LangGraph bridge has its own thread. So one agent
+    serves every caller of ``VoiceApp(Agent(...)).run("browser")``.
 
-    * The OpenAI / PydanticAI / LangChain bridges keep conversation history on
-      the bridge instance (``_message_history`` / per-bridge history store),
-      not on the wrapped agent.
-    * The LangGraph bridge mints a *fresh* ``thread_id`` per bridge, so
-      concurrent connections sharing one compiled graph read/write isolated
-      checkpointer threads.
-    * LlamaIndex workflow runs allocate their own per-run context.
-
-    Cloning the spec per connection (e.g. ``copy.deepcopy``) is *not* used: it
-    is lossy for these objects — deep-copying a compiled LangGraph graph also
-    copies its checkpointer, breaking an intentionally shared persistent store —
-    whereas the per-bridge isolation above already provides the correct
-    boundary. This keeps the documented quickstart
-    ``VoiceApp(Agent(...)).run("browser")`` working out of the box.
-
-    It returns ``False`` for anything EasyCat cannot prove is rebuilt fresh:
-    an already-constructed :class:`~easycat.agents.base.AgentBridge`
-    or :class:`AgentRunner` (passed through by reference, carrying per-session
-    conversation/stream state), and any unrecognized object such as a plain
-    ``async run(text)`` callable or a custom workflow (reused by reference).
-    Pass something that makes one instead, such as the class of the agent, so that
-    each connection gets its own.
-
-    A LangChain/LangGraph ``Runnable`` that pins a *conversation* via
-    ``with_config(configurable={...})`` is the one exception to "a fresh bridge
-    means no shared state": a bound ``thread_id`` / ``checkpoint_id`` (LangGraph)
-    or ``session_id`` (LangChain history) is resolved identically by every
-    per-session bridge, so all concurrent connections would read and write the
-    *same* checkpointer thread / history store and corrupt each other. Such a
-    runnable is rejected here too.
-
-    Session MCP servers do not change the shared agent: the OpenAI bridge adds them
-    to a copy of it, and the PydanticAI bridge passes them to each run.
+    A runnable that is bound to a conversation is not reusable, and neither is a bridge,
+    an ``AgentRunner``, or any other object: they can hold a conversation themselves. For
+    these, pass something that makes one, such as the class of the agent.
     """
     if _is_loaded_instance(agent, "agents", "Agent"):
         return True
-    # A ``pydantic_graph.Graph`` is left out: it has no automatic bridge.
     if _is_loaded_instance(agent, "pydantic_ai", "Agent"):
         return True
     # A compiled LangGraph graph is a ``Runnable`` too.
@@ -447,64 +301,13 @@ def _loaded_class(module_name: str, class_name: str) -> type[Any] | None:
 
 
 def _unwrap_compiled_state_graph(agent: Any) -> Any | None:
-    """Return the object :class:`LangGraphBridge` should drive for a
-    (possibly wrapped) ``CompiledStateGraph``, else ``None``.
+    """Return what LangGraphBridge should run for a graph, with or without wrappers.
 
-    A compiled LangGraph graph is a ``CompiledStateGraph``, but wrapping
-    it in a generic ``Runnable`` combinator — ``graph.bind(...)``,
-    ``graph.with_listeners(...)``, ``graph.with_config(...)``,
-    ``graph.with_types(...)``, ``graph.with_retry(...)`` — hides it
-    inside a ``RunnableBinding`` / ``RunnableRetry`` whose real graph
-    sits on ``.bound``.  It must still route through
-    :class:`LangGraphBridge` (not the plain :class:`LangChainBridge`,
-    which supplies ``configurable.session_id`` where LangGraph requires
-    ``thread_id`` and crashes a checkpointed graph on the first turn),
-    *without silently dropping the wrapper's behaviour*.
-
-    The two wrapper families differ:
-
-    * ``RunnableBinding`` (``bind`` / ``with_config`` / ``with_listeners``
-      / ``with_types``) overrides ``astream_events`` to apply its bound
-      kwargs + merged config (listeners included) and proxies *every
-      other* attribute to ``.bound``.  So when the chain from a binding
-      down to the graph is **all** ``RunnableBinding``, the bridge can
-      drive that binding directly: ``astream_events`` honours the
-      binding while ``graph.checkpointer`` / ``get_state`` / ``channels``
-      proxy through to the real graph.  We therefore return that
-      outermost preservable binding — peeling here would drop bound
-      kwargs and listeners.
-    * ``RunnableRetry`` (``with_retry``) does *not* proxy attribute
-      access (so the bridge's ``graph.checkpointer`` probe would see
-      ``None``) and does *not* override the streaming path the bridge
-      uses — its retry only wraps ``invoke``/``batch``, so it is inert
-      on ``astream_events`` and nothing is lost by peeling it.  A retry
-      anywhere in the chain also breaks the binding proxy for everything
-      above it.
-
-    So peel only the non-preservable prefix (an outer ``RunnableRetry``,
-    or a ``RunnableBinding`` sitting *above* a ``RunnableRetry`` whose
-    proxy is broken by it) and execute through the deepest object whose
-    descent to the graph is all-``RunnableBinding`` — or the bare graph
-    when no binding directly wraps it.
-
-    A peeled layer that carries only ``.config`` (a ``with_config`` /
-    ``with_types`` / inert ``with_retry``) loses nothing material: its
-    config is collected and re-applied onto the returned object via
-    ``.with_config(...)`` (innermost→outermost so an outer wrapper's
-    value wins and ``configurable`` sub-dicts deep-merge — matching
-    LangChain ``with_config`` and
-    :func:`~easycat.agents.langgraph._bound_config`).  But a
-    peeled layer carrying *behaviour* re-applying ``.config`` cannot
-    reproduce — non-empty bound ``.kwargs`` (a ``bind(**kwargs)``) or
-    ``.config_factories`` (a ``with_listeners(...)``) stranded above a
-    ``RunnableRetry`` — would be **silently dropped**.  Rather than do
-    that we raise :class:`BridgeInputError`: the only honest options for
-    a wrapper whose semantics cannot be preserved are to reject it or
-    drive it with a custom bridge, and ``with_retry()`` interposed
-    between such a binding and the graph makes pure-proxy execution
-    impossible (the retry neither proxies the state API nor retries the
-    streaming path).  Returns ``None`` (caller falls back to the plain
-    Runnable branch) when ``langgraph`` is not loaded.
+    ``bind()``, ``with_config()`` and ``with_listeners()`` wrap the graph in a
+    ``RunnableBinding``, which passes the state methods on, so it is kept.
+    ``with_retry()`` does not pass them on, and does not retry a stream either, so it is
+    taken off. The config of the wrappers around it is applied again. Bound arguments or
+    listeners around it cannot be, and raise :class:`BridgeInputError`.
     """
     runtime_types = _langgraph_runtime_types()
     if runtime_types is None:
@@ -570,12 +373,7 @@ def _select_graph_target(
     layers: list[_RunnableLayer],
 ) -> tuple[Any, list[_RunnableLayer]]:
     """Choose the deepest target with an intact graph-state API proxy."""
-    # The longest innermost run of consecutive ``RunnableBinding`` layers
-    # (those directly above the graph) is drivable through-the-wrapper:
-    # its ``astream_events`` applies every binding and ``__getattr__``
-    # proxies the state API down to the graph. ``target_index`` identifies
-    # the outermost such binding; everything before it is non-preservable (a
-    # retry, or a binding whose proxy a retry below it has broken).
+    # Of the bindings directly around the graph, the outermost one.
     target_index = len(layers)
     while target_index > 0 and layers[target_index - 1].preserves_graph_api:
         target_index -= 1
@@ -604,53 +402,14 @@ def _restore_peeled_wrapper_config(target: Any, layers: list[_RunnableLayer]) ->
             peeled_configs.append(cfg)
     if not peeled_configs:
         return target
-    return target.with_config(_merge_wrapper_configs(peeled_configs))
-
-
-def _merge_wrapper_configs(layers: list[dict[str, Any]]) -> dict[str, Any]:
-    """Merge ``RunnableBinding`` config layers (outermost first) into one
-    config dict, innermost→outermost so an outer wrapper's value wins and
-    ``configurable`` sub-dicts deep-merge rather than replace."""
-    merged: dict[str, Any] = {}
-    configurable: dict[str, Any] = {}
-    for layer in reversed(layers):
-        for key, value in layer.items():
-            if key == "configurable" and isinstance(value, dict):
-                configurable.update(value)
-            else:
-                merged[key] = value
-    if configurable:
-        merged["configurable"] = configurable
-    return merged
+    return target.with_config(merge_runnable_configs(peeled_configs))
 
 
 def _is_language_model(agent: Any) -> bool:
-    """True for a (possibly bound) LangChain language model — or a
-    model-first LCEL sequence whose first step is one.
+    """Whether the runnable starts with a LangChain language model.
 
-    A bare ``BaseChatModel`` / ``BaseLLM`` — and the same model wrapped
-    by ``.bind(...)`` / ``.bind_tools(...)`` / ``.with_config(...)``
-    (each returns a ``RunnableBinding``) or ``.with_retry(...)`` (returns
-    a ``RunnableRetry``) — only accept a string or message sequence as
-    input, not the ``LangChainBridge`` default payload dict (they reject
-    it with ``Invalid input type <class 'dict'>``).  Both wrapper
-    families subclass ``RunnableBindingBase`` and expose the wrapped
-    model on ``.bound``, so we peel any ``RunnableBindingBase`` layers
-    off ``.bound`` — a bound *and* retried chat/LLM is still recognised
-    and fed a message sequence on the first turn.
-
-    The same crash hits *model-first* LCEL compositions: the **first**
-    step of a ``RunnableSequence`` receives the runnable's raw input, so
-    ``ChatOpenAI() | StrOutputParser()`` and
-    ``ChatOpenAI().with_structured_output(...)`` (which compiles to a
-    sequence whose head is a bound model) feed the model directly and
-    reject the dict payload just like a bare model.  We descend into a
-    sequence's first step (peeling binding layers around it too) and
-    recognise it the same way — while a ``prompt | model`` chain keeps
-    the dict payload because its head is the prompt template, which
-    *wants* the prompt variables dict.  Returns ``False`` (rather than
-    raising) if ``langchain_core`` is unavailable so the caller falls
-    back to the default dict payload.
+    A model accepts only messages, not the dict that a chain gets. That is also true of a
+    model with wrappers, and of a chain such as ``model | parser``.
     """
     try:
         from langchain_core.language_models import (
@@ -670,11 +429,7 @@ def _is_language_model(agent: Any) -> bool:
     else:
         runnable_binding_base_types = (RunnableBindingBase,)
         runnable_sequence_types = (RunnableSequence,)
-    # ``RunnableBindingBase`` may nest (e.g.
-    # ``.bind_tools(...).with_config(...).with_retry()``) and a
-    # model-first sequence may itself sit under a binding or nest another
-    # sequence as its head; ``seen`` guards against a pathological
-    # self-referential ``.bound`` / ``.first``.
+    # Wrappers and chains can nest. ``seen`` ends a loop.
     seen: set[int] = set()
     while agent is not None and id(agent) not in seen:
         seen.add(id(agent))

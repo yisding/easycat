@@ -1,12 +1,7 @@
-"""Property-based tests for interruption byte<->text/time estimation.
+"""What holds for every estimate of what the caller heard before an interruption.
 
-The interruption estimators in ``easycat.session.interruption`` map TTS
-audio byte counts back to estimated spoken text and to bytes-likely-heard
-at a cutoff time. These are pure heuristics, but they have hard
-invariants the rest of the pipeline relies on: estimated text is always a
-structural subset of the produced text (never invented), and heard-bytes
-are always bounded by the bytes actually sent. Violations here would
-corrupt the agent's committed conversation history on barge-in.
+The text is part of what the bot said, and the audio is no more than was sent. The agent
+keeps the estimate as its own last message.
 """
 
 from __future__ import annotations

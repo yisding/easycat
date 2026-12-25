@@ -382,7 +382,7 @@ has little left to do, and what it gets no longer resembles the reference.
 | In this chapter | In EasyCat | What it is for |
 |---|---|---|
 | `cancel_echo`, 14 lines | `LiveKitAEC` in `audio/echo_cancellation.py`, the WebRTC canceller | It searches for the delay, copes with double-talk, and suppresses what is left. |
-| `clean_audio_pipeline` | `session/_audio_router.py` feeds the reference, then `session/_stages/audio.py` runs AEC and NR, then comes the VAD | The same order as here. |
+| `clean_audio_pipeline` | `session/_echo_reference.py` feeds the reference, then `session/_stages/audio.py` runs AEC and NR, then comes the VAD | The same order as here. |
 | `drain_aec_reference_frames()` | The same method. Transports without it get the sent audio as reference, plus a `TransportDegraded` event with the reason `aec_reference_degraded` | The early-reference mistake is at least reported. |
 | `fallback_policy="error"` | The default is a warning | See below. |
 | `--nr on` | RNNoise if it is installed, else nothing | Off unless you ask for it. |

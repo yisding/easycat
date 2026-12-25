@@ -331,7 +331,7 @@ nobody knows whether you were paying attention. For the model's memory it is clo
 
 | In this chapter | In EasyCat | What the difference prevents |
 |---|---|---|
-| `route_barge_in` | `TurnManager._handle_barge_in` in `session/turn_manager.py`, then `Session._begin_barge_in` | The same order: sound off, then your new turn with its pre-roll. The tidying up happens in the background, so a slow provider cannot hold up your next question. |
+| `route_barge_in` | `TurnManager._handle_barge_in` in `session/turn_manager.py`, then `TurnCancellation.begin_barge_in` in `session/_cancellation.py` | The same order: sound off, then your new turn with its pre-roll. The tidying up happens in the background, so a slow provider cannot hold up your next question. |
 | A flag that the reply checks | The flag (`CancelToken`), and the turn's task is cancelled as well | A reply that waits for the network would not see the flag. |
 | Empty one queue | Empty EasyCat's own outbound queue, then call `transport.clear_audio()` | On a phone or in a browser the sound is waiting at the other end. Twilio gets its `clear` message here. |
 | `wait_for_room`, with two seconds | The same with five seconds, for transports that keep a queue on this side. The rest waits in EasyCat's own queue. | A long answer would overflow the transport and lose its end. |

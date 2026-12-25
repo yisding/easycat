@@ -260,8 +260,8 @@ own once users interrupt. [Chapter 14](../14-bring-your-own-agent/) is about who
 
 | This chapter | EasyCat | What that prevents |
 |---|---|---|
-| waits for the whole answer | reads the agent's text as it is written and sends it on sentence by sentence (`session/_turn_runner.py`, `session/_tts_scheduler.py`) | seconds of silence that grow with the answer |
-| one loop does everything | the microphone has its own task for the whole call (`session/_audio_router.py`) | a bot that is deaf while it thinks |
+| waits for the whole answer | reads the agent's text as it is written and sends it on sentence by sentence (`session/_spoken_reply.py`, `session/_tts_scheduler.py`) | seconds of silence that grow with the answer |
+| one loop does everything | the microphone has its own task for the whole call (`session/_audio_input.py`) | a bot that is deaf while it thinks |
 | waits for the LLM as long as it takes | gives up after `TimeoutConfig.agent_timeout`, 30 seconds by default (`timeouts.py`) | a call that hangs on a stuck request |
 | no memory | the agent framework keeps the conversation, and EasyCat corrects it after an interruption | "How many people live where?" |
 | prints its own waterfall | `uv run easycat bundles show PATH` prints one per turn | guessing which step is slow |

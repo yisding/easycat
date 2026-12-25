@@ -1,17 +1,7 @@
-"""Coverage for the VoiceApp cross-connection isolation predicate.
+"""Which agents a server may use for every caller, because each session gets its own bridge.
 
-``is_reusable_agent_spec`` decides which high-level ``agent`` values a
-per-connection server may forward into a *fresh* ``EasyConfig`` for every
-connection. A declarative framework spec rebuilds an independent bridge per
-session (safe to reuse — the bridge, not the wrapped spec, owns per-session
-state); an already-built bridge/runner — or a runnable that pins a single
-conversation — carries per-session state and MUST be rejected so the caller
-routes it through a ``config_factory`` instead.
-
-This is the load-bearing guard for the "VoiceApp state isolated across
-connections" contract, so every branch is locked here. The SDK-free
-``_runnable_pins_conversation`` cases run in CI unconditionally; the
-per-framework cases self-skip when the SDK is absent.
+A bridge, a runner, or a runnable that is bound to one conversation is not one of them:
+the callers would share their history.
 """
 
 from __future__ import annotations

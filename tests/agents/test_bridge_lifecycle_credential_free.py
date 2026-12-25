@@ -98,7 +98,6 @@ class _GenericLifecycleWorkflow:
                 recorder.record_tool_call(
                     "result",
                     "lookup",
-                    result_ref="result-ref",
                     call_id="call-1",
                 )
                 yield "must not be delivered"
@@ -110,7 +109,7 @@ class _GenericLifecycleWorkflow:
             elif self.mode == "recorder_cleanup":
                 nested_cursor = ExecutionCursor(
                     unit_id="generic-nested",
-                    unit_kind=UnitKind.TOOL_CALL,
+                    unit_kind=UnitKind.WORKFLOW_NODE,
                 )
                 recorder.record_unit_entered(nested_cursor)
                 self.transient_items.add(nested_cursor.unit_id)

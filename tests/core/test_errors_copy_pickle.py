@@ -1,11 +1,4 @@
-"""EasyCatError must survive copy and pickle round-trips.
-
-Exceptions raised in ``ProcessPoolExecutor`` / ``multiprocessing`` workers are
-pickled back to the parent. ``EasyCatError.__init__`` takes
-``(error_code, message, **context)`` but passes only the rendered
-string to ``Exception.__init__``, so ``args`` alone cannot rebuild the
-instance; ``__reduce__`` restores it from instance state instead (gh 1261).
-"""
+"""An error can be copied and pickled, as when it comes from another process."""
 
 from __future__ import annotations
 

@@ -1,66 +1,7 @@
-"""BridgeTemplate — starter base class for new agent bridges.
-
-The :class:`~easycat.agents.base.AgentBridge`
-protocol is five methods, and the shipped bridges run 1,000+ lines
-because they translate large framework event vocabularies.  The
-*boilerplate*, however, is identical everywhere.  ``BridgeTemplate``
-owns it so a new bridge author implements exactly three things:
-
-1. :meth:`stream_events` — translate one framework turn into
-   :class:`~easycat.agents.base.AgentBridgeEvent` items
-   (event streaming).
-2. :meth:`truncate_reply` — cut the last assistant message down to what
-   the user heard before they interrupted.
-3. :meth:`snapshot_state` — a JSON-safe snapshot of framework state.
-
-Everything else is inherited:
-
-- the :meth:`invoke` cursor lifecycle, including the ``BaseException``
-  / ``safe_exit_cursor`` cleanup arm that keeps the recorder's strict
-  enter/exit stack invariant intact when ``AgentRunner`` cancels a
-  timed-out turn;
-- the public :meth:`apply_interruption`, which writes the journal records
-  around :meth:`truncate_reply`
-  (see :func:`~easycat.agents.journal_interruption`);
-- :meth:`_serialize_framework_state`, a secret-scrubbed JSON
-  serialization of :meth:`snapshot_state` for artifact storage;
-- safe no-op history methods (:meth:`append_note`,
-  :meth:`replace_last_assistant_text`, :meth:`reset`).
-
-Minimal example::
-
-    from easycat.agents import (
-        AgentBridgeEvent, BridgeTemplate, FrameworkStateSnapshot,
-    )
-
-    class MyFrameworkBridge(BridgeTemplate):
-        def __init__(self, agent) -> None:
-            super().__init__(display_name=type(agent).__name__)
-            self._agent = agent
-
-        async def stream_events(self, turn_input, recorder, cancel_token):
-            async for chunk in self._agent.stream(turn_input.text):
-                yield AgentBridgeEvent(kind="text_delta", text=chunk)
-
-        def truncate_reply(self, delivered_text: str) -> None:
-            self._agent.truncate(delivered_text)
-
-        def snapshot_state(self) -> FrameworkStateSnapshot:
-            return FrameworkStateSnapshot(
-                fields={"history_len": len(self._agent.history)},
-                kind="my_framework",
-            )
-
-Pair a finished bridge with
-:func:`~easycat.agents.factory.register_agent_detector`
-so ``EasyConfig(agent=my_framework_obj)`` picks it up automatically.
-``GenericWorkflowBridge`` is built on this template and is the
-in-tree reference implementation.
-"""
+"""The base class for a new agent bridge. The guide is docs/extending/agent-bridge.md."""
 
 from __future__ import annotations
 
-import time
 from collections.abc import AsyncIterator
 from typing import Any, ClassVar
 from uuid import uuid4
@@ -81,23 +22,15 @@ from easycat.cancel import CancelToken
 
 
 class BridgeTemplate:
-    """Concrete base class owning the boilerplate every bridge repeats.
+    """A bridge without the part that translates the framework.
 
-    Subclasses implement :meth:`stream_events`, :meth:`truncate_reply`, and
-    :meth:`snapshot_state`; everything else (cursor lifecycle, the
-    interruption journal records, scrubbed state serialization, safe
-    no-op history methods) is inherited.  Matches the ``STTBase`` /
-    ``TTSBase`` precedent: protocol for the contract, base class for
-    the shared plumbing.
+    A subclass writes :meth:`stream_events`, :meth:`truncate_reply` and
+    :meth:`snapshot_state`. It inherits the unit of each turn in the journal, the
+    records around an interruption, the serialized state without secrets, and history
+    methods that do nothing.
 
-    Optional extension surface: bridges that consume session-level
-    ``mcp_servers`` / ``model`` / ``api_key`` settings may additionally
-    implement ``configure_runtime`` — see the *configure_runtime
-    contract* section of
-    ``docs/teaching/14-bring-your-own-agent/README.md``.  It is not a
-    protocol member (and not defined here) because
-    ``AgentBridge`` is ``@runtime_checkable`` and most bridges
-    legitimately omit it.
+    To receive the ``mcp_servers`` of a session, add ``configure_runtime``. Its contract
+    is in ``docs/teaching/14-bring-your-own-agent/README.md``.
     """
 
     #: ``unit_kind`` stamped on the per-turn cursor; override per framework.
@@ -152,14 +85,9 @@ class BridgeTemplate:
         """Per-turn setup hook, called after the turn cursor is entered."""
 
     def _serialize_framework_state(self) -> bytes:
-        """Serialize framework state for artifact storage, scrubbed.
+        """Serialize :meth:`snapshot_state` for the journal, without secrets.
 
-        Default: JSON-encode :meth:`snapshot_state` fields after
-        recursively redacting secret-looking nested keys and sensitive
-        string values. Top-level keys that look like credentials are
-        still dropped entirely. Artifacts end up in debug bundles that
-        can be shared, so secrets must never be dumped. Override when
-        richer (still scrubbed!) state is available.
+        The result ends up in debug bundles that people share.
         """
         try:
             fields = self.snapshot_state().fields
@@ -179,16 +107,11 @@ class BridgeTemplate:
             unit_id=f"{self.TURN_UNIT_ID_PREFIX}-{uuid4().hex[:8]}",
             unit_kind=self.TURN_UNIT_KIND,
             display_name=self._display_name,
-            entered_at=time.monotonic_ns(),
             committable=False,
         )
         accumulated = AgentTextStream()
-        # ``turn_cursor`` centralizes the enter → error → BaseException →
-        # clean-exit ordering.  The ``BaseException`` arm matters because the
-        # default ``AgentRunner`` enforces its timeout by cancelling the pending
-        # ``__anext__()`` (and calling ``aclose()``), injecting
-        # ``asyncio.CancelledError`` / ``GeneratorExit`` here; the cm closes the
-        # still-open turn cursor defensively before re-raising.
+        # The unit is also closed when the runner cancels the turn. The recorder would
+        # refuse the next one otherwise.
         with recorder.turn_cursor(cursor):
             self._last_output = None
             self.on_turn_start(turn_input, recorder)
@@ -198,10 +121,8 @@ class BridgeTemplate:
                     accumulated.apply(ev)
                     yield ev
             finally:
-                # ``async for`` does not forward an early consumer
-                # ``aclose()`` (barge-in ``GeneratorExit``) into the delegated
-                # author generator; close it explicitly so its cleanup runs
-                # synchronously before a follow-up ``apply_interruption()``.
+                # A barge-in closes this generator, not the author's. Close that one now, so
+                # that its cleanup has run before ``apply_interruption()``.
                 await aclose_quietly(stream)
 
         yield AgentBridgeEvent(

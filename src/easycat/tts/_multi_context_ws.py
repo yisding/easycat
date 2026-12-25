@@ -47,14 +47,8 @@ from dataclasses import dataclass, field
 from typing import Any
 from uuid import uuid4
 
-from easycat._internal.task_scope import (
-    BackgroundTaskScope,
-    RuntimeMemberPolicy,
-    RuntimeScope,
-    RuntimeScopeState,
-    RuntimeTaskAction,
-    RuntimeTaskPolicy,
-)
+from easycat._internal.task_cohort import RuntimeMemberPolicy, RuntimeTaskAction, RuntimeTaskPolicy
+from easycat._internal.task_scope import BackgroundTaskScope, RuntimeScope, RuntimeScopeState
 
 logger = logging.getLogger(__name__)
 
@@ -74,12 +68,10 @@ _CLOSE_FINALIZER = "tts-socket-close"
 _TTS_RECEIVE_FINISH_POLICY = RuntimeTaskPolicy(
     graceful=RuntimeMemberPolicy(
         cohort="tts-receive",
-        signal_token=False,
         task_action=RuntimeTaskAction.FINISH,
     ),
     force=RuntimeMemberPolicy(
         cohort="tts-receive",
-        signal_token=False,
         task_action=RuntimeTaskAction.FINISH,
     ),
 )

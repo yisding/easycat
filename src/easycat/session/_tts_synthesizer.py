@@ -82,22 +82,9 @@ class TTSSynthesizer:
         self._audio_gate = audio_gate
         self._correlation_ids = correlation_ids
         self._direct_first_audio = direct_first_audio
-        # Optional TTSStage wrapper.  When bound, ``synthesize`` calls
-        # ``stage.execute(payload, ctx, turn)`` instead of the raw
-        # provider so the stage can journal start/complete/frame records
-        # and capture audio bytes as replay artifacts.
         self._stage: Any = None
         self._run_ctx_getter: Callable[[], Any] | None = None
         self._turn_getter: Callable[[], Any] | None = None
-
-    def replace_outbound_queue(self, queue: BoundedAudioQueue) -> None:
-        """Swap the outbound queue (used by Session.start when re-creating it).
-
-        Mirrors :meth:`AudioRouter.replace_outbound_queue`; both the
-        synthesizer (producer) and the router (drain) must point at the
-        same instance after Session rebuilds the queue post-teardown.
-        """
-        self._outbound_queue = queue
 
     def bind_stage(
         self,
@@ -106,12 +93,7 @@ class TTSSynthesizer:
         run_ctx_getter: Callable[[], Any],
         turn_getter: Callable[[], Any],
     ) -> None:
-        """Attach a :class:`TTSStage` wrapper for journal + artifact capture.
-
-        The getters defer RunContext / TurnContext lookup to call time so
-        stage records are stamped with the currently-active turn rather
-        than a snapshot taken during Session construction.
-        """
+        """Run the provider through a :class:`TTSStage`, which journals it."""
         self._stage = stage
         self._run_ctx_getter = run_ctx_getter
         self._turn_getter = turn_getter
@@ -135,30 +117,12 @@ class TTSSynthesizer:
         start_barrier: asyncio.Event | None = None,
         progress: TTSSynthResult | None = None,
     ) -> TTSSynthResult:
-        """Synthesize text and stream audio to the outbound queue.
+        """Speak ``payload`` until it is done, ``token`` is cancelled or ``is_active`` says no.
 
-        Iterates the provider's audio events, emits EasyCat-level events,
-        and queues audio chunks for transport.
-
-        Args:
-            payload: Text payload to synthesize.
-            token: CancelToken to check between chunks.
-            is_active: Optional predicate; iteration stops when it returns False.
-            bypass_gate: Whether to bypass the audio gate.
-            start_barrier: Optional one-shot barrier held before the first
-                provider event is processed. The provider request and first
-                receive can run while the barrier is closed, but no EasyCat
-                event or outbound audio is released until it opens.
-            progress: Optional result object to fill in as audio arrives, so
-                a caller whose synthesis is cancelled can still see how much
-                was produced. The same object is returned on success.
-
-        Returns:
-            TTSSynthResult indicating whether audio was produced.
-
-        Raises:
-            TTSTimeoutError: If first-byte timeout is exceeded.
-            Exception: Any other TTS provider error (propagated to caller).
+        ``start_barrier`` holds back the events and the audio, but not the request
+        to the provider. ``progress`` is filled in on the way and returned, so that
+        a caller who cancels this can see how far it came. Whatever the provider
+        raises goes to the caller.
         """
         result = progress if progress is not None else TTSSynthResult()
         # Snapshot the gate state at the start of synthesis.
@@ -183,10 +147,7 @@ class TTSSynthesizer:
                 event_bus=self._event_bus,
             )
 
-        # Consume under aclosing() so breaking the loop (cancellation /
-        # inactivity / barge-in) deterministically finalizes the timeout
-        # wrapper and the underlying provider stream instead of deferring
-        # their cleanup to non-deterministic GC.
+        # Close the provider's stream now when the loop breaks, not at some later GC.
         async with contextlib.aclosing(tts_iter) as tts_stream:
             async for tts_event in _with_start_barrier(tts_stream, start_barrier):
                 if token and token.is_cancelled:

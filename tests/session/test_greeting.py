@@ -9,12 +9,11 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from easycat.config import EasyConfig, create_session
 from easycat.events import CallAnswered
 from easycat.session import Session
 from easycat.telephony.config import OutboundCallConfig, TelephonyConfig
-from easycat.testing.scripted import ScriptedAgent
-from tests._fakes import FakeSTT, FakeTransport, FakeTTS, FakeVAD
+from tests._fakes import FakeTransport
+from tests._sessions import make_session
 
 GREETING = "Hello! How can I help?"
 
@@ -43,17 +42,7 @@ class _Server(_Listening):
 
 
 def _session(transport: Any, **settings: Any) -> Session:
-    session = create_session(
-        EasyConfig(
-            agent=ScriptedAgent(),
-            transport=transport,
-            stt=FakeSTT(),
-            tts=FakeTTS(),
-            vad=FakeVAD(),
-            greeting=GREETING,
-            **settings,
-        )
-    )
+    session = make_session(transport, greeting=GREETING, **settings)
     session.synthesize_bypass = AsyncMock()  # type: ignore[method-assign]
     return session
 

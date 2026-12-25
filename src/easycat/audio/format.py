@@ -46,29 +46,22 @@ PCM16_MONO_48K = AudioFormat(sample_rate=48000, channels=1, sample_width=2)
 class AudioChunk:
     """A chunk of raw audio with format metadata.
 
-    The ``_easycat_*`` fields are internal outbound-routing metadata stamped by
-    :class:`~easycat.session._audio_router.AudioRouter` as a chunk leaves the
-    pipeline. They let buffered/reporting transports (which emit a bare
-    ``TransportAudioDelivered`` callback later) re-attribute a delivered chunk
-    to the originating session and turn, and let the outbound drain loop tell
-    replay chunks apart from ordinary synthesis audio. They default to unset so
-    inbound and freshly synthesized chunks carry no ownership claim.
+    The session sets the ``_easycat_*`` fields when it sends a chunk. A transport
+    that reports delivery later, with ``TransportAudioDelivered``, hands them back,
+    and the session then knows which turn the audio belongs to.
     """
 
     data: bytes
     format: AudioFormat
     timestamp: float = field(default_factory=time.monotonic)
-    # Outbound-routing metadata (see class docstring); stamped by AudioRouter.
-    # Kept out of ``repr``/``__eq__`` so two chunks with identical audio compare
-    # equal regardless of routing metadata, matching the prior side-channel
-    # (setattr) behavior these fields replaced.
+    # Not compared: two chunks with the same audio are equal, whoever sent them.
     _easycat_replay_chunk: bool = field(default=False, repr=False, compare=False)
     _easycat_session_id: str | None = field(default=None, repr=False, compare=False)
     _easycat_turn_id: str | None = field(default=None, repr=False, compare=False)
     _easycat_turn_ref: TurnContext | None = field(default=None, repr=False, compare=False)
     _easycat_capture_allowed: bool | None = field(default=None, repr=False, compare=False)
     # In-band DTMF tone frame (never turn audio). Reporting transports that
-    # re-chunk outbound audio copy it onto delivered chunks so the router can
+    # re-chunk outbound audio copy it onto delivered chunks so the session can
     # keep tones out of turn accounting and mask them under PII redaction.
     _easycat_dtmf_tone: bool = field(default=False, repr=False, compare=False)
     # Last frame of an in-band DTMF burst: a buffering transport may start

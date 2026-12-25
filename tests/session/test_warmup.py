@@ -75,7 +75,6 @@ class _BlockingWarmup:
         await self._release.wait()
 
 
-@pytest.mark.asyncio
 async def test_audio_resampling_warmup_loads_resampler_off_event_loop(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -95,7 +94,6 @@ async def test_audio_resampling_warmup_loads_resampler_off_event_loop(
     assert worker_threads[0] != event_loop_thread
 
 
-@pytest.mark.asyncio
 async def test_warmup_runner_calls_supported_components_and_records_completion() -> None:
     calls: list[str] = []
     sink = _JournalSink()
@@ -122,7 +120,6 @@ async def test_warmup_runner_calls_supported_components_and_records_completion()
     ]
 
 
-@pytest.mark.asyncio
 async def test_warmup_runner_runs_supported_components_concurrently() -> None:
     started: list[str] = []
     all_started = asyncio.Event()
@@ -163,7 +160,6 @@ async def test_warmup_runner_runs_supported_components_concurrently() -> None:
     assert [c["component"] for c in sink.records[0]["data"]["components"]] == ["stt", "agent"]
 
 
-@pytest.mark.asyncio
 async def test_warmup_runner_noops_when_disabled() -> None:
     calls: list[str] = []
     sink = _JournalSink()
@@ -193,7 +189,6 @@ class _HangingWarmup:
             raise
 
 
-@pytest.mark.asyncio
 async def test_warmup_runner_fails_fast_and_cancels_hung_sibling() -> None:
     started = asyncio.Event()
     hanging = _HangingWarmup(started=started)
@@ -225,7 +220,6 @@ async def test_warmup_runner_fails_fast_and_cancels_hung_sibling() -> None:
     assert sink.records[0]["data"]["component"] == "stt"
 
 
-@pytest.mark.asyncio
 async def test_warmup_runner_records_failure_and_reraises() -> None:
     sink = _JournalSink()
     runner = WarmupRunner(

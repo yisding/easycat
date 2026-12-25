@@ -3,25 +3,20 @@
 from __future__ import annotations
 
 import threading
+from collections.abc import AsyncIterator, Iterator
 from typing import Any
 
 import pytest
 
+from easycat.agents.base import AgentTurnInput, BridgeInputError
+from easycat.agents.langgraph import LangGraphBridge
+from easycat.journal import InMemoryRingBuffer
 from tests.agents._recorder_support import make_recorder
 
-from ._langgraph_bridge_support import (
-    AgentTurnInput,
-    BridgeInputError,
-    InMemoryRingBuffer,
-    LangGraphBridge,
-    _MockCompiledGraph,
-    _MockMessage,
-    _MockState,
-    _model_stream,
-)
+from ._langgraph_bridge_support import _MockCompiledGraph, _MockMessage, _MockState, _model_stream
 
 
-class _AsyncOnlyGraph(_MockCompiledGraph):
+class _AnsweredGraph(_MockCompiledGraph):
     def __init__(self) -> None:
         state = _MockState(
             values={
@@ -29,83 +24,34 @@ class _AsyncOnlyGraph(_MockCompiledGraph):
                     _MockMessage("user", "question"),
                     _MockMessage("assistant", "partial answer", message_id="answer"),
                 ]
-            },
-            checkpoint_id="cp-1",
+            }
         )
         super().__init__([_model_stream("partial answer")], state=state)
-        self.async_get_calls = 0
-        self.async_update_calls: list[dict[str, Any]] = []
-        self.async_update_configs: list[dict[str, Any]] = []
-        self.async_history_calls = 0
-        self.sync_calls: list[str] = []
-
-    def get_state(self, config: dict[str, Any]) -> _MockState:
-        self.sync_calls.append("get_state")
-        raise AssertionError("sync get_state must not be called")
-
-    def update_state(self, config: dict[str, Any], values: dict[str, Any]) -> dict[str, Any]:
-        self.sync_calls.append("update_state")
-        raise AssertionError("sync update_state must not be called")
-
-    def get_state_history(self, config: dict[str, Any]) -> Any:
-        self.sync_calls.append("get_state_history")
-        raise AssertionError("sync get_state_history must not be called")
-
-    async def aget_state(self, config: dict[str, Any]) -> _MockState:
-        self.async_get_calls += 1
-        return self._state
-
-    async def aupdate_state(
-        self, config: dict[str, Any], values: dict[str, Any]
-    ) -> dict[str, Any]:
-        self.async_update_configs.append(config)
-        self.async_update_calls.append(values)
-        for new_msg in values.get("messages", []):
-            new_id = getattr(new_msg, "id", None)
-            messages = self._state.values["messages"]
-            for index, old_msg in enumerate(messages):
-                if new_id and getattr(old_msg, "id", None) == new_id:
-                    messages[index] = new_msg
-                    break
-            else:
-                messages.append(new_msg)
-        return {"configurable": {"thread_id": "t-1", "checkpoint_id": "cp-2"}}
-
-    async def aget_state_history(self, config: dict[str, Any]):
-        self.async_history_calls += 1
-        yield self._state
 
 
-@pytest.mark.asyncio
-async def test_async_only_graph_uses_async_state_apis_and_flushes_queued_rewrite() -> None:
-    graph = _AsyncOnlyGraph()
+async def test_a_staged_rewrite_is_written_before_the_next_turn() -> None:
+    graph = _AnsweredGraph()
     bridge = LangGraphBridge(graph)
 
     async for _ in bridge.invoke(AgentTurnInput.from_text("one"), make_recorder()):
         pass
 
-    assert graph.async_get_calls
-    assert graph.async_history_calls
-    assert graph.sync_calls == []
-
     bridge.apply_interruption("partial")
     bridge.apply_interruption("", note="[user interrupted]")
-    assert graph.async_update_calls == []
+    assert graph.update_state_calls == []
 
     async for _ in bridge.invoke(AgentTurnInput.from_text("two"), make_recorder()):
         pass
 
-    assert len(graph.async_update_calls) == 2
+    assert len(graph.update_state_calls) == 2
     assert graph._state.values["messages"][-2].content == "partial..."
     note = graph._state.values["messages"][-1]
     note_content = note.get("content") if isinstance(note, dict) else note.content
     assert note_content == "[user interrupted]"
-    assert graph.sync_calls == []
 
 
-@pytest.mark.asyncio
 async def test_aclose_flushes_final_rewrite_and_interruption_note() -> None:
-    graph = _AsyncOnlyGraph()
+    graph = _AnsweredGraph()
     bridge = LangGraphBridge(graph)
     async for _ in bridge.invoke(AgentTurnInput.from_text("one"), make_recorder()):
         pass
@@ -115,7 +61,7 @@ async def test_aclose_flushes_final_rewrite_and_interruption_note() -> None:
 
     await bridge.aclose()
 
-    assert len(graph.async_update_calls) == 2
+    assert len(graph.update_state_calls) == 2
     assert graph._state.values["messages"][-2].content == "partial..."
     note = graph._state.values["messages"][-1]
     note_content = note.get("content") if isinstance(note, dict) else note.content
@@ -123,9 +69,8 @@ async def test_aclose_flushes_final_rewrite_and_interruption_note() -> None:
     assert bridge._pending_state_mutations == []
 
 
-@pytest.mark.asyncio
 async def test_async_interruption_boundary_waits_for_persisted_state() -> None:
-    graph = _AsyncOnlyGraph()
+    graph = _AnsweredGraph()
     journal = InMemoryRingBuffer(capacity=100)
     recorder = make_recorder(journal)
     bridge = LangGraphBridge(graph)
@@ -149,7 +94,7 @@ async def test_async_interruption_boundary_waits_for_persisted_state() -> None:
     assert graph._state.values["messages"][-1].content == "partial..."
 
 
-class _FailingAsyncUpdateGraph(_AsyncOnlyGraph):
+class _FailingAsyncUpdateGraph(_AnsweredGraph):
     async def aupdate_state(
         self,
         config: dict[str, Any],
@@ -158,7 +103,6 @@ class _FailingAsyncUpdateGraph(_AsyncOnlyGraph):
         raise RuntimeError("async state update failed")
 
 
-@pytest.mark.asyncio
 async def test_async_interruption_failure_records_failure_without_success_boundary() -> None:
     graph = _FailingAsyncUpdateGraph()
     journal = InMemoryRingBuffer(capacity=100)
@@ -181,7 +125,7 @@ async def test_async_interruption_failure_records_failure_without_success_bounda
     assert bridge._pending_state_mutations == []
 
 
-class _FailsOnceAsyncUpdateGraph(_AsyncOnlyGraph):
+class _FailsOnceAsyncUpdateGraph(_AnsweredGraph):
     failures_left = 1
 
     async def aupdate_state(
@@ -195,7 +139,6 @@ class _FailsOnceAsyncUpdateGraph(_AsyncOnlyGraph):
         return await super().aupdate_state(config, values)
 
 
-@pytest.mark.asyncio
 async def test_async_interruption_without_a_recorder_is_retried_after_a_failed_write() -> None:
     graph = _FailsOnceAsyncUpdateGraph()
     bridge = LangGraphBridge(graph)
@@ -212,9 +155,8 @@ async def test_async_interruption_without_a_recorder_is_retried_after_a_failed_w
     assert bridge._pending_state_mutations == []
 
 
-@pytest.mark.asyncio
 async def test_reset_preserves_pending_write_for_original_thread() -> None:
-    graph = _AsyncOnlyGraph()
+    graph = _AnsweredGraph()
     bridge = LangGraphBridge(graph)
     async for _ in bridge.invoke(AgentTurnInput.from_text("one"), make_recorder()):
         pass
@@ -226,49 +168,61 @@ async def test_reset_preserves_pending_write_for_original_thread() -> None:
 
     await bridge.aclose()
 
-    flushed_config = graph.async_update_configs[-1]["configurable"]
-    assert flushed_config["thread_id"] == original_thread_id
+    config, _values = graph.update_state_calls[-1]
+    assert config["configurable"]["thread_id"] == original_thread_id
     assert graph._state.values["messages"][-1].content == "normalized"
     assert bridge._last_checkpoint_id is None
 
 
-class _ThreadTrackingGraph(_MockCompiledGraph):
+class _SyncSaverGraph(_AnsweredGraph):
+    """A graph with a saver such as ``SqliteSaver``, whose async methods raise."""
+
     def __init__(self) -> None:
-        super().__init__([_model_stream("answer")])
-        self.state_threads: list[int] = []
-        self.history_threads: list[int] = []
+        super().__init__()
+        self.calls: dict[str, int] = {}
+
+    async def aget_state(self, config: dict[str, Any]) -> _MockState:
+        raise NotImplementedError
+
+    async def aupdate_state(self, config: dict[str, Any], values: dict[str, Any]) -> Any:
+        raise NotImplementedError
+
+    async def aget_state_history(self, config: dict[str, Any]) -> AsyncIterator[_MockState]:
+        raise NotImplementedError
+        yield
 
     def get_state(self, config: dict[str, Any]) -> _MockState:
-        self.state_threads.append(threading.get_ident())
-        return super().get_state(config)
+        self.calls["get_state"] = threading.get_ident()
+        return self._state
 
-    def get_state_history(self, config: dict[str, Any]) -> Any:
-        self.history_threads.append(threading.get_ident())
-        return super().get_state_history(config)
+    def update_state(self, config: dict[str, Any], values: dict[str, Any]) -> dict[str, Any]:
+        self.calls["update_state"] = threading.get_ident()
+        return {"configurable": {"checkpoint_id": "cp-2"}}
+
+    def get_state_history(self, config: dict[str, Any]) -> Iterator[_MockState]:
+        self.calls["get_state_history"] = threading.get_ident()
+        return iter([self._state])
 
 
-@pytest.mark.asyncio
-async def test_sync_state_apis_run_outside_the_event_loop_thread() -> None:
-    event_loop_thread = threading.get_ident()
-    graph = _ThreadTrackingGraph()
+async def test_a_sync_saver_is_called_outside_the_event_loop_thread() -> None:
+    graph = _SyncSaverGraph()
+    bridge = LangGraphBridge(graph)
 
-    async for _ in LangGraphBridge(graph).invoke(
-        AgentTurnInput.from_text("question"), make_recorder()
-    ):
+    async for _ in bridge.invoke(AgentTurnInput.from_text("question"), make_recorder()):
         pass
+    bridge.apply_interruption("partial")
+    await bridge.aclose()
 
-    assert graph.state_threads
-    assert graph.history_threads
-    assert all(thread_id != event_loop_thread for thread_id in graph.state_threads)
-    assert all(thread_id != event_loop_thread for thread_id in graph.history_threads)
+    assert set(graph.calls) == {"get_state", "get_state_history", "update_state"}
+    assert threading.get_ident() not in graph.calls.values()
+    assert bridge._last_checkpoint_id == "cp-2"
 
 
-class _BrokenAsyncGraph(_AsyncOnlyGraph):
+class _BrokenAsyncGraph(_AnsweredGraph):
     async def aget_state(self, config: dict[str, Any]) -> _MockState:
         raise RuntimeError("async checkpointer unavailable")
 
 
-@pytest.mark.asyncio
 async def test_async_state_failure_is_recorded_in_the_framework_journal() -> None:
     journal = InMemoryRingBuffer(capacity=100)
     bridge = LangGraphBridge(_BrokenAsyncGraph())
@@ -282,8 +236,7 @@ async def test_async_state_failure_is_recorded_in_the_framework_journal() -> Non
     assert framework_errors[-1].error.message == "async checkpointer unavailable"
 
 
-@pytest.mark.asyncio
-async def test_real_compiled_graph_runs_through_async_state_surface() -> None:
+async def test_a_real_compiled_graph_answers_and_keeps_its_history() -> None:
     pytest.importorskip("langgraph")
     from langchain_core.messages import AIMessage
     from langgraph.checkpoint.memory import InMemorySaver
@@ -303,7 +256,6 @@ async def test_real_compiled_graph_runs_through_async_state_surface() -> None:
         async for event in bridge.invoke(AgentTurnInput.from_text("question"), make_recorder())
     ]
 
-    assert bridge._async_state_surface
     assert events[-1].kind == "done"
     assert events[-1].text == "real graph answer"
 

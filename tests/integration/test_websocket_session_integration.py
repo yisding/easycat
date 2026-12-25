@@ -8,7 +8,6 @@ import pytest
 import websockets
 
 from easycat.agents.base import AgentBridgeEvent
-from easycat.config import create_session
 from easycat.events import AgentDelta, Interruption, STTFinal, TurnStarted
 from easycat.transports import WebSocketConnectionTransport, WebSocketTransportConfig
 from tests._bridge_helpers import _TestBridgeBase
@@ -19,10 +18,9 @@ from .harness import (
     ScriptedSTT,
     ScriptedVAD,
     make_chunk,
-    make_test_config,
-    patch_provider_factories,
     recv_ws_binary,
     recv_ws_json,
+    voice_session,
 )
 
 
@@ -33,16 +31,13 @@ class TwoSentenceStreamingAgent(_TestBridgeBase):
         yield AgentBridgeEvent(kind="done", text="First sentence. Second sentence.")
 
 
-@pytest.mark.asyncio
 @pytest.mark.integration_socket
-async def test_create_session_websocket_streaming_barge_in(
-    monkeypatch: pytest.MonkeyPatch,
+async def test_a_barge_in_over_a_websocket(
     unused_tcp_port_factory: Callable[[], int],
 ) -> None:
     stt = ScriptedSTT(["hello websocket"])
     tts = RecordingTTS(chunk_sizes=(640, 640), chunk_delay_s=0.05)
     vad = ScriptedVAD(["start", "stop", "start"])
-    patch_provider_factories(monkeypatch, stt=stt, tts=tts, vad=vad)
 
     port = unused_tcp_port_factory()
     server_result: asyncio.Future[dict[str, object]] = asyncio.get_running_loop().create_future()
@@ -52,9 +47,7 @@ async def test_create_session_websocket_streaming_barge_in(
             ws,
             WebSocketTransportConfig(audio_format=make_chunk().format),
         )
-        session = create_session(
-            make_test_config(transport=transport, agent=TwoSentenceStreamingAgent())
-        )
+        session = voice_session(transport, TwoSentenceStreamingAgent(), stt=stt, tts=tts, vad=vad)
         collector = EventCollector(session.event_bus)
         collector.subscribe(TurnStarted, STTFinal, AgentDelta, Interruption)
 

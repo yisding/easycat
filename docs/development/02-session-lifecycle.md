@@ -66,7 +66,7 @@ flowchart TD
     BUILD["build_components(session, cfg)"]
     CTX["RunContext + no-turn TurnContext"]
     STAGES["7 stages"]
-    COLLAB["AudioRouter\nSTTCommitter\nTTSScheduler\nTurnRunner\nGreetingController"]
+    COLLAB["AudioInput, AudioOutput\nSTTCommitter\nTTSScheduler\nTurnRunner\nGreetingController"]
     SUBS["EventBus subscriptions\nTurnManager bindings"]
     BUNDLE["SessionComponents"]
 
@@ -93,10 +93,18 @@ The main collaborators have narrow responsibilities:
 
 | Collaborator | Owns | Does not own |
 | --- | --- | --- |
-| [`AudioRouter`](../../src/easycat/session/_audio_router.py) | ingress, outbound queue drain, transport delivery accounting, AEC reference feed | turn policy or agent history |
-| [`STTCommitter`](../../src/easycat/session/_stt_committer.py) | STT event consumption, segment commits, stream teardown | stream start and pre-roll priming (TurnRunner), or when a user turn semantically ends |
+| [`AudioInput`](../../src/easycat/session/_audio_input.py) | the receive loop: AEC, noise reduction, VAD and the STT feed | when a turn starts or ends (`TurnManager`) |
+| [`AudioOutput`](../../src/easycat/session/_audio_output.py) | outbound queue drain, transport delivery accounting, waits for playback | turn policy or agent history |
+| [`EchoReference`](../../src/easycat/session/_echo_reference.py) | what the bot played, for the echo canceller | the canceller itself (`AudioStage`) |
+| [`DtmfBursts`](../../src/easycat/session/_dtmf_burst.py) | key tones that no other audio may split | how a tone sounds (`audio/dtmf_tones.py`) |
+| [`STTCommitter`](../../src/easycat/session/_stt_committer.py) | STT event consumption, segment commits, stream teardown | stream start and pre-roll priming (TurnStart), or when a user turn semantically ends |
 | [`TTSScheduler`](../../src/easycat/session/_tts_scheduler.py) | TTS payload preparation, synthesis scheduling, TTS cancellation | agent stream grammar |
-| [`TurnRunner`](../../src/easycat/session/_turn_runner.py) | turn-start STT stream priming plus transcript-to-agent-to-TTS orchestration for voice and text turns; interruption history application on cancelled-turn unwind | raw transport receive loop |
+| [`TurnStart`](../../src/easycat/session/_turn_start.py) | opening a turn of the caller and priming its STT stream | when a turn starts (`TurnManager`) |
+| [`TurnRunner`](../../src/easycat/session/_turn_runner.py) | the final transcript, and that no two turns use the agent at once | raw transport receive loop |
+| [`SpokenReply`](../../src/easycat/session/_spoken_reply.py) | the agent stream and its synthesis, and the interruption notice to the agent | how text is cut into sentences (`_streaming`) |
+| [`ApplicationTurns`](../../src/easycat/session/_application_turns.py) | `send_text()` and `prompt_agent()` | turns of the caller |
+| [`TurnCancellation`](../../src/easycat/session/_cancellation.py) | barge-in and every other way to silence the bot | whether a barge-in happened (`TurnManager`) |
+| [`SessionLifecycle`](../../src/easycat/session/_lifecycle.py) | the order of start and stop | the state flags, which `Session` holds |
 | [`GreetingController`](../../src/easycat/session/_greeting.py) | the one greeting, at the start or when a call is answered | general agent turns |
 | [`SessionJournalSink`](../../src/easycat/session/_journal_sink.py) | event-to-record projection | application reaction to events |
 
@@ -118,7 +126,7 @@ frozen `SessionWiringContext` of typed getters and callbacks:
 flowchart LR
     SESSION["Session\nmutable live state"]
     WIRING["SessionWiringContext\nlate-binding callables"]
-    ROUTER["AudioRouter"]
+    ROUTER["AudioInput\nAudioOutput"]
     COMMIT["STTCommitter"]
     SCHED["TTSScheduler"]
     RUNNER["TurnRunner"]
@@ -191,7 +199,7 @@ sequenceDiagram
     participant W as WarmupRunner
     participant H as Helpers
     participant T as Transport
-    participant R as AudioRouter
+    participant R as AudioInput, AudioOutput
     participant X as RuntimeScope
 
     C->>S: await start()
@@ -218,9 +226,9 @@ outbound, helpers, and the transport. Startup cancellation is
 not permission to leak partially opened resources.
 
 Read the ordering tests in
-[`tests/session/test_session_lifecycle_teardown.py`](../../tests/session/test_session_lifecycle_teardown.py)
+[`tests/session/test_session_start.py`](../../tests/session/test_session_start.py)
 and the broader lifecycle scenarios in
-[`tests/integration/test_session_lifecycle_e2e.py`](../../tests/integration/test_session_lifecycle_e2e.py).
+[`tests/integration/test_hang_up.py`](../../tests/integration/test_hang_up.py).
 
 ## 2.6 Background Task Ownership
 
@@ -341,10 +349,53 @@ bounded. Late cleanup tasks may still need them. Do not detach a
 cancellation-resistant task and call the session stopped; the owner must
 continue to own it or terminate the resource boundary that contains it.
 
+`stop()` runs against every other part of a session, so the tests of its
+guarantees are spread over several files. Each of these has a test. Move a test
+if you like, but do not delete it without a replacement.
+
+[`test_session_stop.py`](../../tests/session/test_session_stop.py):
+
+- it disconnects the transport, and does nothing to a session that has stopped;
+- it closes each provider once, finalizes and closes the journal once, and
+  leaves open an outbound queue that belongs to the caller;
+- the handlers of an interruption finish while the providers and the journal are
+  still open;
+- a failed or cancelled stop blocks a restart until it is repeated, and the
+  repeated stop closes what is left;
+- force takes over from a graceful stop that hangs;
+- a stop called from inside a turn cancels the other work, and not itself; and
+- a caller that waits for a running stop keeps its own cancellation.
+
+Other files:
+
+- force cancels a start that is still running, and a start that ignores the
+  cancellation cannot bring the session back
+  ([`test_session_start.py`](../../tests/session/test_session_start.py));
+- the closing steps keep their order, and force signals every task before it
+  waits for one
+  ([`test_session_stop_ordering.py`](../../tests/session/test_session_stop_ordering.py));
+- a graceful stop lets a prompt finish and refuses a second one, and force
+  cancels it ([`test_prompt_agent.py`](../../tests/session/test_prompt_agent.py));
+- a text turn that waited checks again whether the session is stopping
+  ([`test_application_turns.py`](../../tests/session/test_application_turns.py));
+- early agent work is cancelled before the agent closes
+  ([`test_preemptive.py`](../../tests/session/test_preemptive.py));
+- a delayed STT commit is cancelled and recorded, and the journal and the bundle
+  export still work afterwards
+  ([`test_session_journal_accounting.py`](../../tests/session/test_session_journal_accounting.py));
+- the session takes its own event handlers off the bus, and no others, also when
+  it fails
+  ([`test_session_event_bus_playback.py`](../../tests/session/test_session_event_bus_playback.py));
+- the emergency export forgets the session
+  ([`test_emergency_export.py`](../../tests/session/test_emergency_export.py)); and
+- `async with` leaves through a forced stop, and `wait_ended()` returns once the
+  stop has finished
+  ([`test_async_context_manager.py`](../../tests/session/test_async_context_manager.py)).
+
 The accepted lifecycle contract and postmortem surface are summarized in the
 [session lifecycle reference](../reference/session-lifecycle.md). The
-force-escalation and streaming-prompt cases are tested in
-[`tests/session/test_session_streaming_behavior.py`](../../tests/session/test_session_streaming_behavior.py).
+force-escalation and prompt cases are tested in
+[`tests/session/test_prompt_agent.py`](../../tests/session/test_prompt_agent.py).
 
 ## 2.8 Postmortem State
 

@@ -56,23 +56,10 @@ class AudioStage(ProviderStage):
         ctx: RunContext,
         turn: TurnContext,
     ) -> None:
-        """Journal one AEC far-end reference frame (the bot playback fed to AEC).
+        """Journal a frame of what the echo canceller subtracts from the microphone.
 
-        The reference (far-end) audio handed to the echo canceller is the one
-        leg of the AEC chain that the pipeline never journals on its own: the
-        captured mic-in lands as the audio stage's ``stage_start`` ``input_ref``
-        and the post-AEC result as its ``stage_complete`` ``output_ref``, but
-        the bot's own playback subtracted from the mic is fed straight into the
-        canceller as a delivery side effect.  Capturing it under
-        :data:`AEC_REFERENCE_FRAME_NAME` (mirroring TTSStage's ``tts_frame``)
-        lets the debugger align all three tracks on the timeline and compute
-        ERLE / double-talk / self-echo.
-
-        This is best-effort and additive: the caller invokes it only when AEC
-        is enabled and an artifact store is present, and when there is nothing
-        to store (no store, empty payload, or over the size cap) the frame is
-        simply skipped — no record, no raise.  A capture failure must never
-        disturb the live audio delivery path.
+        The microphone and the result are in the records of this stage. With this
+        one the debugger shows all three, and how much echo is left.
         """
         if not captures_verbose_stage_io(ctx):
             return
@@ -87,9 +74,3 @@ class AudioStage(ProviderStage):
             output_ref=ref,
             data_extra=audio_frame_fields(chunk),
         )
-
-    def _state_fields(self) -> dict[str, Any]:
-        fields: dict[str, Any] = {"noise_reducer": type(self._provider).__name__}
-        if self._echo_canceller is not None:
-            fields["echo_canceller"] = type(self._echo_canceller).__name__
-        return fields

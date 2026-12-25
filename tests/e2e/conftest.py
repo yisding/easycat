@@ -1,16 +1,8 @@
-"""Shared fixtures for end-to-end tests.
+"""Utterances, servers and sessions for the end-to-end tests.
 
-Voice fixtures: a session-scoped fixture that renders a handful of real
-utterances via OpenAI TTS (16 kHz PCM16) and caches them on disk. Tests
-that need voice audio depend on this fixture; it skips the whole test
-suite if ``OPENAI_API_KEY`` isn't present.
-
-Server helpers: ``start_ws_server`` and ``start_twilio_server`` spin up
-a real localhost WebSocket server bound to a free port, wire a
-session-factory callback into the handler, and return a handle the test
-can connect to. The handler saves the constructed ``Session`` on the
-handle so tests can inspect its ``journal`` after the turn, including
-after a clean ``session.stop()``.
+``voice_fixtures`` renders the utterances once per run with OpenAI, and skips the test without
+a key. The server factories keep the session on their handle, so that a test can read its
+journal after the call.
 """
 
 from __future__ import annotations
@@ -19,7 +11,7 @@ import asyncio
 import os
 import pathlib
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any
 
 import pytest
@@ -123,11 +115,7 @@ def _bound_server_port(server: Any) -> int:
 
 
 async def _start_ws_server(session_builder: SessionBuilder) -> WSServerHandle:
-    """Start a real localhost ws:// server that invokes ``session_builder``
-    for each incoming connection. The builder is given the websocket and
-    should return (session, handler_coroutine). This helper runs
-    ``session.start()`` and keeps the handler alive until the client
-    disconnects."""
+    """Serve on a free port. Each connection gets a session of its own until the client leaves."""
     import websockets
 
     handle = WSServerHandle(port=0, url="")
@@ -161,11 +149,7 @@ _TEARDOWN_TIMEOUT_S = 5.0
 
 
 async def _stop_ws_server(handle: WSServerHandle) -> None:
-    # Every wait here is bounded. Teardown runs in a fixture finalizer, so an
-    # unbounded await does not fail the test that caused it -- it hangs the
-    # worker until the global pytest timeout force-exits the process, which
-    # costs the whole run a worker and blames whichever test happened to be
-    # holding the fixture.
+    # Every wait here is bounded. One that never ends would take the whole pytest worker along.
     sessions = getattr(handle, "_sessions_to_stop", None) or []
     for session in sessions:
         try:
@@ -175,11 +159,7 @@ async def _stop_ws_server(handle: WSServerHandle) -> None:
     if handle.server is not None:
         handle.server.close()
         try:
-            # ``wait_closed()`` waits for every live connection handler to
-            # return. A handler parked in ``session.start()`` or
-            # ``ws.wait_closed()`` never does, so this must not be unbounded:
-            # the sockets are already closed by ``close()`` above, and a
-            # leaked handler task is a far cheaper failure than a dead worker.
+            # It waits for every handler, and one that hangs in ``start()`` never returns.
             await asyncio.wait_for(handle.server.wait_closed(), timeout=_TEARDOWN_TIMEOUT_S)
         except Exception:  # noqa: BLE001, S110 intentional boundary or best-effort cleanup
             pass
@@ -187,16 +167,10 @@ async def _stop_ws_server(handle: WSServerHandle) -> None:
 
 @pytest_asyncio.fixture
 async def ws_server_factory():
-    """Async factory for spinning up WebSocket test servers.
+    """Start WebSocket servers: ``handle = await ws_server_factory(build)``.
 
-    Usage::
-
-        async def build(ws):
-            transport = WebSocketConnectionTransport(ws)
-            return create_session(EasyConfig(..., transport=transport))
-
-        handle = await ws_server_factory(build)
-        # handle.url, handle.session
+    ``build`` is an async function that gets the socket and returns a session. The handle has the
+    ``url`` to connect to and, once a client has connected, the ``session``.
     """
     handles: list[WSServerHandle] = []
 
@@ -224,48 +198,16 @@ def build_live_session(
     debug: str = "full",
     model: str = "gpt-4o-mini",
 ) -> Any:
-    """Build a fully wired live ``Session`` with real OpenAI providers.
+    """Make a live session with the default OpenAI providers.
 
-    Uses the public ``create_session`` API. Noise reduction is disabled
-    via ``enable_noise_reduction=False`` because
-    RNNoise may not be installed in all test environments. LiveKit AEC runs when the
-    extra is present.
+    It has no noise reduction and no echo cancellation, which need extras.
+    ``test_full_stack.py`` has both.
     """
     _require_live()
     from agents import Agent  # type: ignore[import-untyped]
 
-    from easycat.config import EasyConfig, create_session
+    from easycat import VoiceApp
 
-    api_key = os.environ["OPENAI_API_KEY"]
     agent = Agent(name="e2e_assistant", instructions=instructions, model=model)
-    config = EasyConfig(
-        openai_api_key=api_key,
-        transport=transport,
-        agent=agent,
-        debug=debug,  # type: ignore[arg-type]
-        # Plans 1/2/4 exercise the voice pipeline without depending on
-        # noise reduction or AEC being available in the test env. Plan
-        # 6 covers the full-stack case with both enabled.
-        enable_noise_reduction=False,
-        enable_echo_cancellation=False,
-    )
-    return create_session(config)
-
-
-# Back-compat alias for earlier test files
-make_live_openai_config = build_live_session
-
-
-# ---------------------------------------------------------------------------
-# Small helpers
-# ---------------------------------------------------------------------------
-
-
-@dataclass
-class CapturedErrors:
-    items: list[BaseException] = field(default_factory=list)
-
-
-@pytest.fixture
-def captured_errors() -> CapturedErrors:
-    return CapturedErrors()
+    app = VoiceApp(agent, echo_cancellation=False, debug=debug)  # type: ignore[arg-type]
+    return app.session(transport)

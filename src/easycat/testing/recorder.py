@@ -9,8 +9,6 @@ real :mod:`easycat.journal` journal.
 
 from __future__ import annotations
 
-from collections.abc import Iterator
-from contextlib import contextmanager
 from typing import Any
 
 from easycat.agents.base import (
@@ -57,33 +55,17 @@ class RecordingAgentRecorder(TurnCursorMixin):
         except Exception:  # noqa: BLE001, S110 intentional boundary or best-effort cleanup
             pass
 
-    @contextmanager
-    def unit(
-        self,
-        cursor: ExecutionCursor,
-        *,
-        commit_on_exit: bool = True,
-    ) -> Iterator[ExecutionCursor]:
-        del commit_on_exit
-        self.record_unit_entered(cursor)
-        try:
-            yield cursor
-        finally:
-            self.record_unit_exited(cursor)
-
     def record_tool_call(
         self,
         phase: str,
         name: str,
-        args_ref: str | None = None,
-        result_ref: str | None = None,
         call_id: str | None = None,
     ) -> None:
         self.records.append(
             (
                 "tool_call",
                 (phase, name),
-                {"args_ref": args_ref, "result_ref": result_ref, "call_id": call_id},
+                {"call_id": call_id},
             )
         )
 

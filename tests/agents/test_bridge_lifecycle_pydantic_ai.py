@@ -104,7 +104,6 @@ class FunctionToolCallEvent:
 
 class FunctionToolResultEvent:
     part = _ToolReturnPart()
-    result = "ok"
 
 
 class FuturePydanticEvent:

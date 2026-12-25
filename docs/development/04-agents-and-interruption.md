@@ -152,7 +152,7 @@ sequenceDiagram
     participant A as AgentStage
     participant B as stream buffer
     participant T as TTS consumer
-    participant O as AudioRouter
+    participant O as AudioOutput
 
     TM-->>R: TurnEnded
     R->>C: settle/end STT
@@ -167,7 +167,7 @@ sequenceDiagram
     R->>R: settle final text, errors, history, state
 ```
 
-`run_streaming_agent()` launches two owned tasks:
+`SpokenReply.run()` launches two owned tasks:
 
 1. an agent consumer that converts bridge events into session events and TTS
    payloads; and
@@ -219,7 +219,8 @@ long teardown may take to give up.
 ## 4.5 Streaming Text to Speech
 
 [`consume_agent_stream`](../../src/easycat/session/_streaming.py) separates
-bridge grammar from orchestration. Its sentence buffer balances three goals:
+bridge grammar from orchestration. Its
+[`SentenceBuffer`](../../src/easycat/session/_sentence_buffer.py) balances three goals:
 
 - emit the first natural clause or bounded first phrase early to reduce
   time-to-first-audio;
@@ -258,9 +259,9 @@ a delta could close a sentence, first clause, or Markdown span. The final
 The invariants around chunk boundaries, Markdown, and first-payload latency
 are tested in:
 
-- [`tests/session/test_session_streaming_segmentation.py`](../../tests/session/test_session_streaming_segmentation.py)
-- [`tests/session/test_session_streaming_markdown.py`](../../tests/session/test_session_streaming_markdown.py)
-- [`tests/session/test_session_streaming_consumer.py`](../../tests/session/test_session_streaming_consumer.py)
+- [`tests/session/test_sentence_buffer.py`](../../tests/session/test_sentence_buffer.py)
+- [`tests/session/test_streaming.py`](../../tests/session/test_streaming.py)
+- [`tests/text/test_sentences.py`](../../tests/text/test_sentences.py)
 
 Indexed replacements remain repairable until a TTS payload crosses the
 sentence buffer. If a later replacement changes text after that boundary,
@@ -350,7 +351,7 @@ sequenceDiagram
 ```
 
 The first responsibility is audible cutoff. Model generation and tool cleanup
-can be slower. `Session._begin_barge_in` does the cutoff and emits the
+can be slower. `TurnCancellation.begin_barge_in` does the cutoff and emits the
 `Interruption` event, which the journal records once. `TurnRunner` holds the
 interruption-mode policy: it applies the history change through
 [`session/interruption.py`](../../src/easycat/session/interruption.py) when the

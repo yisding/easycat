@@ -348,7 +348,7 @@ stops listening:
 | one 500 ms wait | 50 ms in the VAD, then 500 ms, or 200 ms after a final ending in `.`, `!` or `?` | `VADConfig`, `TurnTakingConfig` |
 | 460 ms of pre-roll | 450 ms (`pre_roll_ms`) | `TurnTakingConfig` |
 | a new STT connection for every turn | one Deepgram connection kept open for the whole call | `stt/deepgram.py` |
-| the bot is deaf while it speaks | the VAD runs all the time | `session/_audio_router.py` |
+| the bot is deaf while it speaks | the VAD runs all the time | `session/_audio_input.py` |
 
 You can also see a limit in that table. To leave `USER_PAUSED`, EasyCat has to be sure that you are
 speaking again, and that takes the full 250 ms start wait. So although the timer is 500 ms, a pause

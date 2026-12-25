@@ -16,7 +16,9 @@ from easycat.audio.queue import BoundedAudioQueue
 from easycat.cancel import CancelToken
 from easycat.events import BotStartedSpeaking, EventBus, TTSAudio
 from easycat.journal import InMemoryRingBuffer
-from easycat.session._audio_router import AudioRouter
+from easycat.session._audio_input import AudioInput
+from easycat.session._audio_output import AudioOutput
+from easycat.session._echo_reference import EchoReference
 from easycat.session._journal_sink import SessionJournalSink
 from easycat.session._run_context import RunContext
 from easycat.session._stages.audio import AudioStage
@@ -223,20 +225,41 @@ def _build_scheduler(
         supervisor=RuntimeSupervisor(capacity=1),
         survivor_capacity=1,
     )
-    router = AudioRouter(
+    echo = EchoReference(
+        wiring=wiring,
+        transport=transport,
+        echo_canceller=None,
+        audio_stage=audio_stage,
+        run_ctx=run_ctx,
+        no_turn=no_turn,
+        journal_sink=journal_sink,
+        runtime_scope=runtime_scope,
+    )
+    audio_input = AudioInput(
         wiring=wiring,
         transport=transport,
         audio_stage=audio_stage,
         vad_stage=vad_stage,
         stt_stage=stt_stage,
-        transport_stage=transport_stage,
         turn_manager=turn_manager,
-        event_bus=bus,
+        echo=echo,
         journal_sink=journal_sink,
         runtime_scope=runtime_scope,
         run_ctx=run_ctx,
         no_turn=no_turn,
-        echo_canceller=None,
+    )
+    audio_output = AudioOutput(
+        wiring=wiring,
+        transport=transport,
+        transport_stage=transport_stage,
+        audio_input=audio_input,
+        turn_manager=turn_manager,
+        event_bus=bus,
+        echo=echo,
+        journal_sink=journal_sink,
+        runtime_scope=runtime_scope,
+        run_ctx=run_ctx,
+        no_turn=no_turn,
         outbound_queue=outbound_queue,
     )
 
@@ -248,7 +271,8 @@ def _build_scheduler(
         journal_sink=journal_sink,
         run_ctx=run_ctx,
         no_turn=no_turn,
-        audio_router=router,
+        audio_input=audio_input,
+        audio_output=audio_output,
         outbound_queue=outbound_queue,
         timeout_config=None,
         audio_gate=None,
@@ -259,7 +283,7 @@ def _build_scheduler(
     return scheduler, {
         "journal": journal,
         "bus": bus,
-        "router": router,
+        "audio_output": audio_output,
         "outbound_queue": outbound_queue,
         "audio_emissions": audio_emissions,
         "current_turn": lambda: turn_identity.capture().value,
@@ -329,7 +353,6 @@ def test_prepare_keeps_ssml_when_provider_supports_it() -> None:
 # ── Tests: synthesize ────────────────────────────────────────
 
 
-@pytest.mark.asyncio
 async def test_synthesize_bypass_emits_chunks() -> None:
     tts = _RecordingTTS(chunks=2)
     scheduler, ctx = _build_scheduler(tts=tts)
@@ -342,15 +365,14 @@ async def test_synthesize_bypass_emits_chunks() -> None:
         assert emission.bypass_gate is True
 
 
-@pytest.mark.asyncio
 async def test_synthesize_sends_only_first_uncontended_chunk_inline() -> None:
     tts = _RecordingTTS(chunks=2)
     scheduler, ctx = _build_scheduler(tts=tts, is_running=True)
-    router = ctx["router"]
-    assert isinstance(router, AudioRouter)
+    output = ctx["audio_output"]
+    assert isinstance(output, AudioOutput)
     hold_active = asyncio.Event()
     active_task = asyncio.create_task(hold_active.wait())
-    router._outbound_task = active_task
+    output._outbound_task = active_task
 
     try:
         await scheduler.synthesize_bypass("greeting")
@@ -360,16 +382,15 @@ async def test_synthesize_sends_only_first_uncontended_chunk_inline() -> None:
         assert len(transport.sent) == 1
         assert ctx["outbound_queue"].qsize() == 1
         ctx["running_ref"]["value"] = False
-        await router._drain_outbound_audio()
+        await output._drain_outbound_audio()
         assert len(transport.sent) == 2
     finally:
         active_task.cancel()
         with pytest.raises(asyncio.CancelledError):
             await active_task
-        router._outbound_task = None
+        output._outbound_task = None
 
 
-@pytest.mark.asyncio
 async def test_begin_synthesis_overlaps_provider_with_bot_start_handlers() -> None:
     tts = _CoordinatedTTS()
     scheduler, ctx = _build_scheduler(tts=tts)
@@ -415,7 +436,6 @@ async def test_begin_synthesis_overlaps_provider_with_bot_start_handlers() -> No
     assert activities[0].value is TurnManagerState.BOT_SPEAKING
 
 
-@pytest.mark.asyncio
 async def test_begin_synthesis_prefetches_while_waiting_for_agent_delta() -> None:
     tts = _CoordinatedTTS()
     scheduler, ctx = _build_scheduler(tts=tts)
@@ -449,7 +469,6 @@ async def test_begin_synthesis_prefetches_while_waiting_for_agent_delta() -> Non
     assert len(ctx["audio_emissions"]) == 1
 
 
-@pytest.mark.asyncio
 async def test_begin_synthesis_rejects_failed_agent_delta_dispatch() -> None:
     tts = _CoordinatedTTS()
     scheduler, ctx = _build_scheduler(tts=tts)
@@ -477,7 +496,6 @@ async def test_begin_synthesis_rejects_failed_agent_delta_dispatch() -> None:
     assert ctx["audio_emissions"] == []
 
 
-@pytest.mark.asyncio
 async def test_begin_synthesis_cancels_provider_when_lifecycle_dispatch_is_cancelled() -> None:
     tts = _CoordinatedTTS()
     scheduler, ctx = _build_scheduler(tts=tts)
@@ -507,7 +525,6 @@ async def test_begin_synthesis_cancels_provider_when_lifecycle_dispatch_is_cance
     assert ctx["audio_emissions"] == []
 
 
-@pytest.mark.asyncio
 async def test_begin_synthesis_cleans_up_when_cancelled_during_initial_yield(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -541,7 +558,6 @@ async def test_begin_synthesis_cleans_up_when_cancelled_during_initial_yield(
     assert ctx["audio_emissions"] == []
 
 
-@pytest.mark.asyncio
 async def test_begin_synthesis_cancels_provider_when_lifecycle_dispatch_fails() -> None:
     tts = _CoordinatedTTS()
     tts.release.set()
@@ -563,14 +579,8 @@ async def test_begin_synthesis_cancels_provider_when_lifecycle_dispatch_fails() 
     assert ctx["audio_emissions"] == []
 
 
-@pytest.mark.asyncio
 async def test_synthesize_short_circuits_when_playback_suppressed() -> None:
-    """``is_playback_suppressed=True`` short-circuits future synth calls.
-
-    This mirrors the contract used by the streaming agent loop: the
-    consumer checks ``scheduler.is_playback_suppressed`` before calling
-    into the synthesizer to drop pending payloads.
-    """
+    """The consumer of a reply drops its payloads while the playback is suppressed."""
     tts = _RecordingTTS(chunks=1)
     scheduler, _ = _build_scheduler(tts=tts)
 
@@ -585,7 +595,6 @@ async def test_synthesize_short_circuits_when_playback_suppressed() -> None:
 # ── Tests: cancel ────────────────────────────────────────────
 
 
-@pytest.mark.asyncio
 async def test_cancel_invokes_synth_cancel() -> None:
     tts = _RecordingTTS()
     scheduler, _ = _build_scheduler(tts=tts)
@@ -594,7 +603,6 @@ async def test_cancel_invokes_synth_cancel() -> None:
     assert tts.cancelled == 1
 
 
-@pytest.mark.asyncio
 async def test_cancel_cancels_pending_current_task() -> None:
     tts = _RecordingTTS()
     scheduler, _ = _build_scheduler(tts=tts)
@@ -620,7 +628,6 @@ async def test_cancel_cancels_pending_current_task() -> None:
     assert tts.cancelled == 1
 
 
-@pytest.mark.asyncio
 async def test_detached_cancel_drains_only_captured_turn_task() -> None:
     tts = _RecordingTTS()
     scheduler, _ = _build_scheduler(tts=tts)
@@ -655,14 +662,10 @@ async def test_detached_cancel_drains_only_captured_turn_task() -> None:
         await successor_task
 
 
-@pytest.mark.asyncio
 async def test_cancel_from_adopted_child_leaves_enclosing_turn_task_running() -> None:
-    """A cancel issued inside the turn's own child task must not cancel its parent.
+    """A cancel from inside the turn does not cancel the turn's own task.
 
-    The streaming TTS consumer runs as a child of the ``on_turn_ended`` task
-    published as ``active_turn_task``. Cancelling that parent from the child
-    cancelled the child's own awaiter and then awaited it from inside the
-    child: a circular cancel/await that ended in ``RecursionError``.
+    That task waits for the caller of the cancel, so both would wait for each other.
     """
     tts = _RecordingTTS()
     scheduler, _ = _build_scheduler(tts=tts)
@@ -687,7 +690,6 @@ async def test_cancel_from_adopted_child_leaves_enclosing_turn_task_running() ->
     assert tts.cancelled == 1
 
 
-@pytest.mark.asyncio
 async def test_cancel_from_adopted_grandchild_leaves_enclosing_turn_task_running() -> None:
     """Adoption is transitive: speculative synthesis runs under the consumer."""
     tts = _RecordingTTS()
@@ -720,15 +722,11 @@ async def test_cancel_from_adopted_grandchild_leaves_enclosing_turn_task_running
     assert tts.cancelled == 1
 
 
-@pytest.mark.asyncio
 async def test_detached_finish_from_adopted_child_does_not_deadlock() -> None:
-    """A detached drain started inside the turn must not await the turn itself.
+    """A handler inside the turn may cancel the turn without waiting for itself.
 
-    ``Session.cancel_turn()`` captures the turn via ``request_turn_cancel()``
-    and drains it from a fresh ``tts_turn_cancel_cleanup`` task. When the
-    caller is a handler inside the turn's own TTS consumer, that fresh task is
-    not adopted: had it received the enclosing turn task, it would wait on the
-    caller's own awaiter, which in turn waits on the caller.
+    ``cancel_turn()`` drains the turn in a task of its own. That task must not wait for the turn
+    when the turn waits for the handler that called it.
     """
     tts = _RecordingTTS()
     scheduler, _ = _build_scheduler(tts=tts)
@@ -756,7 +754,6 @@ async def test_detached_finish_from_adopted_child_does_not_deadlock() -> None:
     assert tts.cancelled == 1
 
 
-@pytest.mark.asyncio
 async def test_enclosing_turn_tasks_walks_adopted_chain() -> None:
     """``enclosing_turn_tasks`` reports the caller and every adopting ancestor."""
     scheduler, _ = _build_scheduler(tts=_RecordingTTS())
@@ -781,7 +778,6 @@ async def test_enclosing_turn_tasks_walks_adopted_chain() -> None:
     assert scheduler._turn_child_parents == {}
 
 
-@pytest.mark.asyncio
 async def test_cancel_from_superseded_turn_child_still_cancels_successor() -> None:
     """Adoption only exempts the caller's own ancestors, not every turn task."""
     tts = _RecordingTTS()
@@ -822,7 +818,6 @@ async def test_cancel_from_superseded_turn_child_still_cancels_successor() -> No
 # ── Tests: turn finalization ────────────────────────────────
 
 
-@pytest.mark.asyncio
 async def test_finalize_speaking_turn_keeps_no_interrupt_until_playout() -> None:
     actions = SessionActions()
     actions.end_call(reason="done")
@@ -848,7 +843,7 @@ async def test_finalize_speaking_turn_keeps_no_interrupt_until_playout() -> None
         observations.append(("during_playout", actions.no_interrupt))
         assert turn_manager.state.value == "bot_speaking"
 
-    ctx["router"].await_playout = _await_playout
+    ctx["audio_output"].await_playout = _await_playout
 
     should_stop = await scheduler.finalize_speaking_turn(turn)
 
@@ -861,7 +856,6 @@ async def test_finalize_speaking_turn_keeps_no_interrupt_until_playout() -> None
     assert turn_manager.state.value == "idle"
 
 
-@pytest.mark.asyncio
 async def test_finalize_speaking_turn_does_not_touch_turn_started_during_playout() -> None:
     tts = _RecordingTTS()
     scheduler, ctx = _build_scheduler(tts=tts)
@@ -879,7 +873,7 @@ async def test_finalize_speaking_turn_does_not_touch_turn_started_during_playout
         flush_started.set()
         await release_flush.wait()
 
-    ctx["router"].flush_trailing_playback_mark = _flush_trailing_playback_mark
+    ctx["audio_output"].flush_trailing_playback_mark = _flush_trailing_playback_mark
 
     finalize_task = asyncio.create_task(scheduler.finalize_speaking_turn(old_turn))
     await flush_started.wait()
@@ -894,9 +888,20 @@ async def test_finalize_speaking_turn_does_not_touch_turn_started_during_playout
     assert turn_manager.state.value == "bot_speaking"
 
 
-@pytest.mark.asyncio
-async def test_finalize_speaking_turn_rejects_same_object_republication() -> None:
-    """An epoch bump must stale the finalizer even when the pointer is unchanged."""
+@pytest.mark.parametrize(
+    "publish_again",
+    [
+        lambda ctx, turn: ctx["set_current_turn"](turn),
+        lambda ctx, _turn: ctx["turn_manager"]._transition(
+            TurnManagerState.BOT_SPEAKING, reason="test", observe=False
+        ),
+    ],
+    ids=["the-same-turn", "the-same-state"],
+)
+async def test_finalize_speaking_turn_stops_when_the_turn_is_published_again(
+    publish_again: Callable[[dict[str, Any], TurnContext], None],
+) -> None:
+    """Even if it looks the same: whoever published it owns the end of the turn now."""
     drain_entered = asyncio.Event()
     release_drain = asyncio.Event()
 
@@ -913,34 +918,7 @@ async def test_finalize_speaking_turn_rejects_same_object_republication() -> Non
 
     finalizer = asyncio.create_task(scheduler.finalize_speaking_turn(turn))
     await drain_entered.wait()
-    ctx["set_current_turn"](turn)
-    release_drain.set()
-
-    assert await finalizer is False
-    assert ctx["current_turn"]() is turn
-    assert turn_manager.state.value == "bot_speaking"
-
-
-@pytest.mark.asyncio
-async def test_finalize_speaking_turn_rejects_same_state_activity_republication() -> None:
-    """A BOT_SPEAKING re-publication must fence the prior finalizer lease."""
-    drain_entered = asyncio.Event()
-    release_drain = asyncio.Event()
-
-    async def _drain() -> bool:
-        drain_entered.set()
-        await release_drain.wait()
-        return False
-
-    scheduler, ctx = _build_scheduler(tts=_RecordingTTS(), drain_session_actions=_drain)
-    turn = TurnContext("activity-reissued", CancelToken())
-    ctx["set_current_turn"](turn)
-    turn_manager = ctx["turn_manager"]
-    await turn_manager.bot_started_speaking()
-
-    finalizer = asyncio.create_task(scheduler.finalize_speaking_turn(turn))
-    await drain_entered.wait()
-    turn_manager._transition(TurnManagerState.BOT_SPEAKING, reason="test", observe=False)
+    publish_again(ctx, turn)
     release_drain.set()
 
     assert await finalizer is False
@@ -948,7 +926,6 @@ async def test_finalize_speaking_turn_rejects_same_state_activity_republication(
     assert turn_manager.state is TurnManagerState.BOT_SPEAKING
 
 
-@pytest.mark.asyncio
 async def test_finalize_speaking_turn_does_not_stop_successor_during_action_drain() -> None:
     """Cancellation-resistant action cleanup must not stop a barge-in successor."""
     drain_entered = asyncio.Event()

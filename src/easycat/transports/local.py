@@ -26,7 +26,7 @@ logger = logging.getLogger(__name__)
 # Frame duration for mic capture chunks (milliseconds).
 _DEFAULT_FRAME_MS = 20
 # In-band DTMF tones start playout once this much tone audio is queued, even
-# below a longer speech pre-roll.  The AudioRouter keeps up to 500 ms of tones
+# below a longer speech pre-roll.  The session keeps up to 500 ms of tones
 # queued ahead of playout and then waits for delivery reports, so a tone
 # start threshold above that window would stall the burst before it starts.
 _DTMF_TONE_PREROLL_MS = 200
@@ -153,7 +153,7 @@ class LocalTransport(AudioQueueMixin):
         )
 
         # Far-end reference capture is armed only once a consumer (the
-        # AudioRouter) first drains via ``drain_aec_reference_frames()``.  Until
+        # session) first drains via ``drain_aec_reference_frames()``.  Until
         # then the hot output callback skips the per-frame reference push
         # entirely, so a session running without AEC does no per-frame allocation
         # or queue churn on the audio thread.
@@ -224,7 +224,7 @@ class LocalTransport(AudioQueueMixin):
             self._reset_audio_queue()
             self._out_queue = thread_queue.Queue(maxsize=self._config.max_pending_out_chunks)
             self._aec_ref_queue = thread_queue.Queue(maxsize=self._AEC_REF_QUEUE_MAX)
-            # A fresh session starts with capture disarmed; the AudioRouter re-arms
+            # A fresh session starts with capture disarmed; the session re-arms
             # it on its first reference drain when AEC is wired.
             self._aec_reference_enabled = False
             self._primed = False
@@ -646,26 +646,11 @@ class LocalTransport(AudioQueueMixin):
         return not truncated
 
     def drain_aec_reference_frames(self) -> list[AudioChunk]:
-        """Return all pending AEC far-end reference frames, draining the queue.
+        """Return the frames that were played since the last call, oldest first.
 
-        This is the shared AEC reference capability used by both the local and
-        webrtc transports: any ``reports_audio_delivery`` transport that exposes
-        it has its far-end reference drained and fed by the router before the
-        near-end mic frame is processed.
-
-        Called from the async ingress pipeline in AudioRouter._process_chunk
-        before AudioStage.execute() so the AEC far-end reference is always fed
-        before the corresponding near-end mic frame is processed.
-
-        Frames are returned oldest-first with the transport's playout format.
-
-        Thread-safe: the output callback pushes to this queue from the
-        sounddevice audio thread while this method is called from the asyncio
-        event loop thread.
-
-        Calling this also *arms* reference capture: the output callback only
-        buffers far-end frames once a consumer has started draining, so a
-        session without AEC never pays the per-frame push cost.
+        The session calls this before it processes a frame of the microphone. The first call
+        starts the recording of what is played, so a session without echo cancellation does not
+        pay for it.
         """
         self._aec_reference_enabled = True
         frames: list[AudioChunk] = []
