@@ -153,7 +153,7 @@ flowchart TD
     PARSE["provider/model shortcut parsing"]
     DOCTOR["doctor credential checks"]
     SCAFFOLD["scaffold extras"]
-    VALIDATE["validation matrix"]
+    VALIDATE["provider contract tests"]
     REDACT["sensitive-domain redaction"]
 
     SPEC --> CONSTRUCT
@@ -194,14 +194,11 @@ which provider a session uses belongs in
 Direct instance injection always works:
 
 ```python
-session = Session.from_providers(
-    stt=my_stt,
-    tts=my_tts,
-    vad=my_vad,
-    transport=my_transport,
-    agent=my_agent,
-)
+session = VoiceApp(my_agent, stt=my_stt, tts=my_tts, vad=my_vad).session(my_transport)
 ```
+
+One live object serves one conversation. For more than one, pass a function that
+makes a new object, or register a config.
 
 Reusable packages can register a provider/config pair and expose a package
 entry point:
@@ -212,7 +209,7 @@ flowchart LR
     ENTRY["easycat.<family>_providers\nentry point"]
     CALLBACK["registration callback"]
     CATALOG["family ProviderCatalog"]
-    SHORTCUT["EasyConfig shortcut"]
+    SHORTCUT["VoiceApp(stt='acme/model')"]
 
     PACKAGE --> ENTRY --> CALLBACK --> CATALOG --> SHORTCUT
 ```
@@ -235,9 +232,8 @@ There are two supported construction cases:
 2. A prebuilt live instance implements `set_event_bus(event_bus)`. `Session`
    calls it before work starts.
 
-An explicitly configured provider bus wins. Do not guess and mutate private
-attributes in new code; compatibility probes for older providers are a
-fallback, not the contract.
+An explicitly configured provider bus wins. Do not reach into the private
+attributes of a provider to attach one.
 
 STT and TTS providers yield provider-scoped normal events, while provider
 failures may publish session `Error` events through the injected bus.
@@ -303,14 +299,11 @@ itself the policy switch.** Inside `recv_iter`:
   session, so they surface the error and let the caller restart cleanly.
 - **With `on_reconnect`** — the socket is re-established under the same
   retry/backoff policy as the initial `connect()`, the hook re-primes provider
-  session state, and iteration resumes. `WebSocketSTTBase` therefore falls
-  back to a deliberately empty `_noop_reconnect` when a subclass passes no
-  hook, so a provider configured entirely by its URL still reconnects instead
-  of re-raising. Every built-in WebSocket STT provider (Deepgram, Cartesia,
-  ElevenLabs, OpenAI Realtime) passes its own hook to fence or promote state
-  from the dropped socket.
+  session state, and iteration resumes. `WebSocketSTTBase` requires a hook, and
+  every built-in WebSocket STT provider (Deepgram, Cartesia, ElevenLabs, OpenAI
+  Realtime) uses it to fence or promote state from the dropped socket.
 
-Three consequences follow, and each one is a real bug someone has already hit:
+Three consequences follow:
 
 - A reconnect hook that re-primes state must also **fence** work that belonged
   to the previous socket. Deepgram's `from_finalize` acknowledgements carry no
@@ -408,13 +401,13 @@ For an in-tree STT/TTS provider:
 8. update provider docs/examples without adding a second metadata table.
 
 For an out-of-tree provider, use direct injection first, then registration and
-entry points if named discovery is valuable. Choose the scaffold matching the
-provider surface (`provider` remains the VAD name for compatibility):
+entry points if named discovery is valuable. A scaffold gives you a package with
+all of that:
 
 ```bash
 uv run easycat init my-stt --template provider-stt
 uv run easycat init my-tts --template provider-tts
-uv run easycat init my-vad --template provider
+uv run easycat init my-vad --template provider-vad
 ```
 
 ## 5.12 Provider and Stage Pitfalls

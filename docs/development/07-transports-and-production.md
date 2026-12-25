@@ -199,9 +199,11 @@ Best-effort drain awaits run inline unless they need a hard timeout. Timed
 drain awaits must receive a task or future that its caller already owns; the
 helper never turns a bare cleanup coroutine into detached work.
 
-`serve_*` is the composable async operation; the matching `run_*` is the only loop
-owner. The raw-WebSocket runtime's final manager sweep starts in a named cleanup
-scope, so a Session that resists the shared force deadline stays attached to that
+Each server module has one `serve(app, config, ...)`, which runs in the loop of
+its caller. Only `VoiceApp.run()` owns a loop.
+
+The raw-WebSocket runtime's final manager sweep starts in a named cleanup scope,
+so a Session that resists the shared force deadline stays attached to that
 runtime after `drain()` returns. Its surviving connection closes use a separate
 named scope with the same property. Every server hard deadline waits on a future
 that one of these scopes already owns: the shared wait primitive only requests
@@ -296,10 +298,8 @@ split:
   `_webtransport_session.py` frames one session's streams, and
   `_webtransport_connection.py` is the per-connection transport.
 - [`server/webtransport.py`](../../src/easycat/server/webtransport.py) owns
-  `serve_webtransport_config_sessions()` /
-  `run_webtransport_config_server()`, which construct one transport and one
-  session per accepted HTTP/3 CONNECT — the same per-connection factory
-  contract as the WebSocket and WebRTC paths.
+  `serve()`, which constructs one transport and one session per accepted HTTP/3
+  CONNECT, like the WebSocket and WebRTC servers.
 
 Two properties are specific to it and worth knowing before reading the module:
 
@@ -317,10 +317,10 @@ Two properties are specific to it and worth knowing before reading the module:
 
 `aioquic` lives behind the optional `webtransport` extra and is loaded lazily,
 so `import easycat.server` must not require it. The operator-facing deployment
-requirements (UDP/443 ingress, certificates, load-balancer support) are in
+requirements are in
 [production-servers.md](../deployment/production-servers.md#webtransport-servers),
-and `examples/webtransport_server.py` plus
-`examples/webtransport_browser_client.html` are the runnable pair.
+and `examples/webtransport_server.py` with
+`examples/webtransport_browser_client.html` shows both ends.
 
 ## 7.8 Twilio, Telnyx, and Telephony
 
@@ -366,8 +366,8 @@ the carrier modules own webhook verification and call answering:
   `start.media_format`.
 
 TwiML/token orchestration belongs above the transport. Per-call DTMF,
-voicemail, IVR navigation, outbound state, screening, compliance, number
-health, and session actions are wired through `TelephonyConfig` and helpers
+voicemail, IVR navigation, outbound state, screening, compliance, and session
+actions are wired through `TelephonyConfig` and helpers
 under [`telephony/`](../../src/easycat/telephony), not duplicated on the server
 config. Telnyx session actions use native Call Control commands (transfer,
 send DTMF, hangup) instead of TwiML redirects.
@@ -439,8 +439,8 @@ silently consume frames that STT expected to receive.
 
 ## 7.11 Transport and Server Pitfalls
 
-- **One live config for all clients:** provider/bridge state leaks across
-  sessions; use a per-transport factory.
+- **One live provider for all clients:** its state leaks across sessions; pass a
+  factory, or use `per_session`.
 - **Putting server policy on a transport:** admission, auth, and process drain
   need one owner across transport types.
 - **Calling `asyncio.run` inside `serve()`:** nested loop ownership fails in
@@ -465,8 +465,7 @@ silently consume frames that STT expected to receive.
 
 1. Why is a server not just a long-lived transport?
 2. Which object owns capacity and draining, and which owns session keys?
-3. Why are static configs unsafe for multi-session modes when they contain
-   live providers?
+3. Why can a `VoiceApp` with a live provider not serve several callers?
 4. What must happen before a public request constructs providers?
 5. Which WebRTC state is per-server and which is per-peer?
 6. Why does Twilio use both webhook authentication and a call-bound stream

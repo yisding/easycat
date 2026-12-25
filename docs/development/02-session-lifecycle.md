@@ -5,13 +5,14 @@ synchronously, started asynchronously, used on one event loop, and stopped
 exactly through `stop(force=...)`. Nearly every resource leak or shutdown race
 can be understood as a violation of that ownership story.
 
-## 2.1 The Configuration Ladder
+## 2.1 From a Description to a Session
 
-EasyCat has two intentionally different configuration levels:
+A bot is described once, in words that a user knows. For each conversation, that
+description becomes live objects:
 
 ```mermaid
 flowchart LR
-    USER["EasyConfig\nstrings + typed configs + policies"]
+    USER["VoiceApp\nnames + typed configs + factories"]
     RESOLVE["session/_resolve.py\nmake every choice, build nothing"]
     BUILD["session/_build.py\nconstruct, or roll back"]
     LOW["SessionParts\nlive instances"]
@@ -20,19 +21,15 @@ flowchart LR
     USER --> RESOLVE --> BUILD --> LOW --> SESSION
 ```
 
-[`EasyConfig`](../../src/easycat/config/easy.py) is an application-facing
-description. Its `stt` field may be `"deepgram/nova-2"`, a registered config
-dataclass, or a live provider. Its defaults can depend on transport and
-provider capabilities: it resolves shortcut strings before computing
-smart-turn and audio-alignment defaults.
+[`VoiceApp`](../../src/easycat/app.py) is the description. Its `stt` field may
+be `"deepgram/nova-2"`, a registered config dataclass, a factory, or a live
+provider. A default of `None` means "decide for me", because the right answer can
+depend on the transport and on what the provider can do.
 
 [`SessionParts`](../../src/easycat/session/_types.py) is the private runtime
-input. Its provider fields contain constructed instances. Callers who own their
-providers reach every one of its fields through
-`Session.from_providers(...)`.
+input. Its provider fields contain constructed instances.
 
-[`create_session`](../../src/easycat/config/easy.py) is the funnel between
-the two, in two steps.
+`VoiceApp.session()` goes from one to the other in two steps.
 
 [`resolve`](../../src/easycat/session/_resolve.py) decides. It checks the settings
 and makes every choice they leave open: the providers and their keys, who ends a
@@ -86,8 +83,8 @@ Read [`session/_session.py`](../../src/easycat/session/_session.py) until the
 single `build_components(self, cfg)` call, then move to
 [`session/_components.py`](../../src/easycat/session/_components.py). It is
 the authoritative construction-order map. It returns a frozen
-`SessionComponents` bundle, which `Session._unpack()` assigns to its historical
-private field names.
+`SessionComponents` bundle, which `Session._unpack()` assigns to private fields
+of the same names.
 
 The main collaborators have narrow responsibilities:
 
@@ -243,16 +240,15 @@ work. The audio router's cancellable first-frame transport write is the first
 adopted child cohort, so a cancellation-resistant inline send remains anchored
 without broadening ownership to unrelated runtime tasks.
 
-Scope teardown policy keeps cooperative token signalling separate from Python
-task cancellation. Each member declares graceful and force policies with a
-named cohort, optional token signal, `finish` or `cancel` task action, and
-optional grace/hard budgets. Those budgets are not literals scattered through
+Each member declares what a graceful and what a forced teardown do with it: a
+named cohort, a `finish` or `cancel` action, and optional grace/hard budgets.
+Those budgets are not literals scattered through
 the call sites: every teardown deadline is a named constant in
 [`_internal/teardown_budgets.py`](../../src/easycat/_internal/teardown_budgets.py), so all of them
 can be read and compared in one place. (Those are *teardown* budgets; the
-per-stage STT/agent/TTS deadlines are a different thing, in §4.4.) Teardown synchronously signals every member in a
-cohort before awaiting any sibling, then drains cohorts in an explicit phase
-order. A hard deadline parks owned work in the shared survivor registry; the
+per-stage STT/agent/TTS deadlines are a different thing, in §4.4.) Teardown
+tells every member of a cohort to stop before it waits for any of them, and
+drains the cohorts in an explicit order. A hard deadline parks owned work in the shared survivor registry; the
 scope reports `closed_with_survivors` until that work settles. Closing a scope
 also closes task admission, including callbacks submitted from other threads,
 and a force close can supersede an unbounded graceful close without starting a
@@ -262,10 +258,8 @@ Non-task teardown steps register as named async finalizers. Their names appear
 in the same explicit close sequence as cohorts, so an ordering such as
 `outbound` → `transport-disconnect` → `provider-close` is represented without
 inventing task-shaped wrappers. An in-flight finalizer is reused when force
-supersedes graceful close. Finalizers always retain a typed terminal result;
-tasks opt into the same result mode when their caller must preserve raised
-cleanup errors. Callers can inspect or pop those results and use `unwrap()` to
-apply their existing exception-precedence policy.
+supersedes graceful close. The scope keeps the result of each finalizer, so the
+caller can raise the cleanup error that matters most.
 
 `RuntimeScope.run_finalizer()` can invoke a registered finalizer before the
 root close begins without closing ordinary task admission. Concurrent callers
@@ -342,7 +336,7 @@ cancellation-resistant task and call the session stopped; the owner must
 continue to own it or terminate the resource boundary that contains it.
 
 The accepted lifecycle contract and postmortem surface are summarized in the
-[session lifecycle reference](../reference/session-lifecycle.md). The
+[Session reference](../reference/session.md). The
 force-escalation and streaming-prompt cases are tested in
 [`tests/session/test_session_streaming_behavior.py`](../../tests/session/test_session_streaming_behavior.py).
 
@@ -365,10 +359,9 @@ pins that behavior.
 
 ## 2.9 Text Sessions
 
-[`create_text_session`](../../src/easycat/config/easy.py) builds the same
-agent stage, runner, event bus, and journal concepts with no-op audio
-providers and `runtime_mode="text_session"`. It supports `send_text()` and
-rejects `start()`.
+`app.session("text")` builds the same agent stage, runner, event bus, and
+journal, with silent audio providers and `runtime_mode="text_session"`. It
+supports `send_text()` and rejects `start()`.
 
 Text mode is not a separate agent runtime. It is a narrower entrance to the
 same bridge and evidence model, which makes it useful for fast agent tests.
@@ -392,12 +385,11 @@ should share it.
   are stopping. The lifecycle code explicitly avoids awaiting/cancelling
   itself.
 - **Adding another teardown verb:** `close()` and `destroy()` aliases would
-  split the public lifecycle contract. Extend `stop()` only with evidence and
-  a documented migration.
+  split the public lifecycle contract. Extend `stop()` only with evidence.
 
 ## Checkpoint
 
-1. Why does `create_session()` return before transport connection?
+1. Why does `app.session()` return before the transport connects?
 2. Which file is the authoritative collaborator-construction map?
 3. Why are the values in `SessionWiringContext` mostly callables?
 4. What prevents an STT future from an old turn resolving a new turn's future?

@@ -1,7 +1,7 @@
 # Developing EasyCat: A Maintainer's Textbook
 
 EasyCat is small at its public entrance and deliberately layered underneath.
-That is excellent for application authors, but it means a new maintainer can
+That is good for application authors, but it means a new maintainer can
 run a three-line voice app long before they know where a frame, turn, task, or
 journal record is owned. This textbook closes that gap.
 
@@ -14,8 +14,8 @@ Use this book with three other kinds of documentation:
 
 - [Architecture](../architecture.md) is the compact, authoritative architecture
   and accepted-decisions reference.
-- [Contributing](../../CONTRIBUTING.md) is the command, marker, validation, and
-  pull-request reference.
+- [Contributing](../../CONTRIBUTING.md) is the reference for commands, test markers,
+  and pull requests.
 - The [teaching ladder](../teaching/) builds a voice pipeline from first
   principles; the [feature ladder](../using-easycat/) teaches EasyCat as an
   application product. This book instead teaches how the repository is
@@ -104,7 +104,7 @@ For each chapter:
 Useful read-only commands include:
 
 ```bash
-rg "class Session|def create_session" src/easycat tests
+rg "class Session|class VoiceApp" src/easycat
 uv run pytest tests/session/test_session_lifecycle_teardown.py
 ```
 

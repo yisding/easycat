@@ -102,14 +102,12 @@ flowchart TD
     GROUP["event group / ALL_EVENTS"]
     EMITTER["single owning emitter"]
     SINK["SessionJournalSink projection"]
-    PUBLIC["top-level export (required)\npublic API docs + snapshot"]
     REF["events reference"]
     TESTS["event + integration + journal tests"]
 
     EVENT --> GROUP
     EVENT --> EMITTER
     EVENT --> SINK
-    EVENT --> PUBLIC
     EVENT --> REF
     EVENT --> TESTS
 ```
@@ -135,7 +133,7 @@ Tests:
 
 Finish with `uv run pytest tests/docs tests/events`.
 
-Preserve defaults on added dataclass fields when compatibility permits.
+Give added dataclass fields a default.
 Provider normal streams should add `STTEvent`/`TTSEvent` metadata rather than
 emitting the new public event themselves.
 
@@ -155,20 +153,14 @@ emitting the new public event themselves.
 Add one `ProviderSpec` in
 [`stt/factory.py`](../../src/easycat/stt/factory.py) or
 [`tts/factory.py`](../../src/easycat/tts/factory.py). Include credential env,
-API domains, a probe URL for `easycat doctor`, capabilities, and an
-install-extra name; the catalog contract tests reject a built-in spec without
-them. Two registration points
-live outside the catalog:
+API domains, a probe URL for `easycat doctor`, capabilities, and the install
+extra if there is one. Two things live outside the catalog:
 
-- declare that install extra in `pyproject.toml`
-  `[project.optional-dependencies]`. If the provider has optional
-  dependencies, list them there and wire those requirements into the `all`
-  union; an SDK-free provider gets an empty marker extra with a comment, like
-  `deepgram`, `elevenlabs`, and `cartesia`. An extra, empty or not, is never
-  provider discovery: the catalog is; and
-- add a `ProviderSurfaceContract` row in
-  [`tests/contracts/provider_surface_matrix.py`](../../tests/contracts/provider_surface_matrix.py) —
-  the matrix tests fail if a registered provider has no row.
+- if the provider needs an SDK, declare an extra in `pyproject.toml`
+  `[project.optional-dependencies]` and add its requirements to the `all` union.
+  A provider without an SDK, like Deepgram, has no extra; and
+- for a VAD, a transport or an agent framework, add a row to
+  [`tests/contracts/provider_surface_matrix.py`](../../tests/contracts/provider_surface_matrix.py).
 
 ```mermaid
 flowchart LR
@@ -361,12 +353,12 @@ For a public multi-client mode:
 1. authenticate and bound before allocation;
 2. reserve shared capacity;
 3. create a fresh per-connection transport;
-4. call a per-transport config/session factory;
+4. call `per_session` with that transport, and make the session;
 5. start fully before publishing as active;
 6. register with the common manager/gate;
 7. roll back every partial-start failure;
 8. participate in draining and force escalation; and
-9. keep `serve()` async and `run()` the sole loop owner.
+9. keep `serve()` async and `VoiceApp.run()` the sole loop owner.
 
 Use shared helpers under [`server/`](../../src/easycat/server) rather than
 copying an example loop. Add socket, auth, capacity, startup-failure, normal
@@ -384,7 +376,7 @@ just test-socket
 4. Promote the turn:
 
    ```bash
-   uv run easycat journal promote PATH TURN_ID --out regression.bundle
+   uv run easycat promote PATH TURN_ID --out regression.bundle
    ```
 
 5. Store only a redacted/minimized fixture appropriate for the repository.
@@ -418,13 +410,13 @@ For a top-level addition:
 3. keep the target module import-light;
 4. add `from module import Name as Name` to the `TYPE_CHECKING` imports in the same
    file, which editors read;
-5. update [`docs/public-api.md`](../public-api.md);
+5. update [`docs/reference/voice-app.md`](../reference/voice-app.md#imports);
 6. update the snapshot/lazy import assertions in
    [`tests/test_public_api.py`](../../tests/test_public_api.py); and
 7. run `uv run pytest tests/test_public_api.py tests/docs`.
 
-For removal, design a deprecation and migration. Moving a name to a submodule
-without that path is still a breaking removal.
+Until the first release, removing a name needs no deprecation. Change every use, page
+and test of it in the same pull request, and say in the description what replaces it.
 
 For a new extension surface that is too specialized for top-level import,
 document and test the submodule contract instead.

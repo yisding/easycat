@@ -21,8 +21,8 @@ flowchart LR
 ```
 
 A local implementation test can show that new code works. It cannot by itself
-reverse a cross-cutting compatibility contract. A reversal must update the
-decision, migration, public behavior, and named contract tests together.
+reverse a cross-cutting contract. A reversal must update the decision, the public
+behavior, and the named contract tests together.
 
 ## 9.2 Decision: One Public Teardown Verb
 
@@ -143,7 +143,7 @@ flowchart LR
 ## 9.5 Decision: Protocols and Catalogs Are the Extension Boundary
 
 **Problem force.** Integrations need to be open to third parties while doctor,
-scaffolding, validation, and redaction need consistent metadata.
+scaffolding, and redaction need consistent metadata.
 
 **Decision.** Behavior is structural through protocols. Construction and
 discovery metadata comes from role-specific provider catalogs. Runtime
@@ -154,7 +154,7 @@ flowchart TD
     PROTO["protocol\nobservable behavior"]
     IMPL["provider implementation"]
     SPEC["ProviderSpec\nconstruction metadata"]
-    CONSUMERS["factory / doctor / scaffold /\nvalidation / redaction"]
+    CONSUMERS["factory / doctor /\nscaffold / redaction"]
 
     IMPL --> PROTO
     IMPL --> SPEC
@@ -339,7 +339,7 @@ Not all “private-looking” changes have private impact:
 - Environment variable names and optional extras are install/deployment
   contracts.
 
-Review [`docs/public-api.md`](../public-api.md),
+Review [`docs/reference/voice-app.md`](../reference/voice-app.md),
 [`docs/reference/events.md`](../reference/events.md), and
 [`docs/reference/journal-records.md`](../reference/journal-records.md) before
 calling a change internal.

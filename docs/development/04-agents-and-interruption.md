@@ -114,10 +114,11 @@ hook. `LlamaAgentsBridge` starts paused-handler reset work in a named task
 scope, and uses a separate scope for handler cancellation that survives its
 best-effort deadline. `aclose()` joins reset work without turning the bounded
 cancel path back into an unbounded shutdown wait.
-Llama and Remote Responses also run each cancel-token-versus-next-item race in
-a short-lived named scope. Both sides are cancelled and joined before the
-iterator closes; Llama still lets cancellation win immediately, while Remote
-Responses first lets an in-flight tool call finish.
+Llama and Remote Responses wait for the next item of a stream and for the cancel
+token at the same time, in
+`agents/_cancellation.py`. Both sides
+are cancelled and joined before the iterator closes. With Llama a cancel wins at
+once, while Remote Responses first lets a running tool call finish.
 
 ## 4.3 The Agent Stage
 
@@ -197,7 +198,7 @@ Two of the wrappers are more than `asyncio.wait_for`:
   not race the agent's own cleanup. `_await_agent_task` sets
   `agent_stream_aborted` and cancels only the agent task on expiry — the TTS
   consumer stays alive so a configured failure fallback can still be spoken
-  (`on_agent_failure`; see the [EasyConfig reference](../reference/easyconfig.md)).
+  (`on_agent_failure`; see the [VoiceApp reference](../reference/voice-app.md#settings)).
   `AgentRunner` applies a deadline of its own inside that one. `Session` points
   it at `agent_timeout` unless the user set `AgentRunnerConfig.timeout`, so
   raising `agent_timeout` raises both. Text turns have only the runner's.
@@ -208,9 +209,9 @@ Two of the wrappers are more than `asyncio.wait_for`:
   never does still times out.
 
 Consumers are `session/_stt_committer.py`, `_turn_runner.py`,
-`_tts_scheduler.py`, `session/_tts_synthesizer.py`,
-`agents/runner.py`, and `config/easy.py` (which surfaces
-`timeouts=` on `EasyConfig`). These are *stage* budgets and are distinct from
+`_tts_scheduler.py`, `session/_tts_synthesizer.py`, and
+`agents/runner.py`. Users set them with `VoiceApp(timeouts=...)`. These are *stage*
+budgets and are distinct from
 the teardown budgets in
 [`_internal/teardown_budgets.py`](../../src/easycat/_internal/teardown_budgets.py) discussed in
 §2.6 — one bounds how long a stage may take to answer, the other bounds how
@@ -369,7 +370,7 @@ often lands while a sentence is still being synthesized. Its total length is the
 unknown, so the estimate uses the pace of the reply's finished sentences, or a
 typical speaking speed for the first one.
 
-Two interruption history modes are supported:
+`SessionParts.interruption_mode` has two values:
 
 - `truncate`: replace the last assistant message with delivered text plus a
   truncation marker;
