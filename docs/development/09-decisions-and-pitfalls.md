@@ -57,7 +57,7 @@ flowchart LR
 - making `async with` graceful, which can hang a test/script exit.
 
 **Evidence.** [`session/_session.py`](../../src/easycat/session/_session.py),
-[`tests/session/test_session_lifecycle_teardown.py`](../../tests/session/test_session_lifecycle_teardown.py),
+[`tests/session/test_session_stop.py`](../../tests/session/test_session_stop.py),
 and
 [`tests/integration/test_hang_up.py`](../../tests/integration/test_hang_up.py).
 

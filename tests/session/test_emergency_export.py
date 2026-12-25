@@ -159,6 +159,18 @@ def test_export_skipped_for_cleanly_closed_session(tmp_path: Path):
     assert _emergency_export._EXPORT_INSTALLED is False
 
 
+async def test_a_session_that_stops_takes_its_exporter_with_it() -> None:
+    """The exporter holds the session, which would otherwise live as long as the process."""
+    session = make_text_session()
+    _emergency_export.install_emergency_export(session)
+
+    async with session:
+        assert id(session) in _emergency_export._EXPORT_REGISTRY
+
+    assert _emergency_export._EXPORT_REGISTRY == {}
+    assert _emergency_export._EXPORT_INSTALLED is False
+
+
 def test_two_sessions_unregister_both_restores_original_excepthook(tmp_path: Path):
     """Chain integrity: arm two sessions, unregister both -> original restored."""
     original = sys.excepthook

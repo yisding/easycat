@@ -226,7 +226,7 @@ outbound, helpers, and the transport. Startup cancellation is
 not permission to leak partially opened resources.
 
 Read the ordering tests in
-[`tests/session/test_session_lifecycle_teardown.py`](../../tests/session/test_session_lifecycle_teardown.py)
+[`tests/session/test_session_start.py`](../../tests/session/test_session_start.py)
 and the broader lifecycle scenarios in
 [`tests/integration/test_hang_up.py`](../../tests/integration/test_hang_up.py).
 
@@ -348,6 +348,49 @@ Do not move provider or journal teardown earlier to make a timeout look
 bounded. Late cleanup tasks may still need them. Do not detach a
 cancellation-resistant task and call the session stopped; the owner must
 continue to own it or terminate the resource boundary that contains it.
+
+`stop()` runs against every other part of a session, so the tests of its
+guarantees are spread over several files. Each of these has a test. Move a test
+if you like, but do not delete it without a replacement.
+
+[`test_session_stop.py`](../../tests/session/test_session_stop.py):
+
+- it disconnects the transport, and does nothing to a session that has stopped;
+- it closes each provider once, finalizes and closes the journal once, and
+  leaves open an outbound queue that belongs to the caller;
+- the handlers of an interruption finish while the providers and the journal are
+  still open;
+- a failed or cancelled stop blocks a restart until it is repeated, and the
+  repeated stop closes what is left;
+- force takes over from a graceful stop that hangs;
+- a stop called from inside a turn cancels the other work, and not itself; and
+- a caller that waits for a running stop keeps its own cancellation.
+
+Other files:
+
+- force cancels a start that is still running, and a start that ignores the
+  cancellation cannot bring the session back
+  ([`test_session_start.py`](../../tests/session/test_session_start.py));
+- the closing steps keep their order, and force signals every task before it
+  waits for one
+  ([`test_session_stop_ordering.py`](../../tests/session/test_session_stop_ordering.py));
+- a graceful stop lets a prompt finish and refuses a second one, and force
+  cancels it ([`test_prompt_agent.py`](../../tests/session/test_prompt_agent.py));
+- a text turn that waited checks again whether the session is stopping
+  ([`test_application_turns.py`](../../tests/session/test_application_turns.py));
+- early agent work is cancelled before the agent closes
+  ([`test_preemptive.py`](../../tests/session/test_preemptive.py));
+- a delayed STT commit is cancelled and recorded, and the journal and the bundle
+  export still work afterwards
+  ([`test_session_journal_accounting.py`](../../tests/session/test_session_journal_accounting.py));
+- the session takes its own event handlers off the bus, and no others, also when
+  it fails
+  ([`test_session_event_bus_playback.py`](../../tests/session/test_session_event_bus_playback.py));
+- the emergency export forgets the session
+  ([`test_emergency_export.py`](../../tests/session/test_emergency_export.py)); and
+- `async with` leaves through a forced stop, and `wait_ended()` returns once the
+  stop has finished
+  ([`test_async_context_manager.py`](../../tests/session/test_async_context_manager.py)).
 
 The accepted lifecycle contract and postmortem surface are summarized in the
 [session lifecycle reference](../reference/session-lifecycle.md). The

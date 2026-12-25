@@ -1,4 +1,4 @@
-"""Public EventBus attachment contracts for injected and configured providers."""
+"""What a session gives its providers: its event bus, its id, and a place for their tasks."""
 
 from __future__ import annotations
 
@@ -8,11 +8,14 @@ from types import SimpleNamespace
 
 import pytest
 
-from easycat.events import EventBus
+from easycat._internal.provider_errors import ProviderErrorEmitter
+from easycat._internal.task_scope import RuntimeScope
+from easycat.events import ErrorStage, EventBus
 from easycat.providers import EventBusBindable
 from easycat.session._session import Session
 from easycat.session._types import SessionParts
-from tests._fakes import FakeTransport
+from easycat.stt.base import STTBase
+from tests._fakes import FakeTransport, FakeTTS
 
 
 class _PublicHookProvider:
@@ -76,6 +79,44 @@ def _raise(_event_bus: EventBus) -> None:
 
 async def _asynchronous(_event_bus: EventBus) -> None:
     raise AssertionError("nobody awaits this")
+
+
+async def test_the_tasks_of_a_provider_belong_to_the_session() -> None:
+    class ScopedTransport(FakeTransport):
+        runtime_scope: RuntimeScope | None = None
+
+        def set_runtime_scope(self, parent: RuntimeScope, *, name: str) -> None:
+            self.runtime_scope = parent.create_child(name)
+
+    class ScopedTTS(FakeTTS):
+        runtime_scope: RuntimeScope | None = None
+
+        def set_runtime_scope(self, parent: RuntimeScope, *, name: str) -> None:
+            self.runtime_scope = parent.create_child(name)
+
+    class ErrorEmittingSTT(ProviderErrorEmitter, STTBase):
+        _error_stage = ErrorStage.STT
+        _provider_error_name = "fake-stt"
+
+        def __init__(self) -> None:
+            super().__init__()
+            self._init_emit_tasks()
+
+    stt, tts, transport = ErrorEmittingSTT(), ScopedTTS(), ScopedTransport()
+    session = Session(
+        SessionParts(runtime_mode="text_session", stt=stt, tts=tts, transport=transport)
+    )
+
+    scopes = {
+        "stt-provider-runtime": stt._runtime_scope,
+        "stt-provider-events": stt._event_tasks.scope,
+        "tts-provider-runtime": tts.runtime_scope,
+        "transport-runtime": transport.runtime_scope,
+    }
+    for name, scope in scopes.items():
+        assert scope is not None
+        assert (scope.name, scope.parent) == (name, session._runtime_scope)
+    await session.stop(force=True)
 
 
 @pytest.mark.parametrize("hook", [_raise, _asynchronous])
