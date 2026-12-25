@@ -7,7 +7,7 @@ from typing import Any
 import pytest
 
 import easycat.events as events_module
-from easycat.audio.format import PCM16_MONO_16K, AudioChunk
+from easycat import DebugConfig
 from easycat.events import (
     ALL_EVENTS,
     TELEPHONY_EVENTS,
@@ -26,18 +26,9 @@ from easycat.events import (
     STTPartial,
     ToolCallStarted,
 )
+from tests._sessions import make_text_session
 
 # ── Event dataclass tests ─────────────────────────────────────────
-
-_SHARED_CHUNK = AudioChunk(data=b"\x00\x00", format=PCM16_MONO_16K)
-
-
-def _is_shared_chunk(value: object) -> bool:
-    return value is _SHARED_CHUNK
-
-
-def _markers_len_1(value: object) -> bool:
-    return len(value) == 1  # type: ignore[arg-type]
 
 
 def test_agent_delta_can_describe_an_indexed_replacement() -> None:
@@ -480,3 +471,16 @@ async def test_eventbus_warns_for_slow_handlers(caplog: pytest.LogCaptureFixture
         "Slow handler handler for event STTFinal took" in record.getMessage()
         for record in caplog.records
     )
+
+
+async def test_a_session_does_not_warn_about_its_own_handlers(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Nobody but EasyCat can make those faster."""
+    session = make_text_session(debug=DebugConfig(slow_handler_threshold_s=0.0))
+
+    with caplog.at_level(logging.WARNING):
+        async with session:
+            await session.send_text("hello")
+
+    assert not [record for record in caplog.records if "Slow handler" in record.getMessage()]

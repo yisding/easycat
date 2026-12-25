@@ -43,6 +43,11 @@ def _handler_name(handler: EventHandler) -> str:
     return type(handler).__name__
 
 
+def _is_easycat_handler(handler: EventHandler) -> bool:
+    module = getattr(getattr(handler, "func", handler), "__module__", None) or ""
+    return module.partition(".")[0] == "easycat"
+
+
 # ── Base event class ─────────────────────────────────────────────
 
 
@@ -290,17 +295,10 @@ class ReconnectFailure(Event):
 # Transport diagnostics
 @dataclass(frozen=True)
 class TransportDegraded(Event):
-    """A transport hit a non-fatal degradation or an abnormal teardown.
+    """A transport lost audio or messages, or its connection.
 
-    Emitted on the session :class:`EventBus` so :class:`SessionJournalSink`
-    can record drop / poison / abort conditions that would otherwise only
-    reach the debug log — keeping the journal the single source of truth for
-    observability (see ``journal/``).
-
-    ``reason`` is a stable machine code owned by the emitting transport (see
-    that transport's ``_DEGRADED_*`` constants for the vocabulary).
-    ``fatal`` is True when the condition tore the underlying session down
-    rather than just dropping a frame.
+    ``reason`` is a stable code of that transport. ``fatal`` means that the
+    connection is gone, and not only a frame.
     """
 
     provider: str
@@ -373,16 +371,11 @@ class CallRinging(Event):
 
 @dataclass(frozen=True)
 class CallAnswered(Event):
-    """Call was answered (by human, machine, or screener).
+    """A person, a machine or a call screener answered.
 
-    ``direction`` says which side placed the call.  The inbound media
-    transports emit this event too, "for a consistent inbound + outbound
-    lifecycle", so consumers that only apply to calls *this* session placed —
-    :class:`~easycat.telephony.call_state.OutboundCallStateMachine` and its
-    classification gate — need to tell the two apart.  It is optional and
-    defaults to ``None`` ("unspecified"), which those consumers treat as
-    outbound for compatibility with hand-driven flows; an out-of-tree inbound
-    transport should set ``direction="inbound"`` (gh 1098).
+    ``direction`` says who placed the call. The helpers for outbound calls
+    ignore an ``"inbound"`` one and act on the others, so a transport that
+    takes calls sets it.
     """
 
     call_sid: str
@@ -453,18 +446,7 @@ class CallFailed(Event):
 
 @dataclass(frozen=True)
 class CallEnded(Event):
-    """Call terminated.
-
-    ``direction`` mirrors :class:`CallAnswered`'s field: the inbound media
-    transports emit this event too, "for a consistent inbound + outbound
-    lifecycle", so :class:`~easycat.telephony.call_state.OutboundCallStateMachine`
-    needs to tell its own call's end apart from an unrelated inbound call's
-    hangup arriving on the same bus before this machine has adopted a call
-    (``call_sid`` empty). It is optional and defaults to ``None``
-    ("unspecified"), treated as outbound for compatibility with hand-driven
-    flows; an out-of-tree inbound transport should set ``direction="inbound"``
-    (gh 1153).
-    """
+    """The call is over. ``direction`` is that of :class:`CallAnswered`."""
 
     call_sid: str
     duration_s: float | None = None
@@ -487,15 +469,10 @@ class ErrorStage(enum.StrEnum):
 
 @dataclass(frozen=True)
 class Error(Event):
-    """Error event wrapping an exception.
+    """Something failed, and the session goes on.
 
-    ``stage`` identifies the pipeline stage (STT, agent, TTS, or general
-    pipeline).  ``provider`` optionally names the provider implementation
-    that raised the error.  ``code`` is a stable ``EASYCAT_Exxx`` code
-    when available, making journal ``Error`` records machine-correlatable
-    with ``easycat explain``; it defaults to the wrapped exception's
-    ``code`` attribute (e.g. the runtime timeout errors expose one) and
-    falls back to ``None`` for uncoded exceptions.
+    ``code`` is an ``EASYCAT_Exxx`` code to look up with ``easycat explain``.
+    It defaults to the ``code`` of the exception, if that has one.
     """
 
     exception: BaseException
@@ -510,8 +487,6 @@ class Error(Event):
         if self.code is None:
             inferred = getattr(self.exception, "code", None)
             if isinstance(inferred, str) and inferred:
-                # Frozen dataclass: bypass the immutability guard to
-                # backfill the code derived from the wrapped exception.
                 object.__setattr__(self, "code", inferred)
         _add_exception_notes(
             self.exception,
@@ -660,7 +635,7 @@ ALL_EVENTS: tuple[type[Event], ...] = (
 
 
 # ── Provider-scoped event types ──────────────────────────────────
-# Internal to provider implementations. Session maps these to EasyCat events.
+# A provider yields these. The session turns them into the events above.
 
 
 class STTEventType(enum.Enum):
@@ -679,22 +654,17 @@ class WordTimestamp:
 
 @dataclass(frozen=True)
 class STTEvent:
-    """Provider-scoped STT event produced by STT provider async iterators."""
+    """What an STT provider heard. ``Session`` turns it into an event of its own."""
 
     type: STTEventType
     text: str
-    # ``confidence`` and ``word_timestamps`` are provider-captured metadata:
-    # the Session pipeline drives turns off ``text``/``track`` only, but the
-    # STT committer records both into the ``stt_segment_final`` journal entry
-    # (when populated) for postmortem observability. Not every provider fills
-    # them in; they default to ``None``.
+    # ``confidence`` and ``word_timestamps`` go to the journal only.
     confidence: float | None = None
     language: str | None = None
     word_timestamps: list[WordTimestamp] | None = None
     track: str | None = None
-    # Provider transport boundaries may finalize a transcript segment without
-    # representing a semantic end of the user's turn. Native-endpoint sessions
-    # only auto-end the turn for endpoint-bearing finals.
+    # False for a final that is only the end of a segment. It matters when the
+    # STT decides the end of the turn.
     ends_turn: bool = True
     timestamp: float = field(default_factory=time.monotonic)
 
@@ -706,7 +676,7 @@ class TTSEventType(enum.Enum):
 
 @dataclass(frozen=True)
 class TTSEvent:
-    """Provider-scoped TTS event produced by TTS provider async iterators."""
+    """Audio or word timings of a TTS provider."""
 
     type: TTSEventType
     audio: AudioChunk | None = None
@@ -718,16 +688,12 @@ class TTSEvent:
 
 
 class EventBus:
-    """Publish/subscribe event dispatcher supporting sync and async handlers.
+    """Calls the handlers of an event in the order they subscribed, and awaits async ones.
 
-    Dispatch is inline by default: ``emit()`` invokes matching handlers in
-    subscription order and awaits async handlers. The default
-    ``handler_error_policy="continue"`` logs handler exceptions and keeps
-    dispatching remaining public handlers. Reserved internal lifecycle handlers
-    always fail closed before public observation. Use
-    ``handler_error_policy="raise"`` in tests or strict app code when any public
-    handler failure should abort dispatch and propagate to the emitter. Stop
-    listening through the :class:`EventSubscription` that ``subscribe`` returns.
+    If a handler raises, ``handler_error_policy="continue"`` logs it and calls
+    the next one, and ``"raise"`` passes the exception on to the emitter.
+    A handler of the application that takes ``slow_handler_threshold_s`` or
+    longer is logged as a warning, because audio waits for it.
     """
 
     def __init__(
@@ -751,7 +717,7 @@ class EventBus:
 
     @property
     def slow_handler_threshold_s(self) -> float | None:
-        """Elapsed time at which an inline handler produces a warning."""
+        """How long a handler of the application may take without a warning."""
         return self._slow_handler_threshold_s
 
     @property
@@ -778,7 +744,7 @@ class EventBus:
         return self._add(handler, [self._handlers[each] for each in event_types])
 
     def _subscribe_reserved(self, event_type: type, handler: EventHandler) -> EventSubscription:
-        """Register an internal handler that runs before every public observer."""
+        """Subscribe a handler that sets up what the other handlers rely on."""
         return self._add(handler, [self._reserved_handlers[event_type]])
 
     def _add(self, handler: EventHandler, buckets: list[list[EventHandler]]) -> EventSubscription:
@@ -787,17 +753,8 @@ class EventBus:
         return EventSubscription(handler, buckets)
 
     async def emit(self, event: Event) -> None:
-        """Emit an event to its handlers.
-
-        Handlers registered for the exact event type **and** any of its
-        parent classes (up to and including :class:`Event`) are invoked.
-        Sync handlers are called directly; async handlers are awaited.
-        Public handler exceptions follow ``handler_error_policy``. Reserved
-        lifecycle handler exceptions always abort before public observation.
-        """
+        """Call the handlers of the event's type, and then those of its parent classes."""
         event_type = type(event)
-        # Reserved exact-type handlers establish private lifecycle state before
-        # the event becomes visible to exact-type or parent observers.
         reserved = self._reserved_handlers.get(event_type)
         handlers: list[EventHandler] = list(reserved) if reserved else []
         reserved_count = len(handlers)
@@ -821,15 +778,18 @@ class EventBus:
                     _handler_name(handler),
                     event_type.__name__,
                 )
-                # A reserved handler establishes private lifecycle invariants;
-                # exposing the event after it failed would invert the promised
-                # ordering. Reserved failures therefore always fail closed.
+                # Other handlers rely on what a reserved one did, so none of
+                # them may see the event after it failed.
                 if index < reserved_count or self._handler_error_policy == "raise":
                     raise
             finally:
                 elapsed = time.perf_counter() - started
                 threshold = self._slow_handler_threshold_s
-                if threshold is not None and elapsed >= threshold:
+                if (
+                    threshold is not None
+                    and elapsed >= threshold
+                    and not _is_easycat_handler(handler)
+                ):
                     logger.warning(
                         "Slow handler %s for event %s took %.3fs",
                         _handler_name(handler),

@@ -210,52 +210,11 @@ class TestLangGraphBridgeState:
         assert done and done[0].text == "the actual reply"
         assert done[0].structured_output is ai_msg
 
-    async def test_plain_runnable_node_chain_stream_reaches_translator(self):
-        """A LangGraph node that is a plain ``RunnableLambda`` (no chat
-        model) surfaces its text only through node-level
-        ``on_chain_stream``.  Under LangGraph the outermost
-        ``on_chain_start`` is the graph itself, so the translator's
-        LangChain root-chain dedup must NOT drop the node stream just
-        because its run id differs from the graph's."""
-        scripted = [
-            # The graph's outermost chain start (no parent) — without the
-            # LangGraph special-casing this becomes the dedup's root run id.
-            stream_event("chain_start", "LangGraph", "graph", metadata={}),
-            stream_event(
-                "chain_start",
-                "echo",
-                "n1",
-                "graph",
-                metadata={"langgraph_node": "echo", "langgraph_step": 1},
-            ),
-            stream_event(
-                "chain_stream",
-                "echo",
-                "n1",
-                "graph",
-                metadata={"langgraph_node": "echo"},
-                chunk="hello from node",
-            ),
-            stream_event("chain_end", "echo", "n1", "graph", metadata={"langgraph_node": "echo"}),
-        ]
-        graph = _MockCompiledGraph(scripted)
-        bridge = LangGraphBridge(graph)
-
-        events = []
-        async for ev in bridge.invoke(AgentTurnInput.from_text("x"), make_recorder()):
-            events.append(ev)
-
-        text_deltas = [e.text for e in events if e.kind == "text_delta"]
-        assert text_deltas == ["hello from node"]
-
     async def test_nested_lcel_node_intermediate_not_spoken(self):
-        """A node that is itself an LCEL sequence
-        (``RunnableLambda(f) | RunnableLambda(g)``) emits a child
-        ``on_chain_stream`` for ``f``'s intermediate value and a
-        node-entry ``on_chain_stream`` for the composed result.  Only
-        the node entry is root-equivalent, so the intermediate must be
-        deduped — otherwise the caller hears the intermediate rather
-        than the final node response."""
+        """A node that is a chain streams each of its steps, and then its result.
+
+        Only the stream of the node itself is spoken. The run the graph started first is the
+        graph, not the node, so a node must not be taken for a step of it."""
         scripted = [
             stream_event("chain_start", "LangGraph", "graph", metadata={}),
             stream_event(
@@ -298,7 +257,6 @@ class TestLangGraphBridgeState:
 
         text_deltas = [e.text for e in events if e.kind == "text_delta"]
         assert text_deltas == ["the real answer"]
-        assert "INTERMEDIATE" not in "".join(text_deltas)
 
     async def test_transformed_final_message_overrides_streamed_model_text(self):
         """A node may stream a child model call and then write a
