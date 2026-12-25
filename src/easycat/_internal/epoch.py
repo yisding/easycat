@@ -1,15 +1,9 @@
-"""Thread-safe staleness fences with atomically captured payloads.
+"""Notice that something was replaced while you waited.
 
-An :class:`Epoch` has one logical writer for its domain. ``bump(value)``
-publishes a replacement payload and invalidates every previously captured
-:class:`Lease`. A lease's ``value`` is the payload that was current in the
-same mutex-protected operation that captured its generation; callers never
-need to re-read a live pointer beside a staleness check.
-
-``Lease.is_current()`` and ``Lease.guard()`` are exact only at the instant of
-their check. Nothing remains atomic across an ``await``: scope cancellation
-may request prompt unwinding, but a liveness-sensitive effect must re-guard
-immediately before it commits. For example::
+An :class:`Epoch` holds a value, such as the current turn. ``capture()`` returns a
+:class:`Lease` with that value, and ``bump(value)`` replaces it, after which the lease
+is no longer current. Work that waits checks its lease again right before it changes
+anything, because the answer holds only until the next ``await``::
 
     lease = epoch.capture()
     if not lease.guard():
@@ -18,14 +12,8 @@ immediately before it commits. For example::
     if lease.guard():
         commit(result)
 
-The memory model is a mutex over generation, payload, bump, and capture.
-``bump()`` may run from another thread. ``guard()`` is loop-only so off-loop
-provider work must capture what it needs and arrange a final guard on the
-event-loop thread. ``is_current()`` is thread-safe, but an off-loop result is
-necessarily advisory because the epoch may bump before the caller acts.
-
-This module supplies the mechanism only; domain owners define publication and
-clear semantics, including bumping when a payload is cleared.
+Any thread may call ``bump()``. ``guard()`` works only on the event loop. On another
+thread ``is_current()`` is only a hint, since a ``bump()`` can follow at any moment.
 """
 
 from __future__ import annotations

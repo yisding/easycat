@@ -50,21 +50,10 @@ def _find_line_end(buffer: bytes) -> int:
 
 
 def _adopt_buffered_text(stream: TextIO, fd: int) -> bytes:
-    """Take input an earlier buffered read already pulled off *fd*.
+    """The input that *stream* already holds, because the application read from it before.
 
-    A ``TextIOWrapper`` that has been read before (an application calling
-    ``input()`` or ``readline()`` ahead of push-to-talk) can hold decoded
-    characters that ``os.read`` will never see: those bytes already left the
-    kernel and sit in the wrapper.  Claim them once, at construction, so the
-    reader starts with the complete picture and owns the fd from there.
-
-    A terminal is skipped on purpose.  Canonical-mode reads never cross a line
-    boundary, so a TTY wrapper cannot be holding a pending line, and flipping
-    ``O_NONBLOCK`` on a descriptor shared with the parent shell is a hazard
-    worth not taking for a case that cannot arise.
-
-    Best-effort throughout: any failure leaves the reader to start from an
-    empty buffer, which is exactly the pre-existing behaviour.
+    Not for a terminal: it gives out one line at a time, so nothing is left over,
+    and ``O_NONBLOCK`` would also apply to the shell that shares it.
     """
     try:
         if os.isatty(fd):
@@ -78,10 +67,6 @@ def _adopt_buffered_text(stream: TextIO, fd: int) -> bytes:
     chunks: list[str] = []
     try:
         fcntl.fcntl(fd, fcntl.F_SETFL, flags | os.O_NONBLOCK)
-        # Drained to exhaustion on purpose: stopping at a cap would leave text
-        # in the wrapper that ``os.read`` can never reach, which is the very
-        # bug this helper exists to prevent.  The reads are non-blocking, so
-        # the loop ends the moment nothing more is immediately available.
         while True:
             chunk = stream.read(_READ_SIZE)
             if not chunk:
@@ -102,19 +87,10 @@ def _adopt_buffered_text(stream: TextIO, fd: int) -> bytes:
 
 
 class SelectorLineReader:
-    """Read selectable stdin without blocking the event-loop thread.
+    """Read lines from stdin without blocking the loop.
 
-    Reads raw bytes with :func:`os.read` and splits lines itself rather than
-    calling ``stream.readline()``.  A buffered ``TextIOWrapper`` slurps every
-    readable byte into its own userspace buffer, so type-ahead (two quick
-    Enters) left the second line invisible to ``add_reader``: the fd reported
-    no data, the callback never fired again, and every later toggle lagged a
-    keypress (gh 1006).  Owning the buffer keeps kernel readiness and pending
-    bytes in sync.
-
-    Anything the stream had buffered before construction is adopted first, so
-    switching to fd reads cannot strand input an earlier read had already
-    pulled out of the kernel.
+    Reads the descriptor itself: a ``TextIOWrapper`` would buffer a second quick
+    Enter where ``add_reader`` cannot see it.
     """
 
     _READ_SIZE = _READ_SIZE

@@ -90,23 +90,11 @@ def _uninstall_shared_hooks() -> None:
 
 
 def install_emergency_export(session: Session) -> Callable[[], None]:
-    """Arm a best-effort debug-bundle export for an abnormal process exit.
+    """Save a bundle of ``session`` if the process dies before the session is stopped.
 
-    Adds this session's exporter to a process-wide registry behind a SINGLE
-    installed ``sys.excepthook`` + ``atexit`` hook shared across every armed
-    session, so a crash (unhandled exception) or an unexpected interpreter
-    shutdown flushes a redacted debug bundle next to the session's data dir
-    before the process dies.
-
-    Returns an idempotent *unregister* callable that removes only this
-    session's exporter; the shared hook is uninstalled and the original
-    ``sys.excepthook``/atexit state restored only once the registry drains.
-    The unregister is also stored on ``session._emergency_export_unregister``
-    and invoked directly by :meth:`Session.stop` after clean teardown; the
-    export body retains a stopped-session fallback for defensive cleanup.
-
-    A session asks for this with ``DebugConfig.emergency_export``. Never raises; the
-    export is wrapped best-effort.
+    ``DebugConfig.emergency_export`` asks for it. Returns what takes the session out
+    again, which its ``stop()`` calls. All sessions share one ``sys.excepthook``,
+    and the last to go puts the original back.
     """
     from datetime import UTC, datetime
 
@@ -116,9 +104,7 @@ def install_emergency_export(session: Session) -> Callable[[], None]:
     def _export() -> None:
         if state["done"]:
             return
-        # If the session already stopped cleanly, the normal teardown path
-        # (record_to / explicit export) owns the bundle — stay out of it and
-        # drop this exporter so the registry can eventually drain.
+        # A stopped session has saved its own bundle.
         if getattr(session, "_closed", False):
             _unregister()
             return

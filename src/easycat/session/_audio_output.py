@@ -461,7 +461,7 @@ class AudioOutput:
         raise cancellation
 
     async def _terminate_stalled_inline_send(self) -> None:
-        """Bound transport termination used to unblock a cancelled write."""
+        """Disconnect the transport, because its write does not return."""
         try:
             async with asyncio.timeout(SESSION_INLINE_SEND_CANCEL_GRACE_TIMEOUT_S):
                 await self._transport.disconnect()

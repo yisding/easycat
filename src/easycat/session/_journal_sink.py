@@ -187,15 +187,9 @@ class _JournalEventProjection:
 
 
 def _coerce_json_native(value: Any) -> Any:
-    """Recursively coerce *value* to a JSON-native structure.
+    """*value* as JSON holds it, so that the journal in memory and that on disk agree.
 
-    ``dataclasses.asdict`` / ``model_dump`` only rebuild the container tree;
-    non-JSON-native leaves (a ``set`` / ``bytes`` / ``datetime`` inside a
-    ``CustomAction.payload`` dict, say) survive as live Python objects.  The
-    persistent backend then ``json.dumps(default=str)``-stringifies them while
-    the in-memory backend keeps them live, so the same record would round-trip
-    to a different shape per backend.  Round-tripping through ``json`` here
-    forces an identical JSON-native shape for every backend.
+    Only the one on disk would otherwise turn a ``set`` or a ``datetime`` into text.
     """
     try:
         return json.loads(json.dumps(value, default=str))

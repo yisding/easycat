@@ -69,8 +69,7 @@ class SessionDebugBackends:
             live_journal.close()
             self._journal = replacement
             if self._journal_view is not None:
-                # Keep previously-cached ``session.journal`` views useful
-                # after the live backend has been closed.
+                # The application may still hold this view.
                 self._journal_view._journal = replacement
 
         if self._artifact_store is not None:

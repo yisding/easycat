@@ -1,21 +1,7 @@
-"""Owns TTS payload preparation and synthesis for a Session.
+"""Speaks the text of the agent, and stops speaking it.
 
-Responsibilities:
-
-- Apply output processors (markdown stripping, phonetic replacement,
-  pauses) to raw agent text and produce a :class:`TTSInput` payload.
-- Drive the underlying :class:`TTSSynthesizer` to produce audio chunks
-  and feed them to the outbound audio queue owned by :class:`AudioOutput`.
-- Provide the single-shot :meth:`synthesize_bypass` path used by
-  greeting announcements.
-- Track the in-flight synthesis task so cancellation can target it.
-
-Outbound queue ownership note: the :class:`BoundedAudioQueue` that
-carries TTS audio out to the transport lives on :class:`Session`
-because :class:`Session.start` may rebuild it when the previous queue
-was closed.  :class:`AudioOutput` holds the live reference for draining
-and :class:`TTSSynthesizer` (owned by this scheduler) holds the same
-reference for writing.
+It runs the output processors over the text, has the :class:`TTSSynthesizer` put
+the audio on the outbound queue, and ends or cancels the turn that speaks.
 """
 
 from __future__ import annotations
@@ -107,10 +93,7 @@ class TTSScheduler:
         )
 
         self._current_tts_task: asyncio.Task[None] | None = None
-        #: Child task -> the task that spawned it, for helper tasks that run
-        #: on behalf of a turn task (the streaming agent and TTS consumers and
-        #: their synthesis tasks). Lets cancellation recognize a caller that
-        #: runs *inside* the active turn task, not just as that task itself.
+        #: The helper tasks of a turn, each with the task that waits for it.
         self._turn_child_parents: dict[asyncio.Task[Any], asyncio.Task[Any]] = {}
         self._playback_suppressed: bool = False
 
@@ -191,19 +174,8 @@ class TTSScheduler:
         session that cannot notice such speech waits only until everything has
         been sent, because it hears the caller again once the manager is idle.
 
-        Pending session actions (end_call, transfer) are drained first; the
-        Session makes the ones that would cut the audio off wait for playout.
-        Since both waits can yield to cancellation-resistant application
-        cleanup or a barge-in, every later manager transition is guarded
-        against a successor.
-
-        The turn pointer is only cleared while the captured identity remains
-        current and the exact bot-speaking transition still owns the manager
-        activity. Replacement or same-object/state republication fences the
-        stale finalizer.
-
-        Returns ``True`` if a drained session action signalled that the
-        session should stop.
+        Another turn can begin during both waits, so this one is cleared only if
+        it is still the current one. Returns whether an action ended the session.
         """
         identity = identity or self._capture_identity()
         activity = activity or self._turn_manager.capture_activity()
@@ -281,10 +253,7 @@ class TTSScheduler:
         self.adopt_turn_child_task(task)
 
         try:
-            # Give the provider task one loop turn to issue its network request
-            # and settle on either network I/O or the first-event barrier. Keep
-            # the yield inside the cleanup guard because cancellation can land
-            # at this first suspension point.
+            # Let the provider send its request before the handlers run.
             await asyncio.sleep(0)
             if lifecycle_ready is not None:
                 allowed = await asyncio.shield(lifecycle_ready)
@@ -293,10 +262,7 @@ class TTSScheduler:
                     barrier.set()
                     await asyncio.gather(task, return_exceptions=True)
                     return task
-            # The lifecycle wait above can run arbitrary event handlers. An
-            # exact identity/activity guard must still admit this turn before
-            # it publishes BOT_SPEAKING; cancellation is only cooperative and
-            # cannot stand in for this commit boundary.
+            # Another turn may have begun while the handlers ran.
             if is_active is not None and not is_active():
                 task.cancel()
                 barrier.set()
@@ -317,14 +283,10 @@ class TTSScheduler:
     # ── Cancellation ───────────────────────────────────────────
 
     def adopt_turn_child_task(self, child: asyncio.Task[Any]) -> None:
-        """Record that ``child`` runs on behalf of the calling task.
+        """Note that the calling task waits for ``child``.
 
-        The streaming turn spawns helper tasks (agent consumer, TTS consumer,
-        speculative synthesis) that the turn task awaits. Event handlers and
-        error paths run inside those helpers, so a cancel issued from one of
-        them must treat the enclosing turn task like ``asyncio.current_task()``:
-        cancelling it would cancel the caller's own awaiter, and awaiting it
-        from inside its own child is a circular wait.
+        An event handler in ``child`` may cancel the turn. It must not cancel or
+        await the calling task then, because that one waits for the handler.
         """
         parent = asyncio.current_task()
         if parent is None or child.done():
@@ -336,13 +298,7 @@ class TTSScheduler:
         self._turn_child_parents.pop(child, None)
 
     def enclosing_turn_tasks(self) -> set[asyncio.Task[Any]]:
-        """The calling task plus every turn task it runs inside.
-
-        Walks the adopted-child chain upward, so a handler running in a
-        streaming turn's TTS consumer reports both the consumer and the
-        ``on_turn_ended`` task that awaits it. Teardown must neither cancel
-        nor await any of these from the caller.
-        """
+        """The calling task and those that wait for it, which it must not cancel or await."""
         enclosing: set[asyncio.Task[Any]] = set()
         current = asyncio.current_task()
         while current is not None and current not in enclosing:
@@ -355,17 +311,10 @@ class TTSScheduler:
         return task in self.enclosing_turn_tasks()
 
     def request_turn_cancel(self) -> asyncio.Task[None] | None:
-        """Synchronously cancel and capture the active turn task.
+        """Cancel the task of the turn and return it, for :meth:`finish_turn_cancel`.
 
-        Returns the exact task that was active at the cutoff boundary.  A
-        detached barge-in cleanup can later drain that captured task without
-        accidentally cancelling a successor turn installed in the meantime.
-        A caller running inside the turn task (directly or from one of its
-        adopted child tasks) never cancels its own enclosing turn, and gets
-        ``None`` back: the turn winds down cooperatively once the caller
-        returns, and handing the task to a detached drain (a fresh task that
-        is not adopted) would make that drain wait on the caller's own
-        awaiter.
+        A caller inside that task gets ``None``: the turn ends by itself after
+        the caller returns, and nobody may wait for it before that.
         """
         task = self._current_tts_task
         if task is None or task.done():
@@ -376,7 +325,7 @@ class TTSScheduler:
         return task
 
     async def finish_turn_cancel(self, task: asyncio.Task[None] | None) -> None:
-        """Cancel provider work and drain the task captured at cutoff."""
+        """Stop the provider, and wait for what :meth:`request_turn_cancel` returned."""
         await self._synth.cancel()
         if task is None or task.done() or self._caller_runs_inside(task):
             return

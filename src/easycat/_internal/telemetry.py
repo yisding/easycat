@@ -48,11 +48,8 @@ METRIC_DEFINITIONS: Mapping[str, MetricKind] = {
     "easycat.journal.degraded": "observable_gauge",
     "easycat.interruption.total": "counter",
     "easycat.interruption.cutoff_latency": "histogram",
-    # ── easycat.server.*, emitted by ``easycat.server.metrics`` ───────
-    # ``*.total`` are monotonic counts; ``request.duration`` is a latency
-    # distribution (seconds, matching the ``easycat.*.latency`` convention);
-    # ``connections.active`` and ``draining`` are point-in-time states read at
-    # scrape time (``draining`` is 0/1).
+    # These come from ``easycat.server.metrics``. Durations are in seconds, and
+    # ``draining`` is 0 or 1.
     "easycat.server.requests.total": "counter",
     "easycat.server.request.duration": "histogram",
     "easycat.server.sessions.rejected.total": "counter",
@@ -68,14 +65,7 @@ LOW_CARDINALITY_ATTRIBUTE_KEYS = frozenset(
         "easycat.stage",
         "easycat.result",
         "easycat.error_type",
-        # ── easycat.server.* labels ───────────────────────────────────
-        # ``easycat.route`` is a ROUTE TEMPLATE (never a raw path):
-        # ``easycat.server.metrics`` asserts the value is in the enumerated
-        # template set before recording. ``easycat.server_state`` is the
-        # ``ServerState`` Literal (``serving``/``draining``); ``easycat.auth_result``
-        # is the ``AuthReason`` Literal (``allowed``/``missing``/``invalid``).
-        # None contain a forbidden substring, so allow-list membership is
-        # sufficient. (``easycat.transport`` is already registered above.)
+        # The template of a route, never the path of a request.
         "easycat.route",
         "easycat.server_state",
         "easycat.auth_result",
@@ -103,10 +93,8 @@ FORBIDDEN_ATTRIBUTE_KEYS = frozenset(
     }
 )
 
-# Defense-in-depth against new PII-bearing keys: any attribute whose name
-# *contains* one of these substrings is rejected even when it is not on the
-# explicit forbidden list above. The explicit allow-list bypasses only this
-# substring heuristic; the exact forbidden keys always take precedence.
+# A key that contains one of these is refused too, unless it is in the list of
+# allowed keys.
 _FORBIDDEN_SUBSTRINGS = (
     "transcript",
     "prompt",
@@ -294,12 +282,7 @@ def _make_observation(value: float, attributes: dict[str, Any]) -> Any:
 
 @functools.cache
 def _get_tracer() -> Any | None:
-    """Return the process-wide tracer without repeating import discovery.
-
-    OpenTelemetry returns a proxy tracer before an SDK provider is configured,
-    so retaining this handle preserves its supported late-configuration
-    behavior while keeping import machinery off every span's hot path.
-    """
+    """The tracer. It works too if the application sets OpenTelemetry up later."""
     try:
         from opentelemetry import trace
     except ImportError:
@@ -309,12 +292,7 @@ def _get_tracer() -> Any | None:
 
 @functools.cache
 def _get_meter() -> Any | None:
-    """Return the process-wide meter without repeating import discovery.
-
-    Like tracers, OpenTelemetry meters are proxy objects that pick up a
-    provider configured later in process startup.  Caching the proxy avoids a
-    costly package lookup for every audio frame and journal append.
-    """
+    """The meter, kept like the tracer because a failing import on each frame is slow."""
     try:
         from opentelemetry import metrics
     except ImportError:

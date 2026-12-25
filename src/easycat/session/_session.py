@@ -315,11 +315,8 @@ class Session:
             session = app.session(transport)
             await session.run()
 
-        Returns when the caller leaves, when the bot ends the call, or when
-        another task calls :meth:`stop`. The stop is the graceful one, also when
-        the task running this is cancelled: a reply in progress is finished
-        first. A session that does not stop that way is stopped by force. The
-        session is released if it fails to start, too.
+        It is over when the caller leaves, the bot hangs up or another task calls
+        :meth:`stop`. The bot finishes its reply first, also if this is cancelled.
         """
         try:
             await self.start()
@@ -332,12 +329,7 @@ class Session:
                 await self.stop(force=True)
 
     async def __aenter__(self) -> Self:
-        """Enter an ``async with session:`` block.
-
-        Starts the session when it has not been started already. Use it to do
-        something of your own while the call lasts; :meth:`run` is enough when
-        there is nothing else to do.
-        """
+        """Start the session, for code that does something of its own during the call."""
         if self._runtime_mode != "text_session" and not self._is_running and not self._closed:
             try:
                 await self.start()
@@ -347,7 +339,6 @@ class Session:
         return self
 
     async def __aexit__(self, exc_type: object, exc: object, tb: object) -> None:
-        """Exit the context manager, tearing the session down cleanly."""
         await self.stop(force=True)
 
     async def start(self) -> None:
@@ -355,14 +346,10 @@ class Session:
         await self._lifecycle.start()
 
     async def stop(self, *, force: bool = False) -> None:
-        """Stop the session and release live backend resources.
+        """Stop the session, and let go of the transport and the providers.
 
-        By default the bot first finishes the reply or application prompt in progress,
-        within a time limit. Speech the caller has not finished is discarded.
-        ``force=True`` cancels all of it, for when the reply does not matter or a
-        graceful stop hangs on a provider.
-
-        ``async with session:`` calls this for you on exit.
+        The bot finishes its reply first, within a time limit. ``force=True``
+        cancels the reply. The journal stays readable.
         """
         await self._lifecycle.stop(force=force)
 
@@ -382,17 +369,10 @@ class Session:
         await self.stop()
 
     async def wait_ended(self) -> None:
-        """Wait until the conversation is over.
+        """Wait until the caller leaves, the bot hangs up or :meth:`stop` has finished.
 
-        Returns when the caller leaves (the transport delivers no more audio),
-        when the bot ends the call, or when :meth:`stop` has finished. While a
-        :meth:`stop` is letting the bot finish its sentence, the conversation is
-        not over yet. A text session has no caller to leave; it ends by
-        :meth:`stop`.
-
-        When only the caller has left, the session still has to be stopped.
-        Leaving ``async with session:`` does that, and :meth:`run` is the two
-        together.
+        A session whose caller has left still has to be stopped. :meth:`run` and
+        the end of ``async with session:`` do that.
         """
         await self._ended.wait()
 
@@ -477,43 +457,18 @@ class Session:
         fence_timeout_s: float = 10.0,
         should_continue: Callable[[], bool] | None = None,
     ) -> DTMFTonePlayback:
-        """Play DTMF key presses as in-band audio tones on the live stream.
+        """Press keys on the phone: play their tones after what the bot is saying.
 
-        Renders ITU-T Q.23 dual tones for *digits* (``0-9 * # A-D``, plus
-        ``w``/``W`` pauses of 0.5 s/1 s) and sends them through the outbound
-        audio path after any queued bot speech, without ending the media
-        stream. On transports with protected playback (Twilio Media Streams)
-        a barge-in ``clear`` cannot cut the key sequence; cancelling the
-        caller does not truncate it either.
+        ``digits`` may hold ``0-9 * # A-D``, and ``w`` or ``W`` for a pause of half
+        a second or a second. An interruption does not cut the tones short.
+        ``await playback.wait()`` on the result says whether the other side heard
+        them.
 
-        Returns once the tone frames were accepted. Await
-        :meth:`DTMFTonePlayback.wait` to learn whether the far end played
-        them (``"played"``, ``"timeout"``, ``"disconnected"``, or
-        ``"estimated"`` when the transport cannot acknowledge playback).
-
-        *should_continue*, when given, is a synchronous predicate checked
-        after rendering, after queued speech has drained and after the
-        playout fence. If it returns ``False`` before the first tone frame is
-        sent, nothing is sent and
-        :class:`~easycat.audio.dtmf_tones.DTMFPlaybackCancelled` (a
-        :class:`RuntimeError`) is raised. Once a frame is sent the burst
-        finishes regardless. On a transport that names its media stream
-        (Twilio's ``streamSid``), the burst is bound to the stream active when
-        this method is called and is called off the same way if a replacement
-        stream becomes active, or the stream cannot be identified, before the
-        first tone frame.
-
-        Raises:
-            RuntimeError: The session is not running, is stopping or closed,
-                runs in ``text_session`` mode, the transport rejected a tone
-                frame, or the call was awaited from an ``AudioOut``/``Error``
-                handler running on the outbound send path (the burst would
-                wait for the send lock that handler's task holds). From such
-                a handler, schedule the follow-up burst instead:
-                ``asyncio.create_task(session.play_dtmf_tones(...))``.
-            ValueError: *digits*, *inter_digit_delay_ms* or *fence_timeout_s*
-                is invalid. Error messages never echo the digits.
-            TypeError: An argument has the wrong type.
+        If ``should_continue`` returns ``False`` or the call moves to another media
+        stream before the first tone, no tone is sent and this raises
+        :class:`~easycat.audio.dtmf_tones.DTMFPlaybackCancelled`. A handler of
+        ``AudioOut`` or ``Error`` must not await this. It can start it with
+        ``asyncio.create_task``.
         """
         return await play_tones(
             self,

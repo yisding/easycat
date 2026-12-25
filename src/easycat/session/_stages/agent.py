@@ -61,12 +61,8 @@ class AgentStage(ProviderStage):
     def __init__(self, provider: Any, *, mcp_servers: tuple[str, ...] = ()) -> None:
         super().__init__(self._adapt_provider(provider))
         self._mcp_servers = mcp_servers
-        # Shadow history forwarded as ``turn_input.context`` when the
-        # provider is a raw bridge (not wrapped in :class:`AgentRunner`).
-        # AgentRunner already tracks its own history and forwards it, so
-        # we avoid double-tracking when wrap_agent=True.  With
-        # wrap_agent=False, the bridge would otherwise see ``context=[]``
-        # on every turn.
+        # An :class:`AgentRunner` keeps the conversation itself. A bare bridge
+        # gets this one as ``turn_input.context``.
         self._tracks_history = self._should_track_history(self._provider)
         self._history: list[dict[str, str]] = []
         self._history_epoch = 0
@@ -77,12 +73,8 @@ class AgentStage(ProviderStage):
         if isinstance(adapted, AgentBridge):
             return adapted
 
-        # Safety net: plain objects with ``async run(text) -> str`` are
-        # wrapped in a default-config AgentRunner so direct Session or
-        # AgentStage construction keeps working.  ``create_session`` /
-        # ``create_text_session`` wrap earlier with the user's
-        # ``agent_runner`` config, so this fallback only applies to
-        # ``wrap_agent=False`` paths and direct AgentStage users.
+        # A plain object with ``async run(text) -> str``. ``_build`` has already
+        # wrapped the agent of a ``VoiceApp``, with its ``agent_runner`` settings.
         run_fn = getattr(adapted, "run", None)
         if callable(run_fn) and not isinstance(adapted, type):
             return AgentRunner(adapted)
@@ -98,12 +90,12 @@ class AgentStage(ProviderStage):
         return not isinstance(provider, AgentRunner)
 
     def reset_history(self) -> None:
-        """Clear the stage-owned shadow history for raw bridge providers."""
+        """Forget the conversation that is kept here for a bare bridge."""
         self._history.clear()
         self._history_epoch += 1
 
     def set_provider(self, provider: Any) -> None:
-        """Replace the bridge and discard shadow history from the old provider."""
+        """Replace the agent, and forget the conversation with the old one."""
         self._provider = self._adapt_provider(provider)
         self._tracks_history = self._should_track_history(self._provider)
         self.reset_history()
@@ -197,14 +189,10 @@ class AgentStage(ProviderStage):
             and isinstance(bridge, AgentRunner)
             and bridge.is_bridge
         ):
-            # AgentRunner owns history for wrapped bridges.  A transient
-            # system prefix must augment that history, not replace it.
+            # The prefix is added to the conversation, it does not replace it.
             base_context = list(bridge.history)
         if system_prefix:
-            # System messages prepended by Session are transient — they
-            # describe the current turn's environment (caller ID, etc.)
-            # and must not be folded into the stage's shadow history,
-            # otherwise they'd repeat on every subsequent turn.
+            # Only for this turn: in ``_history`` it would repeat on each later one.
             base_context = [{"role": "system", "content": system_prefix}, *base_context]
         turn_input = AgentTurnInput.from_text(
             input_text,
@@ -248,10 +236,8 @@ class AgentStage(ProviderStage):
                         delta = _delta_data(event)
                         is_text = event.kind in _TEXT_KINDS
                         if ctx.journal is not None and delta and not (is_text and cancelled):
-                            # Record before yielding. A consumer that goes away
-                            # (a disconnect or cancellation) resumes this
-                            # generator with ``GeneratorExit``, so code after the
-                            # yield may never run for text already handed on.
+                            # Record before the yield. If the consumer goes away,
+                            # nothing after the yield runs.
                             journal_append_event(
                                 ctx,
                                 stage=self.name,
@@ -269,15 +255,9 @@ class AgentStage(ProviderStage):
                             accumulated.apply(event)
                         yield event
                 finally:
-                    # Forward an early consumer close (a barge-in ``aclose()``
-                    # injects ``GeneratorExit`` at a ``yield event`` above) down
-                    # into ``bridge.invoke()``.  ``async for`` does not do this
-                    # on its own, so without it the wrapped bridge is left
-                    # suspended and only GC-finalized, letting its
-                    # ``BaseException`` cleanup (which persists the partial
-                    # turn) race the next ``apply_interruption()``.  On normal
-                    # completion the stream is already drained via
-                    # ``close_stream_after_done`` so this is a no-op.
+                    # ``async for`` does not close the bridge when a barge-in
+                    # closes this generator. The bridge saves its half-finished
+                    # turn as it closes, before ``apply_interruption()`` edits it.
                     await aclose_quietly(stream)
         except Exception as exc:
             errored = True
@@ -285,16 +265,10 @@ class AgentStage(ProviderStage):
             raise
         finally:
             self._record_latency(started, "fail" if errored else "pass")
-            # Use a finally block so shadow history is updated even when
-            # the consumer breaks out of the stream early (e.g. send_text
-            # stops iterating on the ``done`` event — triggering
-            # ``GeneratorExit`` at the yield above).
             if not errored:
                 elapsed_ms = (time.perf_counter() - started) * 1000
-                # Cancellation can arrive while a terminal bridge stream is
-                # being drained after its ``done`` event. Recheck at the
-                # commit boundary so unheard terminal text cannot enter the
-                # raw-bridge shadow history or stage completion record.
+                # The turn may have been cancelled after ``done``. The caller did
+                # not hear that text, so do not keep it.
                 final_text = (
                     ""
                     if (cancel_token and cancel_token.is_cancelled)
@@ -308,10 +282,6 @@ class AgentStage(ProviderStage):
                     and self._history_epoch == history_epoch
                     and final_text
                 ):
-                    # Record the turn in shadow history so the next
-                    # ``invoke()`` forwards it as ``turn_input.context``
-                    # for raw bridges that rely on explicit conversation
-                    # state.
                     self._history.append({"role": "user", "content": input_text})
                     self._history.append({"role": "assistant", "content": final_text})
                 if ctx.journal is not None:

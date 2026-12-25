@@ -85,5 +85,5 @@ SERVER_DRAIN_TIMEOUT_S: Final = 30.0
 # Default hard bound exposed by multi-session server configurations.
 SERVER_FORCE_SHUTDOWN_TIMEOUT_S: Final = 10.0
 
-# The standalone WebRTC helper historically uses a shorter hard-shutdown cap.
+# The same for a server that serves WebRTC only.
 STANDALONE_WEBRTC_FORCE_SHUTDOWN_TIMEOUT_S: Final = 5.0

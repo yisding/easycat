@@ -1,26 +1,9 @@
-"""Owns STT segment commit scheduling for a Session.
+"""Asks the STT provider for the transcript of a segment, and waits for it.
 
-A Session feeds audio to an STT provider; periodically (driven by
-VAD pause events or end-of-speech), the committer asks the provider
-to flush its buffered segment and resolves the resulting transcript
-future. The committer is the single owner of:
-
-- the "STT is currently consuming audio" flag (``_active``)
-- the in-flight segment commit task
-- the scheduled commit task (delayed after VAD pause)
-- the background STT event consumer task
-
-Session delegates to one ``STTCommitter`` instance per session.
-
-End-stream sequencing contract
-------------------------------
-
-``TurnRunner.handle_end_of_speech`` calls :meth:`end_stream` between two
-:meth:`await_pending` calls.  The first await blocks on segment commit;
-``end_stream`` may generate one more segment; the second await blocks on
-that.  Callers are responsible for preserving that ordering — the
-committer's :meth:`end_stream` only enqueues a future when there is
-uncommitted audio and then forwards the call to the provider.
+The provider finishes a segment when the caller pauses, and the rest when the
+turn ends. At the end of a turn the order is :meth:`~STTCommitter.await_pending`
+for the segments, :meth:`~STTCommitter.end_stream`, which may produce one more,
+and ``await_pending`` again for that one.
 """
 
 from __future__ import annotations
@@ -169,16 +152,8 @@ class STTCommitter:
     # ── Track labelling ───────────────────────────────────────────
 
     def _resolve_track(self, event_track: str | None) -> str | None:
-        """Pick the track label to publish on STT events.
-
-        A provider-supplied track always wins.  When the provider leaves it
-        unset (the common case — most STT providers do not stamp a track), fall
-        back to the transport's declared inbound label (e.g. Twilio's
-        ``"inbound"``) so telephony classifiers receive the track they need.
-        """
-        if event_track is not None:
-            return event_track
-        return self._stt_track_label()
+        """The track of the provider, or else that of the transport ("inbound" for Twilio)."""
+        return self._stt_track_label() if event_track is None else event_track
 
     # ── Active-flag accessors ─────────────────────────────────────
 
@@ -188,26 +163,15 @@ class STTCommitter:
 
     @property
     def stt_task(self) -> asyncio.Task[None] | None:
-        """The background STT event-consumer task, if one is running.
-
-        Read-only handle used by teardown/diagnostics to confirm the
-        consumer has been cancelled (or was never started).
-        """
+        """The task that reads the events of the provider, if there is one."""
         return self._stt_task
 
     @property
     def requires_successor_handoff(self) -> bool:
-        """Whether a successor turn must finish the prior STT lifecycle first.
+        """Whether the provider still works on the last turn, so the next must wait.
 
-        A PROCESSING-state barge-in can cancel ``on_turn_ended`` while it is
-        still waiting for a delayed segment final.  At that point ``_active``
-        has already been cleared, but the provider stream and its event
-        consumer are still live.  Starting the successor stream directly would
-        race (or be rejected by) the same provider's open stream.
-
-        The committed-transcript fast path has the inverse shape: its event
-        consumer may already have completed while the scoped close task is
-        still releasing the provider.  Include both ownership signals.
+        An interruption can leave a stream open after ``is_active`` is off, and a
+        stream can still be closing after its last event was read.
         """
         event_task = self._stt_task
         return bool(
@@ -218,15 +182,9 @@ class STTCommitter:
             )
             or self._stream_end_pending
             or bool(self._runtime_scope.tasks(self.PROVIDER_END_TASK_NAME))
-            # ``schedule_turn_ended`` clears the cached task handle as soon
-            # as it requests cancellation. A cancellation-resistant provider
-            # commit remains owned by RuntimeScope, though, and can still hold
-            # the stream open. Include that authoritative task ledger before
-            # admitting a successor stream.
-            # A completed commit remains a handoff gate until cancel() drains
-            # its ledger entry and closes the provider stream. This matters
-            # after a prior bounded handoff timed out and returned without
-            # calling end_stream().
+            # Ask the scope and not ``_segment_commit_task``, which is cleared when
+            # the commit is cancelled. A finished commit counts too: ``cancel()``
+            # has yet to close the stream.
             or bool(self._runtime_scope.tasks(self.SEGMENT_COMMIT_TASK_NAME))
         )
 
@@ -380,11 +338,7 @@ class STTCommitter:
             return
 
         next_segment_index = len(turn.stt_segments) + 1
-        # Pull the provider's pending-commit byte count (if exposed)
-        # into the journal so bundles show *why* a commit was skipped
-        # or accepted.  ``OpenAIRealtimeSTT`` tracks this precisely;
-        # providers that cannot report it record None and the journal
-        # reader treats it as unknown.
+        # The journal shows with it why a commit was skipped.
         pending_bytes = _pending_commit_bytes(self._stt_getter())
         self._journal_sink.append_record(
             name="stt_segment_commit_requested",
@@ -573,14 +527,7 @@ class STTCommitter:
     ) -> bool:
         """Wait one configured interval, then cancel and park unfinished work."""
         timeout = self._timeout_config.stt_timeout
-        done, _pending = await asyncio.wait({task}, timeout=timeout)
-        if task in done:
-            return await self._finish_owned_provider_operation(
-                task,
-                turn=turn,
-                timeout=timeout,
-            )
-        # Re-check: task may have completed between wait timeout and handler entry (gh 1039).
+        await asyncio.wait({task}, timeout=timeout)
         if task.done():
             return await self._finish_owned_provider_operation(
                 task,
@@ -789,10 +736,6 @@ class STTCommitter:
                                 "track": track,
                                 "transcript_text": turn.transcript_text,
                             }
-                            # Provider-captured metadata reaches the journal —
-                            # the single source of truth for observability —
-                            # only when populated, so records stay lean for
-                            # providers that don't report it.
                             if stt_event.confidence is not None:
                                 data["confidence"] = stt_event.confidence
                             if stt_event.word_timestamps is not None:
@@ -822,10 +765,8 @@ class STTCommitter:
                     timeout=self._timeout_config.stt_timeout,
                 )
             finally:
-                # A predecessor consumer canceled by ``start_event_loop()``
-                # must not clear futures that the successor has already
-                # enqueued for the new turn.  Only the current owner of
-                # self._stt_task is allowed to touch the shared list here.
+                # After ``start_event_loop()`` began the next one, the waiting
+                # futures are those of the next turn.
                 if self._stt_task is my_task:
                     self.resolve_pending(turn, "")
 
@@ -1002,10 +943,8 @@ class STTCommitter:
                 Error(exception=err, stage=ErrorStage.STT, provider=name),
                 timeout=timeout,
             )
-            # Leave the provider call owned and abort this cancellation pass.
-            # A normal successor publication is deferred; force teardown has
-            # already signalled the task's force cohort and will park it at
-            # that cohort's hard deadline.
+            # The scope keeps the call. A next turn waits for it, and stop()
+            # gives up on it when its own time is over.
             return False
         return True
 
@@ -1037,10 +976,8 @@ class STTCommitter:
             self._stt_task = None
             self.resolve_pending(turn, "")
             return False
-        # The committed-transcript fast path may still be closing the same
-        # provider in parallel with agent work. Drain it before invoking the
-        # provider teardown below so a barge-in cannot issue concurrent closes
-        # or let the old close race a successor stream.
+        # After an early final the provider is closed while the agent works. Let
+        # that finish, so that it is not closed twice or in the next turn.
         await self._runtime_scope.cancel_and_drain(self.FINAL_CLOSE_TASK_NAME)
         self._pause_commit_task = None
         self._segment_commit_task = None
