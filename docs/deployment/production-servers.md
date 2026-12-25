@@ -1,75 +1,127 @@
-# Production multi-client servers
+# Production servers
 
-EasyCat production servers should create **one EasyCat `Session` per live
-browser client, WebTransport connection, or phone call**. Do not share a
-single transport instance across callers: each transport keeps its own audio
-queues, outbound playback state, interruption state, browser event channel,
-and debug journal context.
+`app.run("browser")`, `"websocket"`, `"webtransport"`, `"twilio"` and `"telnyx"` are servers that many people can use at
+once. Each caller gets a [session](../reference/session.md) of their own. This page is about what changes when they are
+strangers. The tutorial introduces the subject in [chapter 9](../using-easycat/09-multi-caller/README.md), and
+[Docker](docker.md) has an image.
 
-## The standard server shape
-
-Use this shape for every network transport:
-
-1. Accept a client connection or signaling offer.
-2. Create a fresh per-client transport.
-3. Build an `EasyConfig` with that transport.
-4. Create one `Session` and `await manager.run(session)`. `SessionManager` starts
-   it, waits until the caller leaves or the bot ends the call, and stops it.
-5. Release the concurrency slot.
-6. During process shutdown, stop the listener first, then stop active sessions
-   with `await manager.stop_all()`.
-
-The built-in server helpers already implement that lifecycle for browser and
-WebTransport clients. Twilio's app factory follows the same pattern for phone
-calls and adds Twilio webhook/status routing.
-
-## WebSocket servers
-
-Use `run_websocket_config_server()` for a simple synchronous entry point, or
-`serve_websocket_config_sessions()` inside your own asyncio supervisor:
+## The settings of a server
 
 ```python
-from easycat import require_env
-from easycat.config import EasyConfig
-from easycat.server import run_websocket_config_server
+from easycat import VoiceApp
+from easycat.server import BrowserServerConfig
 
-require_env("OPENAI_API_KEY")
+app = VoiceApp(agent)
+app.run(BrowserServerConfig(host="0.0.0.0", max_sessions=20))
+```
+
+`app.run("browser", host="0.0.0.0", max_sessions=20)` is the same. In an event loop of your own, use
+`await app.serve(..., stop=event)` and set the `asyncio.Event` to shut down.
+
+| Setting | Default | What it is |
+|---|---|---|
+| `host` | `"127.0.0.1"` | `"0.0.0.0"` lets other machines connect. The phone servers do that by default. |
+| `port` | 8080, 8765, 4433 or 8000 | for browser, WebSocket, WebTransport, and phones |
+| `serve_token` | `EASYCAT_SERVE_TOKEN` | the [password of the server](#who-may-connect) |
+| `max_sessions` | 64 | Callers beyond this many are turned away. Find out what your machine can do with a load test. |
+| `drain_timeout_s` | 30 | how long a [shutdown](#shutting-down) waits for sentences to end |
+| `force_shutdown_timeout_s` | 10, browser 5 | how long it then waits for the rest |
+
+## Who may connect
+
+A server that other machines can reach needs a token, or it does not start. Put a long random one into
+`EASYCAT_SERVE_TOKEN`. Clients send it as `Authorization: Bearer <token>`.
+
+- **The browser page** takes the token from its own address: `https://voice.example.com/webrtc_client.html#token=...`. The
+  part after `#` never leaves the browser.
+- **A page that opens a WebSocket or WebTransport connection itself** cannot send a header. `allow_query_token=True`
+  accepts `?token=...` in the address too. Addresses end up in logs, so use tokens that expire soon.
+- **Twilio and Telnyx** do not know your token. Those servers check the signature of the provider, and give each call a
+  password for its sound that works once.
+- **Behind a proxy that checks everybody**, pass `unsafe_allow_no_auth=True`.
+
+The token says that somebody may use the bot. It does not say who they are.
+
+### Binding a typed principal
+
+Let your own application sign who the caller is, and check that in `per_session`, which runs once for each caller, before
+the conversation:
+
+```python
+from dataclasses import dataclass
+
+from easycat import VoiceApp
 
 
-def config(transport):
-    from agents import Agent
+@dataclass(frozen=True)
+class Caller:
+    tenant_id: str
+    call_id: str
 
-    return EasyConfig(
-        transport=transport,
-        agent=Agent(name="assistant", instructions="Be concise."),
+
+def for_this_caller(app: VoiceApp, transport):
+    # Your code checks the signature and the expiry date, and raises if one is wrong.
+    caller: Caller = verify(transport.request.headers.get("X-Call-Context"))
+    return app.replace(agent=build_agent(caller.tenant_id)).session(
+        transport, session_id=caller.call_id
     )
 
 
-run_websocket_config_server(config)
+VoiceApp(build_agent("nobody")).run("websocket", per_session=for_this_caller)
 ```
 
-Set `EASYCAT_SERVE_TOKEN` before exposing the server beyond loopback, and tune
-`EASYCAT_WS_MAX_SESSIONS` from measured CPU/RAM capacity. Non-browser clients
-should authenticate with `Authorization: Bearer <token>`.
-`EASYCAT_WS_DRAIN_TIMEOUT_S` (default `30`) controls the graceful session
-window, while `EASYCAT_WS_FORCE_SHUTDOWN_TIMEOUT_S` (default `10`) bounds
-forced cleanup.
+An exception in `per_session` ends that connection. `transport.request` is the request that opened the WebSocket, and the
+phone servers have it too. For the browser server it is `transport.offer_request`.
 
-`?token=` query authentication is off by default, because URLs end up in logs.
-The bundled WebSocket browser client relies on it (browsers cannot set headers on
-the WebSocket handshake), so pass `allow_query_token=True` as a loopback/dev
-opt-in to use that client with a token:
+## Browsers
+
+A browser gives a page the microphone only on `localhost` or over HTTPS. Put nginx, Caddy or a load balancer with a
+certificate in front of the server.
+
+The sound itself does not go through that proxy. It uses WebRTC, over UDP, directly between browser and server. If one of
+them is behind a strict firewall, they need a TURN server, which passes the sound on:
+
+| Variable | What it is |
+|---|---|
+| `TURN_SERVER_URL` | such as `turn:turn.example.com:3478` |
+| `TURN_USERNAME`, `TURN_CREDENTIAL` | its password |
+| `WEBRTC_EXPOSE_ICE_CREDENTIALS` | `1` gives that password to the page as well |
+
+`BrowserServerConfig(ice_servers=[...], expose_ice_credentials=True)` does the same in code. Normally only the server uses
+the TURN server, and the page never sees the password. That is enough when the server can be reached through it. If the
+callers' networks also block UDP, the page needs the password. Everybody who may connect can then read it, so make
+one that expires soon.
+
+- `cors_allowed_origins=["https://example.com"]` lets a page of another site connect.
+- `static_dir="web"` serves your page instead of the one of EasyCat, and `static_dir=None` serves none.
+- If a proxy puts the server below a path, tell the page: `/voice/webrtc_client.html?webrtc=/voice`.
+- `EASYCAT_WEBRTC_STATS_PATH=stats.jsonl` writes down how good the connections are.
+
+[`examples/ec2_webrtc`](../../examples/ec2_webrtc) sets all of this up on a machine at AWS.
+
+## WebTransport servers
+
+WebTransport is HTTP/3, over UDP. Use it when your client wants it and everything on the way lets UDP through.
 
 ```python
-run_websocket_config_server(config, allow_query_token=True)  # dev only
+app.run("webtransport", host="0.0.0.0", certfile="cert.pem", keyfile="key.pem")
 ```
 
-The bundled WebRTC client sends `Authorization: Bearer` and does not need it.
+`EASYCAT_WEBTRANSPORT_CERT` and `EASYCAT_WEBTRANSPORT_KEY` also name the certificate. Clients connect to
+`https://host:4433/easycat`. The server speaks nothing but HTTP/3, so it does not answer the health checks below. If it
+refuses to start because of `aioquic`, install the version of the `webtransport` extra: EasyCat needs a part of it to
+limit how much memory a slow client can take.
+
+## Phones
+
+[Phone calls](../reference/telephony.md) explains the settings of `"twilio"` and `"telnyx"` and the proxy in front of
+them. Two things matter in production. The provider must reach two ports, one for webhooks and one for the sound. And the
+caller hears a busy signal when the server is full.
 
 ## Inside your own FastAPI or Starlette app
 
-When you have a web app already, give the bot a route in it. Install `fastapi` or
-`starlette` with a server such as `uvicorn`, and connect each socket to a session:
+If you have a web app already, give the bot a route in it. Install `fastapi` or `starlette` with a server such as
+`uvicorn`, and connect each socket to a session:
 
 ```python
 import os
@@ -95,321 +147,62 @@ async def talk(socket: WebSocket) -> None:
     await calls.run(bot.session(WebSocketTransport.from_starlette(socket)))
 ```
 
-The client speaks the [same protocol](../browser-playground.md) as with
-`app.run("websocket")`. Who may connect is up to your route, and so are the limits of
-your web server. Call `await calls.stop_all()` when your app shuts down.
+The client speaks the [same protocol](../reference/browser-protocol.md) as with `app.run("websocket")`. Who may connect
+and how many is up to your app. Call `await calls.stop_all()` when it shuts down, and
+[set up logging](../observability.md#logs), because EasyCat prints nothing by itself here.
 
-EasyCat logs nothing until your program sets up logging. Add
-`logging.basicConfig(level=logging.WARNING)`, or your own setup, to see for example that a
-provider refused your key.
+## Shutting down
 
-## Unified auth model
+On Ctrl+C, on `SIGTERM`, and when you set `stop`, a server ends its calls politely:
 
-The WebSocket, browser, and WebTransport servers share one token check
-(`easycat._internal.auth`): `Authorization: Bearer <token>`, compared in constant
-time, with `?token=` as an opt-in. A blank token counts as no token.
+1. It turns new callers away.
+2. It closes its port. Health checks now fail to connect.
+3. It lets the bot finish the sentence that it is saying, for up to 10 seconds, and then hangs up. A caller who is
+   speaking is cut off at once. All of this takes at most `drain_timeout_s`.
+4. It stops what is left by force, for at most `force_shutdown_timeout_s`.
 
-**A public bind needs a token.** Each of these servers raises `ValueError` at
-startup when it would bind a non-loopback host (for example `0.0.0.0`) without
-one. The **only** escape hatch is `unsafe_allow_no_auth=True`. The Twilio and
-Telnyx servers check the provider's signature on every webhook and a one-time
-token on the media socket instead, because provider callbacks must be public;
-local microphone transports do not bind a network listener.
+Give the process at least the sum of the two before you kill it. That is `TimeoutStopSec` in systemd,
+`terminationGracePeriodSeconds` in Kubernetes, and `stop_grace_period` in Compose.
 
-### Binding a typed principal
-
-The server's token says that a caller may connect. Who the caller is belongs to
-your application: send it as its own signed value and verify that in the config
-factory, which runs once per caller and can read the accepted handshake from the
-transport.
-
-```python
-from dataclasses import dataclass
-
-from easycat.config import EasyConfig
-from easycat.server import run_websocket_config_server
-from easycat.transports import WebSocketConnectionTransport
-
-
-@dataclass(frozen=True)
-class CallPrincipal:
-    tenant_id: str
-    agent_version_id: str
-    call_id: str
-
-
-def config(transport: WebSocketConnectionTransport) -> EasyConfig:
-    # Application code verifies the signature, expiry, audience, and claims, and
-    # raises when one of them is wrong. That closes the connection.
-    principal: CallPrincipal = verify_call_context(transport.request.headers.get("X-Call-Context"))
-    return EasyConfig(
-        transport=transport,
-        agent=build_agent(principal.tenant_id, principal.agent_version_id),
-        session_id=principal.call_id,
-    )
-
-
-run_websocket_config_server(config)
-```
-
-Do not read a claim without verifying it. For WebRTC, use the same pattern with
-`transport.offer_request`.
-
-## Graceful shutdown
-
-On `SIGINT` or `SIGTERM` every built-in server drains the same way:
-
-1. It turns new callers away: a WebSocket closes with code `1013` and the reason
-   `Server is draining`, and a WebRTC offer gets `503`.
-2. It closes its listeners. From here on new clients, and health probes, get
-   "connection refused".
-3. It stops every session gracefully and waits up to `drain_timeout_s` for them.
-   A reply in progress finishes, for up to 10 seconds, and the caller's
-   connection stays up meanwhile. A caller who is talking or silent is
-   disconnected at once.
-4. It stops whatever is still active by force; `force_shutdown_timeout_s` bounds
-   that phase.
-
-The process manager must allow `drain_timeout_s` plus `force_shutdown_timeout_s`
-before it kills the process.
-
-There is no mode that waits for callers to hang up. For a rolling restart, take
-the server out of the load balancer first, wait until `/metrics` reports no
-`active_sessions` (or as long as you accept to wait), and send `SIGTERM` then.
-
-## WebRTC browser servers
-
-Use `run_webrtc_config_server()` for browser microphone deployments that need
-many simultaneous tabs/users in one process:
-
-```python
-from easycat import require_env
-from easycat.config import EasyConfig
-from easycat.server import run_webrtc_config_server
-from easycat.transports import webrtc_transport_config_from_env
-
-require_env("OPENAI_API_KEY")
-
-
-def config(transport):
-    from agents import Agent
-
-    return EasyConfig.browser(
-        transport=transport,
-        agent=Agent(name="assistant", instructions="Be concise."),
-    )
-
-
-run_webrtc_config_server(config, webrtc_transport_config_from_env())
-```
-
-Each `POST /offer` creates an isolated EasyCat session. `GET /config` serves
-ICE server configuration for the bundled browser client, `POST /stats` accepts
-sanitized WebRTC stats snapshots, and `/health` reports `status`,
-`active_sessions`, and `max_sessions`.
-For public deployments, put the signaling server behind HTTPS so
-`getUserMedia()` works, configure TURN, set `EASYCAT_SERVE_TOKEN` so
-`/config`, `/offer`, and `/stats` require a bearer token, and tune
-`WEBRTC_MAX_SESSIONS` from load-test data before raising the default cap. The
-bundled client can read that token from its initial `#token=` fragment, removes
-it from the visible URL, and forwards it in the `Authorization` header. URL
-fragments are not included in HTTP requests, while direct `?token=` query
-authentication remains off unless `allow_query_token=True` is configured directly on `WebRTCTransportConfig`; the environment helper has no opt-in.
-
-The server can use configured TURN credentials without returning TURN entries
-from `/config`: the browser receives STUN-only config while the server peer can
-still gather a relay candidate. Browser-side relay requires
-`WEBRTC_EXPOSE_ICE_CREDENTIALS=1`; expose only short-lived TURN credentials (or
-use this with a trusted demo), because every authorized client can read them.
-
-Set `EASYCAT_WEBRTC_STATS_PATH` to append sanitized browser connection stats to a
-JSONL file.
-
-When a reverse proxy serves the app under a path, name that path in `?webrtc=`,
-for example `/voice/webrtc_client.html?webrtc=/voice`: the bundled client then
-sends its requests to `/voice/offer`, `/voice/config`, and `/voice/stats`.
-
-## WebTransport servers
-
-Use `run_webtransport_config_server()` when the client needs HTTP/3 + QUIC
-streaming semantics and your ingress can support UDP/443 end to end. Keep
-WebTransport behind the optional `webtransport` extra and deploy it only where
-certificate, HTTP/3, QUIC, and load-balancer support are explicit.
-
-`WebTransportTransportConfig` defaults to `host="127.0.0.1"`. For a public
-bind, set `auth_token` (the example reads `EASYCAT_SERVE_TOKEN`); the HTTP/3
-CONNECT is rejected with `401` before a session is created unless it carries
-`Authorization: Bearer <token>`. Browser WebTransport cannot set arbitrary
-CONNECT headers, so browser deployments must explicitly set
-`allow_query_token=True` and connect to
-`https://host/easycat?token=<token>`. Query-token auth is off by default, and
-token-bearing URLs must be treated as secrets. Use
-`unsafe_allow_no_auth=True` only for a deliberately unauthenticated public
-endpoint.
-
-EasyCat bounds stalled-client memory by inspecting aioquic's per-stream send
-buffer. Because aioquic doesn't expose that value publicly, server startup
-preflights the required private access path and refuses to bind with an
-incompatible aioquic release. Treat that startup error as a dependency
-compatibility failure; install the supported extra version or upgrade EasyCat
-rather than bypassing the check.
-
-## Twilio multi-call servers
-
-Use `app.run("twilio")`, or `await app.serve("twilio")` inside your own event loop, as
-the production starting point for phone calls. The server authenticates Twilio's HTTP
-webhooks and media WebSocket handshake before minting tokens or constructing
-provider sessions, caps concurrent calls, and stops all sessions during
-shutdown. `examples/twilio_app.py:create_app` is the lower-level reference when
-you also need outbound-call, status-callback, or SMS routes.
-
-For public Twilio deployments:
-
-- Generate TwiML with a `wss://` stream URL.
-- Validate `X-Twilio-Signature` on both HTTP webhooks and the media WebSocket
-  handshake.
-- Put call-control endpoints behind bearer auth before enabling outbound calls.
-- Preserve Twilio `CallSid` and `StreamSid` in logs and metrics.
-- Send barge-in `clear` messages when interruption policy requires clearing
-  already-buffered Twilio playback.
-
-## Telnyx multi-call servers
-
-Use `app.run("telnyx")`, or `await app.serve("telnyx")` inside your own event loop, as
-the production starting point for Telnyx Call Control v2 calls. The server verifies
-Telnyx's Ed25519 webhook signatures, answers `call.initiated` with a one-time
-stream token embedded in the media `stream_url`, rejects calls as busy when it
-is full, and hangs up on every call during shutdown.
-`examples/telnyx_app.py:create_app` is the reference for a FastAPI app of your
-own that also places calls.
-
-For public Telnyx deployments:
-
-- Set `TELNYX_STREAM_URL` to a public `wss://` URL; it is rejected otherwise.
-- Verify `telnyx-signature-ed25519` on every webhook (five-minute replay
-  window).
-- Treat the stream token as the entire media auth boundary — EasyCat does not
-  check Telnyx's signature on the WebSocket handshake.
-- Preserve `call_control_id` in logs and metrics for call lifecycle routing.
-- L16 @ 16 kHz is the default negotiated codec and matches EasyCat's internal
-  bus exactly.
-
-## Journal persistence, replication, and metrics scraping
-
-`debug="full"` (opt in — the `EasyConfig` default is the in-memory
-`debug="light"`, which writes nothing to disk) writes a crash-durable SQLite
-journal per session under `EasyConfig.data_dir` when set, otherwise
-`EASYCAT_DATA_DIR` (default `.easycat`) — see
-[`src/easycat/journal/DURABILITY.md`](../../src/easycat/journal/DURABILITY.md)
-for the exact durability guarantees and storage layout — that page owns the
-batch-commit window, the `PRAGMA synchronous` setting, and the per-backend
-crash-recovery matrix, so this page does not restate the numbers. In outline:
-records commit in bounded batches plus at every turn boundary, the SQLite WAL
-is auto-checkpointed during long calls, and persistent journal work is
-offloaded from the live audio loop. That promise only holds if the resolved
-data directory is a **persistent** path: a container without a
-volume mounted there, or a process directory that gets wiped on redeploy,
-silently discards every journal. The Docker-specific version of this guidance
-— including the image's `VOLUME` declaration and named-volume compose
-config — lives in
-[docker.md's "Persisting the journal across restarts"](docker.md#persisting-the-journal-across-restarts);
-the same `EASYCAT_DATA_DIR` mount requirement applies to any long-lived
-process host (systemd unit, EC2 instance, Kubernetes `Deployment`), not just
-containers.
-
-For a continuous off-host copy instead of periodic filesystem backups, run
-Litestream as a sidecar that watches the journal directory; it needs no EasyCat
-setting.
-[docker.md's "Copying journals to object storage with Litestream"](docker.md#copying-journals-to-object-storage-with-litestream)
-has the configuration.
-
-**Metrics scraping.** For counts, poll `GET /metrics` (see
-[Health and metrics](#health-and-metrics)); it needs no OTel SDK. For histograms
-and traces, install an OTel SDK/exporter and initialize
-`MeterProvider`/`TracerProvider` yourself before creating sessions (EasyCat's
-`easycat._internal.telemetry` facade is a no-op without one); point the standard
-`OTEL_EXPORTER_OTLP_ENDPOINT` / `OTEL_EXPORTER_OTLP_PROTOCOL` /
-`OTEL_SERVICE_NAME` environment variables at your collector, which then bridges to
-a Prometheus scrape target or your backend of choice. See
-[observability.md](../observability.md#d-opentelemetry-facade) for the full
-metric/attribute catalog and the PII-safety allow-list, and docker.md's
-["Scraping metrics"](docker.md#scraping-metrics) for the container-specific
-walkthrough.
+A server does not wait for callers to hang up. To replace one without cutting anybody off, take it out of the load
+balancer, wait until `active_sessions` in `/metrics` is 0, and stop it then.
 
 ## Health and metrics
 
-The browser, WebSocket, Twilio, and Telnyx servers answer three more paths on
-their HTTP port. For the phone servers that is the webhook's port, not the media
-port.
+All servers but WebTransport answer these on their HTTP port, which for phones is the one for webhooks:
 
 | Path | Answer | Token |
 |---|---|---|
-| `GET /health/live` | `200 {"status": "ok"}` while the process can answer | none |
-| `GET /health/ready` | the same, or `503 {"status": "not_ready", "reasons": [...]}` | none |
-| `GET /metrics` | the server's counts as JSON | the server's bearer token |
+| `GET /health/live` | `200 {"status": "ok"}` while the program can answer | no |
+| `GET /health/ready` | the same, or `503 {"status": "not_ready", "reasons": [...]}` when it is `draining` or `at_capacity` | no |
+| `GET /metrics` | the numbers below, as JSON | yes |
 
-The `reasons` are `draining` and `at_capacity`; they never name a caller or a
-setting. Point a load balancer or a Kubernetes readiness probe at `/health/ready`
-and a liveness probe at `/health/live`. A full server is healthy, so do not
-restart it for a failed readiness probe.
+Let the load balancer ask `/health/ready`, and let whatever restarts the program ask `/health/live`. A full server is
+healthy, so do not restart it.
 
-`/metrics` answers with `active_sessions`, `max_sessions`, `draining`,
-`requests_total` (HTTP requests, without the callers' WebSocket connections), and
-`sessions_rejected_total` (callers turned away because the server was full or
-draining, or because their token was wrong). It is open when
-the server has no token, which a public bind does not allow by accident. The phone
-servers have no caller token, so there it is `EASYCAT_SERVE_TOKEN`; without that
-variable, `/metrics` answers `401` unless `host` is a loopback address.
+| Number | What it counts |
+|---|---|
+| `active_sessions`, `max_sessions` | conversations now, and the limit |
+| `draining` | whether it is shutting down |
+| `requests_total` | HTTP requests, without WebSocket connections |
+| `sessions_rejected_total` | callers who were turned away because the server was full, was shutting down, or did not like their token |
 
-On a WebSocket server these three paths are reserved: a client that opens a
-WebSocket on one of them gets the HTTP answer.
+On a phone server, set `EASYCAT_SERVE_TOKEN` to read `/metrics` from another machine.
+[Observability](../observability.md#metrics-and-traces) has the metrics for OpenTelemetry.
 
-The browser server also keeps `GET /health`, with `status`, `active_sessions`, and
-`max_sessions`, without a token.
+## Behind a load balancer
 
-A WebTransport server speaks HTTP/3 over UDP and has no plain HTTP listener, so it
-answers none of these. Probe it with a WebTransport client.
+- **Pass WebSockets on.** The proxy must forward the `Upgrade` and `Connection` headers, and must not buffer or time out a
+  connection that lives as long as a call.
+- **Keep a caller on one server.** A session lives in the memory of one process. The browser page sends several requests
+  for one conversation, so they must reach the same process: use sticky routing.
+- **Run one process per port.** To use more CPU cores, start more processes behind the load balancer. A server does not
+  start workers.
 
-## Operations checklist
+## Recordings
 
-- **Ingress:** terminate TLS/WSS at a reverse proxy or load balancer; forward
-  WebSocket upgrade headers; avoid proxy buffering on streaming routes.
-- **Workers:** in-memory session registries are per process. Use sticky routing
-  or an external control plane if a deployment uses multiple workers and needs
-  cross-session control.
-- **Limits:** set per-process session caps (`EASYCAT_WS_MAX_SESSIONS`,
-  `WEBRTC_MAX_SESSIONS` / `WebRTCTransportConfig.max_sessions`, or
-  WebTransport's `max_concurrent_sessions`) and load test before raising them.
-- **Shutdown:** take the server out of the load balancer first, stop accepting new
-  connections, give live calls a bounded drain window, then force-stop remaining
-  sessions before the process manager's graceful-shutdown timeout expires.
-- **Persistence:** mount the resolved data root before running with
-  `debug="full"` in production. `EasyConfig.data_dir` takes precedence over
-  `EASYCAT_DATA_DIR`; when neither is set, the root is `.easycat`. See
-  "Journal persistence, replication, and metrics scraping" above.
-- **Health probes:** point liveness/readiness checks at `/health/live` /
-  `/health/ready`; a WebTransport server has no plain HTTP listener and needs its
-  own probe.
-- **Observability:** export journals/debug bundles, track connect/disconnect
-  counts, close codes, queue drops, WebRTC ICE states, Twilio `stop` events,
-  and first-audio latency per transport.
-
-## Source references
-
-This guide follows the current official operational guidance from FastAPI
-lifespan docs, Starlette WebSocket/lifespan docs, Uvicorn deployment/server
-behavior docs, aiortc's peer-connection API and server example, Twilio Media
-Streams/TwiML docs, and aioquic WebTransport examples.
-
-## Copyable commands
-
-```bash
-uv run python examples/ws_server.py
-uv run python examples/webrtc_server.py
-uv run python examples/webtransport_server.py
-uv run uvicorn examples.twilio_app:create_app --factory --host 0.0.0.0
-uv run pytest tests/transports/test_websocket_session_server.py
-uv run pytest tests/transports/test_webrtc_config.py
-uv run pytest tests/transports/test_webrtc_lifecycle_server.py
-uv run pytest tests/transports/test_webtransport_session.py
-```
+The default `debug="light"` keeps recordings in memory and writes nothing. With `debug="full"`, mount a disk that survives a
+new deployment, and decide who may read it: it holds the voices of your callers.
+[Observability](../observability.md#files-and-space) says what is stored where and for how long, and the Docker page has
+[a volume](docker.md#persisting-the-journal-across-restarts) and [a copy in object
+storage](docker.md#copying-journals-to-object-storage-with-litestream).

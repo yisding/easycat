@@ -10,7 +10,6 @@ import pytest
 
 from easycat.agents import AgentRunnerConfig
 from easycat.bundles.turn_timeline import turn_waterfall
-from easycat.session._types import SessionParts
 from easycat.session.turn_manager import TurnTakingConfig
 from easycat.smart_turn import SmartTurnConfig
 from easycat.transports.local import LocalTransportConfig
@@ -26,7 +25,6 @@ CONFIG_CLASSES = {
     for cls in (
         AgentRunnerConfig,
         LocalTransportConfig,
-        SessionParts,
         SmartTurnConfig,
         TurnTakingConfig,
         VADConfig,

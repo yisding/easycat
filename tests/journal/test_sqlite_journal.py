@@ -1066,7 +1066,7 @@ class TestCrashRecovery:
         _simulate_crash_after_flush(j1)
 
         # Second session: recovery must truncate the live journal so the new
-        # session starts fresh at sequence=1 (DURABILITY.md contract).
+        # session starts fresh at sequence=1.
         j2 = SqliteJournal("sess", data_dir=tmp_path)
         assert j2._recovered is True
 
