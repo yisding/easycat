@@ -13,14 +13,13 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, ClassVar
 
 from easycat._internal.extras import require_module
-from easycat.server._open_session import PerSession
 from easycat.session._resolve import Problem, raise_problems
 from easycat.telephony._voice_server import PhoneServerConfig, serve_calls
 from easycat.telephony.stream_tokens import StreamTokenStore
 from easycat.transports.twilio import TwilioTransportConfig
 
 if TYPE_CHECKING:
-    from easycat.app import VoiceApp
+    from easycat.app import PerSession, VoiceApp
 
 __all__ = ["TwilioServerConfig", "serve"]
 

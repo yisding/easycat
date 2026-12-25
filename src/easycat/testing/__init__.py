@@ -24,108 +24,92 @@ without pytest installed.
 
 from __future__ import annotations
 
-from importlib import import_module
 from typing import TYPE_CHECKING
 
+from easycat._internal.lazy_exports import lazy_exports
+
 if TYPE_CHECKING:
-    from easycat.redaction import contains_unredacted_sensitive_text
-    from easycat.testing.contracts import (
-        AGENT_BRIDGE_EVENT_KINDS,
-        AgentBridgeContractSuite,
-        ContractSuite,
-        ProviderContractSuite,
-        STTProviderContractSuite,
-        TransportContractSuite,
-        TTSProviderContractSuite,
-        VADProviderContractSuite,
+    from easycat.redaction import (
+        contains_unredacted_sensitive_text as contains_unredacted_sensitive_text,
     )
-    from easycat.testing.recorder import RecordingAgentRecorder
-    from easycat.testing.scripted import (
-        ScriptedAgent,
-        ScriptedSTT,
-        ScriptedTransport,
-        ScriptedTTS,
-        ScriptedTurnProviders,
-        ScriptedVAD,
-        scripted_session,
-        scripted_turn_config,
-        scripted_turn_providers,
-        silent_pcm16_chunk,
+    from easycat.testing.contracts import AGENT_BRIDGE_EVENT_KINDS as AGENT_BRIDGE_EVENT_KINDS
+    from easycat.testing.contracts import AgentBridgeContractSuite as AgentBridgeContractSuite
+    from easycat.testing.contracts import ContractSuite as ContractSuite
+    from easycat.testing.contracts import ProviderContractSuite as ProviderContractSuite
+    from easycat.testing.contracts import STTProviderContractSuite as STTProviderContractSuite
+    from easycat.testing.contracts import TransportContractSuite as TransportContractSuite
+    from easycat.testing.contracts import TTSProviderContractSuite as TTSProviderContractSuite
+    from easycat.testing.contracts import VADProviderContractSuite as VADProviderContractSuite
+    from easycat.testing.recorder import RecordingAgentRecorder as RecordingAgentRecorder
+    from easycat.testing.scripted import ScriptedAgent as ScriptedAgent
+    from easycat.testing.scripted import ScriptedSTT as ScriptedSTT
+    from easycat.testing.scripted import ScriptedTransport as ScriptedTransport
+    from easycat.testing.scripted import ScriptedTTS as ScriptedTTS
+    from easycat.testing.scripted import ScriptedTurnProviders as ScriptedTurnProviders
+    from easycat.testing.scripted import ScriptedVAD as ScriptedVAD
+    from easycat.testing.scripted import scripted_session as scripted_session
+    from easycat.testing.scripted import scripted_turn_config as scripted_turn_config
+    from easycat.testing.scripted import scripted_turn_providers as scripted_turn_providers
+    from easycat.testing.scripted import silent_pcm16_chunk as silent_pcm16_chunk
+    from easycat.testing.turns import JUDGE_RUBRIC as JUDGE_RUBRIC
+    from easycat.testing.turns import RecordSource as RecordSource
+    from easycat.testing.turns import TurnResult as TurnResult
+    from easycat.testing.turns import assert_exact_match as assert_exact_match
+    from easycat.testing.turns import assert_latency as assert_latency
+    from easycat.testing.turns import assert_llm_judge as assert_llm_judge
+    from easycat.testing.turns import assert_no_error as assert_no_error
+    from easycat.testing.turns import assert_regex as assert_regex
+    from easycat.testing.turns import assert_tool_called as assert_tool_called
+    from easycat.testing.turns import assert_turn_completed as assert_turn_completed
+    from easycat.testing.turns import extract_transcript as extract_transcript
+    from easycat.testing.turns import find_record as find_record
+    from easycat.testing.turns import iter_records as iter_records
+    from easycat.testing.turns import load_bundle as load_bundle
+    from easycat.testing.turns import run_scripted_audio_turn as run_scripted_audio_turn
+    from easycat.testing.turns import run_text_turn as run_text_turn
+    from easycat.testing.turns import run_text_turns as run_text_turns
+    from easycat.testing.turns import turn_records as turn_records
+else:
+    __getattr__, __dir__, __all__ = lazy_exports(
+        __name__,
+        {
+            "AGENT_BRIDGE_EVENT_KINDS": "easycat.testing.contracts",
+            "AgentBridgeContractSuite": "easycat.testing.contracts",
+            "ContractSuite": "easycat.testing.contracts",
+            "JUDGE_RUBRIC": "easycat.testing.turns",
+            "ProviderContractSuite": "easycat.testing.contracts",
+            "RecordSource": "easycat.testing.turns",
+            "RecordingAgentRecorder": "easycat.testing.recorder",
+            "STTProviderContractSuite": "easycat.testing.contracts",
+            "ScriptedAgent": "easycat.testing.scripted",
+            "ScriptedSTT": "easycat.testing.scripted",
+            "ScriptedTTS": "easycat.testing.scripted",
+            "ScriptedTransport": "easycat.testing.scripted",
+            "ScriptedTurnProviders": "easycat.testing.scripted",
+            "ScriptedVAD": "easycat.testing.scripted",
+            "TTSProviderContractSuite": "easycat.testing.contracts",
+            "TransportContractSuite": "easycat.testing.contracts",
+            "TurnResult": "easycat.testing.turns",
+            "VADProviderContractSuite": "easycat.testing.contracts",
+            "assert_exact_match": "easycat.testing.turns",
+            "assert_latency": "easycat.testing.turns",
+            "assert_llm_judge": "easycat.testing.turns",
+            "assert_no_error": "easycat.testing.turns",
+            "assert_regex": "easycat.testing.turns",
+            "assert_tool_called": "easycat.testing.turns",
+            "assert_turn_completed": "easycat.testing.turns",
+            "contains_unredacted_sensitive_text": "easycat.redaction",
+            "extract_transcript": "easycat.testing.turns",
+            "find_record": "easycat.testing.turns",
+            "iter_records": "easycat.testing.turns",
+            "load_bundle": "easycat.testing.turns",
+            "run_scripted_audio_turn": "easycat.testing.turns",
+            "run_text_turn": "easycat.testing.turns",
+            "run_text_turns": "easycat.testing.turns",
+            "scripted_session": "easycat.testing.scripted",
+            "scripted_turn_config": "easycat.testing.scripted",
+            "scripted_turn_providers": "easycat.testing.scripted",
+            "silent_pcm16_chunk": "easycat.testing.scripted",
+            "turn_records": "easycat.testing.turns",
+        },
     )
-    from easycat.testing.turns import (
-        JUDGE_RUBRIC,
-        RecordSource,
-        TurnResult,
-        assert_exact_match,
-        assert_latency,
-        assert_llm_judge,
-        assert_no_error,
-        assert_regex,
-        assert_tool_called,
-        assert_turn_completed,
-        extract_transcript,
-        find_record,
-        iter_records,
-        load_bundle,
-        run_scripted_audio_turn,
-        run_text_turn,
-        run_text_turns,
-        turn_records,
-    )
-
-_LAZY_ATTRS = {
-    "AGENT_BRIDGE_EVENT_KINDS": "easycat.testing.contracts",
-    "AgentBridgeContractSuite": "easycat.testing.contracts",
-    "ContractSuite": "easycat.testing.contracts",
-    "JUDGE_RUBRIC": "easycat.testing.turns",
-    "ProviderContractSuite": "easycat.testing.contracts",
-    "RecordSource": "easycat.testing.turns",
-    "RecordingAgentRecorder": "easycat.testing.recorder",
-    "STTProviderContractSuite": "easycat.testing.contracts",
-    "ScriptedAgent": "easycat.testing.scripted",
-    "ScriptedSTT": "easycat.testing.scripted",
-    "ScriptedTTS": "easycat.testing.scripted",
-    "ScriptedTransport": "easycat.testing.scripted",
-    "ScriptedTurnProviders": "easycat.testing.scripted",
-    "ScriptedVAD": "easycat.testing.scripted",
-    "TTSProviderContractSuite": "easycat.testing.contracts",
-    "TransportContractSuite": "easycat.testing.contracts",
-    "TurnResult": "easycat.testing.turns",
-    "VADProviderContractSuite": "easycat.testing.contracts",
-    "assert_exact_match": "easycat.testing.turns",
-    "assert_latency": "easycat.testing.turns",
-    "assert_llm_judge": "easycat.testing.turns",
-    "assert_no_error": "easycat.testing.turns",
-    "assert_regex": "easycat.testing.turns",
-    "assert_tool_called": "easycat.testing.turns",
-    "assert_turn_completed": "easycat.testing.turns",
-    "contains_unredacted_sensitive_text": "easycat.redaction",
-    "extract_transcript": "easycat.testing.turns",
-    "find_record": "easycat.testing.turns",
-    "iter_records": "easycat.testing.turns",
-    "load_bundle": "easycat.testing.turns",
-    "run_scripted_audio_turn": "easycat.testing.turns",
-    "run_text_turn": "easycat.testing.turns",
-    "run_text_turns": "easycat.testing.turns",
-    "scripted_session": "easycat.testing.scripted",
-    "scripted_turn_config": "easycat.testing.scripted",
-    "scripted_turn_providers": "easycat.testing.scripted",
-    "silent_pcm16_chunk": "easycat.testing.scripted",
-    "turn_records": "easycat.testing.turns",
-}
-
-__all__ = sorted(_LAZY_ATTRS)  # noqa: PLE0605 exports are generated from the table
-
-
-def __getattr__(name: str) -> object:
-    try:
-        module_name = _LAZY_ATTRS[name]
-    except KeyError:
-        raise AttributeError(f"module {__name__!r} has no attribute {name!r}") from None
-    value = getattr(import_module(module_name), name)
-    globals()[name] = value
-    return value
-
-
-def __dir__() -> list[str]:
-    return sorted({*globals(), *_LAZY_ATTRS})

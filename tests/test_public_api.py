@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import ast
+import importlib
 import inspect
 import re
 from collections.abc import Iterable
 from pathlib import Path
+from types import ModuleType
 
 import pytest
 
@@ -36,6 +38,17 @@ PUBLIC_API_SNAPSHOT = (
     "require_env",
 )
 
+#: The packages that load the module of a name when the name is first used.
+LAZY_PACKAGES = (
+    "easycat",
+    "easycat.agents",
+    "easycat.server",
+    "easycat.stt",
+    "easycat.telephony",
+    "easycat.testing",
+    "easycat.transports",
+    "easycat.tts",
+)
 
 TRANSPORT_EXTENSION_SURFACE = (
     "AudioQueueMixin",
@@ -165,8 +178,8 @@ def test_public_api_snapshot() -> None:
     assert tuple(easycat.__all__) == PUBLIC_API_SNAPSHOT
 
 
-def test_dir_lists_every_export() -> None:
-    assert set(PUBLIC_API_SNAPSHOT) <= set(dir(easycat))
+def test_dir_lists_the_exports_and_nothing_else() -> None:
+    assert set(dir(easycat)) == {*PUBLIC_API_SNAPSHOT, "__version__"}
 
 
 def test_a_name_that_is_not_exported_is_an_attribute_error() -> None:
@@ -174,11 +187,16 @@ def test_a_name_that_is_not_exported_is_an_attribute_error() -> None:
         easycat.VoiceAp  # noqa: B018
 
 
-def test_type_checking_block_matches_lazy_exports() -> None:
-    """Editors read the block, and the interpreter reads the table."""
-    lazy = {(module, name) for name, module in easycat._EXPORTS.items()}
+@pytest.mark.parametrize("package", LAZY_PACKAGES)
+def test_editors_and_the_interpreter_see_the_same_exports(package: str) -> None:
+    """Editors read the imports for type checkers, and the interpreter reads the table."""
+    module = importlib.import_module(package)
+    imports = _type_checking_imports(module)
 
-    assert _type_checking_imports_from_init() == lazy
+    assert sorted(name for _, name in imports) == dir(module)
+    assert set(module.__all__) == {name for name in dir(module) if not name.startswith("_")}
+    for owner, name in imports:
+        assert getattr(module, name) is getattr(importlib.import_module(owner), name)
 
 
 def test_public_api_contract_doc_tracks_top_level_exports() -> None:
@@ -391,23 +409,21 @@ def _easycat_imports_from_ast(source: str, filename: str) -> Iterable[tuple[int,
                     yield node.lineno, alias.name
 
 
-def _type_checking_imports_from_init() -> set[tuple[str, str]]:
-    source = Path("src/easycat/__init__.py").read_text(encoding="utf-8")
-    tree = ast.parse(source, filename="src/easycat/__init__.py")
-    pairs: set[tuple[str, str]] = set()
-    for node in ast.walk(tree):
-        if not (
-            isinstance(node, ast.If)
-            and isinstance(node.test, ast.Name)
-            and node.test.id == "TYPE_CHECKING"
-        ):
-            continue
-        for stmt in ast.walk(node):
-            if isinstance(stmt, ast.ImportFrom) and stmt.module:
-                for alias in stmt.names:
-                    if alias.name != "*":
-                        pairs.add((stmt.module, alias.name))
-    return pairs
+def _type_checking_imports(package: ModuleType) -> set[tuple[str, str]]:
+    """Return each ``from module import name as name`` that only a type checker runs."""
+    tree = ast.parse(Path(str(package.__file__)).read_text(encoding="utf-8"))
+    block = next(
+        node
+        for node in tree.body
+        if isinstance(node, ast.If) and ast.unparse(node.test) == "TYPE_CHECKING"
+    )
+    return {
+        (str(statement.module), alias.name)
+        for statement in block.body
+        if isinstance(statement, ast.ImportFrom)
+        for alias in statement.names
+        if alias.asname == alias.name
+    }
 
 
 def _easycat_imports_from_markdown(path: Path) -> Iterable[tuple[int, str]]:

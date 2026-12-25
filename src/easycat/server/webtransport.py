@@ -8,7 +8,7 @@ from collections.abc import Callable
 from typing import TYPE_CHECKING
 
 from easycat._launch.terminal import print_transcript
-from easycat.server._open_session import PerSession, open_session
+from easycat.server._open_session import open_session
 from easycat.server.session_manager import SessionManager, log_session_stop_failures
 from easycat.transports.webtransport import (
     WebTransportConnectionTransport,
@@ -16,7 +16,7 @@ from easycat.transports.webtransport import (
 )
 
 if TYPE_CHECKING:
-    from easycat.app import VoiceApp
+    from easycat.app import PerSession, VoiceApp
     from easycat.server.config import WebTransportServerConfig
 
 logger = logging.getLogger(__name__)

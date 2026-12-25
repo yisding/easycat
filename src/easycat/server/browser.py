@@ -27,7 +27,7 @@ from easycat._internal.auth import authorized_bind, enforce_bind_guard
 from easycat._internal.event_tasks import RuntimeTaskScope, wait_for_owned_future
 from easycat._internal.extras import require_module
 from easycat._launch.terminal import print_transcript
-from easycat.server._open_session import PerSession, open_session
+from easycat.server._open_session import open_session
 from easycat.server.capacity import CapacityGate
 from easycat.server.health import OperationalEndpoints
 from easycat.server.session_manager import (
@@ -41,7 +41,7 @@ from easycat.transports.webrtc_stats import WebRTCStatsState
 
 if TYPE_CHECKING:
     from easycat._internal.auth import AuthPolicy
-    from easycat.app import VoiceApp
+    from easycat.app import PerSession, VoiceApp
     from easycat.server.config import BrowserServerConfig
     from easycat.session import Session
     from easycat.transports.webrtc import WebRTCTransport

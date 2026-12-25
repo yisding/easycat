@@ -10,51 +10,38 @@ light.
 
 from __future__ import annotations
 
-import importlib
 from typing import TYPE_CHECKING
 
-_LAZY: dict[str, tuple[str, str]] = {
-    "CartesiaTTS": ("easycat.tts.cartesia", "CartesiaTTS"),
-    "CartesiaTTSConfig": ("easycat.tts.cartesia", "CartesiaTTSConfig"),
-    "DeepgramTTS": ("easycat.tts.deepgram", "DeepgramTTS"),
-    "DeepgramTTSConfig": ("easycat.tts.deepgram", "DeepgramTTSConfig"),
-    "ElevenLabsTTS": ("easycat.tts.elevenlabs", "ElevenLabsTTS"),
-    "ElevenLabsTTSConfig": ("easycat.tts.elevenlabs", "ElevenLabsTTSConfig"),
-    "OpenAITTS": ("easycat.tts.openai", "OpenAITTS"),
-    "OpenAITTSConfig": ("easycat.tts.openai", "OpenAITTSConfig"),
-    "TTSBase": ("easycat.tts.base", "TTSBase"),
-    "available_tts_providers": ("easycat.tts.factory", "available_tts_providers"),
-    "create_tts": ("easycat.tts.factory", "create_tts"),
-    "register_tts_provider": ("easycat.tts.factory", "register_tts_provider"),
-}
-
+from easycat._internal.lazy_exports import lazy_exports
 
 if TYPE_CHECKING:
-    from easycat.tts.base import TTSBase
-    from easycat.tts.cartesia import CartesiaTTS, CartesiaTTSConfig
-    from easycat.tts.deepgram import DeepgramTTS, DeepgramTTSConfig
-    from easycat.tts.elevenlabs import ElevenLabsTTS, ElevenLabsTTSConfig
-    from easycat.tts.factory import (
-        available_tts_providers,
-        create_tts,
-        register_tts_provider,
+    from easycat.tts.base import TTSBase as TTSBase
+    from easycat.tts.cartesia import CartesiaTTS as CartesiaTTS
+    from easycat.tts.cartesia import CartesiaTTSConfig as CartesiaTTSConfig
+    from easycat.tts.deepgram import DeepgramTTS as DeepgramTTS
+    from easycat.tts.deepgram import DeepgramTTSConfig as DeepgramTTSConfig
+    from easycat.tts.elevenlabs import ElevenLabsTTS as ElevenLabsTTS
+    from easycat.tts.elevenlabs import ElevenLabsTTSConfig as ElevenLabsTTSConfig
+    from easycat.tts.factory import available_tts_providers as available_tts_providers
+    from easycat.tts.factory import create_tts as create_tts
+    from easycat.tts.factory import register_tts_provider as register_tts_provider
+    from easycat.tts.openai import OpenAITTS as OpenAITTS
+    from easycat.tts.openai import OpenAITTSConfig as OpenAITTSConfig
+else:
+    __getattr__, __dir__, __all__ = lazy_exports(
+        __name__,
+        {
+            "CartesiaTTS": "easycat.tts.cartesia",
+            "CartesiaTTSConfig": "easycat.tts.cartesia",
+            "DeepgramTTS": "easycat.tts.deepgram",
+            "DeepgramTTSConfig": "easycat.tts.deepgram",
+            "ElevenLabsTTS": "easycat.tts.elevenlabs",
+            "ElevenLabsTTSConfig": "easycat.tts.elevenlabs",
+            "OpenAITTS": "easycat.tts.openai",
+            "OpenAITTSConfig": "easycat.tts.openai",
+            "TTSBase": "easycat.tts.base",
+            "available_tts_providers": "easycat.tts.factory",
+            "create_tts": "easycat.tts.factory",
+            "register_tts_provider": "easycat.tts.factory",
+        },
     )
-    from easycat.tts.openai import OpenAITTS, OpenAITTSConfig
-
-
-def __getattr__(name: str):  # PEP 562
-    try:
-        module_path, attr = _LAZY[name]
-    except KeyError:
-        raise AttributeError(f"module 'easycat.tts' has no attribute {name!r}") from None
-    module = importlib.import_module(module_path)
-    value = getattr(module, attr)
-    globals()[name] = value
-    return value
-
-
-def __dir__() -> list[str]:
-    return sorted(set(list(globals()) + list(_LAZY)))
-
-
-__all__ = sorted(_LAZY)  # noqa: PLE0605 exports are generated from the public registry

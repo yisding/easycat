@@ -152,9 +152,7 @@ def _adapt_url(agent: Any, model: str | None) -> _AdaptedAgent | None:
 
 
 def _adapt_llama_workflow(agent: Any, _model: str | None) -> _AdaptedAgent | None:
-    from easycat.agents.llama_agents import is_llama_workflow_instance
-
-    if not is_llama_workflow_instance(agent):
+    if not _is_llama_workflow(agent):
         return None
     from easycat.agents.llama_agents import LlamaAgentsBridge
 
@@ -402,9 +400,12 @@ def is_reusable_agent_spec(agent: Any) -> bool:
     # A compiled LangGraph graph is a ``Runnable`` too.
     if _is_loaded_instance(agent, "langchain_core.runnables", "Runnable"):
         return not _runnable_pins_conversation(agent)
-    from easycat.agents.llama_agents import is_llama_workflow_instance
+    return _is_llama_workflow(agent)
 
-    return is_llama_workflow_instance(agent)
+
+def _is_llama_workflow(agent: Any) -> bool:
+    modules = ("workflows", "llama_agents.workflows", "llama_index.core.workflow")
+    return any(_is_loaded_instance(agent, module, "Workflow") for module in modules)
 
 
 def _is_loaded_instance(agent: Any, module_name: str, class_name: str) -> bool:

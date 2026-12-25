@@ -14,7 +14,7 @@ from websockets.http11 import Request, Response
 
 from easycat._internal.auth import authorized_bind, from_websocket
 from easycat._internal.concurrency import RuntimeSupervisor
-from easycat.server._open_session import PerSession, open_session
+from easycat.server._open_session import open_session
 from easycat.server.health import OperationalEndpoints
 from easycat.server.session_manager import SessionManager
 from easycat.server.websocket_runtime import WebSocketSessionRuntime
@@ -23,7 +23,7 @@ from easycat.transports.limits import MAX_WEBSOCKET_MESSAGE_BYTES
 from easycat.transports.websocket import WebSocketConnectionTransport
 
 if TYPE_CHECKING:
-    from easycat.app import VoiceApp
+    from easycat.app import PerSession, VoiceApp
     from easycat.server.config import WebSocketServerConfig
 
 

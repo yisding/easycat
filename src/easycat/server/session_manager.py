@@ -8,7 +8,9 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from functools import partial
-from typing import Generic, TypeVar
+from typing import Generic
+
+from typing_extensions import TypeVar
 
 from easycat._internal.event_tasks import RuntimeTaskScope
 from easycat._launch.terminal import print_transcript
@@ -16,7 +18,8 @@ from easycat.session._session import Session
 
 logger = logging.getLogger(__name__)
 
-TKey = TypeVar("TKey")
+#: The sessions are found by this key: with :meth:`SessionManager.run`, by their id.
+TKey = TypeVar("TKey", default=str)
 
 
 @dataclass(frozen=True, slots=True)

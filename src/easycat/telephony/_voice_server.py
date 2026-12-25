@@ -24,7 +24,7 @@ from easycat._internal.net import is_loopback_host
 from easycat._internal.numeric import is_finite_number
 from easycat._internal.teardown_budgets import SERVER_DRAIN_TIMEOUT_S
 from easycat.errors import EASYCAT_E202, EasyConfigError
-from easycat.server._open_session import PerSession, open_session
+from easycat.server._open_session import open_session
 from easycat.server.config import ServerConfig, where_problem
 from easycat.server.health import OperationalEndpoints
 from easycat.server.session_manager import SessionManager
@@ -35,7 +35,7 @@ from easycat.transports.limits import MAX_WEBSOCKET_MESSAGE_BYTES
 if TYPE_CHECKING:
     from websockets.asyncio.server import ServerConnection
 
-    from easycat.app import VoiceApp
+    from easycat.app import PerSession, VoiceApp
     from easycat.session import Session
     from easycat.transports._telephony_lifecycle import TelephonyConnectionTransportBase
 

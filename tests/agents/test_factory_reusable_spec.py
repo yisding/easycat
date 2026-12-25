@@ -127,7 +127,7 @@ def test_compiled_langgraph_graph_is_reusable_unless_pinned() -> None:
 
 def test_llama_workflow_is_reusable(fake_workflows_modules: None) -> None:
     # Reuse the suite's ``sys.modules['workflows']`` shim (see conftest) so the
-    # real-isinstance ``is_llama_workflow_instance`` check resolves without the
+    # isinstance check finds a ``Workflow`` class without the
     # workflows SDK's step-validation getting in the way.
     from ._llama_agents_bridge_support import _FakeWorkflowBase
 
