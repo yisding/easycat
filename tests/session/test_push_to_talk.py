@@ -140,12 +140,9 @@ async def test_run_stdin_push_to_talk_reads_selectable_pipe() -> None:
 
 @pytest.mark.skipif(sys.platform == "win32", reason="add_reader is a Unix stdin path")
 async def test_selectable_reader_delivers_type_ahead_without_eof() -> None:
-    """Two quick Enters must both toggle while the pipe stays open (gh 1006).
+    """Two quick Enters are two lines, also while the pipe stays open.
 
-    The sibling test above closes the write end immediately, so EOF
-    re-triggers readability and masks a swallowed second line.  Here the pipe
-    stays open: a buffered ``readline()`` would leave the second Enter stuck
-    in the ``TextIOWrapper`` with the fd reporting no data.
+    The end of the pipe would wake the reader and hide a line that it missed.
     """
     loop = asyncio.get_running_loop()
     read_fd, write_fd = os.pipe()

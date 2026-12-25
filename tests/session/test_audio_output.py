@@ -619,16 +619,10 @@ async def test_a_replay_that_overflows_the_queue_still_ends(live_chunks: int) ->
 
 
 async def test_gated_replay_tally_survives_a_send_completing_mid_enqueue():
-    """A concurrent send completion must not zero the tally mid-enqueue (gh 1007).
+    """The replay is counted before it is queued. Another send can finish in between.
 
-    ``gated_replay`` claims the tally for the whole batch before it awaits
-    ``bot_started_speaking()``, whose ``BotStartedSpeaking`` emit suspends —
-    and the chunks are only queued afterwards.  A ``_finish_outbound_send``
-    landing in that window (drain-loop ``finally``, or the inline first-frame
-    release used for greeting/hold audio) used to observe "tally > 0 and queue
-    empty", reconcile the tally to zero, and fire ``bot_stopped_speaking``.
-    The turn manager then sat in IDLE while replay audio was still to play, so
-    caller speech during replay took the new-turn path instead of barge-in.
+    It then sees a count and an empty queue. If it took that for the end of the
+    reply, the caller could not interrupt the audio that follows.
     """
     audio, state = make_audio()
     observed: dict = {}

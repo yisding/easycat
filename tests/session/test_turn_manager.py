@@ -787,16 +787,8 @@ async def test_audio_captured_during_speech():
 async def test_pre_roll_buffer_does_not_leak_prior_turn_audio_into_barge_in():
     """A completed turn's trailing audio must not resurface in the next turn.
 
-    ``on_audio_frame`` feeds ``_pre_roll_buffer`` unconditionally, regardless
-    of turn state (it is only ``_turn_audio`` that is gated on
-    USER_SPEAKING/USER_PAUSED). Before the fix for #1147,
-    ``_complete_user_turn`` (the USER_PAUSED -> PROCESSING transition) left
-    the buffer alone, so its last ``pre_roll_ms`` still held turn 1's own
-    already-transcribed tail when the user barged in again from PROCESSING.
-    ``_begin_turn`` unconditionally flushes the pre-roll buffer into the new
-    turn's ``turn_audio``, and ``_turn_runner`` replays every chunk of it
-    into the new turn's STT stream as "pre-roll priming" -- so audio from a
-    turn already fully consumed was resent to STT as part of the next turn.
+    The pre-roll buffer takes every frame, also those of a turn. Whatever it holds
+    when a turn begins goes to the STT, which would hear the end of the last turn twice.
     """
     bus = EventBus()
     config = TurnTakingConfig(end_of_turn_silence_ms=10, pre_roll_ms=100)

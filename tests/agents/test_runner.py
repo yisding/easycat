@@ -426,7 +426,7 @@ def test_replace_last_assistant_text_with_no_history_is_noop():
     assert runner.history == []
 
 
-# ── Turn-boundary guard on the shadow history (gh 1100) ──────────
+# ── An interruption changes its own turn only ──────────
 
 
 class _NeverDoneBridge(AgentBridge):
@@ -469,14 +469,7 @@ async def _start_and_abandon(runner: AgentRunner, text: str) -> None:
 
 
 async def test_mid_stream_interruption_leaves_the_previous_turn_intact():
-    """A barge-in before ``done`` must not rewrite turn N-1 (gh 1100).
-
-    A wrapped bridge is only mirrored into ``_history`` after its ``done``
-    event, so an interrupted turn leaves the shadow history ending at the
-    *previous* turn. The unguarded backward scan then replaced that turn's
-    fully delivered reply with the interrupted turn's partial text — or with
-    ``""``, the common pre-audio barge-in case.
-    """
+    """Until ``done``, the last reply in the history is that of the turn before."""
     runner = AgentRunner(_OneTurnBridge())
     await _drain(runner, "first question")
     assert runner.history == [

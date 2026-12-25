@@ -208,12 +208,8 @@ async def test_sustained_chunk_errors_tear_down_session():
 async def test_batch_stt_buffer_cap_does_not_tear_down_session():
     """A long-talking caller hitting the batch buffer cap keeps the call alive.
 
-    Regression for PR #167: the batch buffer cap used to raise a per-chunk
-    ``ValueError`` for every frame past the cap. Driving STT continuously
-    (as a long-talking caller does) then accumulated consecutive per-chunk
-    errors and tripped ``_MAX_CONSECUTIVE_CHUNK_ERRORS``, tearing down the
-    whole live call. The cap now finalizes the current utterance gracefully
-    instead, so no Error is surfaced and the pipeline survives.
+    The provider ends the utterance there. An error for each further chunk would
+    reach ``_MAX_CONSECUTIVE_CHUNK_ERRORS``, which ends the call.
     """
     from unittest.mock import AsyncMock, MagicMock
 

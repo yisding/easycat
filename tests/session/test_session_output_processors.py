@@ -200,7 +200,7 @@ async def test_session_composes_phonetic_and_phone_processors() -> None:
     assert "4 ... 1 ... 5" in tts.payloads[0].text
 
 
-# ── Spoken terms are literal, not re.sub templates (gh 1101) ─────
+# ── Spoken terms are plain text, not patterns ─────
 
 
 def _spoken(replacements: dict[str, str], text: str) -> str:
@@ -209,12 +209,7 @@ def _spoken(replacements: dict[str, str], text: str) -> str:
 
 
 def test_phonetic_replacement_treats_a_backslash_spoken_term_literally() -> None:
-    """A backslash in a pronunciation must reach TTS as itself (gh 1101).
-
-    The spoken term used to be passed straight to ``re.sub`` as a replacement
-    *template*, so ``"\\alpha"`` emitted a BEL control character mid-sentence
-    and ``"\\1"`` injected the matched source text.
-    """
+    """As a ``re.sub`` template, ``"\\alpha"`` would put a BEL character in the sentence."""
     assert _spoken({"alpha": "\\alpha"}, "use the alpha function") == "use the \\alpha function"
     assert "\x07" not in _spoken({"alpha": "\\alpha"}, "use the alpha function")
     assert _spoken({"beta": "\\beta"}, "the beta path") == "the \\beta path"
@@ -226,9 +221,7 @@ def test_phonetic_replacement_does_not_expand_group_references() -> None:
 
 
 def test_phonetic_replacement_survives_an_invalid_escape() -> None:
-    """``"\\d"`` used to raise, and the fail-open handler then dropped the
-    processor for every later payload — one bad entry disabled all
-    pronunciations."""
+    """An error here would turn off the processor, and with it all other pronunciations."""
     assert _spoken({"alpha": "\\d"}, "the alpha function") == "the \\d function"
     assert _spoken({"alpha": "back\\"}, "the alpha function") == "the back\\ function"
 

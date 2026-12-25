@@ -370,9 +370,7 @@ async def test_tts_audio_and_markers_are_journaled_with_artifact_ref():
 
     assert len(audio_records) == 1
     assert audio_records[0].turn_id == "turn-tts-audio"
-    # Session-level tts_audio record no longer carries output_ref — WS3
-    # T3.9 moved artifact capture into TTSStage, which emits one
-    # ``tts_frame`` record per chunk with ``output_ref`` set.
+    # The audio itself is in the ``tts_frame`` record.
     assert audio_records[0].data == {
         "audio_bytes": 320,
         "duration_ms": 10.0,

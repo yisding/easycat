@@ -591,7 +591,7 @@ async def test_streaming_agent_path_stops_session_after_end_call_action() -> Non
     session.stop.assert_awaited_once()
 
 
-# ── Cancellation fencing (gh 1099) ────────────────────────────────
+# ── The actions of a cancelled turn ────────────────────────────────
 
 
 class _SlowExecutor(SessionActionExecutor):
@@ -613,13 +613,7 @@ class _SlowExecutor(SessionActionExecutor):
 
 
 async def test_cancelled_drain_leaves_the_remainder_queued() -> None:
-    """Cancellation mid-drain must not silently discard the rest (gh 1099).
-
-    ``_drain_session_actions`` popped every action into a local list up front,
-    so a cancellation during any executor's ``await`` lost the ones that had
-    not run: no execution, no ``SessionActionFailed``, no journal record. Two
-    queued actions collapsed to one.
-    """
+    """The actions that have not run stay queued, to be reported as failed."""
     actions = SessionActions()
     actions.request("first")
     actions.request("second")
@@ -640,12 +634,7 @@ async def test_cancelled_drain_leaves_the_remainder_queued() -> None:
 
 
 async def test_fence_drops_queued_actions_with_a_failure_record() -> None:
-    """A cancelled turn's actions are dropped visibly, not orphaned (gh 1099).
-
-    They were only ever drained by ``finalize_speaking_turn``, so an
-    ``end_call`` requested during turn A fired after some later unrelated turn
-    finalized — or never.
-    """
+    """If they stayed, the ``end_call`` of a cancelled turn would end some later one."""
     actions = SessionActions()
     actions.end_call(reason="user said goodbye")
     actions.request("send_receipt")
@@ -661,12 +650,7 @@ async def test_fence_drops_queued_actions_with_a_failure_record() -> None:
 
 
 async def test_fence_clears_a_stranded_no_interrupt_guard() -> None:
-    """A stranded guard must not suppress barge-in for the rest of the call.
-
-    While an orphaned ``no_interrupt=True`` action sat in the queue,
-    ``Session._begin_barge_in`` returned ``False`` on *every* barge-in, and
-    nothing cleared it unless some later turn finalized (gh 1099).
-    """
+    """Or the caller could not interrupt the bot for the rest of the call."""
     actions = SessionActions()
     actions.end_call(reason="goodbye", no_interrupt=True)
     session = Session(_config(session_actions=actions, action_executors=[RecordingExecutor()]))
