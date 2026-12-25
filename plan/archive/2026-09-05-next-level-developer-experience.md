@@ -32,12 +32,12 @@ The source inspection found strong foundations worth preserving:
 
 | Shipped foundation | Remaining friction observed in source | Implication |
 | --- | --- | --- |
-| [`VoiceApp`](../../src/easycat/app.py), `EasyConfig`, and `Session.from_providers` already provide a progressive API. The [README](../../README.md) also offers an offline audio demo. | Application modes, config normalization, factory construction, and static planning have separate decision paths. | Improve agreement and explainability across these paths; preserve the entry-point ladder. |
+| `VoiceApp`, `EasyConfig`, and `Session.from_providers` already provide a progressive API. The [README](../../README.md) also offers an offline audio demo. | Application modes, config normalization, factory construction, and static planning have separate decision paths. | Improve agreement and explainability across these paths; preserve the entry-point ladder. |
 | `build_provider_plan` resolves seven roles without constructing providers. | It independently resolves defaults and shortcuts; `test_parity.py` documents the need to keep it aligned with construction, and its success case can skip when extras are absent. | Share pure resolution decisions and add always-running parity cases. |
-| [`doctor`](../../src/easycat/cli/diagnose/doctor.py) understands scaffold requirements, and [`errors.py`](../../src/easycat/errors.py) owns stable codes and fixes. | Doctor's requirements come from scaffold metadata and environment checks, while `plan` consumes manifest profiles. | Make diagnosis of a selected app use the same requirements as its plan. |
-| Session already has collaborators, epochs, scopes, and a typed wiring object. | [`SessionWiringContext`](../../src/easycat/session/_wiring.py) exposes turn state, flags, providers, telephony, and lifecycle verbs to every collaborator. [`_session.py`](../../src/easycat/session/_session.py) is 2,511 lines at this revision. | Narrow collaborator capabilities and finish the existing ownership migrations. File size is a navigation signal, not a success target. |
-| [`run_text_turn`](../../src/easycat/testing/turns.py), portable provider contracts, and generated offline tests already exist. | The default scaffold's [`test_agent.py`](../../src/easycat/cli/scaffold/templates/openai-agents/tests/test_agent.py) tests a separate `StubAgent`; its [`agent.py`](../../src/easycat/cli/scaffold/templates/openai-agents/agent.py) starts local mode at module scope. | Make generated tests exercise an importable application factory with injected boundaries. |
-| Bundle replay and `journal promote` already exist. | [`_iter_artifacts`](../../src/easycat/bundles/export.py) depends on private `_store`/`_dir` shapes; [`promote`](../../src/easycat/cli/debug/promote.py) validates saved-record replay and prints a test stub. | Make storage portable and distinguish an artifact consistency test from a test of changed application code. |
+| `doctor` understands scaffold requirements, and `errors.py` owns stable codes and fixes. | Doctor's requirements come from scaffold metadata and environment checks, while `plan` consumes manifest profiles. | Make diagnosis of a selected app use the same requirements as its plan. |
+| Session already has collaborators, epochs, scopes, and a typed wiring object. | `SessionWiringContext` exposes turn state, flags, providers, telephony, and lifecycle verbs to every collaborator. `_session.py` is 2,511 lines at this revision. | Narrow collaborator capabilities and finish the existing ownership migrations. File size is a navigation signal, not a success target. |
+| `run_text_turn`, portable provider contracts, and generated offline tests already exist. | The default scaffold's `test_agent.py` tests a separate `StubAgent`; its `agent.py` starts local mode at module scope. | Make generated tests exercise an importable application factory with injected boundaries. |
+| Bundle replay and `journal promote` already exist. | `_iter_artifacts` depends on private `_store`/`_dir` shapes; `promote` validates saved-record replay and prints a test stub. | Make storage portable and distinguish an artifact consistency test from a test of changed application code. |
 | [Import Linter contracts and mypy](../../pyproject.toml) and [the `just` recipes](../../justfile) are established. | The wiring still includes `Any` and broad callables; stricter mypy settings are incremental. | Strengthen the interfaces changed by this program using the existing tools. |
 
 These are scoped observations, not a fresh audit of every backlog claim. The
@@ -109,10 +109,10 @@ an earlier preview does not silently freeze later edits. Preserve explicit
 overrides and current exception timing unless a separate behavior-change PR
 documents and tests the change.
 
-**Targets:** [`config/easy.py`](../../src/easycat/config/easy.py),
-[`session/_resolve.py`](../../src/easycat/session/_resolve.py),
+**Targets:** `config/easy.py`,
+`session/_resolve.py`,
 `planning/`, `project/`,
-and [`voice_app.py`](../../src/easycat/app.py).
+and `voice_app.py`.
 
 **Acceptance:** table-driven cases compare the resolved values actually passed
 to injected factories with the preview, covering explicit configs, shortcuts,
@@ -139,9 +139,9 @@ must respect the project's dependency source, including Git pins while EasyCat
 is unpublished. Existing codes, exception subclasses, and JSON keys remain
 compatible; add optional fields or version a breaking schema deliberately.
 
-**Targets:** [`cli/diagnose/`](../../src/easycat/cli/diagnose),
+**Targets:** `cli/diagnose/`,
 `cli/plan.py`,
-[`errors.py`](../../src/easycat/errors.py), and [`server/`](../../src/easycat/server).
+`errors.py`, and `server/`.
 
 **Acceptance:** missing credential, missing selected extra, invalid provider,
 and incompatible selection each identify the same underlying cause in the
@@ -166,9 +166,9 @@ already support repeated turns. Prove the default template first, then migrate
 other templates by framework. Keep the short beginner example and avoid a
 required new application base class, YAML scenario language, or eval service.
 
-**Targets:** [`cli/scaffold/templates/`](../../src/easycat/cli/scaffold/templates),
-[`debug/testing.py`](../../src/easycat/testing/turns.py), and
-[`tests/cli/e2e/`](../../tests/cli/e2e).
+**Targets:** `cli/scaffold/templates/`,
+`debug/testing.py`, and
+`tests/cli/e2e/`.
 
 **Acceptance:** import never starts audio or a server. A generated project runs
 offline tests outside this checkout with ambient credentials present and
@@ -194,8 +194,8 @@ identity, or `stop()` ordering must satisfy those slices' prerequisites and
 mapping tables. Preserve graceful/forced stop, exception precedence, stale-turn
 fences, survivor accounting, audible cutoff, and post-stop journal access.
 
-**Targets:** [`session/_wiring.py`](../../src/easycat/session/_wiring.py),
-[`session/_components.py`](../../src/easycat/session/_components.py), the selected
+**Targets:** `session/_wiring.py`,
+`session/_components.py`, the selected
 collaborator, and its existing lifecycle tests.
 
 **Acceptance:** the pilot collaborator can be constructed with a small typed
@@ -227,9 +227,9 @@ has been fixed. Let authors supply the expected behavior when it cannot be
 recovered safely from captured evidence. No automatic execution of recorded
 tools, and no claim that redaction preserves full replay fidelity.
 
-**Targets:** [`runtime/artifacts.py`](../../src/easycat/journal/artifacts.py),
-[`debug/export.py`](../../src/easycat/bundles/export.py),
-[`cli/debug/promote.py`](../../src/easycat/cli/debug/promote.py), and existing
+**Targets:** `runtime/artifacts.py`,
+`debug/export.py`,
+`cli/debug/promote.py`, and existing
 bundle/replay contracts. Reuse the shared redaction policy.
 
 **Acceptance:** a third-party store implementing the documented interface
@@ -254,9 +254,9 @@ existing catalogs. Close gaps found by this journey before adding more registry
 abstractions. Publish supported/unsupported/unknown capability distinctions
 with links to the contract cases that establish them.
 
-**Targets:** [`_provider_catalog.py`](../../src/easycat/_internal/provider_catalog.py),
-[`testing/`](../../src/easycat/testing), provider templates, and
-[`docs/extending/`](../../docs/extending).
+**Targets:** `_provider_catalog.py`,
+`testing/`, provider templates, and
+`docs/extending/`.
 
 **Acceptance:** the external fixture is installed alongside an EasyCat wheel,
 with no imports from this repository's tests. One provider registration plus
@@ -282,8 +282,8 @@ Use consumer typing fixtures for APIs touched by DX1–DX3. Run the flagship
 configure/diagnose/test/export journey against an installed wheel outside the
 checkout through the existing release validation infrastructure.
 
-**Targets:** [`justfile`](../../justfile), [`CONTRIBUTING.md`](../../CONTRIBUTING.md),
-[`pyproject.toml`](../../pyproject.toml), [`tests/typecheck/`](../../tests/typecheck),
+**Targets:** `justfile`, `CONTRIBUTING.md`,
+`pyproject.toml`, `tests/typecheck/`,
 and existing CI/release validation jobs.
 
 **Acceptance:** publish cold/warm timings and the machine/environment for the

@@ -9,10 +9,10 @@ brackets are its numbers.
 
 ## Privacy
 
-1. **`easycat journal promote` copies a real call into your repository** (1.1). It writes the audio
-   and the records of the turn as they are. Remove personal data from them, leave the audio out unless
-   the user asks for it, and make keeping personal data an explicit choice. The code is in
-   `src/easycat/cli/debug/promote.py` and `slice_bundle_by_turn` in `src/easycat/bundles/export.py`.
+1. **The `promote` command copies a real call into your repository** (1.1). It writes the audio and the
+   records of the turn as they are. Remove personal data from them, leave the audio out unless the
+   user asks for it, and make keeping personal data an explicit choice. The records and the audio come
+   from `slice_bundle_by_turn` in `src/easycat/bundles/export.py`.
 2. **An export cannot redact more than the recording did** (1.2). Give `export_debug_bundle` a stricter
    policy that applies to the copy. Item 1 needs the same function. Two later steps: replace a value
    by a short salted hash, so that "did it change between turns?" stays answerable, and named presets
