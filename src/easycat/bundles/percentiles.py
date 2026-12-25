@@ -2,12 +2,11 @@
 
 from __future__ import annotations
 
-import math
 import statistics
 from collections.abc import Sequence
-from dataclasses import asdict, dataclass, fields
+from dataclasses import asdict, dataclass
 
-from easycat._internal.numeric import is_finite_number
+from easycat._internal.numeric import require_non_negative_number
 
 __all__ = ["LatencyPercentileStats"]
 
@@ -21,16 +20,6 @@ class LatencyPercentileStats:
     p90: float | None
     p95: float | None
     p99: float | None
-
-    def __post_init__(self) -> None:
-        if isinstance(self.count, bool) or not isinstance(self.count, int) or self.count < 0:
-            raise ValueError("latency percentile count must be an integer >= 0")
-        for item in fields(self):
-            if item.name == "count":
-                continue
-            value = getattr(self, item.name)
-            if value is not None and (not is_finite_number(value) or value < 0):
-                raise ValueError(f"latency percentile {item.name} must be a finite number >= 0")
 
     def to_dict(self) -> dict[str, float | int | None]:
         """Return the JSON-ready mapping printed by ``easycat latency --json``."""
@@ -64,14 +53,6 @@ def _clamp_percentile(value: float, lower: float, upper: float) -> float:
     return min(max(value, lower), upper)
 
 
-def _latency_value(value: object) -> float:
-    message = "latency percentile value must be a finite number >= 0"
-    if isinstance(value, bool):
-        raise ValueError(message)  # noqa: TRY004 one error type for every unusable sample
-    try:
-        parsed = float(value)  # type: ignore[arg-type]
-    except (TypeError, ValueError, OverflowError) as exc:
-        raise ValueError(message) from exc
-    if not math.isfinite(parsed) or parsed < 0:
-        raise ValueError(message)
-    return parsed
+def _latency_value(value: float) -> float:
+    require_non_negative_number("latency", value)
+    return float(value)

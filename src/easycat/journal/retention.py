@@ -8,9 +8,10 @@ import sqlite3
 import tarfile
 import time
 from pathlib import Path
-from typing import Literal
+from typing import Literal, TypeAlias, get_args
 
-from easycat._internal.numeric import is_finite_number
+from easycat._internal.choices import require_choice
+from easycat._internal.numeric import require_non_negative_int, require_non_negative_number
 from easycat._internal.private_files import (
     SQLITE_SIDECAR_SUFFIXES,
     mkdir_private,
@@ -22,30 +23,8 @@ from easycat.journal.crash_sweep import is_journal_live
 
 logger = logging.getLogger(__name__)
 
-_VALID_RETENTION_MODES = frozenset({"archive", "delete"})
-
-
-def validate_retention_mode(mode: object) -> Literal["archive", "delete"]:
-    """Return *mode* if it is a known retention mode, else raise ``ValueError``.
-
-    Any unknown string would otherwise fall through to the delete path.
-    """
-    if not isinstance(mode, str) or mode not in _VALID_RETENTION_MODES:
-        raise ValueError(
-            f"Invalid retention mode {mode!r}. Must be one of {sorted(_VALID_RETENTION_MODES)}."
-        )
-    return mode  # type: ignore[return-value]
-
-
-def _validate_retention_count(name: str, value: object) -> None:
-    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
-        raise ValueError(f"{name} must be a non-negative integer, got {value!r}")
-
-
-def _validate_retention_limit(name: str, value: object) -> None:
-    """Accept any finite non-negative number: half a day or ``1.5 * 1024**3`` bytes."""
-    if not is_finite_number(value) or value < 0:
-        raise ValueError(f"{name} must be a finite non-negative number, got {value!r}")
+# What to do with a journal that is too old or too much: pack it into ``archive/``, or lose it.
+RetentionMode: TypeAlias = Literal["archive", "delete"]
 
 
 def run_retention(
@@ -54,29 +33,19 @@ def run_retention(
     max_sessions: int = 50,
     max_bytes: float = 2 * 1024 * 1024 * 1024,  # 2 GB
     max_age_days: float = 14,
-    mode: Literal["archive", "delete"] = "archive",
+    mode: RetentionMode = "archive",
     skip: str | Path | None = None,
 ) -> int:
-    """Enforce retention policy on journal files.  Returns number removed.
+    """Remove the oldest journals until the rest keeps to all three limits.
 
-    Runs opportunistically on session close — never blocks a turn.
-    Keeps the most recent *max_sessions* journals **or** *max_bytes* total,
-    whichever is tighter, and additionally prunes any journal older than
-    *max_age_days* (an age window that is on by default) so a long-lived
-    project's ``.easycat/journals/`` directory does not accumulate stale
-    recordings indefinitely.
-
-    A **live** journal (one currently owned by a running session — common on
-    a shared ``journals/`` directory such as telephony, where many sessions
-    write concurrently) is never archived or removed by any pass; archiving
-    or unlinking an in-flight database would lose or corrupt it.  *skip* names
-    the caller's own journal path (threaded in by ``SqliteJournal.close()``)
-    and is likewise never swept, even when it is the oldest file.
+    Returns how many it removed. Each session does this when it closes, for the whole
+    ``.easycat/journals/`` folder. The journal of a session that still runs is never removed,
+    and neither is *skip*, the journal of the caller.
     """
-    validate_retention_mode(mode)
-    _validate_retention_count("max_sessions", max_sessions)
-    _validate_retention_limit("max_bytes", max_bytes)
-    _validate_retention_limit("max_age_days", max_age_days)
+    require_choice("mode", mode, get_args(RetentionMode))
+    require_non_negative_int("max_sessions", max_sessions)
+    require_non_negative_number("max_bytes", max_bytes)
+    require_non_negative_number("max_age_days", max_age_days)
     root = Path(data_dir)
     journals_dir = root / "journals"
     if not journals_dir.is_dir():
@@ -105,14 +74,10 @@ def run_retention(
 
 
 class _RetentionSweep:
-    """Mutable retention state shared by the age-window and cap passes.
+    """One pass over the journals: first the old ones, then as many as are too much.
 
-    Files are oldest-first.  ``_files`` holds only **prunable** candidates —
-    live journals (owned by a running session) and the caller's own journal
-    are filtered out up front and never archived or removed by either pass.
-    Their bytes still count toward ``_total_bytes`` (they occupy space that
-    cannot be reclaimed), but they never block the cap pass from making
-    progress on the remaining removable journals.
+    ``_files`` has only the journals that may go, the oldest first. The others still count
+    for the limits, because they take a place and space too.
     """
 
     def __init__(
@@ -134,8 +99,6 @@ class _RetentionSweep:
             size = _session_bytes(root, file)
             if size is None:
                 continue
-            # Total bytes includes protected journals — they cannot be
-            # reclaimed, so the cap pass must account for the space they hold.
             self._total_bytes += size
             if self._is_protected(file):
                 # Missing files can present as unreadable/protected if they
@@ -146,8 +109,6 @@ class _RetentionSweep:
                     continue
                 self._protected_count += 1
                 continue
-            # Candidate list excludes protected journals so neither pass can
-            # ever archive/checkpoint/unlink a live or caller-owned database.
             self._files.append(file)
             self._sizes[file] = size
         self.removed = 0
@@ -356,11 +317,9 @@ def _archive_session(root: Path, oldest: Path) -> Path | None:
 
 
 def _reserve_archive_path(archive_dir: Path, session_id: str) -> Path:
-    """Create and return an exclusive, collision-free archive path.
+    """Create an empty archive with a name that no other has, and return its path.
 
-    Session ids can be reused after retention has removed their prior live
-    journal.  Keep the first archive's historic name and suffix later
-    archives so a later session cannot replace an earlier post-mortem.
+    A later session can have the same id, and must not replace the archive of the first one.
     """
     suffix = 0
     while True:

@@ -21,7 +21,6 @@ from easycat.journal import (
     JournalView,
     ReadonlySqliteJournal,
     SqliteJournal,
-    _crash_sweep_schedule,
     run_retention,
 )
 from easycat.journal import sqlite as journal_sqlite
@@ -40,6 +39,8 @@ from easycat.journal.records import (
     RecoveredSessionMarker,
 )
 from easycat.redaction import REDACTED_PHONE, REDACTED_SECRET
+
+from ._helpers import forget_sweeps
 
 
 def _mode(path):
@@ -1110,7 +1111,7 @@ class TestCrashRecovery:
         j1._closed = True
         # The fixture creates and "crashes" the owner in this process. Expire
         # the cache entry to model the fresh worker that would discover it.
-        _crash_sweep_schedule._clear_crash_sweep_states()
+        forget_sweeps()
 
         j2 = SqliteJournal("fresh", data_dir=tmp_path)
         try:

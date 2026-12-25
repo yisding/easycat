@@ -49,16 +49,6 @@ if hasattr(os, "register_at_fork"):
     os.register_at_fork(after_in_child=_reset_crash_sweep_state_after_fork)
 
 
-def _clear_crash_sweep_states() -> None:
-    """Cancel scheduled scans and clear process-local coordination state."""
-    with _CRASH_SWEEP_STATE_LOCK:
-        states = list(_CRASH_SWEEP_STATES.values())
-        _CRASH_SWEEP_STATES.clear()
-    for state in states:
-        if state.timer is not None:
-            state.timer.cancel()
-
-
 def _crash_sweep_state(root_key: Path) -> _CrashSweepState:
     with _CRASH_SWEEP_STATE_LOCK:
         state = _CRASH_SWEEP_STATES.get(root_key)

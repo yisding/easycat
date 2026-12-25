@@ -6,6 +6,8 @@ import time
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
+from easycat._internal.numeric import require_positive_int
+
 if TYPE_CHECKING:
     from easycat.session._turn_context import TurnContext
 
@@ -21,9 +23,7 @@ class AudioFormat:
 
     def __post_init__(self) -> None:
         for name in ("sample_rate", "channels", "sample_width"):
-            value = getattr(self, name)
-            if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
-                raise ValueError(f"{name} must be a positive integer")
+            require_positive_int(name, getattr(self, name))
 
     @property
     def frame_size(self) -> int:

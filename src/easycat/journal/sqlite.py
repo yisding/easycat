@@ -26,8 +26,9 @@ import time
 import weakref
 from dataclasses import replace
 from pathlib import Path
-from typing import Any, ClassVar, Literal
+from typing import Any, ClassVar, get_args
 
+from easycat._internal.choices import require_choice
 from easycat._internal.private_files import harden_sqlite_files, mkdir_private, touch_private_file
 from easycat._internal.session_id import validate_session_id
 from easycat._internal.telemetry import observe_gauge
@@ -51,7 +52,7 @@ from easycat.journal.crash_sweep import (
     snapshot_crash_dump_artifacts,
 )
 from easycat.journal.records import JournalRecord, RecoveredSessionMarker, TimingInfo
-from easycat.journal.retention import run_retention, validate_retention_mode
+from easycat.journal.retention import RetentionMode, run_retention
 from easycat.redaction import RedactionPolicy, validate_redaction_policy
 
 logger = logging.getLogger(__name__)
@@ -130,13 +131,14 @@ class SqliteJournal(SqlJournalQueries, WritableJournal):
         session_id: str,
         *,
         data_dir: str | Path | None = None,
-        retention_mode: Literal["archive", "delete"] = "archive",
+        retention_mode: RetentionMode = "archive",
         redaction: RedactionPolicy = "secrets",
     ) -> None:
         validate_session_id(session_id)
         self._redaction = validate_redaction_policy(redaction)
-        # Validate here, not only in run_retention: close() swallows its errors.
-        self._retention_mode = validate_retention_mode(retention_mode)
+        # Not only in run_retention: ``close`` only logs what fails there.
+        require_choice("retention_mode", retention_mode, get_args(RetentionMode))
+        self._retention_mode = retention_mode
         root = Path(data_dir) if data_dir else Path(os.environ.get("EASYCAT_DATA_DIR", ".easycat"))
         self._root = root
         journals_dir = root / "journals"

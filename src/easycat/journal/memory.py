@@ -9,6 +9,7 @@ import threading
 from dataclasses import replace
 from typing import TYPE_CHECKING
 
+from easycat._internal.numeric import require_positive_int
 from easycat._internal.telemetry import observe_gauge
 from easycat.journal.base import WritableJournal, _read_records, _slice_records
 from easycat.journal.records import (
@@ -27,14 +28,10 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
-# ── InMemoryRingBuffer backend ───────────────────────────────────
-
-
 class InMemoryRingBuffer(WritableJournal):
-    """Bounded in-memory journal backend.
+    """A journal in memory that keeps the last *capacity* records. Any thread may append.
 
-    Safe for concurrent sync writes (``threading.Lock``).  Drops the oldest
-    record when capacity is exceeded and emits a ``BufferOverflow`` marker.
+    A ``BufferOverflow`` record among them says how many are lost.
     """
 
     def __init__(
@@ -44,15 +41,13 @@ class InMemoryRingBuffer(WritableJournal):
         *,
         redaction: RedactionPolicy = "secrets",
     ) -> None:
-        if not isinstance(capacity, int) or isinstance(capacity, bool) or capacity <= 0:
-            raise ValueError("capacity must be a positive integer")
+        require_positive_int("capacity", capacity)
         self._redaction = validate_redaction_policy(redaction)
         self._capacity = capacity
         self._buf: collections.deque[JournalRecord] = collections.deque(maxlen=capacity)
         self._lock = threading.Lock()
         self._seq = 0
         self._degraded = False
-        logger.debug("In-memory journal: crash-durability waived (data lost on process exit)")
         self._dropped_records = 0
         self._overflow_marker_sequence: int | None = None
         self._artifact_store = artifact_store
@@ -123,17 +118,13 @@ class InMemoryRingBuffer(WritableJournal):
             self._seq = seq = self._seq + 1
             self._buf.append(replace(record, sequence=seq))
 
-            # Reference counts exist solely to release artifacts when their
-            # records age out.  Without an artifact store there is nothing to
-            # release, so retaining every caller-supplied ref would turn this
-            # bounded journal into an unbounded metadata cache.
+            # Only for a store: a journal without one would keep every ref forever.
             if self._artifact_store is not None:
                 if input_ref:
                     self._ref_counts[input_ref] = self._ref_counts.get(input_ref, 0) + 1
                 if output_ref:
                     self._ref_counts[output_ref] = self._ref_counts.get(output_ref, 0) + 1
 
-            # Decrement ref counts for evicted record and clean up orphans.
             if was_full:
                 self._dropped_records += 1
                 self._decrement_and_evict_refs(evicted_refs)
@@ -145,11 +136,8 @@ class InMemoryRingBuffer(WritableJournal):
         return seq
 
     def _insert_overflow_marker(self, session_id: str, timing: TimingInfo) -> None:
-        """Insert the loss marker after its first or latest eviction. Caller holds lock."""
-        # A one-record buffer cannot retain both the newest real record and a
-        # separate overflow marker.  Keep the useful record and expose loss
-        # through ``dropped_records`` / follow-gap detection instead of
-        # evicting every post-overflow event solely to preserve the marker.
+        """Leave a record that says that others are lost. Caller holds lock."""
+        # Where only one record fits, the newest real one is worth more.
         if self._capacity == 1:
             return
         evicted_refs = self._refs_of_next_eviction() if len(self._buf) == self._capacity else []
@@ -211,16 +199,13 @@ class InMemoryRingBuffer(WritableJournal):
                 self._ref_counts[ref] = count
 
     def _enter_degraded(self, session_id: str, exc: Exception) -> None:
-        # Commit the one-way transition under the same lock used by appends.
-        # Several writers can observe a healthy journal concurrently and then
-        # fail, but only the winner may emit the single forensic marker.
+        # Several threads can fail at the same time, and only the first leaves a marker.
         with self._lock:
             if self._degraded:
                 return
             self._degraded = True
         observe_gauge("easycat.journal.degraded", 1)
         logger.warning("Journal entered degraded mode: %s: %s", type(exc).__name__, exc)
-        # Try to write the marker — best-effort.
         try:
             with self._lock:
                 was_full = len(self._buf) == self._capacity

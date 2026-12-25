@@ -9,6 +9,7 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from typing import Literal, Protocol
 
+from easycat._internal.numeric import require_positive_int
 from easycat.text.markdown import strip_markdown
 from easycat.tts.input import TTSInput, _map_ssml_text
 
@@ -205,18 +206,9 @@ class PauseProcessor:
     def __post_init__(self) -> None:
         if self.style not in _PAUSE_STYLES:
             raise ValueError(f"unsupported pause style: {self.style!r}")
-        if (
-            isinstance(self.minimum_units, bool)
-            or not isinstance(self.minimum_units, int)
-            or self.minimum_units < 1
-        ):
-            raise ValueError("minimum_units must be a positive integer")
-        if self.style == "ellipsis" and (
-            isinstance(self.ellipsis_count, bool)
-            or not isinstance(self.ellipsis_count, int)
-            or self.ellipsis_count < 1
-        ):
-            raise ValueError("ellipsis_count must be a positive integer")
+        require_positive_int("minimum_units", self.minimum_units)
+        if self.style == "ellipsis":
+            require_positive_int("ellipsis_count", self.ellipsis_count)
         object.__setattr__(
             self, "_pattern_re", _compile_regex(self.pattern, self.flags, "pattern")
         )

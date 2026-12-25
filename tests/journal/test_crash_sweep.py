@@ -32,12 +32,14 @@ from easycat.journal.crash_sweep import (
 )
 from easycat.journal.records import JournalRecordKind
 
+from ._helpers import forget_sweeps
+
 
 @pytest.fixture(autouse=True)
 def _reset_sweep_coordination():
-    sweep_schedule._clear_crash_sweep_states()
+    forget_sweeps()
     yield
-    sweep_schedule._clear_crash_sweep_states()
+    forget_sweeps()
 
 
 def _dead_pid() -> int:
@@ -184,7 +186,7 @@ def _artifact_files(tmp_path) -> list[str]:
 def test_a_sweep_moves_the_artifacts_of_a_crashed_session_into_the_dump(tmp_path) -> None:
     committed_ref, _orphan_ref = _crash_with_artifacts("unique-old", tmp_path)
 
-    sweep_schedule._clear_crash_sweep_states()
+    forget_sweeps()
     SqliteJournal("unique-new", data_dir=tmp_path).close()
 
     dump = crash_dump_artifact_root(tmp_path / "crash-dumps" / "unique-old.sqlite")
@@ -665,7 +667,7 @@ def test_recycled_pid_does_not_block_reopening_the_session_id(tmp_path, _no_proc
     journal._conn.commit()
     journal._conn.close()
     journal._closed = True
-    sweep_schedule._clear_crash_sweep_states()
+    forget_sweeps()
 
     reopened = SqliteJournal("reopen-me", data_dir=tmp_path)
     reopened.close()
@@ -987,7 +989,7 @@ def test_sweep_runs_on_next_sqlite_open(tmp_path) -> None:
     _crash_one("ghost", tmp_path)
     assert (tmp_path / "journals" / "ghost.sqlite").exists()
     # Simulate the fresh process that follows the stamped dead owner.
-    sweep_schedule._clear_crash_sweep_states()
+    forget_sweeps()
 
     j2 = SqliteJournal("fresh", data_dir=tmp_path)
     try:

@@ -15,11 +15,7 @@ from easycat.journal.records import JournalRecord, JournalRecordKind
 
 
 class ReadonlySqliteJournal(SqlJournalQueries, ReadOnlyJournal):
-    """Read-only wrapper over a persisted SQLite journal file.
-
-    Used after session teardown so callers can still inspect or export
-    the final journal after the live backend connection has been closed.
-    """
+    """The journal file of a session that has ended."""
 
     def __init__(self, db_path: str | Path, *, degraded: bool = False) -> None:
         self._db_path = Path(db_path)
@@ -27,17 +23,14 @@ class ReadonlySqliteJournal(SqlJournalQueries, ReadOnlyJournal):
 
     @property
     def latest_sequence(self) -> int:
-        # Exclude the out-of-band degraded marker (sequence -1) so the
-        # postmortem view matches the live journal's "0 when empty".
+        # The marker of a failed journal has number -1, and an empty journal is at 0.
         with closing(self._connect()) as conn:
             row = conn.execute("SELECT MAX(sequence) FROM journal WHERE sequence >= 0").fetchone()
         return row[0] if row and row[0] is not None else 0
 
     @property
     def degraded(self) -> bool:
-        # Honor an explicit flag from the live backend, but also surface the
-        # persisted ``degraded`` session_state marker so a bundle loaded fresh
-        # from the .sqlite file (no live signal) still reports degradation.
+        # The live journal can know of a failure that it could not write into the file.
         if self._degraded:
             return True
         try:
@@ -67,11 +60,8 @@ class ReadonlySqliteJournal(SqlJournalQueries, ReadOnlyJournal):
             return conn.execute(sql, params).fetchall()
 
 
-# ── Frozen snapshot (read-only in-memory journal) ────────────────
-
-
 class FrozenJournalSnapshot(ReadOnlyJournal):
-    """Immutable point-in-time copy of an in-memory journal."""
+    """What an in-memory journal held at one moment."""
 
     def __init__(
         self,

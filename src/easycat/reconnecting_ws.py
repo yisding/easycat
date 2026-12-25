@@ -20,7 +20,7 @@ import websockets
 from websockets.asyncio.client import ClientConnection
 
 from easycat._internal.logging import WEBSOCKET_CLIENT_LOGGER
-from easycat._internal.numeric import is_finite_number
+from easycat._internal.numeric import require_positive_number, require_probability
 from easycat._internal.task_scope import BackgroundTaskScope
 
 logger = logging.getLogger(__name__)
@@ -62,28 +62,16 @@ class ReconnectConfig:
         if self.max_retries < -1:
             raise ValueError("max_retries must be -1 for unlimited retries or >= 0")
 
-        _validate_positive_number("base_delay", self.base_delay)
-        _validate_positive_number("max_delay", self.max_delay)
+        require_positive_number("base_delay", self.base_delay)
+        require_positive_number("max_delay", self.max_delay)
         if self.max_delay < self.base_delay:
             raise ValueError("max_delay must be greater than or equal to base_delay")
 
-        _validate_positive_number("backoff_factor", self.backoff_factor)
+        require_positive_number("backoff_factor", self.backoff_factor)
         if self.backoff_factor < 1.0:
             raise ValueError("backoff_factor must be >= 1.0")
 
-        if not isinstance(self.jitter_factor, int | float) or isinstance(self.jitter_factor, bool):
-            raise ValueError("jitter_factor must be a number between 0.0 and 1.0")  # noqa: TRY004 domain-specific validation error
-        if not is_finite_number(self.jitter_factor):
-            raise ValueError("jitter_factor must be a finite number between 0.0 and 1.0")
-        if self.jitter_factor < 0.0 or self.jitter_factor > 1.0:
-            raise ValueError("jitter_factor must be between 0.0 and 1.0")
-
-
-def _validate_positive_number(name: str, value: object) -> None:
-    if not is_finite_number(value):
-        raise ValueError(f"{name} must be a finite number > 0")
-    if value <= 0:
-        raise ValueError(f"{name} must be a finite number > 0")
+        require_probability("jitter_factor", self.jitter_factor)
 
 
 def _connect(url: str, *, additional_headers: Any) -> websockets.connect:

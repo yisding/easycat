@@ -632,7 +632,7 @@ def test_invalid_mode_raises_instead_of_deleting(tmp_path):
     stale = _seed_journal(tmp_path, "stale-sess")
     _backdate(stale, age_days=30)
 
-    with pytest.raises(ValueError, match="retention mode"):
+    with pytest.raises(ValueError, match="mode must be one of"):
         run_retention(tmp_path, max_age_days=14, mode="Archive")  # type: ignore[arg-type]
 
     assert stale.exists()
@@ -678,7 +678,7 @@ def test_fractional_age_and_float_byte_limits_are_accepted(tmp_path):
 
 
 def test_journal_rejects_invalid_retention_mode_at_construction(tmp_path):
-    with pytest.raises(ValueError, match="retention mode"):
+    with pytest.raises(ValueError, match="retention_mode must be one of"):
         SqliteJournal("sess", data_dir=tmp_path, retention_mode="bogus")
 
     assert not (tmp_path / "journals" / "sess.sqlite").exists()

@@ -13,7 +13,7 @@ from collections import deque
 from collections.abc import Callable
 
 from easycat._internal import telemetry
-from easycat._internal.numeric import is_finite_number
+from easycat._internal.numeric import require_non_negative_number, require_positive_int
 from easycat.audio.format import AudioChunk
 
 logger = logging.getLogger(__name__)
@@ -44,12 +44,10 @@ class BoundedAudioQueue:
         name: str = "audio_queue",
         on_drop: DropCallback | None = None,
     ) -> None:
-        if isinstance(max_size, bool) or not isinstance(max_size, int) or max_size <= 0:
-            raise ValueError("max_size must be a positive integer")
+        require_positive_int("max_size", max_size)
         if not isinstance(policy, DropPolicy):
             raise ValueError("policy must be a DropPolicy")  # noqa: TRY004 domain-specific validation error
-        if not is_finite_number(block_timeout) or block_timeout < 0:
-            raise ValueError("block_timeout must be a finite non-negative number")
+        require_non_negative_number("block_timeout", block_timeout)
         self._max_size = max_size
         self._policy = policy
         self._block_timeout = block_timeout
