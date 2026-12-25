@@ -7,6 +7,7 @@ phone company's API are fakes.
 from __future__ import annotations
 
 import asyncio
+import json
 from collections.abc import AsyncIterator
 from dataclasses import replace
 from types import SimpleNamespace
@@ -17,18 +18,30 @@ import pytest
 from easycat import Session
 from easycat.audio.format import PCM16_MONO_16K, AudioChunk
 from easycat.errors import EasyConfigError
-from easycat.events import CallAnswered, CallEnded, STTFinal, TTSEvent, TTSEventType
+from easycat.events import (
+    CallAnswered,
+    CallEnded,
+    CallStateChanged,
+    Error,
+    STTFinal,
+    STTPartial,
+    TTSEvent,
+    TTSEventType,
+)
 from easycat.telephony import (
     LeaveMessage,
     OutboundCallConfig,
     TelephonyConfig,
+    VoicemailDetectionConfig,
     _voicemail_responder,
     emit_call_status,
 )
 from easycat.telephony.call_state import OutboundCallState, OutboundCallStateMachine
 from easycat.telephony.outbound import OutboundCallManager, emit_telnyx_call_event
+from easycat.telephony.voicemail import _LAST_WORDS_TIMEOUT_S
+from easycat.timeouts import TimeoutConfig
 from easycat.transports.twilio import TwilioConnectionTransport
-from tests._fakes import FakeTransport, FakeTTS
+from tests._fakes import FakeSTT, FakeTransport, FakeTTS
 from tests._sessions import make_session
 from tests.telephony._twilio_socket import CALL_START, TwilioSocket
 
@@ -36,6 +49,10 @@ CALL = "CA1"
 OUTBOUND = {"Direction": "outbound-api"}
 MESSAGE = "Hi, this is the clinic. Please call us back."
 SOUND = AudioChunk(data=b"\x00\x01" * 320, format=PCM16_MONO_16K)
+SCREENING_PROMPT = (
+    "Hi, the person you're calling is using a screening service from Google. "
+    "Please say your name and why you're calling."
+)
 GREETING = "You have reached Sam. Please leave a message after the tone."
 
 
@@ -78,6 +95,23 @@ class FastTTS(FakeTTS):
         async for event in super().synthesize(payload):
             sound = AudioChunk(data=bytes(16_000), format=PCM16_MONO_16K)
             yield replace(event, audio=sound)
+
+
+class SilentTTS(FakeTTS):
+    """Never answers."""
+
+    async def synthesize(self, payload: Any) -> AsyncIterator[TTSEvent]:
+        await asyncio.Event().wait()
+        yield
+
+
+class StuckTTS(FakeTTS):
+    """Starts to speak and never gets any further."""
+
+    async def synthesize(self, payload: Any) -> AsyncIterator[TTSEvent]:
+        async for event in super().synthesize(payload):
+            yield event
+        await asyncio.Event().wait()
 
 
 class RecordingAgent:
@@ -146,7 +180,14 @@ async def answered() -> AsyncIterator[Any]:
     """Join a call that another part of the app placed: ``await answered(on_voicemail=...)``."""
     sessions: list[Session] = []
 
-    async def join(*, tts: FakeTTS | None = None, **outbound: Any) -> Call:
+    async def join(
+        *,
+        tts: FakeTTS | None = None,
+        stt: Any = FakeSTT,
+        timeouts: TimeoutConfig | None = None,
+        answer: bool = True,
+        **outbound: Any,
+    ) -> Call:
         line, agent = PhoneLine(), RecordingAgent()
         tts = tts or FakeTTS()
         config = OutboundCallConfig(**outbound)
@@ -154,11 +195,14 @@ async def answered() -> AsyncIterator[Any]:
             line,
             agent=agent,
             tts=tts,
+            stt=stt,
+            timeouts=timeouts or TimeoutConfig(),
             telephony=TelephonyConfig(outbound=config),
         )
         sessions.append(session)
         await session.start()
-        await session.event_bus.emit(CallAnswered(call_sid=CALL, direction="outbound"))
+        if answer:
+            await session.event_bus.emit(CallAnswered(call_sid=CALL, direction="outbound"))
         return Call(session, line, tts, agent)
 
     yield join
@@ -502,6 +546,134 @@ def test_telnyx_listens_to_a_long_greeting_until_its_end() -> None:
     assert dial["answering_machine_detection"] == "greeting_end"
     config = dial["answering_machine_detection_config"]
     assert config == {"greeting_total_analysis_time_millis": 30_000}
+
+
+async def test_a_phone_that_asks_who_is_calling_is_not_a_machine(answered: Any) -> None:
+    call = await answered()
+    await call.session.event_bus.emit(STTPartial(text=SCREENING_PROMPT, track="inbound"))
+    await call.until(lambda: call.state is OutboundCallState.SCREENING)
+
+    await call.report(AnsweredBy="machine_end_silence")
+    await asyncio.sleep(2 * _LAST_WORDS_TIMEOUT_S)
+    assert call.state is OutboundCallState.SCREENING
+
+    await call.hears("Hello?")
+    assert call.state is OutboundCallState.HUMAN
+    assert not call.is_over
+
+
+async def test_a_long_greeting_is_still_recognized_when_the_agent_has_begun(
+    answered: Any,
+) -> None:
+    config = VoicemailDetectionConfig(detection_timeout_s=1)
+    call = await answered(voicemail_detection=config)
+    await call.until(lambda: call.state is OutboundCallState.UNKNOWN)
+
+    await call.report(AnsweredBy="machine_end_beep")
+
+    await call.until(lambda: call.is_over)
+
+
+async def test_a_beep_that_is_reported_before_the_call_starts(answered: Any) -> None:
+    call = await answered(answer=False)
+    await call.report(AnsweredBy="machine_end_beep")
+
+    await call.session.event_bus.emit(CallAnswered(call_sid=CALL, direction="outbound"))
+
+    await call.until(lambda: call.is_over)
+
+
+async def test_an_app_can_stop_the_session_when_the_message_cannot_be_spoken(
+    answered: Any,
+) -> None:
+    call = await answered(
+        on_voicemail=LeaveMessage(MESSAGE),
+        tts=SilentTTS(),
+        timeouts=TimeoutConfig(tts_first_byte_timeout=0.1),
+    )
+    stopped: list[bool] = []
+
+    async def stop(_error: Error) -> None:
+        await call.session.stop()
+        stopped.append(True)
+
+    call.session.on(Error, stop)
+    await call.report(AnsweredBy="machine_end_beep")
+
+    await call.until(lambda: stopped)
+    assert call.is_over
+
+
+async def test_a_message_that_never_ends_is_cut_off(
+    answered: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(_voicemail_responder, "_LONGEST_MESSAGE_S", 0.2)
+    call = await answered(on_voicemail=LeaveMessage(MESSAGE), tts=StuckTTS())
+
+    await call.report(AnsweredBy="machine_end_beep")
+
+    await call.until(lambda: call.is_over)
+
+
+async def test_a_person_who_picks_up_does_not_hear_the_rest_of_the_message(answered: Any) -> None:
+    call = await answered(
+        on_voicemail=LeaveMessage(MESSAGE), tts=SlowTTS(), voicemail_pickup_window_s=30
+    )
+    await call.report(AnsweredBy="machine_end_beep")
+    await call.until(lambda: call.line.sent)
+    cleared = call.line.clear_calls
+
+    await call.hears("Hello? Who is this?")
+
+    assert call.state is OutboundCallState.HUMAN
+    assert call.line.clear_calls == cleared + 1
+    await call.nothing_more_happens()
+    assert call.heard_of(MESSAGE) < 10
+
+    call.somebody_speaks()
+    await call.until(lambda: call.said == [MESSAGE, "Good morning!"])
+    await asyncio.sleep(2 * _LAST_WORDS_TIMEOUT_S)
+    assert call.state is OutboundCallState.HUMAN, "the beep must not count a second time"
+
+
+@pytest.mark.parametrize("on_voicemail", ["hang_up", LeaveMessage(MESSAGE)])
+async def test_an_app_can_save_the_result_before_the_call_ends(
+    answered: Any, on_voicemail: Any
+) -> None:
+    call = await answered(on_voicemail=on_voicemail, stt=lambda: FakeSTT(GREETING))
+    saved: list[OutboundCallState] = []
+
+    async def save(change: CallStateChanged) -> None:
+        await asyncio.sleep(0.1)
+        saved.append(change.new)
+
+    call.session.on(CallStateChanged, save)
+    call.somebody_speaks()
+
+    await call.until(lambda: call.is_over)
+    assert OutboundCallState.VOICEMAIL in saved
+
+
+async def test_the_journal_says_why_the_call_ended(answered: Any) -> None:
+    call = await answered()
+
+    await call.report(AnsweredBy="machine_end_beep")
+    await call.until(lambda: call.is_over)
+
+    assert '"voicemail"' in json.dumps(
+        [record.data for record in call.session.journal.read()], default=str
+    )
+
+
+async def test_a_call_that_seems_to_come_in_is_explained(
+    answered: Any, caplog: pytest.LogCaptureFixture
+) -> None:
+    call = await answered(answer=False)
+    await call.session.event_bus.emit(CallAnswered(call_sid=CALL, direction="inbound"))
+
+    await call.report(AnsweredBy="machine_end_beep")
+
+    assert "twilio_stream_parameters_from_form" in caplog.text
 
 
 @pytest.mark.parametrize("wrong", ["leave_message", "", 5, "Hi, please call back."])

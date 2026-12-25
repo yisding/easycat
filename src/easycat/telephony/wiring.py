@@ -36,6 +36,7 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 _HOLD_AUDIO_MEMBER = "outbound_hold_audio"
+_LONGEST_HANG_UP_S = 10.0
 
 
 @dataclass
@@ -256,6 +257,11 @@ class _OutboundPipelineWiring:
             await self._session.synthesize_bypass(event.text)
 
 
+def _log_late_failure(request: asyncio.Task[None]) -> None:
+    if not request.cancelled() and (error := request.exception()) is not None:
+        logger.warning("The request to hang up failed: %s", error)
+
+
 class _SessionLine:
     """The call as :class:`~easycat.telephony._voicemail_responder.VoicemailResponder` sees it."""
 
@@ -272,18 +278,23 @@ class _SessionLine:
     async def silence_bot(self) -> None:
         await self._session.silence_bot()
 
+    async def cut_off_message(self) -> None:
+        await self._session.cut_off_speech()
+
     async def say(self, text: str) -> None:
         await self._session.synthesize_bypass(text)
         await self._session.await_playout()
 
-    async def hang_up(self, call_sid: str) -> None:
+    async def hang_up(self, call_sid: str, reason: str) -> None:
         if self._manager is not None and self._manager.owns_call(call_sid):
-            try:
-                await self._manager.hangup_call(call_sid)
+            # The request cannot be cancelled, so it is left behind when it takes too long.
+            request = asyncio.create_task(self._manager.hangup_call(call_sid))
+            await asyncio.wait({request}, timeout=_LONGEST_HANG_UP_S)
+            if request.done() and request.exception() is None:
                 return
-            except Exception:
-                logger.exception("The phone provider did not hang up, so the session ends")
-        await self._session.end_call()
+            request.add_done_callback(_log_late_failure)
+            logger.error("The phone provider did not hang up, so the session ends")
+        await self._session.end_call(reason=reason)
 
 
 def _bind_in_band_ivr_delivery(session: Session, delivery: object) -> None:
@@ -325,7 +336,7 @@ def wire_outbound_pipeline(
     sm.gate.set_hold_audio_callback(wiring.play_hold_audio)
     _bind_in_band_ivr_delivery(session, helpers.ivr_delivery)
     line = _SessionLine(session, helpers.manager)
-    sm.set_max_duration_hangup(line.hang_up)
+    sm.set_max_duration_hangup(lambda call_sid: line.hang_up(call_sid, "max_duration"))
     session_helpers: list[Any] = [wiring]
     outbound = helpers.outbound
     if outbound is not None and outbound.on_voicemail is not None:

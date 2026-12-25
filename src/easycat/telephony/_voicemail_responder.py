@@ -8,7 +8,9 @@ state machine decides who answered, and this module acts on it:
    and is spoken. ``"hang_up"`` skips this step.
 3. The call ends.
 
-If a person picks up before that, the rest is called off and the agent takes over.
+A person can still pick up while the message is recorded, and some phones let them listen
+first. With ``OutboundCallConfig.voicemail_pickup_window_s`` the state machine looks out for
+that. Then the rest is called off and the agent takes over.
 """
 
 from __future__ import annotations
@@ -18,6 +20,7 @@ import logging
 import time
 from typing import Literal, Protocol
 
+from easycat._internal.task_scope import BackgroundTaskScope
 from easycat.events import (
     CallStateChanged,
     EventBus,
@@ -33,9 +36,15 @@ from easycat.telephony.config import LeaveMessage
 
 logger = logging.getLogger(__name__)
 
+_ANSWER = "answer to a voicemail"
+
 # The phone provider reports the end of a greeting after about a second of silence. When
 # it reports nothing, a silence this long is taken for the end.
 _QUIET_LINE_S = 3.0
+
+# An open line costs money, so no step may take forever.
+_LONGEST_SILENCING_S = 3.0
+_LONGEST_MESSAGE_S = 90.0
 
 # A phone line plays the last word a little later than EasyCat reckons.
 _LAST_WORD_S = 1.0
@@ -47,8 +56,9 @@ class CallLine(Protocol):
     def hold_agent(self) -> None: ...
     def release_agent(self) -> None: ...
     async def silence_bot(self) -> None: ...
+    async def cut_off_message(self) -> None: ...
     async def say(self, text: str) -> None: ...
-    async def hang_up(self, call_sid: str) -> None: ...
+    async def hang_up(self, call_sid: str, reason: str) -> None: ...
 
 
 class VoicemailResponder:
@@ -67,7 +77,7 @@ class VoicemailResponder:
         self._line = line
         self._max_greeting_s = max_greeting_s
         self._subscriptions: list[EventSubscription] = []
-        self._task: asyncio.Task[None] | None = None
+        self._tasks = BackgroundTaskScope(name="voicemail")
         self._hanging_up = False
 
         # What is heard on the line, to notice the end of the greeting.
@@ -97,42 +107,51 @@ class VoicemailResponder:
 
     # ── Who answered ─────────────────────────────────────────────
 
-    def _on_state_changed(self, event: CallStateChanged) -> None:
+    async def _on_state_changed(self, event: CallStateChanged) -> None:
         if event.new == OutboundCallState.VOICEMAIL:
-            self._call_off()
             self._line.hold_agent()
             # A task of its own, so that whoever reported the machine does not wait for
             # the message to be spoken.
-            self._task = asyncio.create_task(self._respond(event.call_sid), name="voicemail")
+            self._tasks.create_task(_ANSWER, self._respond(event.call_sid), replace=True)
         elif event.old == OutboundCallState.VOICEMAIL:
             self._call_off()
+            if event.new == OutboundCallState.HUMAN:
+                await self._line.cut_off_message()
 
     def _call_off(self) -> None:
-        """Let the agent talk again, unless the call is already being ended."""
-        if self._hanging_up:
-            return
-        if self._task is not None:
-            self._task.cancel()
-            self._task = None
+        """Let the agent talk again, and stop what is left to do for the machine."""
         self._line.release_agent()
+        if not self._hanging_up:
+            # This leaves a step alone that is itself the cause, such as an app that
+            # stops the session because the message could not be spoken.
+            self._tasks.cancel(_ANSWER)
 
     async def _respond(self, call_sid: str) -> None:
         try:
-            await self._line.silence_bot()
+            await self._silence_bot()
             if isinstance(self._response, LeaveMessage):
                 await self._wait_for_end_of_greeting(call_sid)
                 logger.info("Voicemail: leaving a message")
-                await self._line.say(self._response.text)
+                async with asyncio.timeout(_LONGEST_MESSAGE_S):
+                    await self._line.say(self._response.text)
                 await asyncio.sleep(_LAST_WORD_S)
         except Exception:
-            # An open line costs money, so the call ends in any case.
             logger.exception("Voicemail: hanging up without having left the message")
+        if not self._subscriptions:
+            return  # The session has stopped in the meantime, and that ended the call.
         self._hanging_up = True
         try:
             logger.info("Voicemail: hanging up")
-            await self._line.hang_up(call_sid)
+            await self._line.hang_up(call_sid, "voicemail")
         finally:
             self._hanging_up = False
+
+    async def _silence_bot(self) -> None:
+        try:
+            async with asyncio.timeout(_LONGEST_SILENCING_S):
+                await self._line.silence_bot()
+        except TimeoutError:
+            logger.warning("Voicemail: the agent did not stop in time, so the bot goes on")
 
     # ── The end of the greeting ──────────────────────────────────
 

@@ -422,6 +422,7 @@ class OutboundCallStateMachine:
 
         self._state = OutboundCallState.INITIATING
         self._transition_epoch = 0
+        self._incoming_call_sid = ""
         self._transition_lock = asyncio.Lock()
         self._active_transition_owner: asyncio.Task[Any] | None = None
         self._started = False
@@ -662,7 +663,8 @@ class OutboundCallStateMachine:
                 await self._gate.discard()
 
     def _start_transition_windows(self, new_state: OutboundCallState) -> None:
-        if new_state == OutboundCallState.HUMAN and self._late_voicemail_window_s > 0:
+        answered_by_person = new_state in {OutboundCallState.HUMAN, OutboundCallState.UNKNOWN}
+        if answered_by_person and self._late_voicemail_window_s > 0:
             self._start_late_voicemail_window()
         if new_state == OutboundCallState.VOICEMAIL and self._voicemail_pickup_window_s > 0:
             self._start_voicemail_pickup_window()
@@ -707,6 +709,7 @@ class OutboundCallStateMachine:
                 "Ignoring inbound CallAnswered for %s; this manager tracks outbound calls",
                 event.call_sid,
             )
+            self._incoming_call_sid = event.call_sid
             return
         if not self._matches_active_call(event.call_sid):
             return
@@ -751,6 +754,15 @@ class OutboundCallStateMachine:
 
     async def _on_voicemail(self, event: VoicemailDetected) -> None:
         event_call_sid = getattr(event, "call_sid", "")
+        if event_call_sid and event_call_sid == self._incoming_call_sid:
+            # Providers only look for machines on calls that somebody placed.
+            logger.warning(
+                "Ignoring an answering machine report for %s, because its audio stream says "
+                "that the call came in. If you placed it, say so when you start the stream: "
+                "twilio_stream_parameters_from_form() passes on the direction.",
+                event_call_sid,
+            )
+            return
         if event_call_sid and not self._matches_active_call(event_call_sid):
             return
         # When a fusion classifier is active, ignore raw AMD events (empty source)
@@ -765,12 +777,13 @@ class OutboundCallStateMachine:
             await self._transition(OutboundCallState.VOICEMAIL)
         elif (
             event.result == "machine"
-            and self._state == OutboundCallState.HUMAN
+            and self._state in {OutboundCallState.HUMAN, OutboundCallState.UNKNOWN}
             and self._timers.active(_LATE_VOICEMAIL_TASK)
         ):
-            # Late voicemail detection: beep or long monologue after HUMAN.
+            # A long greeting outlasts the classification timeout, and a beep or a long
+            # monologue can correct an early "human".
             self._cancel_late_voicemail_window()
-            logger.info("Late voicemail detected during HUMAN state — transitioning to VOICEMAIL")
+            logger.info("An answering machine was recognized late")
             await self._transition(OutboundCallState.VOICEMAIL)
         elif (
             event.result == "human"

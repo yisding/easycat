@@ -805,7 +805,12 @@ class STTAMDFusionClassifier:
         if self._emitted:
             return
         if event.source == "fusion":
-            return  # Ignore our own emissions.
+            return  # Our own emissions.
+        if event.source and self._call_answered:
+            return  # Final without us. An earlier one waits here for the call to start.
+        if self._screening_active:
+            # The provider took the phone that asks who is calling for a machine.
+            return
         if event.call_sid and self._call_sid and event.call_sid != self._call_sid:
             logger.debug(
                 "Ignoring voicemail classification for %s; active call is %s",
@@ -818,6 +823,7 @@ class STTAMDFusionClassifier:
         self._amd_result = event.result
         if event.greeting_ended:
             self._words_timeout_s = min(self._stt_timeout_s, _LAST_WORDS_TIMEOUT_S)
+            self._cancel_timeout()
         await self._try_fuse()
 
     async def _on_stt_final(self, event: STTFinal) -> None:

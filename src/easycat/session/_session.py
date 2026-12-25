@@ -125,6 +125,9 @@ _BARGE_IN_CLEANUP_TASK = "barge_in_cleanup"
 _SUPERVISOR_STREAM_COHORT = "supervisor-streams"
 # How often a graceful stop checks whether the reply is still worth waiting for.
 _REPLY_POLL_S = 0.02
+_HANG_UP_TIMEOUT_S = 10.0
+_HANDLER_GRACE_S = 3.0
+_BOT_IS_BUSY = (TurnManagerState.PROCESSING, TurnManagerState.BOT_SPEAKING)
 _EventT = TypeVar("_EventT", bound=Event)
 
 # Actions that can discard audio the caller has not heard yet.
@@ -950,18 +953,42 @@ class Session:
         await self._audio_router.await_playout(None, still_wanted=lambda: True)
 
     async def silence_bot(self) -> None:
-        """Stop whatever the bot is saying or about to say."""
+        """Stop whatever the bot is saying or about to say. It goes on listening."""
         self._greeting.request_interrupt()
-        await self.cancel_turn()
+        if self._turn_manager.state not in _BOT_IS_BUSY:
+            await self.cut_off_speech()
+            return
+        turn = self._turn
+        manager_token, tts_task, prompt_cleanup = await self._cut_off_turn_playback(
+            turn, barge_in=False
+        )
+        await self._finish_turn_cancel(
+            turn,
+            manager_token,
+            tts_task,
+            prompt_cleanup,
+            barge_in=False,
+            successor_expected=False,
+            keep_listening=True,
+        )
 
-    async def end_call(self) -> None:
+    async def cut_off_speech(self) -> None:
+        """Stop the sound of the bot. A reply that the agent still works on is spoken."""
+        await self._stop_bot_audio(mute_turn=False, stop_tts=True)
+
+    async def end_call(self, *, reason: str = "") -> None:
         """Hang up now, and stop the session.
 
         An agent's tools use :meth:`SessionActions.end_call` instead, which lets the bot
         finish its reply first. When the phone provider refuses to hang up, stopping the
         session still closes the audio stream.
         """
-        await self._execute_session_action(EndCallAction())
+        try:
+            async with asyncio.timeout(_HANG_UP_TIMEOUT_S):
+                await self._execute_session_action(EndCallAction(reason=reason))
+        except TimeoutError:
+            logger.error("The phone provider did not answer the request to hang up")
+        await self._stt_committer.wait_for_handlers(_HANDLER_GRACE_S)
         await self.stop()
 
     async def play_dtmf_tones(
@@ -1942,6 +1969,7 @@ class Session:
         *,
         barge_in: bool,
         successor_expected: bool,
+        keep_listening: bool = False,
     ) -> None:
         """Drain captured work after the audible cutoff has completed."""
         tts_cleanup = asyncio.create_task(
@@ -1954,7 +1982,7 @@ class Session:
                 await self._emit(Interruption(turn_id=turn.id if turn is not None else None))
             if not successor_expected and self._cancel_cleanup_owns_turn(turn, manager_token):
                 await self._turn_runner.cancel_preemptive_generation()
-                if self._cancel_cleanup_owns_turn(turn, manager_token):
+                if not keep_listening and self._cancel_cleanup_owns_turn(turn, manager_token):
                     stt_cleanup_complete = await self._stt_committer.cancel(turn)
         finally:
             try:

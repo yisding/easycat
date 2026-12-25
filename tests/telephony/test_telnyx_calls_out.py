@@ -125,6 +125,7 @@ async def test_the_greeting_waits_for_the_sound(telnyx: FakeTelnyx, dial: Any) -
 async def test_a_message_is_left_on_an_answering_machine(telnyx: FakeTelnyx, dial: Any) -> None:
     session = await dial(on_voicemail=LeaveMessage(MESSAGE))
     await telnyx.person_answers()
+    await until(lambda: session.transport.call_control_id)
 
     await emit_telnyx_call_event(
         report("call.machine.detection.ended", result="machine"), session.event_bus
