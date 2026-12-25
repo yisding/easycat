@@ -311,6 +311,21 @@ async def test_a_transferred_call_goes_on(telnyx: FakeTelnyx, dial: Any) -> None
     assert telnyx.commands == ["transfer"]
 
 
+async def test_a_transfer_that_has_begun_is_not_cut_off(telnyx: FakeTelnyx, dial: Any) -> None:
+    telnyx.answers_a_command_after_s = 0.2
+    session = await dial()
+    await telnyx.person_answers()
+    await until(lambda: session.transport.call_control_id)
+    action = TransferCallAction(target="+15559990000")
+    transferring = asyncio.create_task(session._action_runner.execute(action))
+    await until(lambda: telnyx.commands)
+
+    transferring.cancel()  # as a forced stop does with the reply in progress
+    await session.stop(force=True)
+
+    assert telnyx.commands == ["transfer"]
+
+
 async def test_the_stream_token_works_once(telnyx: FakeTelnyx, dial: Any) -> None:
     session = await dial()
     await telnyx.person_answers()
