@@ -267,7 +267,9 @@ class Session:
         self._warmup = components.warmup
         self._outbound_queue = components.outbound_queue
         self._agent_stage = components.agent_stage
-        self._audio_router = components.audio_router
+        self._echo_reference = components.echo_reference
+        self._audio_input = components.audio_input
+        self._audio_output = components.audio_output
         self._stt_committer = components.stt_committer
         self._tts_scheduler = components.tts_scheduler
         self._preemptive = components.preemptive
@@ -528,11 +530,11 @@ class Session:
 
     async def replay_gated_audio(self, events: list[Any]) -> None:
         """Play TTS audio that the classification gate held back."""
-        await self._audio_router.gated_replay(events)
+        await self._audio_output.gated_replay(events)
 
     async def await_playout(self) -> None:
         """Wait until the caller has heard everything the bot has said so far."""
-        await self._audio_router.await_playout(None, still_wanted=lambda: True)
+        await self._audio_output.await_playout(None, still_wanted=lambda: True)
 
     # ── Interrupt the bot ───────────────────────────────────────────
 
@@ -641,7 +643,7 @@ class Session:
     def _discard_held_audio(self) -> None:
         """Forget audio that was heard while its capture was off."""
         self._turn_manager.discard_buffered_audio()
-        self._audio_router.discard_pending_capture_audio()
+        self._echo_reference.discard_played()
 
     # ── Events and the journal ──────────────────────────────────────
 

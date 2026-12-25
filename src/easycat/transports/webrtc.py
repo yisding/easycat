@@ -791,7 +791,7 @@ class WebRTCTransport(AudioQueueMixin):
     def drain_aec_reference_frames(self) -> list[AudioChunk]:
         """Return and clear pending AEC far-end reference frames, oldest first.
 
-        Shared AEC reference capability drained by AudioRouter before the
+        Shared AEC reference capability drained by the session before the
         near-end mic frame is processed, so the far-end reference is always fed
         to the echo canceller ahead of the corresponding near-end frame. Each
         chunk retains the original reference format so AEC can reject a

@@ -152,7 +152,7 @@ sequenceDiagram
     participant A as AgentStage
     participant B as stream buffer
     participant T as TTS consumer
-    participant O as AudioRouter
+    participant O as AudioOutput
 
     TM-->>R: TurnEnded
     R->>C: settle/end STT

@@ -5,7 +5,7 @@ Responsibilities:
 - Apply output processors (markdown stripping, phonetic replacement,
   pauses) to raw agent text and produce a :class:`TTSInput` payload.
 - Drive the underlying :class:`TTSSynthesizer` to produce audio chunks
-  and feed them to the outbound audio queue owned by :class:`AudioRouter`.
+  and feed them to the outbound audio queue owned by :class:`AudioOutput`.
 - Provide the single-shot :meth:`synthesize_bypass` path used by
   greeting announcements.
 - Track the in-flight synthesis task so cancellation can target it.
@@ -13,7 +13,7 @@ Responsibilities:
 Outbound queue ownership note: the :class:`BoundedAudioQueue` that
 carries TTS audio out to the transport lives on :class:`Session`
 because :class:`Session.start` may rebuild it when the previous queue
-was closed.  :class:`AudioRouter` holds the live reference for draining
+was closed.  :class:`AudioOutput` holds the live reference for draining
 and :class:`TTSSynthesizer` (owned by this scheduler) holds the same
 reference for writing.
 """
@@ -44,7 +44,8 @@ from easycat.tts.input import TTSInput, resolve_tts_input_policy, strip_ssml_tag
 
 if TYPE_CHECKING:
     from easycat._internal.epoch import Lease
-    from easycat.session._audio_router import AudioRouter
+    from easycat.session._audio_input import AudioInput
+    from easycat.session._audio_output import AudioOutput
     from easycat.session._turn_context import TurnContext
     from easycat.session._wiring import SessionWiringContext
 
@@ -64,7 +65,8 @@ class TTSScheduler:
         journal_sink: SessionJournalSink,
         run_ctx: RunContext,
         no_turn: TurnContext,
-        audio_router: AudioRouter,
+        audio_input: AudioInput,
+        audio_output: AudioOutput,
         outbound_queue: BoundedAudioQueue,
         timeout_config: TimeoutConfig | None,
         audio_gate: Callable[[], bool] | None,
@@ -77,7 +79,8 @@ class TTSScheduler:
         self._journal_sink = journal_sink
         self._run_ctx = run_ctx
         self._no_turn = no_turn
-        self._audio_router = audio_router
+        self._audio_input = audio_input
+        self._audio_output = audio_output
 
         self._output_processors = output_processors
         self._strip_markdown = strip_markdown_enabled
@@ -95,7 +98,7 @@ class TTSScheduler:
             timeout_config=timeout_config,
             correlation_ids=wiring.correlation_ids,
             audio_gate=audio_gate,
-            direct_first_audio=audio_router.try_send_first_audio_inline,
+            direct_first_audio=audio_output.try_send_first_audio_inline,
         )
         self._synth.bind_stage(
             tts_stage,
@@ -210,12 +213,12 @@ class TTSScheduler:
             still_speaking = partial(self._still_speaking, turn, identity, activity)
             if not still_speaking():
                 return should_stop
-            if self._audio_router.hears_caller_during_playback:
-                await self._audio_router.await_playout(turn, still_wanted=still_speaking)
+            if self._audio_input.hears_caller_during_playback:
+                await self._audio_output.await_playout(turn, still_wanted=still_speaking)
             else:
-                await self._audio_router.await_drain()
+                await self._audio_output.await_drain()
                 if still_speaking():
-                    await self._audio_router.flush_trailing_playback_mark(turn)
+                    await self._audio_output.flush_trailing_playback_mark(turn)
             if still_speaking():
                 settled_activity = await self._turn_manager.bot_stopped_speaking()
         finally:

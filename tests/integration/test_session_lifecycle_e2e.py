@@ -87,7 +87,7 @@ async def test_is_running_becomes_false_after_disconnect() -> None:
 
         # Wait for client disconnect
         await ws.wait_closed()
-        pipeline_task = session._audio_router.pipeline_task
+        pipeline_task = session._audio_input.task
         assert pipeline_task is not None
         await asyncio.wait_for(pipeline_task, timeout=3.0)
 

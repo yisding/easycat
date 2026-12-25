@@ -17,7 +17,7 @@ AEC runs on the raw mic signal *before* NoiseReducer because NR's nonlinear
 processing breaks AEC convergence.
 
 The `EchoCanceller` also consumes bot playback accepted by the transport as
-reference audio (fed in by `session/_audio_router.py`) so it can subtract the
+reference audio (fed in by `session/_echo_reference.py`) so it can subtract the
 bot's own voice from the captured mic signal.
 
 ## Describing and Running a Bot
@@ -52,7 +52,7 @@ bot's own voice from the captured mic signal.
 - `session/_components.py` — `build_components(session, cfg) -> SessionComponents`.
   Constructs the 7 stages, the shared `RunContext`, the `no-turn`
   `TurnContext`, the journal sink, the outbound audio queue, and every
-  collaborator (AudioRouter/STTCommitter/TTSScheduler/TurnRunner/GreetingController),
+  collaborator (AudioInput/AudioOutput/STTCommitter/TTSScheduler/TurnRunner/GreetingController),
   and makes their event-bus subscriptions and TurnManager bindings. Returns a frozen
   `SessionComponents` bundle the constructor unpacks onto private fields.
 - `session/_wiring.py` — `SessionWiringContext`, a typed frozen dataclass of
@@ -75,15 +75,18 @@ bot's own voice from the captured mic signal.
   events into TTS payloads on sentence boundaries.
 - `session/_turn_runner.py` — Drives a single turn end-to-end (agent run →
   streaming → TTS scheduling).
-- `session/_audio_router.py` — Routes captured audio through echo cancellation
-  / noise reduction and feeds TTS output back as AEC reference audio.
-  `send_protected_sequence()` sends in-band DTMF tone frames for
+- `session/_audio_input.py` — Takes captured audio through echo cancellation,
+  noise reduction and the VAD to the STT provider.
+- `session/_audio_output.py` — Sends queued audio to the transport and knows how
+  much of it was heard. `session/_echo_reference.py` gives the echo canceller what
+  the bot played.
+- `session/_dtmf_burst.py` — sends in-band DTMF tone frames for
   `Session.play_dtmf_tones()` as one runtime-scope task that caller
   cancellation cannot truncate. It waits for queued TTS to drain, takes the
   outbound send lock, sends a playout fence mark and arms the transport's
   `ProtectedPlayback` guard before the first tone frame, then resolves the
   playback handle from the guard's completion mark. A mark-only transport
-  resolves through a router-local `easycat_dtmf_N` mark waiter, and a bare
+  resolves through an `easycat_dtmf_N` playback mark, and a bare
   transport resolves `"estimated"`. Tone frames feed the AEC reference
   (resampled to the near-end rate), emit `AudioOut` with `turn_id=None`, and
   never count toward a turn's audio bytes. Under `"pii"` journal redaction,

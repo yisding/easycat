@@ -144,7 +144,7 @@ async def test_flux_auto_turn_does_not_start_on_silence_frames():
     session._is_running = True
     session._turn_manager.start_turn = AsyncMock()  # type: ignore[method-assign]
 
-    await session._audio_router._run_pipeline()
+    await session._audio_input._run_pipeline()
 
     session._turn_manager.start_turn.assert_not_called()  # type: ignore[attr-defined]
 
@@ -159,7 +159,7 @@ async def test_flux_auto_turn_does_not_barge_in_during_bot_playback():
     session._turn_manager._transition(TurnManagerState.BOT_SPEAKING, reason="test", observe=False)
     session._turn_manager.start_turn = AsyncMock()  # type: ignore[method-assign]
 
-    await session._audio_router._run_pipeline()
+    await session._audio_input._run_pipeline()
 
     session._turn_manager.start_turn.assert_not_called()  # type: ignore[attr-defined]
 

@@ -135,9 +135,9 @@ async def test_force_stop_signals_entire_task_cohort_before_awaiting_a_member() 
         "stop_ordering_scope_member",
         cohort_member("scope"),
     )
-    session._audio_router._pipeline_task = members["pipeline"]
+    session._audio_input._task = members["pipeline"]
     session._tts_scheduler.active_turn_task = members["tts"]
-    session._audio_router._outbound_task = members["outbound"]
+    session._audio_output._outbound_task = members["outbound"]
     await asyncio.sleep(0)
 
     await session.stop(force=True)
@@ -233,8 +233,8 @@ async def test_stop_preserves_reviewed_partial_order(  # noqa: C901, PLR0915
         lambda: record_async("tts.cancel"),
     )
     monkeypatch.setattr(
-        session._audio_router,
-        "stop_ingress",
+        session._audio_input,
+        "stop",
         lambda: record_async("ingress.stop"),
     )
     expected_force = force
@@ -243,11 +243,7 @@ async def test_stop_preserves_reviewed_partial_order(  # noqa: C901, PLR0915
         assert force is expected_force
         await record_async("outbound.stop")
 
-    monkeypatch.setattr(
-        session._audio_router,
-        "stop_outbound",
-        stop_outbound,
-    )
+    monkeypatch.setattr(session._audio_output, "stop", stop_outbound)
 
     original_helpers_stop = session._lifecycle._stop_helpers
     original_queue_close = session._outbound_queue.close

@@ -66,7 +66,7 @@ flowchart TD
     BUILD["build_components(session, cfg)"]
     CTX["RunContext + no-turn TurnContext"]
     STAGES["7 stages"]
-    COLLAB["AudioRouter\nSTTCommitter\nTTSScheduler\nTurnRunner\nGreetingController"]
+    COLLAB["AudioInput, AudioOutput\nSTTCommitter\nTTSScheduler\nTurnRunner\nGreetingController"]
     SUBS["EventBus subscriptions\nTurnManager bindings"]
     BUNDLE["SessionComponents"]
 
@@ -93,7 +93,10 @@ The main collaborators have narrow responsibilities:
 
 | Collaborator | Owns | Does not own |
 | --- | --- | --- |
-| [`AudioRouter`](../../src/easycat/session/_audio_router.py) | ingress, outbound queue drain, transport delivery accounting, AEC reference feed | turn policy or agent history |
+| [`AudioInput`](../../src/easycat/session/_audio_input.py) | the receive loop: AEC, noise reduction, VAD and the STT feed | when a turn starts or ends (`TurnManager`) |
+| [`AudioOutput`](../../src/easycat/session/_audio_output.py) | outbound queue drain, transport delivery accounting, waits for playback | turn policy or agent history |
+| [`EchoReference`](../../src/easycat/session/_echo_reference.py) | what the bot played, for the echo canceller | the canceller itself (`AudioStage`) |
+| [`DtmfBursts`](../../src/easycat/session/_dtmf_burst.py) | key tones that no other audio may split | how a tone sounds (`audio/dtmf_tones.py`) |
 | [`STTCommitter`](../../src/easycat/session/_stt_committer.py) | STT event consumption, segment commits, stream teardown | stream start and pre-roll priming (TurnStart), or when a user turn semantically ends |
 | [`TTSScheduler`](../../src/easycat/session/_tts_scheduler.py) | TTS payload preparation, synthesis scheduling, TTS cancellation | agent stream grammar |
 | [`TurnStart`](../../src/easycat/session/_turn_start.py) | opening a turn of the caller and priming its STT stream | when a turn starts (`TurnManager`) |
@@ -123,7 +126,7 @@ frozen `SessionWiringContext` of typed getters and callbacks:
 flowchart LR
     SESSION["Session\nmutable live state"]
     WIRING["SessionWiringContext\nlate-binding callables"]
-    ROUTER["AudioRouter"]
+    ROUTER["AudioInput\nAudioOutput"]
     COMMIT["STTCommitter"]
     SCHED["TTSScheduler"]
     RUNNER["TurnRunner"]
@@ -196,7 +199,7 @@ sequenceDiagram
     participant W as WarmupRunner
     participant H as Helpers
     participant T as Transport
-    participant R as AudioRouter
+    participant R as AudioInput, AudioOutput
     participant X as RuntimeScope
 
     C->>S: await start()

@@ -1,4 +1,4 @@
-"""Session.play_dtmf_tones: in-band DTMF through the AudioRouter (plan section 4)."""
+"""Session.play_dtmf_tones: DTMF tones in the audio."""
 
 from __future__ import annotations
 
@@ -206,7 +206,7 @@ async def test_queued_tts_goes_out_before_fence_and_tones() -> None:
     transport = _GuardTransport(tts_send_delay_s=0.005)
     async with _session(transport) as session:
         for _ in range(5):
-            await session._audio_router._outbound_queue.put(_make_chunk())
+            await session._audio_output._outbound_queue.put(_make_chunk())
         playback = await session.play_dtmf_tones("12#")
         transport.ack()
         assert await playback.wait(_WAIT_S) == "played"
@@ -234,7 +234,7 @@ async def test_concurrent_tts_never_interleaves_with_tone_frames() -> None:
         play = asyncio.create_task(session.play_dtmf_tones("1234"))
         await asyncio.wait_for(transport.paused.wait(), _WAIT_S)
         for _ in range(10):
-            await session._audio_router._outbound_queue.put(_make_chunk())
+            await session._audio_output._outbound_queue.put(_make_chunk())
         await asyncio.sleep(0.02)
         transport.resume.set()
         playback = await asyncio.wait_for(play, _WAIT_S)
@@ -287,7 +287,7 @@ async def test_barge_in_and_caller_cancellation_do_not_split_the_sequence() -> N
 
 
 async def test_cancel_tts_playback_on_plain_transport_still_submits_every_tone() -> None:
-    """The router keeps submitting the burst after a mid-sequence barge-in.
+    """The session keeps submitting the burst after a mid-sequence barge-in.
 
     This covers submission only: a plain transport has no ``ProtectedPlayback``
     guard, so its ``clear`` (recorded mid-sequence here) may still discard
@@ -335,7 +335,7 @@ async def test_force_stop_releases_held_send_promptly() -> None:
     # Guard still armed (no ack): a barge-in clear is deferred and later TTS
     # is held behind it, pinning the send lock inside the drain task.
     await session.cancel_tts_playback()
-    await session._audio_router._outbound_queue.put(_make_chunk())
+    await session._audio_output._outbound_queue.put(_make_chunk())
     await asyncio.sleep(0.02)
     assert not transport.hold.is_set()
 
@@ -406,7 +406,7 @@ async def test_tone_before_first_mic_frame_does_not_pin_the_aec_rate() -> None:
         await session.play_dtmf_tones("4")
         assert aec.references == []
         assert aec.rate is None
-        await session._audio_router._process_chunk(
+        await session._audio_input._process_chunk(
             AudioChunk(data=bytes(640), format=PCM16_MONO_16K)
         )
         assert aec.rate == 16000
@@ -574,7 +574,7 @@ async def test_drained_aec_reference_capture_is_masked_under_pii(
     flag_frames: bool, redaction: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # Journal every drained frame, not the decimated one-per-second sample.
-    monkeypatch.setattr("easycat.session._audio_router._AEC_REFERENCE_CAPTURE_EVERY_N_FRAMES", 1)
+    monkeypatch.setattr("easycat.session._echo_reference._CAPTURE_EVERY_N_FRAMES", 1)
     aec = _RecordingAEC()
     transport = _DrainingTransport(flag_frames=flag_frames)
     session = _session(
@@ -587,16 +587,14 @@ async def test_drained_aec_reference_capture_is_masked_under_pii(
     transport.bus = session.event_bus
     captured: list[AudioChunk] = []
     async with session:
-        router = session._audio_router
 
         async def _record(chunk: AudioChunk, *_args: Any) -> None:
             captured.append(chunk)
 
-        router._audio_stage.record_reference = _record  # type: ignore[method-assign]
+        session._echo_reference._audio_stage.record_reference = _record  # type: ignore[method-assign]
         await session.play_dtmf_tones("5")
         tone_frames = list(transport.reference_queue)
-        mic = AudioChunk(data=bytes(320), format=PCM16_MONO_8K)
-        await router._feed_transport_aec_reference(mic, None)
+        await session._echo_reference.feed_played(None)
 
     tone_pcm = render_dtmf_pcm16("5")
     # The canceller always receives the real far-end tones.
@@ -619,7 +617,7 @@ async def test_local_flagged_reference_stays_masked_after_the_mask_tail(
     from easycat.transports.local import LocalTransport, LocalTransportConfig
 
     # Journal every drained frame, not the decimated one-per-second sample.
-    monkeypatch.setattr("easycat.session._audio_router._AEC_REFERENCE_CAPTURE_EVERY_N_FRAMES", 1)
+    monkeypatch.setattr("easycat.session._echo_reference._CAPTURE_EVERY_N_FRAMES", 1)
     aec = _RecordingAEC()
     transport = LocalTransport(LocalTransportConfig(output_preroll_frames=0))
     session = _session(
@@ -629,21 +627,20 @@ async def test_local_flagged_reference_stays_masked_after_the_mask_tail(
         capture_aec_reference=True,
         journal_redaction="pii",
     )
-    router = session._audio_router
     captured: list[AudioChunk] = []
 
     async def _record(chunk: AudioChunk, *_args: Any) -> None:
         captured.append(chunk)
 
-    router._audio_stage.record_reference = _record  # type: ignore[method-assign]
+    session._echo_reference._audio_stage.record_reference = _record  # type: ignore[method-assign]
     transport._connected = True
-    transport.drain_aec_reference_frames()  # the router's first drain arms capture
+    transport.drain_aec_reference_frames()  # the first drain arms capture
     fmt = transport.audio_format
     tone_pcm = resample(render_dtmf_pcm16("5"), PCM16_MONO_8K.sample_rate, fmt.sample_rate)
     frame_samples = transport._frame_samples
     frame_bytes = frame_samples * fmt.frame_size
     tone_pcm = tone_pcm[: len(tone_pcm) - len(tone_pcm) % frame_bytes]
-    # Tagged as the router tags tone frames, played out by the speaker callback.
+    # Tagged as the session tags tone frames, played out by the speaker callback.
     await transport.send_audio(AudioChunk(data=tone_pcm, format=fmt, _easycat_dtmf_tone=True))
     for _ in range(len(tone_pcm) // frame_bytes):
         outdata = np.zeros((frame_samples, 1), dtype=np.float32)
@@ -651,11 +648,11 @@ async def test_local_flagged_reference_stays_masked_after_the_mask_tail(
 
     # The burst and its 1 s masking tail are over: only the flag can mask.
     loop = asyncio.get_running_loop()
-    router._tone_capture_mask_until = loop.time() - 1.0
-    assert router._dtmf_bursts_sending == 0
-    await router._feed_transport_aec_reference(AudioChunk(data=bytes(320), format=fmt), None)
+    session._echo_reference._tones_audible_until = loop.time() - 1.0
+    assert session._echo_reference._tone_bursts_sending == 0
+    await session._echo_reference.feed_played(None)
 
-    assert loop.time() >= router._tone_capture_mask_until
+    assert loop.time() >= session._echo_reference._tones_audible_until
     assert captured and all(chunk.data == bytes(len(chunk.data)) for chunk in captured)
     assert b"".join(chunk.data for chunk in captured) == bytes(len(tone_pcm))
     # The canceller always receives the real far-end tones.
@@ -773,17 +770,17 @@ class _ManualPlayoutTransport(_RecordingTransport):
         await super().clear_audio()
 
 
-def _play_while_pacing_waits(router: Any, transport: _ManualPlayoutTransport) -> list[int]:
+def _play_while_pacing_waits(output: Any, transport: _ManualPlayoutTransport) -> list[int]:
     """Play one queued frame whenever tone pacing waits for playout progress."""
     depths: list[int] = []
-    original_wait = router._tone_progress.wait
+    original_wait = output.tones._progress.wait
 
     async def wait_with_playout() -> bool:
         depths.append(len(transport.queue))
         await transport.play_one()
         return await original_wait()
 
-    router._tone_progress.wait = wait_with_playout
+    output.tones._progress.wait = wait_with_playout
     return depths
 
 
@@ -795,12 +792,12 @@ async def test_back_to_back_bursts_stay_within_the_pacing_window() -> None:
     session = _session(transport)
     transport.bus = session.event_bus
     async with session:
-        router = session._audio_router
-        waits = _play_while_pacing_waits(router, transport)
+        output = session._audio_output
+        waits = _play_while_pacing_waits(output, transport)
         for key in "123":
             await asyncio.wait_for(session.play_dtmf_tones(key), _WAIT_S)
         assert waits
-        assert router._tone_ms_in_flight == pytest.approx(20 * len(transport.queue))
+        assert output.tones._ms_in_flight == pytest.approx(20 * len(transport.queue))
     assert transport.rejected == 0
     assert transport.max_depth <= 25
     assert decode_dtmf(transport.tone_pcm()) == "123"
@@ -812,13 +809,13 @@ async def test_a_transport_clear_forgets_unplayed_tone_frames() -> None:
     session = _session(transport)
     transport.bus = session.event_bus
     async with session:
-        router = session._audio_router
-        waits = _play_while_pacing_waits(router, transport)
+        output = session._audio_output
+        waits = _play_while_pacing_waits(output, transport)
         await asyncio.wait_for(session.play_dtmf_tones("1"), _WAIT_S)
-        assert router._tone_ms_in_flight > 0
+        assert output.tones._ms_in_flight > 0
         await session.cancel_tts_playback()
         assert transport.queue == []
-        assert router._tone_ms_in_flight == 0.0
+        assert output.tones._ms_in_flight == 0.0
         # The next burst gets the whole window again: 25 frames before a wait.
         await asyncio.wait_for(session.play_dtmf_tones("234"), _WAIT_S)
         assert waits and waits[0] == 25
@@ -828,21 +825,21 @@ async def test_a_pacing_stall_stops_the_burst_and_keeps_the_bookings(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A stall does not prove queued frames were discarded: stop, never overrun."""
-    monkeypatch.setattr("easycat.session._audio_router._TONE_PACING_STALL_S", 0)
+    monkeypatch.setattr("easycat.session._dtmf_burst._TONE_PACING_STALL_S", 0)
     transport = _ManualPlayoutTransport(capacity=30)  # stalled: never plays
     session = _session(transport)
     transport.bus = session.event_bus
     async with session:
-        router = session._audio_router
+        output = session._audio_output
         # Four keys are 43 frames; the 500 ms window fills at 25 queued frames.
         with pytest.raises(RuntimeError, match="playout stalled"):
             await asyncio.wait_for(session.play_dtmf_tones("1234"), _WAIT_S)
         assert transport.rejected == 0
         assert len(transport.queue) == 25
         # The 25 queued frames stay booked until a clear actually drops them.
-        assert router._tone_ms_in_flight >= 500
+        assert output.tones._ms_in_flight >= 500
         await session.cancel_tts_playback()
-        assert router._tone_ms_in_flight == 0
+        assert output.tones._ms_in_flight == 0
 
 
 class _Fixed16kTransport(_RecordingTransport):
@@ -917,7 +914,7 @@ async def test_stop_from_an_outbound_handler_does_not_wait_on_a_pending_burst(
 
     session.on(AudioOut if handler_kind == "audio_out" else Error, stop_once)
     await session.start()
-    await session._audio_router._outbound_queue.put(_make_chunk())
+    await session._audio_output._outbound_queue.put(_make_chunk())
     play = asyncio.create_task(session.play_dtmf_tones("1"))
 
     await asyncio.wait_for(stopped.wait(), _WAIT_S)
@@ -930,7 +927,6 @@ async def test_stop_from_a_tone_handler_does_not_wait_on_a_queued_burst() -> Non
     """A tone's AudioOut handler runs on the burst that holds the DTMF lock."""
     transport = _RecordingTransport()
     session = _session(transport)
-    router = session._audio_router
     state: dict[str, bool] = {}
     stopped = asyncio.Event()
 
@@ -940,10 +936,10 @@ async def test_stop_from_a_tone_handler_does_not_wait_on_a_queued_burst() -> Non
         state["called"] = True
         # Let the second burst queue up behind the lock this task holds.
         for _ in range(200):
-            if len(router._runtime_scope.tasks(router._DTMF_SEND_TASK_NAME)) >= 2:
+            if len(session._runtime_scope.tasks("dtmf_tone_playback")) >= 2:
                 break
             await asyncio.sleep(0)
-        assert len(router._runtime_scope.tasks(router._DTMF_SEND_TASK_NAME)) == 2
+        assert len(session._runtime_scope.tasks("dtmf_tone_playback")) == 2
         await session.stop()
         stopped.set()
 
@@ -981,7 +977,7 @@ async def test_play_dtmf_tones_from_an_outbound_handler_is_rejected(handler_on: 
     session.on(AudioOut, nested_burst)
     async with session:
         if handler_on == "tts_frame":
-            await session._audio_router._outbound_queue.put(_make_chunk())
+            await session._audio_output._outbound_queue.put(_make_chunk())
         else:
             await session.play_dtmf_tones("1")
         await asyncio.wait_for(handled.wait(), 2.0)
@@ -996,19 +992,19 @@ async def test_play_dtmf_tones_from_an_outbound_handler_is_rejected(handler_on: 
 async def test_mark_acknowledged_before_send_returns_leaves_no_pending_entry() -> None:
     transport = _MarkOnlyTransport()
     async with _session(transport) as session:
-        router = session._audio_router
+        output = session._audio_output
         send_mark = transport.send_playback_mark
 
         async def ack_inline(name: str | None = None) -> str:
             mark = await send_mark(name)
-            router.on_playback_ack(PlaybackMarkAck(mark_name=mark, session_id=session.session_id))
+            output.on_playback_ack(PlaybackMarkAck(mark_name=mark, session_id=session.session_id))
             return mark
 
         transport.send_playback_mark = ack_inline  # type: ignore[method-assign]
         playback = await session.play_dtmf_tones("3")
         assert await playback.wait(0) == "played"
-        assert router._dtmf_pending == {}
-        assert router._dtmf_mark_waiters == {}
+        assert output.tones._pending == {}
+        assert output.tones._mark_waiters == {}
 
 
 # ── Completion paths ──────────────────────────────────────────
@@ -1041,18 +1037,14 @@ async def test_mark_only_transport_locally_retired_mark_is_not_played() -> None:
             )
         )
         assert await playback.wait(_WAIT_S) == "disconnected"
-        assert session._audio_router._dtmf_mark_waiters == {}
+        assert session._audio_output.tones._mark_waiters == {}
 
 
-async def test_mark_only_transport_times_out_without_ack() -> None:
-    transport = _MarkOnlyTransport()
+async def test_mark_only_transport_times_out_without_ack(monkeypatch) -> None:
+    monkeypatch.setattr("easycat.session._dtmf_burst._COMPLETION_MARGIN_S", 0.0)
     config = DTMFToneConfig(tone_ms=40, gap_ms=40, lead_in_ms=0, tail_ms=0)
-    async with _session(transport) as session:
-        router = session._audio_router
-        chunks = [AudioChunk(data=render_dtmf_pcm16("3", config=config), format=PCM16_MONO_8K)]
-        playback = await router.send_protected_sequence(
-            chunks, key_count=1, duration_ms=40, fence_timeout_s=1.0, guard_margin_s=0.0
-        )
+    async with _session(_MarkOnlyTransport()) as session:
+        playback = await session.play_dtmf_tones("3", tone_config=config)
         assert await playback.wait(_WAIT_S) == "timeout"
         assert playback.done()
 
@@ -1186,7 +1178,7 @@ async def test_in_band_ivr_sender_called_off_during_fence_sends_no_tone(
         delivery = InBandDTMFDelivery()
         delivery.bind_output(SessionMediaOutput(session))
         for _ in range(3):
-            await session._audio_router._outbound_queue.put(_make_chunk())
+            await session._audio_output._outbound_queue.put(_make_chunk())
         with caplog.at_level("DEBUG"):
             sending = asyncio.create_task(
                 delivery.send_dtmf_with_retry("4321", should_continue=lambda: active)
@@ -1204,18 +1196,18 @@ async def test_in_band_ivr_sender_called_off_during_fence_sends_no_tone(
     assert not any("4321" in message for message in caplog.messages)
 
 
-def _gate_drain(router: Any) -> tuple[asyncio.Event, asyncio.Event]:
-    """Make the router's drain wait signal entry and block until released."""
+def _gate_drain(output: Any) -> tuple[asyncio.Event, asyncio.Event]:
+    """Make the drain wait signal entry and block until released."""
     entered = asyncio.Event()
     release = asyncio.Event()
-    original = router.await_drain
+    original = output.await_drain
 
     async def gated_drain(*args: Any, **kwargs: Any) -> Any:
         entered.set()
         await release.wait()
         return await original(*args, **kwargs)
 
-    router.await_drain = gated_drain
+    output.await_drain = gated_drain
     return entered, release
 
 
@@ -1223,7 +1215,7 @@ async def test_called_off_during_drain_skips_the_fence() -> None:
     transport = _GuardTransport()
     active = True
     async with _session(transport) as session:
-        entered, release = _gate_drain(session._audio_router)
+        entered, release = _gate_drain(session._audio_output)
         playing = asyncio.create_task(session.play_dtmf_tones("9", should_continue=lambda: active))
         # The session-level check has passed once the burst waits on the drain.
         await asyncio.wait_for(entered.wait(), _WAIT_S)
@@ -1253,7 +1245,7 @@ async def test_burst_queued_across_a_stream_replacement_is_called_off() -> None:
     transport = _StreamGuardTransport()
     transport.fence_release.set()
     async with _session(transport) as session:
-        entered, release = _gate_drain(session._audio_router)
+        entered, release = _gate_drain(session._audio_output)
         playing = asyncio.create_task(session.play_dtmf_tones("7"))
         await asyncio.wait_for(entered.wait(), _WAIT_S)
         transport.stream_id = "MZ-replacement"
@@ -1363,9 +1355,9 @@ async def test_stream_replaced_while_waiting_for_the_send_lock_sends_no_fence() 
     transport = _StreamGuardTransport()
     transport.fence_release.set()
     async with _session(transport) as session:
-        router = session._audio_router
+        output = session._audio_output
         lock = _ContentionSignallingLock()
-        router._outbound_send_lock = lock
+        output.send_lock = lock
         await lock.acquire()  # speech still sending after a timed-out drain
         playing = asyncio.create_task(session.play_dtmf_tones("7"))
         await asyncio.wait_for(lock.contended.wait(), _WAIT_S)
@@ -1384,24 +1376,24 @@ async def test_inline_delivery_report_does_not_inflate_tone_pacing(
 ) -> None:
     """A frame reported delivered inside ``send_audio`` is not counted as queued."""
     # Keep a regression fast: a stall would otherwise wait 2 s per frame.
-    monkeypatch.setattr("easycat.session._audio_router._TONE_PACING_STALL_S", 0.01)
+    monkeypatch.setattr("easycat.session._dtmf_burst._TONE_PACING_STALL_S", 0.01)
     transport = _ReportingTransport()
     session = _session(transport)
     transport.bus = session.event_bus
     stalls = 0
     async with session:
-        router = session._audio_router
-        original_wait = router._tone_progress.wait
+        output = session._audio_output
+        original_wait = output.tones._progress.wait
 
         async def counting_wait() -> bool:
             nonlocal stalls
             stalls += 1
             return await original_wait()
 
-        router._tone_progress.wait = counting_wait  # type: ignore[method-assign]
+        output.tones._progress.wait = counting_wait  # type: ignore[method-assign]
         # Four keys at the default timing is well over the 500 ms pacing window.
         await session.play_dtmf_tones("1234")
-        assert router._tone_ms_in_flight == 0.0
+        assert output.tones._ms_in_flight == 0.0
     assert stalls == 0
     assert decode_dtmf(transport.tone_pcm()) == "1234"
 

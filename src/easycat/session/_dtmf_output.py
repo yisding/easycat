@@ -18,7 +18,6 @@ from easycat.audio.dtmf_tones import (
     render_dtmf_pcm16_async,
 )
 from easycat.audio.format import PCM16_MONO_8K, AudioChunk, AudioFormat
-from easycat.session._audio_router import DTMF_TONE_CHUNK_ATTR
 
 if TYPE_CHECKING:
     from easycat.session._session import Session
@@ -39,13 +38,13 @@ async def play_tones(
     should_continue: Callable[[], bool] | None,
 ) -> DTMFTonePlayback:
     """Carry out :meth:`Session.play_dtmf_tones`."""
-    router = session._audio_router
+    bursts = session._audio_output.tones
     _raise_unless_audio_can_play(session)
-    router.reject_reentrant_protected_sequence()
+    bursts.reject_reentrant_call()
     if not is_finite_number(fence_timeout_s) or fence_timeout_s <= 0:
         raise ValueError("fence_timeout_s must be a positive finite number")
     # Before rendering yields: a stream replaced meanwhile calls the burst off.
-    bound_stream = router.protected_playback_stream()
+    bound_stream = bursts.active_stream()
     pcm = await render_dtmf_pcm16_async(
         digits,
         inter_digit_delay_ms=inter_digit_delay_ms,
@@ -62,7 +61,7 @@ async def play_tones(
     _raise_unless_audio_can_play(session)
     if should_continue is not None and not should_continue():
         raise DTMFPlaybackCancelled("In-band DTMF burst cancelled before any tone was sent")
-    return await router.send_protected_sequence(
+    return await bursts.send(
         dtmf_tone_chunks(pcm, target),
         key_count=count_dtmf_keys(digits),
         duration_ms=duration_ms,
@@ -123,9 +122,7 @@ async def convert_dtmf_pcm(pcm: bytes, target: AudioFormat) -> bytes:
 def dtmf_tone_chunks(pcm: bytes, target: AudioFormat) -> list[AudioChunk]:
     """Split *pcm* into transport frames marked as protected DTMF audio."""
     frame_bytes = (target.sample_rate // _DTMF_FRAMES_PER_SECOND) * target.frame_size
-    chunks: list[AudioChunk] = []
-    for offset in range(0, len(pcm), frame_bytes):
-        chunk = AudioChunk(data=pcm[offset : offset + frame_bytes], format=target)
-        setattr(chunk, DTMF_TONE_CHUNK_ATTR, True)
-        chunks.append(chunk)
-    return chunks
+    return [
+        AudioChunk(data=pcm[i : i + frame_bytes], format=target, _easycat_dtmf_tone=True)
+        for i in range(0, len(pcm), frame_bytes)
+    ]

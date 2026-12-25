@@ -544,7 +544,7 @@ def test_easycat_records_do_not_propagate_to_root_when_enabled(easycat_logger_st
 
 async def test_correlation_filter_enriches_record_bound_in_task(easycat_logger_state) -> None:
     """A record emitted inside a task that bound a turn id is enriched by the
-    handler-level filter — the mechanism the long-lived audio router relies on."""
+    handler-level filter — the mechanism the receive loop of a session relies on."""
     logger = easycat_logger_state
     logger.handlers[:] = []
     logger.setLevel(logging.DEBUG)
@@ -561,7 +561,7 @@ async def test_correlation_filter_enriches_record_bound_in_task(easycat_logger_s
     async def _emit_in_task() -> None:
         bind_session("sess-in-task")
         bind_turn("turn-in-task")
-        logging.getLogger("easycat.session._audio_router").debug("pipeline log")
+        logging.getLogger("easycat.session._audio_input").debug("pipeline log")
 
     await asyncio.create_task(_emit_in_task())
 

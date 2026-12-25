@@ -43,7 +43,7 @@ Follow this path:
 
 ```mermaid
 flowchart LR
-    CHUNK["AudioRouter._process_chunk"]
+    CHUNK["AudioInput._process_chunk"]
     VAD["VADStage events"]
     TM["TurnManager pause/endpoint"]
     COMMIT["STTCommitter"]
@@ -56,7 +56,7 @@ flowchart LR
 
 Open, in order:
 
-1. [`session/_audio_router.py`](../../src/easycat/session/_audio_router.py)
+1. [`session/_audio_input.py`](../../src/easycat/session/_audio_input.py)
 2. [`session/turn_manager.py`](../../src/easycat/session/turn_manager.py)
 3. [`session/_stt_committer.py`](../../src/easycat/session/_stt_committer.py)
 4. [`session/_turn_runner.py`](../../src/easycat/session/_turn_runner.py)
@@ -332,7 +332,7 @@ flowchart LR
 
 Inspect:
 
-- [`session/_audio_router.py`](../../src/easycat/session/_audio_router.py)
+- [`session/_audio_output.py`](../../src/easycat/session/_audio_output.py)
 - [`session/_turn_context.py`](../../src/easycat/session/_turn_context.py)
 - [`session/interruption.py`](../../src/easycat/session/interruption.py)
 - [`session/_turn_runner.py`](../../src/easycat/session/_turn_runner.py)

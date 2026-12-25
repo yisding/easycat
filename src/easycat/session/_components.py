@@ -1,16 +1,7 @@
-"""Assembles a Session's collaborators out of its config + providers.
+"""Constructs the parts of a session, and connects them to its events and turn manager.
 
-``Session.__init__`` is a short field-assignment shell: it stores the
-config, resolves provider fallbacks, sets up the agent, runs noop
-validation, creates the event bus / turn manager / caller-id state, then
-calls :func:`build_components` to construct everything else.
-
-This module constructs every collaborator — the seven pipeline stages, the
-shared ``RunContext``, the ``no-turn`` ``TurnContext``, the journal sink, the
-outbound audio queue, the AudioRouter / STTCommitter / TTSScheduler /
-TurnRunner, and the greeting — and then makes the event-bus subscriptions and
-TurnManager bindings. The dependency order lives here, where the typed
-:class:`SessionWiringContext` makes it safe.
+:func:`build_components` reads from top to bottom in the order of construction. Who
+handles which event is decided here too.
 """
 
 from __future__ import annotations
@@ -34,7 +25,9 @@ from easycat.events import (
 from easycat.journal.records import NO_TURN_ID
 from easycat.providers import reports_call_answered
 from easycat.session._application_turns import ApplicationTurns
-from easycat.session._audio_router import AudioRouter
+from easycat.session._audio_input import AudioInput
+from easycat.session._audio_output import AudioOutput
+from easycat.session._echo_reference import EchoReference
 from easycat.session._greeting import GreetingController
 from easycat.session._journal_sink import SessionJournalSink
 from easycat.session._preemptive import PreemptiveReply
@@ -82,7 +75,9 @@ class SessionComponents:
 
     agent_stage: AgentStage
 
-    audio_router: AudioRouter
+    echo_reference: EchoReference
+    audio_input: AudioInput
+    audio_output: AudioOutput
     stt_committer: STTCommitter
     tts_scheduler: TTSScheduler
     preemptive: PreemptiveReply
@@ -144,21 +139,14 @@ def build_components(session: Session, cfg: SessionParts) -> SessionComponents:
         ),
         # A VAD that only notices barge-in is best effort: the call works without.
         optional=(
-            {"vad": lambda error: session._audio_router.disable_barge_in_vad(error)}
+            {"vad": lambda error: session._audio_input.disable_barge_in_vad(error)}
             if session._auto_turn_from_stt_final
             else {}
         ),
     )
 
-    # Outbound (played-back) audio queue.  Shared between the TTS
-    # synthesizer (producer) and the AudioRouter (drain consumer); built
-    # once here and handed to both.  Outbound speech must NOT use
-    # DROP_OLDEST — dropping the earliest unsent bot audio makes the
-    # listener hear the utterance jump forward. DROP_NEWEST preserves all
-    # audio already accepted into the queue, though sustained backpressure can
-    # create gaps wherever later chunks are rejected. Callers wanting real
-    # backpressure inject a BLOCK-policy queue via
-    # ``SessionParts.outbound_queue``.
+    # The TTS synthesizer fills it and AudioOutput empties it. When it is full, the end
+    # of the reply is lost: without its beginning, the reply would jump ahead.
     outbound_queue = cfg.outbound_queue or BoundedAudioQueue(
         max_size=_OUTBOUND_QUEUE_MAX_SIZE,
         policy=_OUTBOUND_QUEUE_POLICY,
@@ -178,38 +166,54 @@ def build_components(session: Session, cfg: SessionParts) -> SessionComponents:
     agent_stage = AgentStage(session.agent, mcp_servers=tuple(cfg.mcp_servers))
 
     # ── Typed late-binding wiring ────────────────────────────────
-    # Built once from the live Session; every collaborator reads its
-    # Session-derived getters off this single object.  The getters
-    # resolve live state when called, so construction order below is not
-    # a footgun (e.g. AudioRouter can reference is_stt_active() before
-    # the STTCommitter that backs it exists).
     wiring = build_wiring(session)
 
     tm_config = getattr(session._turn_manager, "_config", None)
     stt_segment_silence_ms = max(0, getattr(tm_config, "stt_segment_silence_ms", 0))
 
-    # ── AudioRouter ──────────────────────────────────────────────
-    audio_router = AudioRouter(
+    # ── The audio, in and out ────────────────────────────────────
+    echo_reference = EchoReference(
+        wiring=wiring,
+        transport=session.transport,
+        echo_canceller=session.echo_canceller,
+        audio_stage=audio_stage,
+        run_ctx=run_ctx,
+        no_turn=no_turn,
+        journal_sink=journal_sink,
+        runtime_scope=session._runtime_scope,
+        capture=cfg.capture_aec_reference,
+    )
+    audio_input = AudioInput(
         wiring=wiring,
         transport=session.transport,
         audio_stage=audio_stage,
         vad_stage=vad_stage,
         stt_stage=stt_stage,
-        transport_stage=transport_stage,
         turn_manager=session._turn_manager,
-        event_bus=event_bus,
+        echo=echo_reference,
         journal_sink=journal_sink,
         runtime_scope=session._runtime_scope,
         run_ctx=run_ctx,
         no_turn=no_turn,
-        echo_canceller=session.echo_canceller,
-        outbound_queue=outbound_queue,
-        capture_aec_reference=cfg.capture_aec_reference,
     )
-    session._subscribe_owned(PlaybackMarkAck, audio_router.on_playback_ack)
-    session._subscribe_owned(CallAnswered, audio_router.on_call_boundary)
-    session._subscribe_owned(CallEnded, audio_router.on_call_boundary)
-    session._subscribe_owned(TransportAudioDelivered, audio_router.on_audio_delivered)
+    audio_output = AudioOutput(
+        wiring=wiring,
+        transport=session.transport,
+        transport_stage=transport_stage,
+        audio_input=audio_input,
+        turn_manager=session._turn_manager,
+        event_bus=event_bus,
+        echo=echo_reference,
+        journal_sink=journal_sink,
+        runtime_scope=session._runtime_scope,
+        run_ctx=run_ctx,
+        no_turn=no_turn,
+        outbound_queue=outbound_queue,
+    )
+    session._subscribe_owned(PlaybackMarkAck, audio_output.on_playback_ack)
+    session._subscribe_owned(CallAnswered, audio_input.on_call_boundary)
+    session._subscribe_owned(CallEnded, audio_input.on_call_boundary)
+    session._subscribe_owned(TransportAudioDelivered, audio_output.on_audio_delivered)
 
     # ── STTCommitter ─────────────────────────────────────────────
     stt_committer = STTCommitter(
@@ -220,7 +224,7 @@ def build_components(session: Session, cfg: SessionParts) -> SessionComponents:
         segment_silence_ms=stt_segment_silence_ms,
         no_turn=no_turn,
         turn_manager=session._turn_manager,
-        on_speech_detection_reset=audio_router.reset_speech_detection,
+        on_speech_detection_reset=audio_input.reset_speech_detection,
     )
     session._subscribe_owned(VADStopSpeaking, stt_committer.schedule)
     session._subscribe_owned(VADStartSpeaking, lambda _event: stt_committer.cancel_scheduled())
@@ -234,7 +238,8 @@ def build_components(session: Session, cfg: SessionParts) -> SessionComponents:
         journal_sink=journal_sink,
         run_ctx=run_ctx,
         no_turn=no_turn,
-        audio_router=audio_router,
+        audio_input=audio_input,
+        audio_output=audio_output,
         outbound_queue=outbound_queue,
         timeout_config=session._timeout_config,
         audio_gate=cfg.audio_gate,
@@ -255,7 +260,7 @@ def build_components(session: Session, cfg: SessionParts) -> SessionComponents:
         stt_stage=stt_stage,
         agent_stage=agent_stage,
         tts=tts_scheduler,
-        audio=audio_router,
+        audio_input=audio_input,
         event_bus=event_bus,
         run_ctx=run_ctx,
         runtime_scope=session._runtime_scope,
@@ -286,18 +291,13 @@ def build_components(session: Session, cfg: SessionParts) -> SessionComponents:
         )
 
     # ── Greeting collaborator ────────────────────────────────────
-    # Built last: it only references Session via callables (synthesize),
-    # so it self-subscribes to the bus without needing anything
-    # constructed after it.  ``synthesize`` re-reads
-    # ``session.synthesize_bypass`` per call so test patches
-    # (``session.synthesize_bypass = AsyncMock()``) stay observable.
     greeting = GreetingController(
         greeting=cfg.greeting,
         greet_on_start=cfg.greet_on_start,
         wait_for_listener=getattr(cfg.transport, "wait_for_client", None),
         transport_reports_answer=reports_call_answered(cfg.transport),
         synthesize=lambda text: session.synthesize_bypass(text),
-        await_playout=lambda: audio_router.await_playout(None, still_wanted=lambda: True),
+        await_playout=lambda: audio_output.await_playout(None, still_wanted=lambda: True),
         runtime_scope=session._runtime_scope,
         journal_sink=journal_sink,
         subscribe=session._subscribe_owned,
@@ -314,7 +314,9 @@ def build_components(session: Session, cfg: SessionParts) -> SessionComponents:
         warmup=warmup,
         outbound_queue=outbound_queue,
         agent_stage=agent_stage,
-        audio_router=audio_router,
+        echo_reference=echo_reference,
+        audio_input=audio_input,
+        audio_output=audio_output,
         stt_committer=stt_committer,
         tts_scheduler=tts_scheduler,
         preemptive=preemptive,

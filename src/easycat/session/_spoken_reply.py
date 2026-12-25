@@ -92,7 +92,7 @@ class SpokenReply:
 
     def __init__(self, parts: TurnParts) -> None:
         self._tts = parts.tts
-        self._audio = parts.audio
+        self._audio_input = parts.audio_input
         self._turn = parts.turn
         self._turn_manager = parts.turn_manager
         self._agent_stage = parts.agent_stage
@@ -594,7 +594,7 @@ class SpokenReply:
             if st.gated:
                 # The turn lives on: its agent is still writing, and the replay
                 # after the gate opens counts its playback marks. Both use the token.
-                self._audio.reset_speech_detection()
+                self._audio_input.reset_speech_detection()
                 self._turn_manager.reset(preserve_token=True)
             else:
                 self._reset_turn_state()

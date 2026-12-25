@@ -308,8 +308,8 @@ async def test_vad_stop_commit_waits_for_stop_frame_stt_send() -> None:  # noqa:
     chunk = _chunk()
     processing_stop: asyncio.Task[None] | None = None
     try:
-        await session._audio_router._process_chunk(chunk)
-        processing_stop = asyncio.create_task(session._audio_router._process_chunk(chunk))
+        await session._audio_input._process_chunk(chunk)
+        processing_stop = asyncio.create_task(session._audio_input._process_chunk(chunk))
         await asyncio.wait_for(stt.send_started.wait(), timeout=1)
         await asyncio.sleep(0)
 
@@ -361,9 +361,9 @@ async def test_vad_stop_updates_turn_state_when_stop_frame_stt_send_fails() -> N
     chunk = _chunk()
 
     try:
-        await session._audio_router._process_chunk(chunk)
+        await session._audio_input._process_chunk(chunk)
         with pytest.raises(RuntimeError, match="STT send_audio failed"):
-            await session._audio_router._process_chunk(chunk)
+            await session._audio_input._process_chunk(chunk)
 
         assert len(stops) == 1
         assert session._turn_manager.state is TurnManagerState.USER_PAUSED
@@ -412,10 +412,10 @@ async def test_vad_events_after_stop_preserve_order_behind_stt_send() -> None:
     chunk = _chunk()
 
     try:
-        await session._audio_router._process_chunk(chunk)
+        await session._audio_input._process_chunk(chunk)
         order.clear()
 
-        await session._audio_router._process_chunk(chunk)
+        await session._audio_input._process_chunk(chunk)
 
         assert order == ["send", "stop", "start"]
         assert session._turn_manager.state is TurnManagerState.USER_SPEAKING

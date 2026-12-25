@@ -16,7 +16,9 @@ from easycat.audio.queue import BoundedAudioQueue
 from easycat.cancel import CancelToken
 from easycat.events import BotStartedSpeaking, EventBus, TTSAudio
 from easycat.journal import InMemoryRingBuffer
-from easycat.session._audio_router import AudioRouter
+from easycat.session._audio_input import AudioInput
+from easycat.session._audio_output import AudioOutput
+from easycat.session._echo_reference import EchoReference
 from easycat.session._journal_sink import SessionJournalSink
 from easycat.session._run_context import RunContext
 from easycat.session._stages.audio import AudioStage
@@ -223,20 +225,41 @@ def _build_scheduler(
         supervisor=RuntimeSupervisor(capacity=1),
         survivor_capacity=1,
     )
-    router = AudioRouter(
+    echo = EchoReference(
+        wiring=wiring,
+        transport=transport,
+        echo_canceller=None,
+        audio_stage=audio_stage,
+        run_ctx=run_ctx,
+        no_turn=no_turn,
+        journal_sink=journal_sink,
+        runtime_scope=runtime_scope,
+    )
+    audio_input = AudioInput(
         wiring=wiring,
         transport=transport,
         audio_stage=audio_stage,
         vad_stage=vad_stage,
         stt_stage=stt_stage,
-        transport_stage=transport_stage,
         turn_manager=turn_manager,
-        event_bus=bus,
+        echo=echo,
         journal_sink=journal_sink,
         runtime_scope=runtime_scope,
         run_ctx=run_ctx,
         no_turn=no_turn,
-        echo_canceller=None,
+    )
+    audio_output = AudioOutput(
+        wiring=wiring,
+        transport=transport,
+        transport_stage=transport_stage,
+        audio_input=audio_input,
+        turn_manager=turn_manager,
+        event_bus=bus,
+        echo=echo,
+        journal_sink=journal_sink,
+        runtime_scope=runtime_scope,
+        run_ctx=run_ctx,
+        no_turn=no_turn,
         outbound_queue=outbound_queue,
     )
 
@@ -248,7 +271,8 @@ def _build_scheduler(
         journal_sink=journal_sink,
         run_ctx=run_ctx,
         no_turn=no_turn,
-        audio_router=router,
+        audio_input=audio_input,
+        audio_output=audio_output,
         outbound_queue=outbound_queue,
         timeout_config=None,
         audio_gate=None,
@@ -259,7 +283,7 @@ def _build_scheduler(
     return scheduler, {
         "journal": journal,
         "bus": bus,
-        "router": router,
+        "audio_output": audio_output,
         "outbound_queue": outbound_queue,
         "audio_emissions": audio_emissions,
         "current_turn": lambda: turn_identity.capture().value,
@@ -346,11 +370,11 @@ async def test_synthesize_bypass_emits_chunks() -> None:
 async def test_synthesize_sends_only_first_uncontended_chunk_inline() -> None:
     tts = _RecordingTTS(chunks=2)
     scheduler, ctx = _build_scheduler(tts=tts, is_running=True)
-    router = ctx["router"]
-    assert isinstance(router, AudioRouter)
+    output = ctx["audio_output"]
+    assert isinstance(output, AudioOutput)
     hold_active = asyncio.Event()
     active_task = asyncio.create_task(hold_active.wait())
-    router._outbound_task = active_task
+    output._outbound_task = active_task
 
     try:
         await scheduler.synthesize_bypass("greeting")
@@ -360,13 +384,13 @@ async def test_synthesize_sends_only_first_uncontended_chunk_inline() -> None:
         assert len(transport.sent) == 1
         assert ctx["outbound_queue"].qsize() == 1
         ctx["running_ref"]["value"] = False
-        await router._drain_outbound_audio()
+        await output._drain_outbound_audio()
         assert len(transport.sent) == 2
     finally:
         active_task.cancel()
         with pytest.raises(asyncio.CancelledError):
             await active_task
-        router._outbound_task = None
+        output._outbound_task = None
 
 
 @pytest.mark.asyncio
@@ -848,7 +872,7 @@ async def test_finalize_speaking_turn_keeps_no_interrupt_until_playout() -> None
         observations.append(("during_playout", actions.no_interrupt))
         assert turn_manager.state.value == "bot_speaking"
 
-    ctx["router"].await_playout = _await_playout
+    ctx["audio_output"].await_playout = _await_playout
 
     should_stop = await scheduler.finalize_speaking_turn(turn)
 
@@ -879,7 +903,7 @@ async def test_finalize_speaking_turn_does_not_touch_turn_started_during_playout
         flush_started.set()
         await release_flush.wait()
 
-    ctx["router"].flush_trailing_playback_mark = _flush_trailing_playback_mark
+    ctx["audio_output"].flush_trailing_playback_mark = _flush_trailing_playback_mark
 
     finalize_task = asyncio.create_task(scheduler.finalize_speaking_turn(old_turn))
     await flush_started.wait()

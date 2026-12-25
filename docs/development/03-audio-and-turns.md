@@ -46,7 +46,7 @@ and the resampling cases in
 ## 3.2 Ingress Pipeline
 
 The live ingress owner is
-[`AudioRouter._process_chunk`](../../src/easycat/session/_audio_router.py):
+[`AudioInput._process_chunk`](../../src/easycat/session/_audio_input.py):
 
 ```mermaid
 flowchart LR
@@ -184,10 +184,10 @@ the consonant or word before the recognition threshold would be lost.
 
 ```mermaid
 sequenceDiagram
-    participant R as AudioRouter
+    participant R as AudioInput
     participant TM as TurnManager
     participant V as VAD
-    participant TR as TurnRunner
+    participant TR as TurnStart
     participant C as STTCommitter
     participant P as STTProvider
 
@@ -294,7 +294,7 @@ alive into the next turn.
 ## 3.8 Outbound Audio and Backpressure
 
 Agent text is converted into typed TTS inputs, then TTS events become chunks
-queued for `AudioRouter`:
+queued for `AudioOutput`:
 
 ```mermaid
 flowchart LR
@@ -335,14 +335,14 @@ loop leaves the next chunk in the session's queue
 ([`transports/pacing.py`](../../src/easycat/transports/pacing.py)), where a
 barge-in can still flush it.
 
-The router counts a chunk as in flight before awaiting the send lock, so a
+`AudioOutput` counts a chunk as in flight before awaiting the send lock, so a
 dequeued-but-contended chunk cannot disappear from both queue depth and drain
 accounting. See
-[`tests/session/test_audio_router.py`](../../tests/session/test_audio_router.py).
+[`tests/session/test_audio_output.py`](../../tests/session/test_audio_output.py).
 
 The turn is not over when the queue is empty. TTS makes speech faster than it is
 spoken, so a transport, browser or phone provider usually still holds seconds of
-the reply. `AudioRouter.await_playout()` waits for that too, and
+the reply. `AudioOutput.await_playout()` waits for that too, and
 `TTSScheduler.finalize_speaking_turn()` keeps the manager in `BOT_SPEAKING`
 until it returns, so that speech over the tail takes the barge-in path and
 clears the buffer. A transport that knows its own buffer reports it through
@@ -354,7 +354,7 @@ audio, such as ending the call, wait the same way. See
 There is one exception. Where the STT ends the turns and no VAD works, nothing can
 notice speech over the tail, and the session hears the caller again only from
 idle. The turn then ends without waiting for playback that is only estimated;
-`TTSScheduler.finalize_speaking_turn()` calls `AudioRouter.await_drain()` instead.
+`TTSScheduler.finalize_speaking_turn()` calls `AudioOutput.await_drain()` instead.
 
 ## 3.9 Accepted, Delivered, and Heard
 

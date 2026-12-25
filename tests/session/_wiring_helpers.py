@@ -1,24 +1,12 @@
-"""Test helper: build a :class:`SessionWiringContext` for direct-construction fixtures.
-
-The session collaborators (AudioRouter, STTCommitter, TTSScheduler) take a
-single ``wiring`` object instead of a pile of individual callables.  Unit
-tests that construct a collaborator directly (without a host Session) use
-:func:`make_wiring` to assemble a context with no-op defaults, overriding
-only the accessors a given test cares about.
-"""
+"""Test helper: a :class:`SessionWiringContext` for a part of a session built on its own."""
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable
 from typing import Any
 
-from easycat._internal.epoch import Epoch, Lease
+from easycat._internal.epoch import Epoch
 from easycat.session._turn_context import TurnContext
 from easycat.session._wiring import SessionWiringContext
-
-
-async def _noop_emit(_event: Any) -> None:
-    return None
 
 
 async def _noop_drain() -> bool:
@@ -29,62 +17,35 @@ async def _noop_async(*_args: Any, **_kwargs: Any) -> None:
     return None
 
 
-def make_wiring(
-    *,
-    current_turn: Callable[[], TurnContext | None] | None = None,
-    capture_identity: Callable[[], Lease[TurnContext | None]] | None = None,
-    correlation_ids: Callable[[], tuple[str | None, str | None]] | None = None,
-    with_correlation: Callable[[Any], Any] | None = None,
-    emit: Callable[[Any], Awaitable[None]] | None = None,
-    is_running: Callable[[], bool] | None = None,
-    input_ended: Callable[[], None] | None = None,
-    is_gated: Callable[[], bool] | None = None,
-    agent_on_hold: Callable[[], bool] | None = None,
-    is_stt_active: Callable[[], bool] | None = None,
-    enable_noise_reduction: Callable[[], bool] | None = None,
-    enable_aec: Callable[[], bool] | None = None,
-    enable_vad: Callable[[], bool] | None = None,
-    auto_turn_from_stt_final: Callable[[], bool] | None = None,
-    stt: Callable[[], Any] | None = None,
-    tts: Callable[[], Any] | None = None,
-    stt_track_label: Callable[[], str | None] | None = None,
-    session_actions: Callable[[], Any] | None = None,
-    drain_session_actions: Callable[[], Awaitable[bool]] | None = None,
-    fence_session_actions: Callable[[str], Awaitable[None]] | None = None,
-    caller_id_system_message: Callable[[], str | None] | None = None,
-    clear_turn: Callable[[], None] | None = None,
-    reset_turn_state: Callable[[], None] | None = None,
-    cancel_turn: Callable[..., Awaitable[None]] | None = None,
-    cut_off_tts_for_text_replacement: Callable[[], Awaitable[None]] | None = None,
-    stop: Callable[[], Awaitable[None]] | None = None,
-) -> SessionWiringContext:
-    """Return a wiring context with no-op defaults; override what a test needs."""
-    default_identity: Epoch[TurnContext | None] = Epoch(None)
-    return SessionWiringContext(
-        current_turn=current_turn or (lambda: None),
-        capture_identity=capture_identity or default_identity.capture,
-        correlation_ids=correlation_ids or (lambda: (None, None)),
-        with_correlation=with_correlation or (lambda event: event),
-        emit=emit or _noop_emit,
-        is_running=is_running or (lambda: True),
-        input_ended=input_ended or (lambda: None),
-        is_gated=is_gated or (lambda: False),
-        agent_on_hold=agent_on_hold or (lambda: False),
-        is_stt_active=is_stt_active or (lambda: False),
-        enable_noise_reduction=enable_noise_reduction or (lambda: False),
-        enable_aec=enable_aec or (lambda: False),
-        enable_vad=enable_vad or (lambda: False),
-        auto_turn_from_stt_final=auto_turn_from_stt_final or (lambda: False),
-        stt=stt or (lambda: None),
-        tts=tts or (lambda: None),
-        stt_track_label=stt_track_label or (lambda: None),
-        session_actions=session_actions or (lambda: None),
-        drain_session_actions=drain_session_actions or _noop_drain,
-        fence_session_actions=fence_session_actions or _noop_async,
-        caller_id_system_message=caller_id_system_message or (lambda: None),
-        clear_turn=clear_turn or (lambda: None),
-        reset_turn_state=reset_turn_state or (lambda: None),
-        cancel_turn=cancel_turn or _noop_async,
-        cut_off_tts_for_text_replacement=cut_off_tts_for_text_replacement or _noop_async,
-        stop=stop or _noop_async,
-    )
+def make_wiring(**overrides: Any) -> SessionWiringContext:
+    """Return a wiring context that does nothing; override what a test needs."""
+    identity: Epoch[TurnContext | None] = Epoch(None)
+    defaults: dict[str, Any] = {
+        "current_turn": lambda: None,
+        "capture_identity": identity.capture,
+        "correlation_ids": lambda: (None, None),
+        "with_correlation": lambda event: event,
+        "emit": _noop_async,
+        "is_running": lambda: True,
+        "input_ended": lambda: None,
+        "is_gated": lambda: False,
+        "agent_on_hold": lambda: False,
+        "is_stt_active": lambda: False,
+        "enable_noise_reduction": lambda: False,
+        "enable_aec": lambda: False,
+        "enable_vad": lambda: False,
+        "auto_turn_from_stt_final": lambda: False,
+        "stt": lambda: None,
+        "tts": lambda: None,
+        "stt_track_label": lambda: None,
+        "session_actions": lambda: None,
+        "drain_session_actions": _noop_drain,
+        "fence_session_actions": _noop_async,
+        "caller_id_system_message": lambda: None,
+        "clear_turn": lambda: None,
+        "reset_turn_state": lambda: None,
+        "cancel_turn": _noop_async,
+        "cut_off_tts_for_text_replacement": _noop_async,
+        "stop": _noop_async,
+    }
+    return SessionWiringContext(**(defaults | overrides))

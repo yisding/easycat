@@ -118,7 +118,7 @@ class TurnCancellation:
             # its reply has to play.
             session._tts_scheduler.set_playback_suppressed(True)
         session._outbound_queue.flush_for_new_turn()
-        session._audio_router.reset_replay_chunks()
+        session._audio_output.forget_replay()
         if stop_tts:
             # First: the transport clear below can let in the next turn, which
             # speaks through the same TTS provider.
@@ -127,7 +127,7 @@ class TurnCancellation:
             async with asyncio.timeout(SESSION_BARGE_IN_CUTOFF_TIMEOUT_S):
                 cleared = await clear_audio_if_supported(session.transport)
             if cleared:
-                session._audio_router.forget_unplayed_audio()
+                session._audio_output.forget_unplayed_audio()
         except TimeoutError:
             logger.warning(
                 "Transport playback clear exceeded %.0f ms",
@@ -343,6 +343,6 @@ class TurnCancellation:
         session._stt_committer.cancel_inflight()
         session._stt_committer.resolve_pending(turn, "")
         session._turn_lifecycle.clear_identity()
-        session._audio_router.reset_speech_detection()
-        session._audio_router.reset_replay_chunks()
+        session._audio_input.reset_speech_detection()
+        session._audio_output.forget_replay()
         session._turn_manager.reset()

@@ -47,7 +47,7 @@ class TurnStart:
         self._stt_provider = parts.wiring.stt
         self._stt_stage = parts.stt_stage
         self._tts = parts.tts
-        self._audio = parts.audio
+        self._audio_input = parts.audio_input
         self._turn = parts.turn
         self._turn_manager = parts.turn_manager
         self._run_ctx = parts.run_ctx
@@ -94,7 +94,7 @@ class TurnStart:
         turn_token = bind_turn(turn.id)
         startup_cleanup_joined = False
         try:
-            self._audio.reset_speech_detection()
+            self._audio_input.reset_speech_detection()
             self._tts.set_playback_suppressed(False)
 
             stt = self._stt_provider()

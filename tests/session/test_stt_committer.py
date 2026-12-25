@@ -130,7 +130,7 @@ def _make_committer(
     committer = STTCommitter(
         wiring=make_wiring(
             stt=lambda: stt,
-            capture_identity=identity.capture if identity else None,
+            capture_identity=(identity or Epoch(None)).capture,
             emit=_emit,
             auto_turn_from_stt_final=lambda: auto_turn,
             stt_track_label=stt_track_label,

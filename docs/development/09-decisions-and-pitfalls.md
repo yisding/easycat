@@ -206,7 +206,7 @@ flowchart LR
 
 **Evidence.** [`audio/format.py`](../../src/easycat/audio/format.py),
 [`audio/convert.py`](../../src/easycat/audio/convert.py),
-[`session/_audio_router.py`](../../src/easycat/session/_audio_router.py), and
+[`session/_audio_output.py`](../../src/easycat/session/_audio_output.py), and
 [`tests/audio/`](../../tests/audio).
 
 ## 9.7 Decision: Optional Dependencies Stay Optional

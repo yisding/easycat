@@ -867,20 +867,20 @@ async def test_burst_queued_behind_speech_is_never_sent_on_a_replacement_stream(
     async with Session(_full_config(transport=transport, enable_vad=False)) as session:
         await asyncio.wait_for(handled.get(), 5.0)
         assert transport.stream_sid == "MZ1"
-        router = session._audio_router
+        output = session._audio_output
         # Queued speech blocks mid-write on the old stream, so the burst
         # waits behind it in the drain.
         ws.gate_event = "media"
-        await router._outbound_queue.put(_make_chunk())
+        await output._outbound_queue.put(_make_chunk())
         await asyncio.wait_for(ws.gate_reached.wait(), 5.0)
         drain_entered = asyncio.Event()
-        original_drain = router.await_drain
+        original_drain = output.await_drain
 
         async def observed_drain(*args: Any, **kwargs: Any) -> Any:
             drain_entered.set()
             return await original_drain(*args, **kwargs)
 
-        router.await_drain = observed_drain
+        output.await_drain = observed_drain
         playing = asyncio.create_task(session.play_dtmf_tones("7"))
         await asyncio.wait_for(drain_entered.wait(), 5.0)
 

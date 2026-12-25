@@ -261,7 +261,7 @@ async def test_no_reference_frames_when_aec_enabled_but_capture_default_off():
 async def test_capture_opt_in_is_rate_limited():
     """When opted in, reference journaling is decimated to roughly 1/sec rather
     than one row per outbound frame."""
-    from easycat.session._audio_router import _AEC_REFERENCE_CAPTURE_EVERY_N_FRAMES
+    from easycat.session._echo_reference import _CAPTURE_EVERY_N_FRAMES
 
     aec = _PassthroughAEC()
     journal = await _drive_session(
@@ -272,11 +272,11 @@ async def test_capture_opt_in_is_rate_limited():
     fed = len(aec.fed)
     refs = _reference_records(journal)
     # Far fewer journaled frames than outbound frames fed to the canceller.
-    if fed > _AEC_REFERENCE_CAPTURE_EVERY_N_FRAMES:
+    if fed > _CAPTURE_EVERY_N_FRAMES:
         assert len(refs) < fed
     # And never more captures than the decimation ceiling allows (+1 for the
     # always-captured first frame at index 0).
-    assert len(refs) <= fed // _AEC_REFERENCE_CAPTURE_EVERY_N_FRAMES + 1
+    assert len(refs) <= fed // _CAPTURE_EVERY_N_FRAMES + 1
 
 
 async def test_journal_has_no_reference_frames_when_aec_disabled():

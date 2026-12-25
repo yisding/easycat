@@ -122,8 +122,8 @@ class SessionLifecycle:
             session._is_running = True
             session._ended.clear()
             self._mark_active()
-            session._audio_router.start_outbound()
-            session._audio_router.start_ingress()
+            session._audio_output.start()
+            session._audio_input.start()
             session._runtime_scope.create_task(
                 "pipeline_heartbeat",
                 self._emit_heartbeats(),
@@ -193,8 +193,8 @@ class SessionLifecycle:
     async def _rollback_interrupted_start(self, *, transport_connected: bool) -> None:
         """Release resources opened by a failed or cancelled start attempt."""
         session = self._session
-        await session._audio_router.stop_ingress()
-        await session._audio_router.stop_outbound()
+        await session._audio_input.stop()
+        await session._audio_output.stop()
         await session._runtime_scope.cancel_and_drain("pipeline_heartbeat")
 
         self._stop_helpers()
@@ -357,14 +357,10 @@ class SessionLifecycle:
                 # Cancel everything first and wait for it after that, so that no
                 # task holds up the cancellation of the next.
                 tasks: list[asyncio.Task[Any]] = []
-                pipeline_task = session._audio_router.pipeline_task
-                if (
-                    pipeline_task
-                    and pipeline_task is not current_task
-                    and not pipeline_task.done()
-                ):
-                    pipeline_task.cancel()
-                    tasks.append(pipeline_task)
+                input_task = session._audio_input.task
+                if input_task and input_task is not current_task and not input_task.done():
+                    input_task.cancel()
+                    tasks.append(input_task)
                 current_tts_task = session._tts_scheduler.active_turn_task
                 if (
                     current_tts_task
@@ -373,14 +369,10 @@ class SessionLifecycle:
                 ):
                     current_tts_task.cancel()
                     tasks.append(current_tts_task)
-                outbound_task = session._audio_router.outbound_task
-                if (
-                    outbound_task
-                    and outbound_task is not current_task
-                    and not outbound_task.done()
-                ):
-                    outbound_task.cancel()
-                    tasks.append(outbound_task)
+                output_task = session._audio_output.task
+                if output_task and output_task is not current_task and not output_task.done():
+                    output_task.cancel()
+                    tasks.append(output_task)
 
                 runtime_signals = tuple(
                     session._runtime_scope.signal_cohort(
@@ -409,15 +401,11 @@ class SessionLifecycle:
                 session._stt_committer.clear_task_handles()
                 session._greeting.clear_task()
             else:
-                pipeline_task = session._audio_router.pipeline_task
-                if (
-                    pipeline_task
-                    and pipeline_task is not current_task
-                    and not pipeline_task.done()
-                ):
-                    pipeline_task.cancel()
+                input_task = session._audio_input.task
+                if input_task and input_task is not current_task and not input_task.done():
+                    input_task.cancel()
                     try:
-                        await pipeline_task
+                        await input_task
                     except asyncio.CancelledError:
                         logger.debug("Audio pipeline task was cancelled")
 
@@ -432,7 +420,7 @@ class SessionLifecycle:
                     )
                 await session._tts_scheduler.cancel()
 
-            await session._audio_router.stop_ingress()
+            await session._audio_input.stop()
             if not force:
                 await session._runtime_scope.drain_cohort(
                     SUPERVISOR_STREAM_COHORT,
@@ -442,7 +430,7 @@ class SessionLifecycle:
             if session._config.outbound_queue is None:
                 session._outbound_queue.close()
             # Before the disconnect, where it could hang in ``send_audio()``.
-            await session._audio_router.stop_outbound(force=force)
+            await session._audio_output.stop(force=force)
             await session._runtime_scope.cancel_and_drain("pipeline_heartbeat")
             await self._leave_call()
             await session.transport.disconnect()
@@ -531,16 +519,16 @@ class SessionLifecycle:
             turn_task is None
             or self._reply_runs_in(enclosing_tasks)
             or not session._is_running
-            or session._audio_router.pipeline_task is None
+            or session._audio_input.task is None
             or session._turn_manager.state
             not in (TurnManagerState.PROCESSING, TurnManagerState.BOT_SPEAKING)
         ):
             return
-        session._audio_router.ignore_input()
+        session._audio_input.ignore()
         finished = await self._wait_for_reply(
             turn_task,
             timeout=SESSION_GRACEFUL_SPOKEN_TURN_TIMEOUT_S,
-            still_wanted=lambda: not session._audio_router.listener_has_left,
+            still_wanted=lambda: not session._audio_input.caller_has_left,
         )
         if not finished:
             logger.warning(
@@ -574,7 +562,7 @@ class SessionLifecycle:
             {
                 session._tts_scheduler.active_turn_task,
                 session._application_turns.active_application_prompt,
-                session._audio_router.outbound_task,
+                session._audio_output.task,
             }
         )
 

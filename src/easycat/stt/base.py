@@ -69,7 +69,7 @@ class AudioBufferLimitExceeded(Exception):
     duration) than the configured cap allows — e.g. a long-talking caller on
     a held-open turn. Providers catch it to gracefully finalize the current
     utterance and start a fresh buffer, so the per-chunk pipeline error policy
-    in ``session/_audio_router.py`` never sees it and the live call is not
+    in ``session/_audio_input.py`` never sees it and the live call is not
     torn down.
     """
 

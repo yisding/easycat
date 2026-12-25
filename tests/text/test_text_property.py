@@ -14,7 +14,7 @@ from hypothesis import given
 from hypothesis import strategies as st
 
 from easycat.audio.format import PCM16_MONO_16K, AudioChunk
-from easycat.session._audio_router import _chunk_has_speech_energy
+from easycat.session._audio_input import _chunk_has_speech_energy
 from easycat.session.interruption import _truncate_partial_text_to_boundary
 from easycat.text.open_markdown import has_unclosed_markdown_delimiters
 from easycat.text.sentences import split_at_sentence_boundaries

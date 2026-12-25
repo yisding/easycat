@@ -166,7 +166,7 @@ class TestOutboundAudioAecReference:
 
     The outbound source records the delivered (session-rate) chunk at ``_recv``
     playback time, and ``WebRTCTransport.drain_aec_reference_frames()`` exposes
-    it as the shared AEC reference capability the AudioRouter feeds *before* the
+    it as the shared AEC reference capability the session feeds *before* the
     near-end mic frame (mirroring the LocalTransport fix).
     """
 
@@ -575,7 +575,7 @@ class TestOutboundAudioAecReference:
         assert source.drain_aec_reference_frames() == []
 
     def test_transport_drain_is_declared_capability(self):
-        """The router detects drain via ``getattr`` — it must be a callable
+        """The session detects drain via ``getattr`` — it must be a callable
         returning ``list[AudioChunk]`` even with no peer connected."""
         transport = WebRTCTransport()
         drain = getattr(transport, "drain_aec_reference_frames", None)

@@ -3,7 +3,7 @@
 A :class:`Session` holds one caller, one agent and the providers between them. This
 is the way of one turn, and the module to open for each step:
 
-1. ``_audio_router`` reads the caller's audio from the transport. It removes the echo
+1. ``_audio_input`` reads the caller's audio from the transport. It removes the echo
    and the noise, and the VAD listens for speech.
 2. ``turn_manager`` decides when the caller starts and stops speaking.
    ``_stt_committer`` sends the speech to the STT and collects the transcript.
@@ -13,7 +13,7 @@ is the way of one turn, and the module to open for each step:
 4. ``_spoken_reply`` gives the transcript to the agent and speaks its reply.
    ``_streaming`` cuts it into sentences while it arrives, and ``_tts_scheduler`` turns
    each one into audio.
-5. ``_audio_router`` sends that audio to the transport, no faster than it can play.
+5. ``_audio_output`` sends that audio to the transport, no faster than it can play.
 6. When the caller speaks over the bot, ``_cancellation`` silences it and cancels the
    turn. ``interruption`` estimates how much of the reply the caller heard.
 

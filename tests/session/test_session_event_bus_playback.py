@@ -283,7 +283,7 @@ async def test_playback_mark_ack_scoped_to_current_turn():
     # ── First turn ──
     first_turn = session._begin_turn("turn-first")
     await session._outbound_queue.put(_make_chunk())
-    await session._audio_router._drain_outbound_audio()
+    await session._audio_output._drain_outbound_audio()
     first_turn_marks = list(first_turn.playback_mark_to_bytes)
     assert len(first_turn_marks) == 1
 
@@ -291,12 +291,12 @@ async def test_playback_mark_ack_scoped_to_current_turn():
     second_turn = session._begin_turn("turn-second")
 
     await session._outbound_queue.put(_make_chunk())
-    await session._audio_router._drain_outbound_audio()
+    await session._audio_output._drain_outbound_audio()
     second_turn_marks = list(second_turn.playback_mark_to_bytes)
     assert len(second_turn_marks) == 1
 
     # Ack for the second turn's mark works.
-    session._audio_router.on_playback_ack(PlaybackMarkAck(mark_name=second_turn_marks[0]))
+    session._audio_output.on_playback_ack(PlaybackMarkAck(mark_name=second_turn_marks[0]))
     assert len(second_turn.playback_ack_log) == 1
     assert second_turn.playback_ack_log[0][1] == 320
 
@@ -316,10 +316,10 @@ async def test_playback_mark_ack_tracks_transport_confirmed_name():
     turn = session._begin_turn("test-turn")
 
     await session._outbound_queue.put(_make_chunk())
-    await session._audio_router._drain_outbound_audio()
+    await session._audio_output._drain_outbound_audio()
 
     canonical_mark = transport.playback_marks[-1]
-    session._audio_router.on_playback_ack(PlaybackMarkAck(mark_name=canonical_mark))
+    session._audio_output.on_playback_ack(PlaybackMarkAck(mark_name=canonical_mark))
 
     assert len(turn.playback_ack_log) == 1
     assert turn.playback_ack_log[0][1] == 320
@@ -347,7 +347,7 @@ async def test_trailing_playback_mark_emitted_while_session_running():
 async def test_trailing_playback_mark_flushed_after_speaking_turn_already_drained():
     transport = FakePlaybackAckTransport()
     session = Session(_full_config(transport=transport))
-    session._audio_router._playback_mark_bytes_interval = 10_000
+    session._audio_output._playback_mark_bytes_interval = 10_000
 
     await session.start()
     try:
@@ -359,7 +359,7 @@ async def test_trailing_playback_mark_flushed_after_speaking_turn_already_draine
             return (
                 turn.bytes_since_last_mark > 0
                 and session._outbound_queue.empty()
-                and session._audio_router._outbound_in_flight == 0
+                and session._audio_output._outbound_in_flight == 0
             )
 
         for _ in range(100):
@@ -383,7 +383,7 @@ async def test_trailing_playback_mark_flushed_after_speaking_turn_already_draine
 async def test_trailing_playback_mark_not_flushed_for_replaced_turn():
     transport = FakePlaybackAckTransport()
     session = Session(_full_config(transport=transport))
-    session._audio_router._playback_mark_bytes_interval = 10_000
+    session._audio_output._playback_mark_bytes_interval = 10_000
 
     await session.start()
     try:
@@ -395,7 +395,7 @@ async def test_trailing_playback_mark_not_flushed_for_replaced_turn():
             return (
                 old_turn.bytes_since_last_mark > 0
                 and session._outbound_queue.empty()
-                and session._audio_router._outbound_in_flight == 0
+                and session._audio_output._outbound_in_flight == 0
             )
 
         for _ in range(100):
@@ -427,7 +427,7 @@ async def test_buffered_transport_delivery_is_counted_only_after_report() -> Non
 
     chunk = _make_chunk()
     await session._outbound_queue.put(chunk)
-    await session._audio_router._drain_outbound_audio()
+    await session._audio_output._drain_outbound_audio()
 
     assert transport.sent == [chunk]
     assert turn.audio_bytes_sent == 0
@@ -538,7 +538,7 @@ async def test_failed_send_does_not_emit_audio_out_or_count_bytes() -> None:
     session.event_bus.subscribe(AudioOut, lambda event: seen.append(event))
 
     await session._outbound_queue.put(_make_chunk())
-    await session._audio_router._drain_outbound_audio()
+    await session._audio_output._drain_outbound_audio()
 
     assert turn.audio_bytes_sent == 0
     assert turn.bytes_since_last_mark == 0

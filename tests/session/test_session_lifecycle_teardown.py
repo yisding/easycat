@@ -728,7 +728,7 @@ async def test_replay_gated_audio_stays_bot_speaking_until_heard():
     assert session._turn_manager.state == TurnManagerState.BOT_SPEAKING
     assert session._outbound_queue.qsize() == 2
 
-    await session._audio_router._drain_outbound_audio()
+    await session._audio_output._drain_outbound_audio()
 
     # Everything was sent at once, so the far end still has it to play.
     assert len(transport.sent) == 2
@@ -785,8 +785,8 @@ async def test_session_concurrent_start_calls_share_single_startup():
 
     assert session.is_running
     assert transport.connect_calls == 1
-    assert session._audio_router.pipeline_task is not None
-    assert session._audio_router.outbound_task is not None
+    assert session._audio_input.task is not None
+    assert session._audio_output.task is not None
 
     transport.allow_receive_exit.set()
     await session.stop(force=True)
@@ -869,8 +869,8 @@ async def test_force_stop_does_not_resurrect_after_cancel_resistant_connect():
 
     assert session._closed
     assert not session.is_running
-    assert session._audio_router.pipeline_task is None
-    assert session._audio_router.outbound_task is None
+    assert session._audio_input.task is None
+    assert session._audio_output.task is None
     assert transport.disconnect_calls == 2
     assert not transport.connected
 
@@ -895,8 +895,8 @@ async def test_session_start_rolls_back_after_connect_failure():
         await session.start()
 
     assert not session.is_running
-    assert session._audio_router.pipeline_task is None
-    assert session._audio_router.outbound_task is None
+    assert session._audio_input.task is None
+    assert session._audio_output.task is None
 
     await session.start()
 
@@ -1446,7 +1446,7 @@ async def test_cancel_tts_playback_does_not_let_drain_send_queued_audio_after_cl
     cancel_task = asyncio.create_task(session.cancel_tts_playback())
     await asyncio.wait_for(transport.clear_started.wait(), timeout=1)
 
-    await session._audio_router._drain_outbound_audio()
+    await session._audio_output._drain_outbound_audio()
 
     assert transport.queue_size_at_clear == 0
     assert transport.sent == []

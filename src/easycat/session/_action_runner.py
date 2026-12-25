@@ -74,7 +74,7 @@ class SessionActionRunner:
         turn = session._turn
         while True:
             if isinstance(self._queue.peek_next(), _PLAYOUT_BOUND_ACTIONS):
-                await session._audio_router.await_playout(
+                await session._audio_output.await_playout(
                     turn, still_wanted=lambda: session._turn is turn, confirm=True
                 )
             action = self._queue.pop_next()

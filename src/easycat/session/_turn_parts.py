@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from easycat._internal.task_scope import RuntimeScope
     from easycat.events import EventBus
-    from easycat.session._audio_router import AudioRouter
+    from easycat.session._audio_input import AudioInput
     from easycat.session._journal_sink import SessionJournalSink
     from easycat.session._run_context import RunContext
     from easycat.session._stages.agent import AgentStage
@@ -37,7 +37,7 @@ class TurnParts:
     stt_stage: STTStage
     agent_stage: AgentStage
     tts: TTSScheduler
-    audio: AudioRouter
+    audio_input: AudioInput
     event_bus: EventBus
     run_ctx: RunContext
     runtime_scope: RuntimeScope
