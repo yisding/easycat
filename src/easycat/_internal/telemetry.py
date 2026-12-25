@@ -244,14 +244,8 @@ def _record_metric(
     safe_attributes = sanitize_attributes(attributes)
     if expected_kind == "observable_gauge":
         _update_gauge_value(name, value, safe_attributes)
-        instrument = _GAUGES.get(name)
-        if instrument is None and hasattr(meter, "create_observable_gauge"):
-            instrument = _create_observable_gauge(meter, name)
-            _GAUGES[name] = instrument
-        # Compatibility for test fakes or alternate metric APIs. Real OTel
-        # observable gauges read values from the registered callback above.
-        if instrument is not None and hasattr(instrument, "observe"):
-            instrument.observe(value, attributes=safe_attributes)
+        if name not in _GAUGES:
+            _GAUGES[name] = meter.create_observable_gauge(name, callbacks=[_gauge_callback(name)])
         return
 
     if expected_kind == "counter":
@@ -281,14 +275,6 @@ def _update_gauge_value(name: str, value: float, attributes: dict[str, Any]) -> 
     with _GAUGE_LOCK:
         values = _GAUGE_VALUES.setdefault(name, {})
         values[key] = (value, attributes)
-
-
-def _create_observable_gauge(meter: Any, name: str) -> Any:
-    callback = _gauge_callback(name)
-    try:
-        return meter.create_observable_gauge(name, callbacks=[callback])
-    except TypeError:
-        return meter.create_observable_gauge(name)
 
 
 def _gauge_callback(name: str) -> Any:

@@ -94,11 +94,6 @@ class RuntimeTaskScope:
         """Whether this owner lazily created its current standalone root."""
         return self._owns_root
 
-    @property
-    def member_name(self) -> str:
-        """Stable RuntimeScope member name shared by these event tasks."""
-        return self._member_name
-
     def tasks(self) -> tuple[asyncio.Task[Any], ...]:
         """Return currently owned event tasks."""
         scope = self._scope

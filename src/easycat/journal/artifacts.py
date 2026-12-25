@@ -27,7 +27,7 @@ from easycat._internal.private_files import (
     path_is_link_or_reparse,
     write_all_fd,
 )
-from easycat._internal.session_id import validate_persistent_session_id
+from easycat._internal.session_id import validate_session_id
 from easycat.journal._artifact_io import (
     _ACCOUNTING_OPEN_FLAGS,
     _FILE_OPEN_FLAGS,
@@ -323,7 +323,7 @@ class FilesystemArtifactStore:
         data_dir: str | Path | None = None,
         max_bytes: int = 512_000_000,
     ) -> None:
-        validate_persistent_session_id(session_id)
+        validate_session_id(session_id)
         root = Path(data_dir) if data_dir else Path(os.environ.get("EASYCAT_DATA_DIR", ".easycat"))
         self._artifacts_dir = root / "artifacts"
         self._dir = self._artifacts_dir / session_id
@@ -370,7 +370,7 @@ class FilesystemArtifactStore:
         pending: list[str] = []
         for entry in entries:
             try:
-                validate_persistent_session_id(entry.name)
+                validate_session_id(entry.name)
                 metadata = entry.lstat()
                 marker = entry / _ARTIFACT_RETIREMENT_FILENAME
                 marker_metadata = marker.lstat()

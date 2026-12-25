@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any, ClassVar, Literal
 
 from easycat._internal.private_files import harden_sqlite_files, mkdir_private, touch_private_file
-from easycat._internal.session_id import validate_persistent_session_id
+from easycat._internal.session_id import validate_session_id
 from easycat._internal.telemetry import observe_gauge, record_histogram
 from easycat.journal._crash_sweep_schedule import _sweep_crashed_journals_if_due
 from easycat.journal._lock import journal_file_claim
@@ -145,7 +145,7 @@ class SqliteJournal:
         retention_mode: Literal["archive", "delete"] = "archive",
         redaction: RedactionPolicy = "secrets",
     ) -> None:
-        validate_persistent_session_id(session_id)
+        validate_session_id(session_id)
         self._redaction = validate_redaction_policy(redaction)
         # Validate here, not only in run_retention: close() swallows its errors.
         self._retention_mode = validate_retention_mode(retention_mode)

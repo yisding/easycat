@@ -20,7 +20,6 @@ from easycat.cancel import CancelToken
 from easycat.session import _session as session_module
 from easycat.session._session import Session
 from easycat.session._turn_context import TurnContext
-from easycat.session._types import TurnState
 from tests.session._session_core_helpers import _full_config
 
 
@@ -55,12 +54,16 @@ class _FakeMeter:
         self.counters[name] = counter
         return counter
 
+    def create_observable_gauge(self, name: str, callbacks: list[object]) -> object:
+        return object()
+
 
 @pytest.fixture
 def fake_meter(monkeypatch: pytest.MonkeyPatch) -> Iterator[_FakeMeter]:
     meter = _FakeMeter()
     original_get_meter = telemetry._get_meter
     telemetry._COUNTERS.clear()
+    telemetry._GAUGES.clear()
     telemetry._HISTOGRAMS.clear()
     original_get_meter.cache_clear()
     monkeypatch.setattr(telemetry, "_get_meter", lambda: meter)
@@ -68,6 +71,7 @@ def fake_meter(monkeypatch: pytest.MonkeyPatch) -> Iterator[_FakeMeter]:
         yield meter
     finally:
         telemetry._COUNTERS.clear()
+        telemetry._GAUGES.clear()
         telemetry._HISTOGRAMS.clear()
         original_get_meter.cache_clear()
 
@@ -77,9 +81,6 @@ async def test_barge_in_records_cutoff_latency(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     session = Session(_full_config())
-    # Scenario doc only: the barge-in cutoff path keys off ``self._turn`` +
-    # ``barge_in=True``, not this attribute (Session has no ``_turn_state``).
-    session._turn_state = TurnState.BOT_SPEAKING  # type: ignore[attr-defined]
     session._turn = TurnContext("cutoff-turn", CancelToken())
     monotonic = Mock(side_effect=(100.0, 100.25))
     monkeypatch.setattr(session_module, "time", SimpleNamespace(monotonic=monotonic))
@@ -99,9 +100,6 @@ async def test_non_barge_in_cancel_does_not_record_cutoff_latency(
     fake_meter: _FakeMeter,
 ) -> None:
     session = Session(_full_config())
-    # Scenario doc only: the barge-in cutoff path keys off ``self._turn`` +
-    # ``barge_in=True``, not this attribute (Session has no ``_turn_state``).
-    session._turn_state = TurnState.BOT_SPEAKING  # type: ignore[attr-defined]
     session._turn = TurnContext("cutoff-turn", CancelToken())
 
     await session.cancel_turn()
