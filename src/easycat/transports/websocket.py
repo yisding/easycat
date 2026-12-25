@@ -34,22 +34,20 @@ from easycat._internal.teardown_budgets import (
 )
 from easycat.audio.convert import PCM16StreamResampler
 from easycat.audio.format import PCM16_MONO_16K, AudioChunk, AudioFormat
-from easycat.transports.base import AudioQueueMixin, ServerTransportBase, make_version_info
+from easycat.transports.base import (
+    _DEGRADED_CONTROL_DECODE_FAILED,
+    _DEGRADED_EXTRA_CLIENT_REJECTED,
+    _DEGRADED_INVALID_SAMPLE_RATE,
+    AudioQueueMixin,
+    ServerTransportBase,
+    make_version_info,
+)
 from easycat.transports.limits import DEFAULT_INBOUND_AUDIO_MAX_BYTES
 
 logger = logging.getLogger(__name__)
 _MIN_NEGOTIATED_SAMPLE_RATE = 8000
 _MAX_NEGOTIATED_SAMPLE_RATE = 384000
 
-# WebSocket-specific ``TransportDegraded.reason`` codes emitted on the session
-# event bus (via the inherited ``AudioQueueMixin._emit_degraded``).  These
-# mirror conditions that previously only reached ``logger.warning``; emitting
-# them keeps the journal the single source of truth for observability.  The
-# cross-transport ``inbound_queue_full`` code is emitted by ``_enqueue_chunk``
-# in ``base`` and needs no wiring here.
-_DEGRADED_EXTRA_CLIENT_REJECTED = "extra_client_rejected"
-_DEGRADED_CONTROL_DECODE_FAILED = "control_decode_failed"
-_DEGRADED_INVALID_SAMPLE_RATE = "invalid_sample_rate"
 _WEBSOCKET_RECEIVE_TASK_NAME = "websocket_receive"
 _WEBSOCKET_RECEIVE_COHORT = "transport-receive"
 
@@ -324,7 +322,7 @@ class WebSocketTransport(_WebSocketProtocolMixin, ServerTransportBase):
     """
 
     transport_kind = "websocket"
-    default_echo_cancellation_enabled = False
+    default_echo_cancellation_enabled = WebSocketTransportConfig.default_echo_cancellation_enabled
     _transport_name = "WebSocket"
 
     def __init__(self, config: WebSocketTransportConfig | None = None) -> None:
@@ -430,7 +428,7 @@ class WebSocketConnectionTransport(_WebSocketProtocolMixin):
     """
 
     transport_kind = "websocket"
-    default_echo_cancellation_enabled = False
+    default_echo_cancellation_enabled = WebSocketTransportConfig.default_echo_cancellation_enabled
 
     def __init__(
         self,

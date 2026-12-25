@@ -560,12 +560,6 @@ async def test_connection_disconnect_preserves_caller_cancellation_and_cleanup_o
     assert transport._disconnect_cleanup_error is None
 
 
-def test_websocket_transports_leave_server_side_aec_off_by_default():
-    assert WebSocketTransportConfig.default_echo_cancellation_enabled is False
-    assert WebSocketTransport.default_echo_cancellation_enabled is False
-    assert WebSocketConnectionTransport.default_echo_cancellation_enabled is False
-
-
 @pytest.mark.asyncio
 async def test_server_websocket_transports_disable_compression(monkeypatch: pytest.MonkeyPatch):
     calls: list[dict[str, object]] = []

@@ -9,7 +9,6 @@ import pytest
 
 from easycat.audio.format import PCM16_MONO_16K, AudioChunk
 from easycat.events import EventBus, TransportDegraded
-from easycat.transports._webtransport_connection import _DEGRADED_OUTBOUND_QUEUE_FULL
 from easycat.transports._webtransport_session import (
     _DEGRADED_BARGE_IN_RESET_FAILED,
     _DEGRADED_CONTROL_CODEC_POISONED,
@@ -19,14 +18,23 @@ from easycat.transports._webtransport_session import (
     _MAX_REJECTED_STREAMS,
     _TAG_CONTROL,
 )
-from easycat.transports.base import _DEGRADED_INBOUND_QUEUE_FULL
+from easycat.transports.base import (
+    _DEGRADED_CONTROL_DECODE_FAILED,
+    _DEGRADED_EXTRA_CLIENT_REJECTED,
+    _DEGRADED_INBOUND_QUEUE_FULL,
+    _DEGRADED_INVALID_SAMPLE_RATE,
+    _DEGRADED_OUTBOUND_QUEUE_FULL,
+)
 from easycat.transports.webtransport import (
     WebTransportConnectionTransport,
+    WebTransportServer,
+    WebTransportTransport,
     WebTransportTransportConfig,
 )
 
 from ._webtransport_helpers import (
     _audio_frame,
+    _build_connection_transport,
     _DegradedRecorder,
     _FakeH3,
     _FakeQuicProtocol,
@@ -75,6 +83,21 @@ class TestWebTransportDegradedEvents:
         )
         assert rec.reasons == [_DEGRADED_CONTROL_CODEC_POISONED]
         assert rec.calls[0][2] is True
+
+    @pytest.mark.parametrize("body", [b"{not json", b"[1, 2]"])
+    def test_a_control_frame_that_is_not_an_object_is_reported(self, body: bytes) -> None:
+        rec = _DegradedRecorder()
+        session, _h3, _in_q, _out_q = _make_session(emit_degraded=rec)
+        frame = bytes([_TAG_CONTROL]) + struct.pack(">I", len(body)) + body
+        session.handle_stream_data(stream_id=8, data=frame, ended=False)
+        assert rec.reasons == [_DEGRADED_CONTROL_DECODE_FAILED]
+        assert rec.calls[0][2] is False
+
+    def test_an_impossible_microphone_rate_is_reported(self) -> None:
+        rec = _DegradedRecorder()
+        session, _h3, _in_q, _out_q = _make_session(emit_degraded=rec)
+        session.handle_stream_data(stream_id=4, data=_audio_frame(b"", rate=3), ended=False)
+        assert rec.reasons == [_DEGRADED_INVALID_SAMPLE_RATE]
 
     @pytest.mark.asyncio
     async def test_barge_in_reset_failure_emits_degraded(self) -> None:
@@ -131,3 +154,38 @@ class TestWebTransportDegradedEvents:
         assert [e.reason for e in received] == [_DEGRADED_OUTBOUND_QUEUE_FULL]
         assert received[0].provider == "webtransport"
         assert received[0].fatal is False
+
+    @pytest.mark.asyncio
+    async def test_single_client_transport_reports_for_its_session(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """What the accepted client reports, and that a second one was refused, carries
+        the bus and the session id of the wrapper that the session holds."""
+
+        async def start(self: WebTransportServer) -> None:
+            self._started = self._accepting_sessions = True
+
+        monkeypatch.setattr(WebTransportServer, "start", start)
+        received: list[TransportDegraded] = []
+        bus = EventBus()
+        bus.subscribe(TransportDegraded, received.append)
+        outer = WebTransportTransport(WebTransportTransportConfig(outbound_max_pending=1))
+        outer.set_event_bus(bus)
+        outer.set_session_id("session-1")
+        await outer.connect()
+        server = outer._server
+        assert server is not None
+        client = _build_connection_transport()
+
+        assert server._admit_session()
+        server._dispatch_session(client)
+        await outer.wait_for_client()
+        assert not server._admit_session()
+        client._emit_degraded("from_the_client")
+        await asyncio.sleep(0.01)
+        await outer.disconnect()
+
+        assert {(event.reason, event.session_id) for event in received} == {
+            (_DEGRADED_EXTRA_CLIENT_REJECTED, "session-1"),
+            ("from_the_client", "session-1"),
+        }

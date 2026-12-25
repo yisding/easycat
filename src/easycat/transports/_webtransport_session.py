@@ -12,7 +12,11 @@ from typing import TYPE_CHECKING, Any
 from easycat._internal.event_tasks import RuntimeTaskScope
 from easycat.audio.convert import PCM16StreamResampler
 from easycat.audio.format import AudioChunk, AudioFormat
-from easycat.transports.base import _enqueue_inbound_chunk
+from easycat.transports.base import (
+    _DEGRADED_CONTROL_DECODE_FAILED,
+    _DEGRADED_INVALID_SAMPLE_RATE,
+    _enqueue_inbound_chunk,
+)
 from easycat.transports.websocket import _valid_config_sample_rate
 from easycat.transports.webtransport_config import _MAX_STREAM_DATA
 
@@ -144,7 +148,8 @@ class _ControlCodec:
     inbound control stream.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, on_malformed: Callable[[str], None] = lambda problem: None) -> None:
+        self._on_malformed = on_malformed
         self._buf = bytearray()
         self._poisoned = False
 
@@ -178,9 +183,13 @@ class _ControlCodec:
                 msg = json.loads(payload.decode("utf-8"))
             except (RecursionError, ValueError):
                 logger.warning("Ignoring malformed WebTransport control frame")
+                self._on_malformed("control frame is not valid JSON")
                 continue
             if isinstance(msg, dict):
                 out.append(msg)
+            else:
+                logger.warning("Ignoring non-object WebTransport control frame")
+                self._on_malformed("control frame is not a JSON object")
         return out
 
     @staticmethod
@@ -255,7 +264,7 @@ class _WebTransportSession:
         # client demultiplexes via its ``incomingBidirectionalStreams``).
         self._outbound_audio_stream_id: int | None = None
         self._outbound_control_stream_id: int | None = None
-        self._control_codec = _ControlCodec()
+        self._control_codec = self._new_control_codec()
         # Streams that opened without delivering their tag byte yet.
         self._pending_tags: set[int] = set()
         # Client stream ids we classified and rejected (duplicate
@@ -273,6 +282,13 @@ class _WebTransportSession:
     @property
     def session_id(self) -> int:
         return self._session_id
+
+    def _new_control_codec(self) -> _ControlCodec:
+        return _ControlCodec(
+            on_malformed=lambda problem: self._emit_degraded(
+                _DEGRADED_CONTROL_DECODE_FAILED, problem
+            )
+        )
 
     async def start(self) -> None:
         writer_task = self._writer_tasks.create_task(
@@ -349,7 +365,7 @@ class _WebTransportSession:
                 # parsed against the previous stream's stale bytes — silently
                 # dropped, or (if the stale prefix decodes to an oversized
                 # length) poisoning the codec and tearing the session down.
-                self._control_codec = _ControlCodec()
+                self._control_codec = self._new_control_codec()
 
     def _dispatch_untagged_stream(self, stream_id: int, data: bytes) -> None:
         """Identify a stream by its leading tag byte and route it.
@@ -463,6 +479,10 @@ class _WebTransportSession:
                     "Invalid WebTransport inbound sample rate %s — assuming %d",
                     _trunc_for_log(rate),
                     self._target_rate,
+                )
+                self._emit_degraded(
+                    _DEGRADED_INVALID_SAMPLE_RATE,
+                    f"invalid inbound sample_rate {rate}; assuming {self._target_rate}",
                 )
                 valid = self._target_rate
             self._inbound_rate = valid

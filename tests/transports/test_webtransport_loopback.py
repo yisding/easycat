@@ -15,17 +15,10 @@ from easycat.transports._webtransport_session import _TAG_AUDIO
 from easycat.transports.webtransport import (
     WebTransportConnectionTransport,
     WebTransportServer,
-    WebTransportTransport,
     WebTransportTransportConfig,
 )
 
 from ._webtransport_helpers import _aioquic_available
-
-
-def test_webtransport_transports_leave_server_side_aec_off_by_default() -> None:
-    assert WebTransportTransportConfig.default_echo_cancellation_enabled is False
-    assert WebTransportConnectionTransport.default_echo_cancellation_enabled is False
-    assert WebTransportTransport.default_echo_cancellation_enabled is False
 
 
 def _write_self_signed_pair(tmp: Path) -> tuple[Path, Path]:

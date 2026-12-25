@@ -34,11 +34,12 @@ from easycat.transports.limits import (
 
 logger = logging.getLogger(__name__)
 
-# Canonical cross-transport ``TransportDegraded.reason`` code.  The inbound
-# queue-full drop is shared by every ``AudioQueueMixin`` user (WebSocket /
-# WebRTC / WebTransport), so it lives here rather than in any one transport.
-# Transport-specific codes stay in their own modules.
+# ``TransportDegraded`` reasons that more than one transport reports.
 _DEGRADED_INBOUND_QUEUE_FULL = "inbound_queue_full"
+_DEGRADED_OUTBOUND_QUEUE_FULL = "outbound_queue_full"
+_DEGRADED_EXTRA_CLIENT_REJECTED = "extra_client_rejected"
+_DEGRADED_CONTROL_DECODE_FAILED = "control_decode_failed"
+_DEGRADED_INVALID_SAMPLE_RATE = "invalid_sample_rate"
 _DEGRADED_EMIT_MIN_INTERVAL_SECONDS = 1.0
 _DEGRADED_MAX_PENDING_TASKS = 64
 _DEGRADED_MAX_DETAIL_CHARS = 256

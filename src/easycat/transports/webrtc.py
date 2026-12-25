@@ -43,6 +43,7 @@ from easycat.transports._webrtc_audio import (
     audio_frame_pcm16_bytes,
 )
 from easycat.transports.base import (
+    _DEGRADED_OUTBOUND_QUEUE_FULL,
     AudioQueueMixin,
     _raise_rollback_cancellation,
     make_version_info,
@@ -72,7 +73,6 @@ logger = logging.getLogger(__name__)
 # WebRTC-specific degraded reason codes emitted on the session event bus.
 _DEGRADED_NEGOTIATION_FAILED = "negotiation_failed"
 _DEGRADED_INBOUND_CONSUME_ERROR = "inbound_consume_error"
-_DEGRADED_OUTBOUND_QUEUE_FULL = "outbound_queue_full"
 _WEBRTC_RECEIVE_TASK_NAME = "webrtc_receive"
 _WEBRTC_RECEIVE_COHORT = "transport-receive"
 
@@ -131,14 +131,7 @@ class WebRTCTransport(AudioQueueMixin):
 
     _transport_name = "WebRTC"
     reports_audio_delivery = True
-    # Deliberate flip from the prior implicit ``False`` default (which came from
-    # ``getattr(..., False)`` when no attribute was declared): WebRTC is a
-    # browser-mic transport like WebSocket, so it adopts the same EasyCat-side
-    # AEC default of ``True`` for consistency across browser transports.
-    # NOTE: browser WebRTC stacks may already apply their own echo cancellation;
-    # if double-processing degrades audio, set ``enable_echo_cancellation=False``
-    # explicitly on the session.
-    default_echo_cancellation_enabled = True
+    default_echo_cancellation_enabled = WebRTCTransportConfig.default_echo_cancellation_enabled
 
     def __init__(self, config: WebRTCTransportConfig | None = None) -> None:
         self._config = config or WebRTCTransportConfig()

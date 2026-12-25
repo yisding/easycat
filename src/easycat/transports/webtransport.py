@@ -114,6 +114,7 @@ from easycat.transports._webtransport_h3 import (
     _protocol_factory,
 )
 from easycat.transports.base import (
+    _DEGRADED_EXTRA_CLIENT_REJECTED,
     AudioQueueMixin,
     make_version_info,
 )
@@ -254,6 +255,8 @@ class WebTransportServer:
                 token=token,
                 allow_query_token=config.allow_query_token,
             )
+        # Called for each client that is turned away because the server is full.
+        self._on_client_refused: Callable[[], None] | None = None
         # Per-session transports need media settings, never the server secret.
         self._session_config = replace(config, auth_token=None)
 
@@ -293,6 +296,13 @@ class WebTransportServer:
             and len(self._handler_tasks) + len(self._pending_transport_cleanup)
             < self._config.max_concurrent_sessions
         )
+
+    def _admit_session(self) -> bool:
+        """Answer the protocol's question, and report a client that is turned away."""
+        admitted = self._can_accept_session()
+        if not admitted and self._on_client_refused is not None:
+            self._on_client_refused()
+        return admitted
 
     def _dispatch_session(self, transport: WebTransportConnectionTransport) -> None:
         """Accept a new session or reject it when the concurrency cap is hit.
@@ -365,7 +375,7 @@ class WebTransportServer:
         factory = _protocol_factory(
             accept_path=self._config.path,
             on_session=self._dispatch_session,
-            can_accept=self._can_accept_session,
+            can_accept=self._admit_session,
             session_config=self._session_config,
             auth_policy=self._auth_policy,
         )
@@ -631,7 +641,9 @@ class WebTransportTransport(AudioQueueMixin):
     """
 
     transport_kind = "webtransport"
-    default_echo_cancellation_enabled = False
+    default_echo_cancellation_enabled = (
+        WebTransportTransportConfig.default_echo_cancellation_enabled
+    )
 
     def __init__(self, config: WebTransportTransportConfig | None = None) -> None:
         self._config = config or WebTransportTransportConfig()
@@ -657,8 +669,12 @@ class WebTransportTransport(AudioQueueMixin):
     def audio_format(self) -> AudioFormat:
         return self._audio_format
 
-    def _bind_connection_runtime(self, transport: WebTransportConnectionTransport) -> None:
-        """Attach an accepted connection to this wrapper's transport child."""
+    def _adopt_connection(self, transport: WebTransportConnectionTransport) -> None:
+        """Let what an accepted client reports reach the session of this wrapper."""
+        if self._event_bus is not None:
+            transport.set_event_bus(self._event_bus)
+        if self._easycat_session_id is not None:
+            transport.set_session_id(self._easycat_session_id)
         scope = self._emit_scope
         if scope is not None:
             transport._bind_runtime_scope(scope)
@@ -700,16 +716,8 @@ class WebTransportTransport(AudioQueueMixin):
         self._client_connected.clear()
 
         async def handle(transport: WebTransportConnectionTransport) -> None:
-            if self._active is not None:
-                logger.warning(
-                    "Rejecting additional WebTransport client (only one session supported)"
-                )
-                return
-            self._bind_connection_runtime(transport)
+            self._adopt_connection(transport)
             self._active = transport
-            # Forward the (late-attached) session bus so the inner session's
-            # drop/poison/abort conditions are journaled in this path too.
-            transport._event_bus = self._event_bus
             self._client_connected.set()
             try:
                 await transport.wait_closed()
@@ -731,6 +739,7 @@ class WebTransportTransport(AudioQueueMixin):
         # lingering behind the one-session ``handle`` closure above.
         single_client_config = replace(self._config, max_concurrent_sessions=1)
         server = WebTransportServer(single_client_config, handle)
+        server._on_client_refused = self._report_extra_client
         self._bind_server_runtime(server)
         self._server = server
         try:
@@ -747,6 +756,12 @@ class WebTransportTransport(AudioQueueMixin):
         if self._server is not server:
             raise RuntimeError("WebTransport server ownership changed during connect")
         self._connected = True
+
+    def _report_extra_client(self) -> None:
+        self._emit_degraded(
+            _DEGRADED_EXTRA_CLIENT_REJECTED,
+            "rejected additional client; one session at a time",
+        )
 
     async def disconnect(self) -> None:
         async with self._lifecycle.enter("disconnect") as entered:

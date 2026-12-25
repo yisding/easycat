@@ -18,6 +18,7 @@ from easycat.transports._webtransport_session import (
     _WebTransportSession,
 )
 from easycat.transports.base import (
+    _DEGRADED_OUTBOUND_QUEUE_FULL,
     AudioQueueMixin,
     _raise_rollback_cancellation,
     make_version_info,
@@ -29,15 +30,6 @@ if TYPE_CHECKING:
     from aioquic.h3.connection import H3Connection
 
 logger = logging.getLogger(__name__)
-
-
-# WebTransport-specific ``TransportDegraded.reason`` codes emitted on the
-# session event bus.  These mirror conditions that previously only reached
-# ``logger.warning``; emitting them keeps the journal the single source of
-# truth for observability (a dropped frame / torn-down session is now visible
-# in an exported debug bundle, not just the process log).  The cross-transport
-# ``inbound_queue_full`` code is shared from ``base`` (imported above).
-_DEGRADED_OUTBOUND_QUEUE_FULL = "outbound_queue_full"
 
 
 class WebTransportConnectionTransport(AudioQueueMixin):
@@ -53,7 +45,9 @@ class WebTransportConnectionTransport(AudioQueueMixin):
     """
 
     transport_kind = "webtransport"
-    default_echo_cancellation_enabled = False
+    default_echo_cancellation_enabled = (
+        WebTransportTransportConfig.default_echo_cancellation_enabled
+    )
 
     def __init__(
         self,

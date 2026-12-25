@@ -44,6 +44,7 @@ class _QueuedOutputChunk:
 class LocalTransportConfig:
     """Configuration for :class:`LocalTransport`."""
 
+    #: The speaker plays the bot next to the microphone.
     default_echo_cancellation_enabled: ClassVar[bool] = True
 
     audio_format: AudioFormat = field(default_factory=lambda: PCM16_MONO_24K)
@@ -116,7 +117,7 @@ class LocalTransport(AudioQueueMixin):
 
     send_audio_is_nonblocking = True
     transport_kind = "local"
-    default_echo_cancellation_enabled = True
+    default_echo_cancellation_enabled = LocalTransportConfig.default_echo_cancellation_enabled
     reports_audio_delivery = True
 
     # Maximum number of AEC reference frames to buffer between mic callbacks.

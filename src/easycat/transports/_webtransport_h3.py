@@ -14,7 +14,12 @@ from easycat.transports._webtransport_session import _read_aioquic_send_buffer
 from easycat.transports.webtransport_config import WebTransportTransportConfig
 
 if TYPE_CHECKING:
+    from aioquic.asyncio.protocol import QuicConnectionProtocol
+
     from easycat._internal.auth import AuthPolicy
+else:
+    # ``_get_protocol_class`` adds the real base class: aioquic is an optional extra.
+    QuicConnectionProtocol = object
 
 logger = logging.getLogger(__name__)
 
@@ -36,7 +41,7 @@ def _raise_aioquic_backpressure_incompatible(reason: str) -> NoReturn:
     )
 
 
-class _H3SessionMixin:
+class _H3SessionMixin(QuicConnectionProtocol):
     """Dispatches WebTransport sessions from aioquic protocol events.
 
     One instance per QUIC connection.  When a CONNECT-webtransport request
@@ -50,10 +55,6 @@ class _H3SessionMixin:
     _h3_connection: Any
     _h3_events: Any
     _quic_events: Any
-
-    # Supplied by ``aioquic.asyncio.QuicConnectionProtocol``.
-    _quic: Any
-    transmit: Any
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
@@ -229,9 +230,9 @@ class _H3SessionMixin:
         self._accepted_session_id = event.stream_id
         self._on_session(transport)
 
-    def connection_lost(self, exc: BaseException | None) -> None:
+    def connection_lost(self, exc: Exception | None) -> None:
         self._mark_session_lost()
-        super().connection_lost(exc)  # type: ignore[misc]
+        super().connection_lost(exc)
 
 
 @functools.cache
