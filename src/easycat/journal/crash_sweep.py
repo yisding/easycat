@@ -17,7 +17,6 @@ from __future__ import annotations
 
 import logging
 import os
-import re
 import shutil
 import sqlite3
 import subprocess
@@ -25,16 +24,15 @@ from pathlib import Path
 from typing import Final
 
 from easycat._internal.private_files import (
+    SQLITE_SIDECAR_SUFFIXES,
     copy_private_file,
     mkdir_private,
     sqlite_readonly_uri,
 )
 from easycat.journal._lock import journal_file_claim
-from easycat.journal.artifacts import FilesystemArtifactStore
+from easycat.journal.artifacts import is_artifact_ref, remove_session_artifacts
 
 logger = logging.getLogger(__name__)
-
-_ARTIFACT_REF = re.compile(r"[0-9a-f]{64}")
 
 
 def _boot_id() -> str | None:
@@ -200,7 +198,7 @@ def _copy_journal_to_crash_dump(db_path: Path, crash_path: Path) -> None:
     copy_private_file(db_path, crash_path)
     # Also copy WAL/SHM sidecars if the checkpoint was incomplete (e.g. a
     # concurrent reader held the file) so no committed page is lost.
-    for suffix in ("-wal", "-shm"):
+    for suffix in SQLITE_SIDECAR_SUFFIXES:
         sidecar = Path(str(db_path) + suffix)
         crash_sidecar = Path(str(crash_path) + suffix)
         try:
@@ -299,7 +297,7 @@ def snapshot_crash_dump_artifacts(
 
 def discard_crash_dump(crash_path: Path, artifact_root: Path) -> None:
     """Best-effort cleanup for a failed dump copy and its reservation."""
-    for suffix in ("", "-wal", "-shm"):
+    for suffix in ("", *SQLITE_SIDECAR_SUFFIXES):
         try:
             Path(str(crash_path) + suffix).unlink()
         except FileNotFoundError:
@@ -343,7 +341,7 @@ def _referenced_artifact_refs(db_path: Path) -> set[str] | None:
         query = f"SELECT {', '.join(select_columns)} FROM journal"
         for row in conn.execute(query):
             for ref in row:
-                if isinstance(ref, str) and _ARTIFACT_REF.fullmatch(ref):
+                if is_artifact_ref(ref):
                     refs.add(ref)
         return refs
     except sqlite3.DatabaseError:
@@ -556,7 +554,7 @@ def sweep_crashed_journals(data_dir: str | Path, *, skip: Path | None = None) ->
     individual failures are logged and skipped, never raised.
     """
     root = Path(data_dir)
-    _retry_artifact_retirements(root, skip=skip)
+    _remove_leftover_artifacts(root)
     journals_dir = root / "journals"
     if not journals_dir.is_dir():
         return 0
@@ -607,20 +605,10 @@ def _promote_one(root: Path, db_path: Path) -> bool:
                 return False
             crash_path, artifact_root = reserve_crash_dump_paths(root, db_path.stem)
             _copy_journal_to_crash_dump(db_path, crash_path)
-            store = FilesystemArtifactStore(db_path.stem, data_dir=root)
-            try:
-                if not store._prepare_journal_retirement():
-                    raise OSError("Could not prepare artifact journal retirement")
-            finally:
-                store.close()
             if not snapshot_crash_dump_artifacts(root, db_path, artifact_root):
                 raise OSError("Crash artifact snapshot was incomplete")
             if _remove_journal(db_path):
-                store = FilesystemArtifactStore(db_path.stem, data_dir=root)
-                try:
-                    store._complete_journal_retirement()
-                finally:
-                    store.close()
+                remove_session_artifacts(root, db_path.stem)
                 logger.info("Swept crashed journal %s -> %s", db_path, crash_path)
                 return True
             # If the source database itself remains, this promotion is only a
@@ -637,35 +625,23 @@ def _promote_one(root: Path, db_path: Path) -> bool:
     return False
 
 
-def _retry_artifact_retirements(root: Path, *, skip: Path | None) -> None:
-    """Finish durable live-store retirements whose source journal is gone."""
-    journals_dir = root / "journals"
-    skip_resolved: Path | None = None
-    if skip is not None:
-        try:
-            skip_resolved = skip.resolve()
-        except OSError:
-            skip_resolved = skip
+def _remove_leftover_artifacts(root: Path) -> None:
+    """Finish a sweep that died after it removed a journal and before it removed the artifacts.
 
-    for session_id in FilesystemArtifactStore._pending_journal_retirements(root):
-        db_path = journals_dir / f"{session_id}.sqlite"
-        if _is_skipped(db_path, skip_resolved):
+    They are left over when the session has a crash dump, with its own copy, and no journal.
+    """
+    try:
+        folders = list((root / "artifacts").iterdir())
+    except OSError:
+        return
+    for folder in folders:
+        db_path = root / "journals" / f"{folder.name}.sqlite"
+        if db_path.exists() or not (root / "crash-dumps" / db_path.name).exists():
             continue
-        try:
-            with journal_file_claim(db_path, blocking=False) as claimed:
-                if not claimed or db_path.exists():
-                    continue
-                store = FilesystemArtifactStore(session_id, data_dir=root)
-                try:
-                    store._complete_journal_retirement()
-                finally:
-                    store.close()
-        except OSError:
-            logger.debug(
-                "Deferred artifact journal retirement failed for %s",
-                session_id,
-                exc_info=True,
-            )
+        # A session that opens its journal right now has the claim, so its artifacts stay.
+        with journal_file_claim(db_path, blocking=False) as claimed:
+            if claimed and not db_path.exists():
+                remove_session_artifacts(root, folder.name)
 
 
 def _remove_journal(db_path: Path) -> bool:
@@ -676,10 +652,8 @@ def _remove_journal(db_path: Path) -> bool:
         if not db_path.exists():
             return False
         db_path.unlink()
-        for suffix in ("-wal", "-shm"):
-            sidecar = Path(str(db_path) + suffix)
-            if sidecar.exists():
-                sidecar.unlink()
+        for suffix in SQLITE_SIDECAR_SUFFIXES:
+            Path(str(db_path) + suffix).unlink(missing_ok=True)
     except OSError:
         logger.warning("Failed to remove swept journal %s", db_path, exc_info=True)
         return False

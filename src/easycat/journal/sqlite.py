@@ -29,11 +29,11 @@ from pathlib import Path
 from typing import Any, ClassVar, Literal
 
 from easycat._internal.private_files import harden_sqlite_files, mkdir_private, touch_private_file
-from easycat._internal.session_id import validate_persistent_session_id
+from easycat._internal.session_id import validate_session_id
 from easycat._internal.telemetry import observe_gauge
 from easycat.journal._crash_sweep_schedule import _sweep_crashed_journals_if_due
 from easycat.journal._lock import journal_file_claim
-from easycat.journal.artifacts import FilesystemArtifactStore
+from easycat.journal.artifacts import remove_session_artifacts
 from easycat.journal.base import WritableJournal
 from easycat.journal.codec import (
     _SQLITE_SCHEMA,
@@ -133,7 +133,7 @@ class SqliteJournal(SqlJournalQueries, WritableJournal):
         retention_mode: Literal["archive", "delete"] = "archive",
         redaction: RedactionPolicy = "secrets",
     ) -> None:
-        validate_persistent_session_id(session_id)
+        validate_session_id(session_id)
         self._redaction = validate_redaction_policy(redaction)
         # Validate here, not only in run_retention: close() swallows its errors.
         self._retention_mode = validate_retention_mode(retention_mode)
@@ -165,8 +165,8 @@ class SqliteJournal(SqlJournalQueries, WritableJournal):
             # to crash-dumps/. It does not fail or block the start.
             _sweep_crashed_journals_if_due(root, skip=self._db_path)
 
-            touch_private_file(self._db_path)
             existed = self._db_path.exists()
+            touch_private_file(self._db_path)
             self._conn = self._open_connection()
 
             try:
@@ -174,7 +174,6 @@ class SqliteJournal(SqlJournalQueries, WritableJournal):
                     self._conn.executescript(_SQLITE_SCHEMA)
                 self._claim_live_journal()
                 self._initialize_live_journal(session_id, existed=existed)
-                _begin_filesystem_artifact_epoch(root, session_id, self._conn)
             except BaseException:
                 self._release_live_journal()
                 self._conn.close()
@@ -247,6 +246,8 @@ class SqliteJournal(SqlJournalQueries, WritableJournal):
         ).fetchone()
         if row and row[0] is not None:
             self._seq = row[0]
+        elif existed:
+            remove_session_artifacts(self._root, session_id)  # those of the earlier session
 
         self._conn.execute("BEGIN")
         if self._recovered:
@@ -580,25 +581,3 @@ class SqliteJournal(SqlJournalQueries, WritableJournal):
             return
         with self._lock:
             persist_degraded_marker(self._conn, session_id, exc)
-
-
-def _begin_filesystem_artifact_epoch(root: Path, session_id: str, conn: Any) -> None:
-    """Delete the artifacts of an earlier session with this id that no record refers to."""
-    try:
-        rows = conn.execute(
-            "SELECT input_ref AS ref FROM journal WHERE input_ref IS NOT NULL "
-            "UNION SELECT output_ref AS ref FROM journal WHERE output_ref IS NOT NULL"
-        ).fetchall()
-        referenced_refs = {row[0] for row in rows if isinstance(row[0], str)}
-        store = FilesystemArtifactStore(session_id, data_dir=root)
-        try:
-            store.begin_journal_epoch(referenced_refs)
-        finally:
-            store.close()
-    except Exception:
-        # The journal has to start without audio too. The next session with this id tries again.
-        logger.warning(
-            "Artifact journal-epoch startup failed for session %s",
-            session_id,
-            exc_info=True,
-        )

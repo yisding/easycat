@@ -26,11 +26,10 @@ def _symlink(link: Path, target: Path) -> None:
 def test_the_lock_file_is_one_of_a_fixed_number_next_to_the_target(target: Path) -> None:
     names = {f".easycat-journal-{number:03d}.lock" for number in range(_LOCK_BUCKET_COUNT)}
 
-    lock_path = _lock_path(target, "journal")
+    lock_path = _lock_path(target)
 
     assert lock_path.parent == target.parent.resolve()
     assert lock_path.name in names
-    assert _lock_path(target, "artifact").name.startswith(".easycat-artifact-")
 
 
 @pytest.mark.parametrize("name", ["SESSION.SQLITE", "session.sqlite. "])
@@ -45,15 +44,13 @@ def test_two_names_for_one_file_on_windows_share_a_lock(target: Path, name: str)
 
 def test_windows_separators_do_not_matter(target: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(os.path, "normcase", lambda path: path.replace("/", "\\").lower())
-    assert _lock_path(target, "journal") == _lock_path(
-        target.parent / "." / target.name, "journal"
-    )
+    assert _lock_path(target) == _lock_path(target.parent / "." / target.name)
 
 
 def test_a_link_to_the_directory_gives_the_same_lock(tmp_path: Path, target: Path) -> None:
     _symlink(tmp_path / "alias", target.parent)
 
-    assert _lock_path(tmp_path / "alias" / target.name, "journal") == _lock_path(target, "journal")
+    assert _lock_path(tmp_path / "alias" / target.name) == _lock_path(target)
 
 
 def test_a_target_that_is_a_link_does_not_move_the_lock(tmp_path: Path, target: Path) -> None:
@@ -61,11 +58,11 @@ def test_a_target_that_is_a_link_does_not_move_the_lock(tmp_path: Path, target: 
     outside.touch()
     _symlink(target, outside)
 
-    assert _lock_path(target, "journal").parent == target.parent.resolve()
+    assert _lock_path(target).parent == target.parent.resolve()
 
 
 def test_an_unusable_lock_file_is_an_error_only_for_who_waits(target: Path) -> None:
-    _lock_path(target, "journal").mkdir()
+    _lock_path(target).mkdir()
 
     with journal_file_claim(target, blocking=False) as claimed:
         assert not claimed

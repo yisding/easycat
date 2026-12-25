@@ -815,7 +815,6 @@ class TestSqliteJournalBatching:
         )
         try:
             assert reopened_store.has(ref) is False
-            assert reopened_store._current_bytes == 0
             assert reopened_store.put(b"0123456789ABC")
         finally:
             reopened_journal.close()
@@ -1086,7 +1085,6 @@ class TestCrashRecovery:
         try:
             assert second.read() == []
             assert reopened.has(old_ref) is False
-            assert reopened._current_bytes == 0
             assert reopened.put(b"new-session-artifact")
         finally:
             second.close()
@@ -1579,7 +1577,6 @@ class TestCrashRecovery:
             try:
                 assert reopened_journal.read(start=-1) == []
                 assert reopened_store.has(ref) is False
-                assert reopened_store._current_bytes == 0
                 assert reopened_store.put(b"0123456789ABC")
             finally:
                 reopened_journal.close()

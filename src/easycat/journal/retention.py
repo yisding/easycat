@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import logging
 import os
-import shutil
 import sqlite3
 import tarfile
 import time
@@ -12,8 +11,13 @@ from pathlib import Path
 from typing import Literal
 
 from easycat._internal.numeric import is_finite_number
-from easycat._internal.private_files import mkdir_private, private_tar_filter
+from easycat._internal.private_files import (
+    SQLITE_SIDECAR_SUFFIXES,
+    mkdir_private,
+    private_tar_filter,
+)
 from easycat.journal._lock import journal_file_claim
+from easycat.journal.artifacts import remove_session_artifacts
 from easycat.journal.crash_sweep import is_journal_live
 
 logger = logging.getLogger(__name__)
@@ -281,7 +285,7 @@ def _session_bytes(root: Path, db_path: Path) -> int | None:
         size = db_path.stat().st_size
     except OSError:
         return None
-    for suffix in ("-wal", "-shm"):
+    for suffix in SQLITE_SIDECAR_SUFFIXES:
         sidecar = Path(str(db_path) + suffix)
         try:
             size += sidecar.stat().st_size
@@ -326,7 +330,7 @@ def _archive_session(root: Path, oldest: Path) -> Path | None:
         with tarfile.open(str(archive_path), "w:gz") as tar:
             tar.add(str(oldest), arcname=oldest.name, filter=private_tar_filter)
             if checkpoint_incomplete:
-                for suffix in ("-wal", "-shm"):
+                for suffix in SQLITE_SIDECAR_SUFFIXES:
                     sidecar = Path(str(oldest) + suffix)
                     if sidecar.exists():
                         tar.add(
@@ -378,16 +382,9 @@ def _remove_session(root: Path, oldest: Path) -> bool:
         if oldest.is_symlink():
             return False
         oldest.unlink()
-        # Also remove the WAL/SHM sidecars if present.
-        for suffix in (".sqlite-wal", ".sqlite-shm"):
-            sidecar = oldest.with_suffix(suffix)
-            if sidecar.exists():
-                sidecar.unlink()
-        # Remove corresponding artifacts.
-        session_id = oldest.stem
-        artifact_dir = root / "artifacts" / session_id
-        if artifact_dir.is_dir():
-            shutil.rmtree(str(artifact_dir), ignore_errors=True)
+        for suffix in SQLITE_SIDECAR_SUFFIXES:
+            Path(str(oldest) + suffix).unlink(missing_ok=True)
+        remove_session_artifacts(root, oldest.stem)
     except OSError:
         logger.warning("Failed to remove %s", oldest, exc_info=True)
         return False

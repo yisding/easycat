@@ -12,6 +12,7 @@ import pytest
 
 import easycat.journal.base as journal_base
 from easycat.journal import (
+    InMemoryArtifactStore,
     InMemoryRingBuffer,
     JournalView,
     ReadonlySqliteJournal,
@@ -624,6 +625,42 @@ class TestReadonlySqliteFollow:
             assert "audio=4096B" in line
         finally:
             writer.close()
+
+
+class TestArtifactsOfDroppedRecords:
+    """A full buffer deletes an artifact with the last record that refers to it."""
+
+    @staticmethod
+    def _append(journal: InMemoryRingBuffer, **refs: str) -> None:
+        journal.append(JournalRecordKind.EVENT, "test", "s1", **refs)
+
+    def test_an_artifact_lives_as_long_as_a_record_refers_to_it(self):
+        store = InMemoryArtifactStore()
+        journal = InMemoryRingBuffer(capacity=5, artifact_store=store)
+        shared, later = store.put(b"shared"), store.put(b"later")
+        for _ in range(3):
+            self._append(journal, input_ref=shared)
+        self._append(journal, output_ref=later)
+        self._append(journal)
+
+        self._append(journal)  # drops records 1 and 2: the overflow marker takes a place too
+        assert store.has(shared)
+
+        self._append(journal)  # drops record 3
+        assert not store.has(shared)
+        assert store.has(later)
+
+    def test_input_and_output_are_both_deleted(self):
+        store = InMemoryArtifactStore()
+        journal = InMemoryRingBuffer(capacity=2, artifact_store=store)
+        heard, spoken = store.put(b"heard"), store.put(b"spoken")
+        self._append(journal, input_ref=heard, output_ref=spoken)
+        self._append(journal)
+        assert store.has(heard) and store.has(spoken)
+
+        self._append(journal)
+
+        assert not store.has(heard) and not store.has(spoken)
 
 
 @pytest.mark.parametrize("backend", ["memory", "frozen", "sqlite", "read-only sqlite"])

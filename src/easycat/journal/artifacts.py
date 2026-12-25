@@ -1,7 +1,9 @@
-"""ArtifactStore protocol and backends for large payload storage.
+"""Where the audio and the other large payloads of a session are kept.
 
-Every write returns a content-addressable SHA-256 ref.  Records reference
-artifacts via ``input_ref`` / ``output_ref`` fields on ``JournalRecord``.
+A payload is stored under the SHA-256 of its bytes, which is its *ref*. A journal record names
+it in ``input_ref`` or ``output_ref``, so the record itself stays small.
+
+A session has one store and one writer: the process that holds its journal.
 """
 
 from __future__ import annotations
@@ -9,55 +11,17 @@ from __future__ import annotations
 import hashlib
 import logging
 import os
-import stat
+import re
+import shutil
 import threading
 import uuid
-import weakref
-from collections.abc import Iterator
-from contextlib import contextmanager
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal, Protocol, runtime_checkable
+from typing import Protocol, runtime_checkable
 
-from easycat._internal.private_files import (
-    DIRECTORY_OPEN_FLAGS,
-    metadata_is_link_or_reparse,
-    open_directory_chain,
-    path_has_link_or_reparse,
-    path_is_link_or_reparse,
-    write_all_fd,
-)
-from easycat._internal.session_id import validate_persistent_session_id
-from easycat.journal._artifact_io import (
-    _ACCOUNTING_OPEN_FLAGS,
-    _FILE_OPEN_FLAGS,
-    _FILE_WRITE_FLAGS,
-    _SUPPORTS_DESCRIPTOR_ARTIFACT_IO,
-    _create_exclusive_file,
-    _descriptor_identity,
-    _descriptor_matches,
-    _DescriptorIdentity,
-    _open_regular_at,
-    _read_all_fd,
-    _rewrite_file_fd,
-)
-from easycat.journal._artifact_metadata import (
-    _ACCOUNTING_FILENAME,
-    _ARTIFACT_EPOCH_FILENAME,
-    _ARTIFACT_RETIREMENT_FILENAME,
-    _MANAGED_ARTIFACT_SUFFIX,
-    _MAX_ACCOUNTING_FILE_BYTES,
-    _MAX_ARTIFACT_EPOCH_FILE_BYTES,
-    _artifact_epoch_from_bytes,
-    _artifact_epoch_payload,
-    _artifact_retirement_from_bytes,
-    _artifact_retirement_payload,
-    _ArtifactAccounting,
-    _is_cleanup_token,
-    _is_sha256_ref,
-    _UnsupportedArtifactAccountingVersion,
-)
-from easycat.journal._lock import artifact_directory_claim
+from easycat._internal.private_files import mkdir_private, path_is_link_or_reparse
+from easycat._internal.session_id import validate_session_id
+from easycat.journal._artifact_files import bytes_below, delete_file, open_file, write_file
 
 logger = logging.getLogger(__name__)
 
@@ -67,213 +31,156 @@ __all__ = [
     "FilesystemArtifactStore",
     "InMemoryArtifactStore",
     "SnapshotArtifactStore",
+    "is_artifact_ref",
+    "remove_session_artifacts",
 ]
 
-
-_FILESYSTEM_ARTIFACT_STORES: weakref.WeakSet[FilesystemArtifactStore] = weakref.WeakSet()
-
-
-def _reset_filesystem_artifact_stores_after_fork() -> None:
-    for store in tuple(_FILESYSTEM_ARTIFACT_STORES):
-        store._after_fork_child()
+_REF = re.compile(r"[0-9a-f]{64}")
+_MAX_CLEANUP_TOKENS = 1_000
 
 
-if hasattr(os, "register_at_fork"):
-    os.register_at_fork(after_in_child=_reset_filesystem_artifact_stores_after_fork)
+def is_artifact_ref(value: object) -> bool:
+    return isinstance(value, str) and _REF.fullmatch(value) is not None
 
 
 @runtime_checkable
 class ArtifactStore(Protocol):
-    """Content-addressable store for large payloads.
+    """Keeps large payloads under the hash of their content.
 
-    Implementations whose ``put`` blocks on I/O (disk, network) should set a
-    truthy ``writes_block`` attribute; the capture pipeline then offloads
-    their writes to a worker thread instead of running them inline on the
-    live audio loop. Stores without the attribute are assumed in-memory,
-    except ``FilesystemArtifactStore`` which is offloaded automatically.
+    Set ``writes_block = True`` on a store whose ``put`` waits for a disk or a network. Its
+    writes then run in a worker thread and do not hold up the audio.
 
-    Stores that want cancellation/revocation cleanup may additionally expose
-    ``put_with_cleanup_token`` and ``delete_if_cleanup_token``. The former
-    returns :class:`ArtifactWriteReceipt`; the latter must atomically delete
-    only while that receipt's token is still current. Unknown stores retain a
-    possible orphan instead of risking deletion of a concurrently claimed ref.
+    A store may also have ``put_with_cleanup_token`` and ``delete_if_cleanup_token``, as the
+    stores in this module do. Without them, a payload whose write was cancelled stays stored.
     """
 
     def put(self, payload: bytes) -> str:
-        """Store *payload* and return its SHA-256 hex ref.
-
-        Duplicate writes of the same content return the same ref without
-        re-hashing.  Must never raise — failures return ``""``.
-        """
+        """Store *payload* and return its ref, or ``""`` when that failed. Never raises."""
         ...
 
-    def get(self, ref: str) -> bytes | None:
-        """Retrieve a previously stored artifact by ref, or ``None``."""
-        ...
+    def get(self, ref: str) -> bytes | None: ...
 
     def get_head_tail(self, ref: str, *, byte_cap: int, align: int = 1) -> bytes | None:
-        """Retrieve at most the first and last ``byte_cap`` bytes of an artifact.
+        """Return at most the first and the last *byte_cap* bytes of a payload, joined.
 
-        ``align`` is the frame size in bytes of the payload (``2`` for mono
-        16-bit PCM). When a payload is windowed, the tail starts on a frame
-        boundary and a trailing partial frame is dropped, so the joined
-        windows still decode in phase.
+        *align* is the size of an audio frame in bytes. Both parts then hold whole frames, so
+        that what follows the cut still decodes.
         """
         ...
 
-    def has(self, ref: str) -> bool:
-        """Check whether *ref* exists in the store."""
-        ...
+    def has(self, ref: str) -> bool: ...
 
-    def delete(self, ref: str) -> None:
-        """Remove an artifact by ref (best-effort)."""
-        ...
+    def delete(self, ref: str) -> None: ...
 
-    def close(self) -> None:
-        """Release resources."""
-        ...
-
-
-def _aligned_head_tail_window(size: int, byte_cap: int, align: int) -> tuple[int, int, int]:
-    """Return ``(head_end, tail_start, tail_end)`` for a *size*-byte payload.
-
-    The head and the tail each cover at most *byte_cap* bytes and both hold
-    whole *align*-byte frames, so the joined windows decode in phase.
-    Anchoring the tail to the raw end of an odd-length PCM payload would
-    decode every tail sample one byte out of phase (gh 1296).
-    """
-    step = max(1, align)
-    head_end = byte_cap - byte_cap % step
-    tail_end = size - size % step
-    tail_start = tail_end - byte_cap
-    tail_start += -tail_start % step
-    return head_end, tail_start, max(tail_start, tail_end)
-
-
-def _sha256(payload: bytes) -> str:
-    return hashlib.sha256(payload).hexdigest()
+    def close(self) -> None: ...
 
 
 @dataclass(frozen=True, slots=True)
 class ArtifactWriteReceipt:
-    """Atomic put result; only a newly created ref carries cleanup ownership."""
+    """The result of a write. Only a payload that was new has a *cleanup_token*."""
 
     ref: str
     created: bool
     cleanup_token: str | None
 
 
-# ── In-memory backend ────────────────────────────────────────────
+def _head_and_tail(size: int, byte_cap: int, align: int) -> tuple[slice, slice]:
+    """Return what :meth:`ArtifactStore.get_head_tail` reads of *size* bytes."""
+    if byte_cap <= 0 or size <= 2 * byte_cap:
+        return slice(0, size), slice(size, size)
+    frame = max(1, align)
+    end = size - size % frame
+    start = end - byte_cap + (byte_cap - end) % frame
+    return slice(0, byte_cap - byte_cap % frame), slice(start, max(start, end))
 
 
-class InMemoryArtifactStore:
-    """Bounded in-memory artifact store.
+class _CappedStore:
+    """The size limit and the cleanup tokens. A subclass keeps the payloads.
 
-    When ``max_bytes`` is reached, new artifacts are refused (returning an
-    empty ref) rather than evicted. The ring buffer already frees bytes by
-    calling :meth:`delete` when a record's refs go orphan, so the cap is a
-    pure safety ceiling — evicting still-referenced blobs would leave
-    bundles/replay with dangling refs, so we refuse instead.
+    When the store is full it refuses new payloads. It does not drop old ones, because journal
+    records refer to them.
     """
 
-    def __init__(self, *, max_bytes: int = 50 * 1024 * 1024) -> None:
+    _current_bytes: int | None = None  # None until the first write
+
+    def __init__(self, max_bytes: int) -> None:
         self._max_bytes = max_bytes
-        self._store: dict[str, bytes] = {}
-        self._cleanup_tokens: dict[str, str] = {}
-        self._current_bytes = 0
         self._cap_warned = False
+        self._cleanup_tokens: dict[str, str] = {}
         self._lock = threading.Lock()
 
     def put(self, payload: bytes) -> str:
         return self.put_with_cleanup_token(payload).ref
 
     def put_with_cleanup_token(self, payload: bytes) -> ArtifactWriteReceipt:
-        """Put *payload*, issuing cleanup ownership only when it creates the ref."""
-        ref = _sha256(payload)
-        with self._lock:
-            if ref in self._store:
+        """Store *payload*. The caller can undo it with ``delete_if_cleanup_token``."""
+        ref = hashlib.sha256(payload).hexdigest()
+        try:
+            with self._lock:
+                # From here on somebody else counts on these bytes too.
                 self._cleanup_tokens.pop(ref, None)
-                return ArtifactWriteReceipt(ref, created=False, cleanup_token=None)
-            if len(payload) > self._max_bytes:
-                logger.warning(
-                    "Artifact size %d exceeds max_bytes %d; skipping",
-                    len(payload),
-                    self._max_bytes,
-                )
-                return ArtifactWriteReceipt("", created=False, cleanup_token=None)
-            if self._current_bytes + len(payload) > self._max_bytes:
-                if not self._cap_warned:
-                    self._cap_warned = True
-                    logger.warning(
-                        "InMemoryArtifactStore reached max_bytes %d; refusing new "
-                        "artifacts (raise max_bytes or lower capture volume)",
-                        self._max_bytes,
-                    )
-                return ArtifactWriteReceipt("", created=False, cleanup_token=None)
-            self._store[ref] = payload
-            self._current_bytes += len(payload)
-            token = uuid.uuid4().hex
-            self._cleanup_tokens[ref] = token
+                if self.has(ref):
+                    return ArtifactWriteReceipt(ref, created=False, cleanup_token=None)
+                stored = self._prepare() if self._current_bytes is None else self._current_bytes
+                if stored + len(payload) > self._max_bytes:
+                    self._warn_once_about_the_cap()
+                    return ArtifactWriteReceipt("", created=False, cleanup_token=None)
+                self._write(ref, payload)
+                self._current_bytes = stored + len(payload)
+                token = self._cleanup_tokens[ref] = uuid.uuid4().hex
+                if len(self._cleanup_tokens) > _MAX_CLEANUP_TOKENS:
+                    # A token is used right after its write or not at all.
+                    del self._cleanup_tokens[next(iter(self._cleanup_tokens))]
+        except OSError:
+            logger.warning("Could not store artifact %s", ref, exc_info=True)
+            return ArtifactWriteReceipt("", created=False, cleanup_token=None)
         return ArtifactWriteReceipt(ref, created=True, cleanup_token=token)
 
-    def get(self, ref: str) -> bytes | None:
-        with self._lock:
-            return self._store.get(ref)
-
-    def get_head_tail(self, ref: str, *, byte_cap: int, align: int = 1) -> bytes | None:
-        with self._lock:
-            data = self._store.get(ref)
-        if data is None:
-            return None
-        if byte_cap <= 0 or len(data) <= 2 * byte_cap:
-            return data
-        head_end, start, end = _aligned_head_tail_window(len(data), byte_cap, align)
-        return data[:head_end] + data[start:end]
-
-    def has(self, ref: str) -> bool:
-        with self._lock:
-            return ref in self._store
-
     def delete(self, ref: str) -> None:
-        if not _is_sha256_ref(ref):
-            return
         with self._lock:
-            data = self._store.pop(ref, None)
-            self._cleanup_tokens.pop(ref, None)
-            if data is not None:
-                self._current_bytes -= len(data)
+            self._delete_locked(ref)
 
     def delete_if_cleanup_token(self, ref: str, cleanup_token: str) -> bool:
-        """Delete *ref* only if no later successful put replaced its token."""
-        if not _is_sha256_ref(ref):
-            return False
+        """Undo a write, unless the same payload has been stored again since."""
         with self._lock:
-            if self._cleanup_tokens.get(ref) != cleanup_token:
-                return False
-            data = self._store.pop(ref, None)
-            self._cleanup_tokens.pop(ref, None)
-            if data is not None:
-                self._current_bytes -= len(data)
-                return True
+            return self._cleanup_tokens.get(ref) == cleanup_token and self._delete_locked(ref)
+
+    def _delete_locked(self, ref: str) -> bool:
+        self._cleanup_tokens.pop(ref, None)
+        size = self._delete(ref) if is_artifact_ref(ref) else None
+        if size is None:
             return False
+        if self._current_bytes is not None:
+            self._current_bytes -= size
+        return True
 
-    def close(self) -> None:
-        with self._lock:
-            self._store.clear()
-            self._cleanup_tokens.clear()
-            self._current_bytes = 0
-            self._cap_warned = False
+    def _warn_once_about_the_cap(self) -> None:
+        if not self._cap_warned:
+            self._cap_warned = True
+            logger.warning(
+                "%s reached max_bytes %d; refusing new artifacts "
+                "(raise max_bytes or capture less audio)",
+                type(self).__name__,
+                self._max_bytes,
+            )
+
+    def has(self, ref: str) -> bool:
+        raise NotImplementedError
+
+    def _prepare(self) -> int:
+        """Get ready for the first write, and return how many bytes are stored already."""
+        return 0
+
+    def _write(self, ref: str, payload: bytes) -> None:
+        raise NotImplementedError
+
+    def _delete(self, ref: str) -> int | None:
+        """Delete a payload and return its size, or None when it is still there or never was."""
+        raise NotImplementedError
 
 
-class SnapshotArtifactStore:
-    """Read-only artifact snapshot preserved across session teardown."""
-
-    def __init__(self, store: dict[str, bytes]) -> None:
-        self._store = dict(store)
-
-    def put(self, payload: bytes) -> str:
-        ref = _sha256(payload)
-        return ref if ref in self._store else ""
+class _MemoryReads:
+    _store: dict[str, bytes]
 
     def get(self, ref: str) -> bytes | None:
         return self._store.get(ref)
@@ -282,13 +189,21 @@ class SnapshotArtifactStore:
         data = self._store.get(ref)
         if data is None:
             return None
-        if byte_cap <= 0 or len(data) <= 2 * byte_cap:
-            return data
-        head_end, start, end = _aligned_head_tail_window(len(data), byte_cap, align)
-        return data[:head_end] + data[start:end]
+        head, tail = _head_and_tail(len(data), byte_cap, align)
+        return data[head] + data[tail]
 
     def has(self, ref: str) -> bool:
         return ref in self._store
+
+
+class SnapshotArtifactStore(_MemoryReads):
+    """The payloads of a stopped session, to read only."""
+
+    def __init__(self, store: dict[str, bytes]) -> None:
+        self._store = dict(store)
+
+    def put(self, payload: bytes) -> str:
+        return ""
 
     def delete(self, ref: str) -> None:
         pass
@@ -297,24 +212,35 @@ class SnapshotArtifactStore:
         pass
 
 
-# ── Filesystem backend ───────────────────────────────────────────
+class InMemoryArtifactStore(_MemoryReads, _CappedStore):
+    """Keeps payloads in memory. The journal deletes each one with the last record that uses it."""
+
+    def __init__(self, *, max_bytes: int = 50 * 1024 * 1024) -> None:
+        super().__init__(max_bytes)
+        self._store = {}
+        self._current_bytes = 0
+
+    def _write(self, ref: str, payload: bytes) -> None:
+        self._store[ref] = payload
+
+    def _delete(self, ref: str) -> int | None:
+        data = self._store.pop(ref, None)
+        return None if data is None else len(data)
+
+    def close(self) -> None:
+        with self._lock:
+            self._store.clear()
+            self._cleanup_tokens.clear()
+            self._current_bytes = 0
 
 
-class FilesystemArtifactStore:
-    """Persistent artifact store at ``.easycat/artifacts/<session_id>/``.
+class FilesystemArtifactStore(_CappedStore):
+    """Keeps payloads in ``<data folder>/artifacts/<session_id>/<ref[:2]>/<ref>.bin``.
 
-    Files are sharded as ``<sha256[:2]>/<sha256>.bin`` with ``0o600``
-    permissions. Directories are created lazily on first write with ``0o700``.
-
-    Bounded by ``max_bytes`` (default 512 MB) so a long or chatty session
-    cannot fill the disk: once the running total of stored payloads would
-    exceed the cap, *new* artifacts are refused (``put`` returns ``""``) and a
-    single warning is logged.  Already-stored bytes are never deleted to make
-    room — unlike :class:`InMemoryArtifactStore`, the filesystem store is the
-    durable, crash-survivable record, so evicting earlier artifacts would
-    silently break replay of frames that already have a journal row.  Duplicate
-    writes of content already on disk do not count again.
+    Only the owner can read the files. Creating a store does not touch the disk.
     """
+
+    writes_block = True
 
     def __init__(
         self,
@@ -323,1466 +249,78 @@ class FilesystemArtifactStore:
         data_dir: str | Path | None = None,
         max_bytes: int = 512_000_000,
     ) -> None:
-        validate_persistent_session_id(session_id)
+        super().__init__(max_bytes)
         root = Path(data_dir) if data_dir else Path(os.environ.get("EASYCAT_DATA_DIR", ".easycat"))
-        self._artifacts_dir = root / "artifacts"
-        self._dir = self._artifacts_dir / session_id
-        self._lock = threading.Lock()
-        self._operation_state = threading.local()
-        self._accounting_fd: tuple[int, _DescriptorIdentity] | None = None
-        self._active_session_fds: dict[int, _DescriptorIdentity] = {}
-        self._owner_pid = os.getpid()
-        _FILESYSTEM_ARTIFACT_STORES.add(self)
-        self._max_bytes = max_bytes
-        self._current_bytes = 0
-        self._cap_warned = False
-        self._cap_rejected_accounting: tuple[int, int] | None = None
-        self._needs_open_reconciliation = True
-        # Construction is the host-crash boundary: every store opening an
-        # existing session strictly recounts physical blobs under the shared
-        # claim before trusting same-boot incremental accounting.
-        session_dir_state = self._session_dir_state()
-        if session_dir_state == "absent":
-            self._needs_open_reconciliation = False
-        elif session_dir_state == "directory":
-            try:
-                with self._write_claim():
-                    self._reconcile_accounting_on_open_locked()
-                    self._needs_open_reconciliation = False
-            except (NotImplementedError, OSError, ValueError):
-                logger.warning(
-                    "Artifact accounting initialization failed for %s",
-                    self._dir,
-                    exc_info=True,
-                )
+        self._dir = root / "artifacts" / validate_session_id(session_id)
 
-    @staticmethod
-    def _pending_journal_retirements(data_dir: str | Path) -> tuple[str, ...]:
-        """Return validated session ids with durable retirement intents."""
-        artifacts_dir = Path(data_dir) / "artifacts"
-        if path_is_link_or_reparse(artifacts_dir):
-            return ()
-        try:
-            entries = tuple(artifacts_dir.iterdir())
-        except OSError:
-            return ()
-
-        pending: list[str] = []
-        for entry in entries:
-            try:
-                validate_persistent_session_id(entry.name)
-                metadata = entry.lstat()
-                marker = entry / _ARTIFACT_RETIREMENT_FILENAME
-                marker_metadata = marker.lstat()
-                if (
-                    not stat.S_ISDIR(metadata.st_mode)
-                    or metadata_is_link_or_reparse(metadata)
-                    or not stat.S_ISREG(marker_metadata.st_mode)
-                    or metadata_is_link_or_reparse(marker_metadata)
-                    or marker_metadata.st_nlink != 1
-                    or marker_metadata.st_size > _MAX_ARTIFACT_EPOCH_FILE_BYTES
-                ):
-                    continue
-            except (FileNotFoundError, OSError, UnicodeError, ValueError):
-                continue
-            pending.append(entry.name)
-        return tuple(sorted(pending))
-
-    def put(self, payload: bytes) -> str:
-        return self.put_with_cleanup_token(payload).ref
-
-    def put_with_cleanup_token(self, payload: bytes) -> ArtifactWriteReceipt:
-        """Put *payload*, issuing cleanup ownership only when it creates the ref."""
-        ref = _sha256(payload)
-        try:
-            with self._write_claim(), self._reuse_session_fd_locked(create=True):
-                accounting = self._load_accounting_locked(persist_missing=False)
-                created = not self.has(ref)
-                if not created:
-                    epoch = self._effective_artifact_epoch_locked()
-                    if not self._write_managed_artifact_epoch_locked(ref, epoch):
-                        return ArtifactWriteReceipt("", created=False, cleanup_token=None)
-                    if not self._revoke_cleanup_token_locked(ref):
-                        return ArtifactWriteReceipt("", created=False, cleanup_token=None)
-                    return ArtifactWriteReceipt(ref, created=False, cleanup_token=None)
-                reserved = self._reserve_new_payload_locked(
-                    accounting,
-                    payload_size=len(payload),
-                )
-                if reserved is None:
-                    return ArtifactWriteReceipt("", created=False, cleanup_token=None)
-                epoch = self._effective_artifact_epoch_locked()
-                if not self._write_managed_artifact_epoch_locked(ref, epoch):
-                    return ArtifactWriteReceipt("", created=False, cleanup_token=None)
-                if not self._put_new_locked(ref, payload):
-                    self._delete_ref_locked(ref)
-                    return ArtifactWriteReceipt("", created=False, cleanup_token=None)
-                cleanup_token = uuid.uuid4().hex
-                if not self._create_cleanup_token_locked(ref, cleanup_token):
-                    self._delete_ref_locked(ref)
-                    return ArtifactWriteReceipt("", created=False, cleanup_token=None)
-                return ArtifactWriteReceipt(
-                    ref,
-                    created=True,
-                    cleanup_token=cleanup_token,
-                )
-        except (NotImplementedError, OSError, ValueError):
-            logger.warning("Artifact write claim failed for ref=%s", ref, exc_info=True)
-            return ArtifactWriteReceipt("", created=False, cleanup_token=None)
-
-    def _warn_cap_reached(self) -> None:
-        if not self._cap_warned:
-            self._cap_warned = True
-            logger.warning(
-                "FilesystemArtifactStore reached max_bytes %d; refusing new "
-                "artifacts (set a larger max_bytes or lower capture volume)",
-                self._max_bytes,
-            )
-
-    def _put_new_locked(self, ref: str, payload: bytes) -> bool:
-        try:
-            if not _SUPPORTS_DESCRIPTOR_ARTIFACT_IO:
-                self._put_with_paths(ref, payload)
-            else:
-                self._put_new_with_descriptors(ref, payload)
-        except (NotImplementedError, OSError):
-            logger.warning("Artifact write failed for ref=%s", ref, exc_info=True)
-            return False
-        return True
-
-    def begin_journal_epoch(self, referenced_refs: set[str]) -> int:
-        """Rotate journal ownership and reclaim artifacts from prior epochs.
-
-        Every managed blob carries the artifact epoch that was current when it
-        was published. Journal startup calls this only after it has preserved or
-        discarded the prior journal epoch. Bound blobs that no surviving row
-        references are then safe to remove. An unbound blob was staged before a
-        journal existed, so the first journal adopts it instead of guessing that
-        it is stale.
-
-        The artifact claim serializes rotation with puts and deletes in every
-        process. Existing cleanup tokens remain a separate cancellation
-        capability; committed refs revoke them when they are adopted here.
-        """
-        referenced = {ref for ref in referenced_refs if _is_sha256_ref(ref)}
-        removed = 0
-        try:
-            with self._write_claim(), self._reuse_session_fd_locked(create=True):
-                accounting = self._load_accounting_locked(persist_missing=False)
-                managed = self._managed_artifact_epochs_locked()
-                retirement = self._read_artifact_retirement_intent_locked()
-                new_epoch = retirement[1] if retirement is not None else uuid.uuid4().hex
-                self._write_artifact_epoch_locked(new_epoch)
-                for ref, prior_epoch in managed.items():
-                    preserve_for_retirement = (
-                        retirement is not None and prior_epoch != retirement[0]
-                    )
-                    if preserve_for_retirement or prior_epoch is None or ref in referenced:
-                        if not self.has(ref):
-                            self._delete_managed_artifact_epoch_locked(ref)
-                            continue
-                        if not self._write_managed_artifact_epoch_locked(ref, new_epoch):
-                            continue
-                        if ref in referenced:
-                            self._revoke_cleanup_token_locked(ref)
-                        continue
-
-                    before_bytes = self._ref_stored_bytes_locked(ref)
-                    if before_bytes > accounting.total_bytes:
-                        raise ValueError("artifact accounting baseline is inconsistent")
-                    pending = self._begin_pending_delete_locked(
-                        accounting,
-                        ref,
-                        before_bytes,
-                    )
-                    accounting = self._apply_pending_delete_locked(pending)
-                    removed += 1
-                self._delete_artifact_retirement_intent_locked()
-        except (NotImplementedError, OSError, ValueError):
-            logger.warning(
-                "Artifact journal-epoch rotation failed for %s",
-                self._dir,
-                exc_info=True,
-            )
-        return removed
-
-    def _prepare_journal_retirement(self) -> bool:
-        """Durably record that crash promotion will retire managed live blobs."""
-        try:
-            with self._write_claim(), self._reuse_session_fd_locked(create=True):
-                retirement = self._read_artifact_retirement_intent_locked()
-                if retirement is None:
-                    retiring_epoch = self._read_artifact_epoch_locked()
-                    replacement_epoch = uuid.uuid4().hex
-                    # Persist the replacement before publishing it as the
-                    # current epoch. A retry can finish the rotation after
-                    # a crash between these two atomic metadata writes.
-                    self._write_artifact_retirement_intent_locked(
-                        retiring_epoch,
-                        replacement_epoch,
-                    )
-                else:
-                    _, replacement_epoch = retirement
-                self._write_artifact_epoch_locked(replacement_epoch)
-            return True
-        except (NotImplementedError, OSError, ValueError):
-            logger.warning(
-                "Artifact journal-retirement preparation failed for %s",
-                self._dir,
-                exc_info=True,
-            )
-            return False
-
-    def _complete_journal_retirement(self) -> bool:
-        """Delete every managed live blob after its crash snapshot is durable."""
-        try:
-            with self._write_claim(), self._reuse_session_fd_locked(create=True):
-                retirement = self._read_artifact_retirement_intent_locked()
-                if retirement is None:
-                    return True
-                retiring_epoch, replacement_epoch = retirement
-                self._write_artifact_epoch_locked(replacement_epoch)
-                accounting = self._load_accounting_locked(persist_missing=False)
-                managed = self._managed_artifact_epochs_locked()
-                for ref, owner_epoch in managed.items():
-                    if retiring_epoch is None or owner_epoch != retiring_epoch:
-                        continue
-                    before_bytes = self._ref_stored_bytes_locked(ref)
-                    if before_bytes > accounting.total_bytes:
-                        raise ValueError("artifact accounting baseline is inconsistent")
-                    pending = self._begin_pending_delete_locked(
-                        accounting,
-                        ref,
-                        before_bytes,
-                    )
-                    accounting = self._apply_pending_delete_locked(pending)
-                self._delete_artifact_retirement_intent_locked()
-            return True
-        except (NotImplementedError, OSError, ValueError):
-            logger.warning(
-                "Artifact journal retirement failed for %s",
-                self._dir,
-                exc_info=True,
-            )
-            return False
-
-    def _put_new_with_descriptors(self, ref: str, payload: bytes) -> None:
-        session_fd, owns_session_fd = self._active_or_open_session_fd(create=True)
-        try:
-            os.fchmod(session_fd, 0o700)
-            shard_fd = self._open_shard(session_fd, ref, create=True)
-            try:
-                self._replace_file_at(shard_fd, f"{ref}.bin", payload)
-            finally:
-                os.close(shard_fd)
-        finally:
-            if owns_session_fd:
-                os.close(session_fd)
-
-    @staticmethod
-    def _replace_file_at(
-        directory_fd: int,
-        name: str,
-        payload: bytes,
-    ) -> None:
-        tmp_name = f".{name}.{uuid.uuid4().hex}.tmp"
-        tmp_fd = os.open(
-            tmp_name,
-            os.O_WRONLY
-            | os.O_CREAT
-            | os.O_EXCL
-            | getattr(os, "O_CLOEXEC", 0)
-            | getattr(os, "O_NOFOLLOW", 0),
-            0o600,
-            dir_fd=directory_fd,
-        )
-        try:
-            try:
-                write_all_fd(tmp_fd, payload)
-                os.fchmod(tmp_fd, 0o600)
-            finally:
-                os.close(tmp_fd)
-            os.replace(
-                tmp_name,
-                name,
-                src_dir_fd=directory_fd,
-                dst_dir_fd=directory_fd,
-            )
-        except BaseException:
-            try:
-                os.unlink(tmp_name, dir_fd=directory_fd)
-            except OSError:
-                pass
-            raise
-
-    def get(self, ref: str) -> bytes | None:
-        try:
-            fd = self._open_ref_fd(ref)
-        except (NotImplementedError, OSError):
-            return None
-        try:
-            return _read_all_fd(fd)
-        except (NotImplementedError, OSError):
-            return None
-        finally:
-            os.close(fd)
-
-    def get_head_tail(self, ref: str, *, byte_cap: int, align: int = 1) -> bytes | None:
-        """Read a bounded head/tail window without materializing the whole file."""
-        try:
-            fd = self._open_ref_fd(ref)
-        except (NotImplementedError, OSError):
-            return None
-        try:
-            size = os.fstat(fd).st_size
-            if byte_cap <= 0 or size <= 2 * byte_cap:
-                return _read_all_fd(fd)
-            head_end, start, end = _aligned_head_tail_window(size, byte_cap, align)
-            head = os.read(fd, head_end)
-            os.lseek(fd, start, os.SEEK_SET)
-            tail = os.read(fd, end - start)
-            return head + tail
-        except (NotImplementedError, OSError):
-            return None
-        finally:
-            os.close(fd)
-
-    def has(self, ref: str) -> bool:
-        try:
-            fd = self._open_ref_fd(ref)
-        except (NotImplementedError, OSError):
-            return False
-        os.close(fd)
-        return True
-
-    def delete(self, ref: str) -> None:
-        if not _is_sha256_ref(ref):
-            return
-        try:
-            with self._write_claim(), self._reuse_session_fd_locked(create=True):
-                accounting = self._load_accounting_locked(persist_missing=False)
-                before_bytes = self._ref_stored_bytes_locked(ref)
-                if before_bytes > accounting.total_bytes:
-                    raise ValueError("artifact accounting baseline is inconsistent")
-                pending = self._begin_pending_delete_locked(accounting, ref, before_bytes)
-                self._apply_pending_delete_locked(pending)
-                self._cap_rejected_accounting = None
-        except (NotImplementedError, OSError, ValueError):
-            logger.warning("Artifact delete claim failed for ref=%s", ref, exc_info=True)
-
-    def delete_if_cleanup_token(self, ref: str, cleanup_token: str) -> bool:
-        """Delete *ref* iff its persisted token still belongs to this put."""
-        if not _is_sha256_ref(ref) or not _is_cleanup_token(cleanup_token):
-            return False
-        try:
-            with self._write_claim(), self._reuse_session_fd_locked(create=True):
-                accounting = self._load_accounting_locked(persist_missing=False)
-                if self._read_cleanup_token_locked(ref) != cleanup_token:
-                    return False
-                before_bytes = self._ref_stored_bytes_locked(ref)
-                if before_bytes > accounting.total_bytes:
-                    raise ValueError("artifact accounting baseline is inconsistent")
-                pending = self._begin_pending_delete_locked(accounting, ref, before_bytes)
-                self._apply_pending_delete_locked(pending)
-                self._cap_rejected_accounting = None
-                return not self.has(ref)
-        except (NotImplementedError, OSError, ValueError):
-            logger.warning(
-                "Conditional artifact delete failed for ref=%s",
-                ref,
-                exc_info=True,
-            )
-            return False
-
-    @contextmanager
-    def _write_claim(self) -> Iterator[None]:
-        self._ensure_artifacts_dir()
-        with artifact_directory_claim(self._dir), self._lock:
-            yield
-
-    @contextmanager
-    def _reuse_session_fd_locked(self, *, create: bool) -> Iterator[None]:
-        if not _SUPPORTS_DESCRIPTOR_ARTIFACT_IO or self._current_session_fd() is not None:
-            yield
-            return
-        session_fd = open_directory_chain(self._dir, create=create)
-        thread_id = threading.get_ident()
-        identity = _descriptor_identity(session_fd)
-        try:
-            if create:
-                os.fchmod(session_fd, 0o700)
-            self._operation_state.session_fd = (os.getpid(), session_fd)
-            self._active_session_fds[thread_id] = identity
-            yield
-        finally:
-            self._operation_state.session_fd = None
-            if self._active_session_fds.get(thread_id) == identity:
-                self._active_session_fds.pop(thread_id, None)
-            if _descriptor_matches(identity):
-                os.close(session_fd)
-
-    def _current_session_fd(self) -> int | None:
-        active = getattr(self._operation_state, "session_fd", None)
-        if active is None or active[0] != os.getpid():
-            return None
-        return active[1]
-
-    def _active_or_open_session_fd(self, *, create: bool) -> tuple[int, bool]:
-        active = self._current_session_fd()
-        if active is not None:
-            return active, False
-        return open_directory_chain(self._dir, create=create), True
-
-    def _close_accounting_fd_locked(self) -> None:
-        cached = self._accounting_fd
-        self._accounting_fd = None
-        if cached is not None and _descriptor_matches(cached[1]):
-            os.close(cached[1][0])
-
-    def _accounting_fd_at_locked(self, session_fd: int) -> int:
-        try:
-            named = os.stat(
-                _ACCOUNTING_FILENAME,
-                dir_fd=session_fd,
-                follow_symlinks=False,
-            )
-        except FileNotFoundError:
-            self._close_accounting_fd_locked()
-            raise
-        if not stat.S_ISREG(named.st_mode) or named.st_nlink != 1:
-            self._close_accounting_fd_locked()
-            raise OSError("Refusing unsafe artifact accounting path")
-
-        cached = self._accounting_fd
-        if cached is not None and cached[0] == os.getpid():
-            try:
-                opened = os.fstat(cached[1][0])
-            except OSError:
-                self._close_accounting_fd_locked()
-            else:
-                if (
-                    stat.S_ISREG(opened.st_mode)
-                    and opened.st_nlink == 1
-                    and opened.st_dev == named.st_dev
-                    and opened.st_ino == named.st_ino
-                ):
-                    os.lseek(cached[1][0], 0, os.SEEK_SET)
-                    return cached[1][0]
-                self._close_accounting_fd_locked()
-        elif cached is not None:
-            # A forked child cannot prove that the inherited integer still
-            # names our descriptor; discard it without risking an unrelated
-            # child resource that reused the same number.
-            self._accounting_fd = None
-
-        fd = os.open(
-            _ACCOUNTING_FILENAME,
-            _ACCOUNTING_OPEN_FLAGS,
-            dir_fd=session_fd,
-        )
-        try:
-            opened = os.fstat(fd)
-            if (
-                not stat.S_ISREG(opened.st_mode)
-                or opened.st_nlink != 1
-                or opened.st_dev != named.st_dev
-                or opened.st_ino != named.st_ino
-            ):
-                raise OSError("Artifact accounting path changed while opening")
-        except BaseException:
-            os.close(fd)
-            raise
-        self._accounting_fd = (os.getpid(), _descriptor_identity(fd))
-        self._owner_pid = os.getpid()
-        return fd
-
-    def _after_fork_child(self) -> None:
-        descriptors: set[_DescriptorIdentity] = set(self._active_session_fds.values())
-        cached = self._accounting_fd
-        if cached is not None:
-            descriptors.add(cached[1])
-        for identity in descriptors:
-            if _descriptor_matches(identity):
-                os.close(identity[0])
-        self._accounting_fd = None
-        self._active_session_fds = {}
-        self._operation_state = threading.local()
-        self._lock = threading.Lock()
-        self._owner_pid = os.getpid()
-
-    def _session_dir_state(self) -> Literal["absent", "directory", "uncertain"]:
-        absolute = self._dir.absolute()
-        current = Path(absolute.anchor) if absolute.anchor else Path()
-        parts = absolute.parts[1:] if absolute.anchor else absolute.parts
-        for part in parts:
-            current /= part
-            try:
-                metadata = current.lstat()
-            except FileNotFoundError:
-                return "absent"
-            except OSError:
-                return "uncertain"
-            if metadata_is_link_or_reparse(metadata) or not stat.S_ISDIR(metadata.st_mode):
-                return "uncertain"
-        return "directory"
-
-    def _load_accounting_locked(
-        self,
-        *,
-        persist_missing: bool = True,
-    ) -> _ArtifactAccounting:
-        if self._needs_open_reconciliation:
-            session_dir_state = self._session_dir_state()
-            if session_dir_state == "uncertain":
-                raise OSError(f"Artifact session metadata is unavailable for {self._dir}")
-            if session_dir_state == "directory":
-                reconciled = self._reconcile_accounting_on_open_locked()
-                self._needs_open_reconciliation = False
-                return reconciled
-            self._needs_open_reconciliation = False
-        persist_rebuild = False
-        try:
-            accounting = self._read_accounting_locked()
-        except FileNotFoundError:
-            accounting = None
-            persist_rebuild = persist_missing
-        except _UnsupportedArtifactAccountingVersion:
-            raise
-        except (OSError, ValueError):
-            logger.warning(
-                "Artifact accounting metadata is invalid for %s; rebuilding",
-                self._dir,
-                exc_info=True,
-            )
-            accounting = None
-            persist_rebuild = True
-        if accounting is None:
-            accounting = _ArtifactAccounting(total_bytes=self._stored_bytes())
-            if persist_rebuild:
-                accounting = self._write_accounting_locked(accounting)
-            self._cap_rejected_accounting = None
-        if accounting.pending_delete_ref is not None:
-            accounting = self._recover_pending_delete_locked(accounting)
-        self._current_bytes = accounting.total_bytes
-        return accounting
-
-    def _reconcile_accounting_on_open_locked(self) -> _ArtifactAccounting:
-        try:
-            previous = self._read_accounting_locked()
-        except _UnsupportedArtifactAccountingVersion:
-            raise
-        except (OSError, ValueError):
-            previous = _ArtifactAccounting(total_bytes=0)
-        retirement = self._read_artifact_retirement_intent_locked()
-        pending_ref = previous.pending_delete_ref if retirement is not None else None
-        pending_before_bytes = (
-            self._ref_stored_bytes_locked(pending_ref) if pending_ref is not None else 0
-        )
-        accounting = replace(
-            previous,
-            total_bytes=self._stored_bytes(),
-            pending_delete_ref=pending_ref,
-            pending_delete_before_bytes=pending_before_bytes,
-        )
-        accounting = self._write_accounting_locked(accounting)
-        self._current_bytes = accounting.total_bytes
-        self._cap_rejected_accounting = None
-        return accounting
-
-    def _reserve_new_payload_locked(
-        self,
-        accounting: _ArtifactAccounting,
-        *,
-        payload_size: int,
-    ) -> _ArtifactAccounting | None:
-        if accounting.total_bytes + payload_size > self._max_bytes:
-            rejected_accounting = (accounting.revision, accounting.total_bytes)
-            if self._cap_rejected_accounting == rejected_accounting:
-                self._warn_cap_reached()
-                return None
-            shared_total = accounting.total_bytes
-            actual_bytes = self._stored_bytes()
-            accounting = replace(accounting, total_bytes=actual_bytes)
-            self._current_bytes = actual_bytes
-            if actual_bytes + payload_size > self._max_bytes:
-                if actual_bytes != shared_total:
-                    accounting = self._write_accounting_locked(accounting)
-                self._cap_rejected_accounting = (
-                    accounting.revision,
-                    accounting.total_bytes,
-                )
-                self._warn_cap_reached()
-                return None
-        reserved = replace(accounting, total_bytes=accounting.total_bytes + payload_size)
-        reserved = self._write_accounting_locked(reserved)
-        self._current_bytes = reserved.total_bytes
-        self._cap_rejected_accounting = None
-        return reserved
-
-    def _begin_pending_delete_locked(
-        self,
-        accounting: _ArtifactAccounting,
-        ref: str,
-        before_bytes: int,
-    ) -> _ArtifactAccounting:
-        if accounting.pending_delete_ref is not None:
-            raise ValueError("artifact delete is already pending")
-        pending = replace(
-            accounting,
-            pending_delete_ref=ref,
-            pending_delete_before_bytes=before_bytes,
-        )
-        pending = self._write_accounting_locked(pending)
-        return pending
-
-    def _recover_pending_delete_locked(
-        self,
-        pending: _ArtifactAccounting,
-    ) -> _ArtifactAccounting:
-        return self._apply_pending_delete_locked(pending)
-
-    def _apply_pending_delete_locked(
-        self,
-        pending: _ArtifactAccounting,
-    ) -> _ArtifactAccounting:
-        ref = pending.pending_delete_ref
-        if ref is None:
-            raise ValueError("artifact delete intent is missing")
-        # Replay the unlink even when the blob appears absent so live peers
-        # complete an interrupted same-boot delete intent before decreasing
-        # the shared ledger. A post-host-crash constructor instead recounts
-        # physical blobs before trusting the ledger.
-        self._delete_ref_locked(ref)
-        if self.has(ref):
-            raise OSError(f"Artifact delete made no progress for ref={ref}")
-        return self._complete_pending_delete_locked(pending)
-
-    def _complete_pending_delete_locked(
-        self,
-        pending: _ArtifactAccounting,
-    ) -> _ArtifactAccounting:
-        ref = pending.pending_delete_ref
-        if ref is None:
-            raise ValueError("artifact delete intent is missing")
-        after_bytes = self._ref_stored_bytes_locked(ref)
-        updated_total = pending.total_bytes - pending.pending_delete_before_bytes + after_bytes
-        if updated_total < 0:
-            raise ValueError("artifact delete accounting produced a negative total")
-        updated = replace(
-            pending,
-            total_bytes=updated_total,
-            pending_delete_ref=None,
-            pending_delete_before_bytes=0,
-        )
-        updated = self._write_accounting_locked(updated)
-        self._current_bytes = updated.total_bytes
-        self._cap_rejected_accounting = None
-        return updated
-
-    def _read_accounting_locked(self) -> _ArtifactAccounting:
-        close_fd = False
-        if not _SUPPORTS_DESCRIPTOR_ARTIFACT_IO:
-            path = self._accounting_path()
-            if path_has_link_or_reparse(path):
-                raise OSError(f"Refusing symlinked artifact accounting path: {path}")
-            fd = os.open(path, _FILE_OPEN_FLAGS)
-            close_fd = True
-        else:
-            session_fd, owns_session_fd = self._active_or_open_session_fd(create=False)
-            try:
-                fd = self._accounting_fd_at_locked(session_fd)
-            finally:
-                if owns_session_fd:
-                    os.close(session_fd)
-        try:
-            metadata = os.fstat(fd)
-            if metadata.st_nlink != 1:
-                raise OSError("Refusing hard-linked artifact accounting path")
-            if metadata.st_size > _MAX_ACCOUNTING_FILE_BYTES:
-                raise ValueError("artifact accounting file is too large")
-            return _ArtifactAccounting.from_bytes(_read_all_fd(fd))
-        finally:
-            if close_fd:
-                os.close(fd)
-
-    def _write_accounting_locked(self, accounting: _ArtifactAccounting) -> _ArtifactAccounting:
-        written = replace(accounting, revision=accounting.revision + 1)
-        payload = written.to_bytes()
-        if not _SUPPORTS_DESCRIPTOR_ARTIFACT_IO:
-            self._write_accounting_with_paths(payload)
-            return written
-        session_fd, owns_session_fd = self._active_or_open_session_fd(create=True)
-        try:
-            os.fchmod(session_fd, 0o700)
-            try:
-                fd = self._accounting_fd_at_locked(session_fd)
-            except FileNotFoundError:
-                self._replace_file_at(
-                    session_fd,
-                    _ACCOUNTING_FILENAME,
-                    payload,
-                )
-            else:
-                _rewrite_file_fd(fd, payload)
-        finally:
-            if owns_session_fd:
-                os.close(session_fd)
-        return written
-
-    def _write_accounting_with_paths(self, payload: bytes) -> None:
-        path = self._accounting_path()
-        if path_has_link_or_reparse(path):
-            raise OSError(f"Refusing symlinked artifact accounting path: {path}")
-        path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-        os.chmod(path.parent, 0o700)
-        try:
-            fd = os.open(path, _FILE_WRITE_FLAGS)
-        except FileNotFoundError:
-            self._replace_file_with_paths(path, payload)
-            return
-        try:
-            if not hasattr(os, "fchmod"):
-                if path_has_link_or_reparse(path):
-                    raise OSError(f"Refusing symlinked artifact accounting path: {path}")
-                os.chmod(path, 0o600)
-            _rewrite_file_fd(fd, payload)
-        finally:
-            os.close(fd)
-
-    def _ref_stored_bytes_locked(  # noqa: C901, PLR0912 - explicit no-follow traversal
-        self,
-        ref: str,
-    ) -> int:
-        if not _SUPPORTS_DESCRIPTOR_ARTIFACT_IO:
-            return self._regular_path_size(self._ref_path(ref))
-        try:
-            session_fd, owns_session_fd = self._active_or_open_session_fd(create=False)
-        except FileNotFoundError:
-            return 0
-        try:
-            try:
-                shard_fd = self._open_shard(session_fd, ref, create=False)
-            except FileNotFoundError:
-                shard_fd = None
-            except OSError as exc:
-                try:
-                    shard_metadata = os.stat(
-                        ref[:2],
-                        dir_fd=session_fd,
-                        follow_symlinks=False,
-                    )
-                except FileNotFoundError:
-                    shard_fd = None
-                except OSError:
-                    raise exc from None
-                else:
-                    if stat.S_ISLNK(shard_metadata.st_mode) or not stat.S_ISDIR(
-                        shard_metadata.st_mode
-                    ):
-                        shard_fd = None
-                    else:
-                        raise exc
-            if shard_fd is None:
-                return 0
-            try:
-                return self._regular_file_size_at(shard_fd, f"{ref}.bin")
-            finally:
-                os.close(shard_fd)
-        finally:
-            if owns_session_fd:
-                os.close(session_fd)
-
-    @staticmethod
-    def _regular_file_size_at(directory_fd: int, name: str) -> int:
-        try:
-            fd = _open_regular_at(directory_fd, name)
-        except FileNotFoundError:
-            return 0
-        except OSError as exc:
-            try:
-                metadata = os.stat(name, dir_fd=directory_fd, follow_symlinks=False)
-            except FileNotFoundError:
-                return 0
-            except OSError:
-                raise exc from None
-            if stat.S_ISLNK(metadata.st_mode) or not stat.S_ISREG(metadata.st_mode):
-                return 0
-            raise
-        try:
-            return os.fstat(fd).st_size
-        finally:
-            os.close(fd)
-
-    def _regular_path_size(self, path: Path) -> int:
-        if path_has_link_or_reparse(path):
-            if path_is_link_or_reparse(path):
-                return 0
-            raise OSError(f"Refusing unsafe artifact path: {path}")
-        try:
-            metadata = path.lstat()
-        except FileNotFoundError:
-            return 0
-        if not stat.S_ISREG(metadata.st_mode):
-            return 0
-        return metadata.st_size
-
-    def _ensure_artifacts_dir(self) -> None:
-        if _SUPPORTS_DESCRIPTOR_ARTIFACT_IO:
-            artifacts_fd = open_directory_chain(self._artifacts_dir, create=True)
-            try:
-                os.fchmod(artifacts_fd, 0o700)
-            finally:
-                os.close(artifacts_fd)
-            return
-        if path_has_link_or_reparse(self._artifacts_dir):
-            raise OSError(f"Refusing symlinked artifact root: {self._artifacts_dir}")
-        self._artifacts_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
-        os.chmod(self._artifacts_dir, 0o700)
-
-    def _delete_ref_locked(self, ref: str) -> None:
-        if not _SUPPORTS_DESCRIPTOR_ARTIFACT_IO:
-            self._delete_with_paths(ref)
-            self._delete_cleanup_token_with_paths(ref)
-            self._delete_managed_artifact_epoch_with_paths(ref)
-            return
-        try:
-            session_fd, owns_session_fd = self._active_or_open_session_fd(create=False)
-        except (NotImplementedError, OSError):
-            return
-        try:
-            try:
-                shard_fd = self._open_shard(session_fd, ref, create=False)
-            except OSError:
-                shard_fd = None
-            if shard_fd is not None:
-                try:
-                    self._delete_name(shard_fd, f"{ref}.bin")
-                    self._unlink_name(shard_fd, f"{ref}.token")
-                    self._unlink_name(shard_fd, f"{ref}{_MANAGED_ARTIFACT_SUFFIX}")
-                finally:
-                    os.close(shard_fd)
-        finally:
-            if owns_session_fd:
-                os.close(session_fd)
-
-    def _read_artifact_epoch_locked(self) -> str | None:
-        if not _SUPPORTS_DESCRIPTOR_ARTIFACT_IO:
-            path = self._dir / _ARTIFACT_EPOCH_FILENAME
-            if path_has_link_or_reparse(path):
-                raise OSError(f"Refusing unsafe artifact epoch path: {path}")
-            try:
-                metadata = path.lstat()
-            except FileNotFoundError:
-                return None
-            if (
-                not stat.S_ISREG(metadata.st_mode)
-                or metadata.st_nlink != 1
-                or metadata.st_size > _MAX_ARTIFACT_EPOCH_FILE_BYTES
-            ):
-                raise ValueError("invalid artifact epoch metadata")
-            return _artifact_epoch_from_bytes(path.read_bytes())
-        session_fd, owns_session_fd = self._active_or_open_session_fd(create=True)
-        try:
-            try:
-                return self._read_artifact_epoch_at(session_fd, _ARTIFACT_EPOCH_FILENAME)
-            except FileNotFoundError:
-                return None
-        finally:
-            if owns_session_fd:
-                os.close(session_fd)
-
-    def _effective_artifact_epoch_locked(self) -> str | None:
-        retirement = self._read_artifact_retirement_intent_locked()
-        if retirement is not None:
-            return retirement[1]
-        return self._read_artifact_epoch_locked()
-
-    def _write_artifact_epoch_locked(self, epoch: str) -> None:
-        payload = _artifact_epoch_payload(epoch)
-        if not _SUPPORTS_DESCRIPTOR_ARTIFACT_IO:
-            self._replace_file_with_paths(self._dir / _ARTIFACT_EPOCH_FILENAME, payload)
-            return
-        session_fd, owns_session_fd = self._active_or_open_session_fd(create=True)
-        try:
-            self._replace_file_at(session_fd, _ARTIFACT_EPOCH_FILENAME, payload)
-        finally:
-            if owns_session_fd:
-                os.close(session_fd)
-
-    def _write_artifact_retirement_intent_locked(
-        self,
-        retiring_epoch: str | None,
-        replacement_epoch: str,
-    ) -> None:
-        payload = _artifact_retirement_payload(retiring_epoch, replacement_epoch)
-        if not _SUPPORTS_DESCRIPTOR_ARTIFACT_IO:
-            self._replace_file_with_paths(
-                self._dir / _ARTIFACT_RETIREMENT_FILENAME,
-                payload,
-            )
-            return
-        session_fd, owns_session_fd = self._active_or_open_session_fd(create=True)
-        try:
-            self._replace_file_at(
-                session_fd,
-                _ARTIFACT_RETIREMENT_FILENAME,
-                payload,
-            )
-        finally:
-            if owns_session_fd:
-                os.close(session_fd)
-
-    def _read_artifact_retirement_intent_locked(self) -> tuple[str | None, str] | None:
-        if not _SUPPORTS_DESCRIPTOR_ARTIFACT_IO:
-            path = self._dir / _ARTIFACT_RETIREMENT_FILENAME
-            if path_has_link_or_reparse(path):
-                raise OSError(f"Refusing unsafe artifact retirement path: {path}")
-            try:
-                metadata = path.lstat()
-            except FileNotFoundError:
-                return None
-            if (
-                not stat.S_ISREG(metadata.st_mode)
-                or metadata.st_nlink != 1
-                or metadata.st_size > _MAX_ARTIFACT_EPOCH_FILE_BYTES
-            ):
-                raise ValueError("invalid artifact retirement metadata")
-            return _artifact_retirement_from_bytes(path.read_bytes())
-        session_fd, owns_session_fd = self._active_or_open_session_fd(create=True)
-        try:
-            try:
-                fd = _open_regular_at(session_fd, _ARTIFACT_RETIREMENT_FILENAME)
-            except FileNotFoundError:
-                return None
-            try:
-                metadata = os.fstat(fd)
-                if metadata.st_nlink != 1 or metadata.st_size > _MAX_ARTIFACT_EPOCH_FILE_BYTES:
-                    raise ValueError("invalid artifact retirement metadata")
-                return _artifact_retirement_from_bytes(_read_all_fd(fd))
-            finally:
-                os.close(fd)
-        finally:
-            if owns_session_fd:
-                os.close(session_fd)
-
-    def _delete_artifact_retirement_intent_locked(self) -> None:
-        if not _SUPPORTS_DESCRIPTOR_ARTIFACT_IO:
-            path = self._dir / _ARTIFACT_RETIREMENT_FILENAME
-            if path_has_link_or_reparse(path):
-                raise OSError(f"Refusing unsafe artifact retirement path: {path}")
-            path.unlink(missing_ok=True)
-            return
-        session_fd, owns_session_fd = self._active_or_open_session_fd(create=True)
-        try:
-            if not self._unlink_name(session_fd, _ARTIFACT_RETIREMENT_FILENAME):
-                raise OSError("Could not clear artifact retirement intent")
-        finally:
-            if owns_session_fd:
-                os.close(session_fd)
-
-    def _write_managed_artifact_epoch_locked(self, ref: str, epoch: str | None) -> bool:
-        payload = _artifact_epoch_payload(epoch)
-        try:
-            if not _SUPPORTS_DESCRIPTOR_ARTIFACT_IO:
-                self._replace_file_with_paths(self._managed_artifact_epoch_path(ref), payload)
-                return True
-            session_fd, owns_session_fd = self._active_or_open_session_fd(create=True)
-            try:
-                shard_fd = self._open_shard(session_fd, ref, create=True)
-                try:
-                    self._replace_file_at(
-                        shard_fd,
-                        f"{ref}{_MANAGED_ARTIFACT_SUFFIX}",
-                        payload,
-                    )
-                finally:
-                    os.close(shard_fd)
-            finally:
-                if owns_session_fd:
-                    os.close(session_fd)
-        except (NotImplementedError, OSError):
-            logger.warning("Artifact ownership write failed for ref=%s", ref, exc_info=True)
-            return False
-        return True
-
-    def _delete_managed_artifact_epoch_locked(self, ref: str) -> bool:
-        if not _SUPPORTS_DESCRIPTOR_ARTIFACT_IO:
-            return self._delete_managed_artifact_epoch_with_paths(ref)
-        try:
-            session_fd, owns_session_fd = self._active_or_open_session_fd(create=False)
-        except FileNotFoundError:
-            return True
-        try:
-            try:
-                shard_fd = self._open_shard(session_fd, ref, create=False)
-            except FileNotFoundError:
-                return True
-            try:
-                return self._unlink_name(shard_fd, f"{ref}{_MANAGED_ARTIFACT_SUFFIX}")
-            finally:
-                os.close(shard_fd)
-        finally:
-            if owns_session_fd:
-                os.close(session_fd)
-
-    def _managed_artifact_epochs_locked(self) -> dict[str, str | None]:
-        if not _SUPPORTS_DESCRIPTOR_ARTIFACT_IO:
-            return self._managed_artifact_epochs_with_paths()
-        try:
-            session_fd, owns_session_fd = self._active_or_open_session_fd(create=False)
-        except FileNotFoundError:
-            return {}
-        managed: dict[str, str | None] = {}
-        try:
-            with os.scandir(session_fd) as entries:
-                for entry in entries:
-                    managed.update(self._managed_artifact_epochs_in_shard(session_fd, entry))
-        finally:
-            if owns_session_fd:
-                os.close(session_fd)
-        return managed
-
-    def _managed_artifact_epochs_in_shard(
-        self,
-        session_fd: int,
-        entry: os.DirEntry[str],
-    ) -> dict[str, str | None]:
-        if len(entry.name) != 2 or any(char not in "0123456789abcdef" for char in entry.name):
-            return {}
-        try:
-            metadata = entry.stat(follow_symlinks=False)
-        except OSError:
-            return {}
-        if stat.S_ISLNK(metadata.st_mode) or not stat.S_ISDIR(metadata.st_mode):
-            return {}
-        try:
-            shard_fd = os.open(
-                entry.name,
-                DIRECTORY_OPEN_FLAGS,
-                dir_fd=session_fd,
-            )
-        except OSError:
-            return {}
-        managed: dict[str, str | None] = {}
-        try:
-            with os.scandir(shard_fd) as shard_entries:
-                for child in shard_entries:
-                    if not child.name.endswith(_MANAGED_ARTIFACT_SUFFIX):
-                        continue
-                    ref = child.name.removesuffix(_MANAGED_ARTIFACT_SUFFIX)
-                    if not _is_sha256_ref(ref) or ref[:2] != entry.name:
-                        continue
-                    try:
-                        managed[ref] = self._read_artifact_epoch_at(shard_fd, child.name)
-                    except (OSError, ValueError):
-                        logger.warning(
-                            "Artifact ownership metadata is invalid for ref=%s; preserving",
-                            ref,
-                            exc_info=True,
-                        )
-        finally:
-            os.close(shard_fd)
-        return managed
-
-    @staticmethod
-    def _read_artifact_epoch_at(directory_fd: int, name: str) -> str | None:
-        fd = _open_regular_at(directory_fd, name)
-        try:
-            metadata = os.fstat(fd)
-            if metadata.st_nlink != 1 or metadata.st_size > _MAX_ARTIFACT_EPOCH_FILE_BYTES:
-                raise ValueError("invalid artifact ownership metadata")
-            return _artifact_epoch_from_bytes(_read_all_fd(fd))
-        finally:
-            os.close(fd)
-
-    def _create_cleanup_token_locked(self, ref: str, cleanup_token: str) -> bool:
-        payload = cleanup_token.encode("ascii")
-        try:
-            if not _SUPPORTS_DESCRIPTOR_ARTIFACT_IO:
-                self._create_cleanup_token_with_paths(ref, payload)
-            else:
-                session_fd, owns_session_fd = self._active_or_open_session_fd(create=True)
-                try:
-                    shard_fd = self._open_shard(session_fd, ref, create=True)
-                    try:
-                        name = f"{ref}.token"
-                        try:
-                            _create_exclusive_file(name, payload, dir_fd=shard_fd)
-                        except FileExistsError:
-                            if not self._unlink_name(shard_fd, name):
-                                raise OSError(
-                                    "Could not revoke stale artifact cleanup token"
-                                ) from None
-                            _create_exclusive_file(name, payload, dir_fd=shard_fd)
-                    finally:
-                        os.close(shard_fd)
-                finally:
-                    if owns_session_fd:
-                        os.close(session_fd)
-        except (NotImplementedError, OSError):
-            logger.warning("Artifact token write failed for ref=%s", ref, exc_info=True)
-            return False
-        return True
-
-    def _revoke_cleanup_token_locked(self, ref: str) -> bool:
-        if not _SUPPORTS_DESCRIPTOR_ARTIFACT_IO:
-            return self._delete_cleanup_token_with_paths(ref)
-        try:
-            session_fd, owns_session_fd = self._active_or_open_session_fd(create=False)
-        except FileNotFoundError:
-            return True
-        except (NotImplementedError, OSError):
-            return False
-        try:
-            try:
-                shard_fd = self._open_shard(session_fd, ref, create=False)
-            except FileNotFoundError:
-                return True
-            except OSError:
-                return False
-            try:
-                return self._unlink_name(shard_fd, f"{ref}.token")
-            finally:
-                os.close(shard_fd)
-        finally:
-            if owns_session_fd:
-                os.close(session_fd)
-
-    def _read_cleanup_token_locked(self, ref: str) -> str | None:
-        if not _SUPPORTS_DESCRIPTOR_ARTIFACT_IO:
-            return self._read_cleanup_token_with_paths(ref)
-        try:
-            session_fd, owns_session_fd = self._active_or_open_session_fd(create=False)
-            try:
-                shard_fd = self._open_shard(session_fd, ref, create=False)
-                try:
-                    token_fd = _open_regular_at(shard_fd, f"{ref}.token")
-                finally:
-                    os.close(shard_fd)
-            finally:
-                if owns_session_fd:
-                    os.close(session_fd)
-        except (NotImplementedError, OSError):
-            return None
-        try:
-            metadata = os.fstat(token_fd)
-            if metadata.st_nlink != 1 or metadata.st_size > 64:
-                return None
-            token = _read_all_fd(token_fd).decode("ascii")
-            return token if _is_cleanup_token(token) else None
-        except (OSError, UnicodeDecodeError):
-            return None
-        finally:
-            os.close(token_fd)
-
-    @staticmethod
-    def _unlink_name(directory_fd: int, name: str) -> bool:
-        try:
-            os.unlink(name, dir_fd=directory_fd)
-        except FileNotFoundError:
-            return True
-        except OSError:
-            return False
-        return True
-
-    def close(self) -> None:
-        if self._owner_pid != os.getpid():
-            # Defensive fallback for runtimes without ``register_at_fork``:
-            # do not touch a possibly inherited locked mutex or reused fd.
-            self._accounting_fd = None
-            return
-        with self._lock:
-            self._close_accounting_fd_locked()
-
-    def __del__(self) -> None:
-        try:
-            cached = self._accounting_fd
-            if cached is not None and cached[0] == os.getpid():
-                self._accounting_fd = None
-                if _descriptor_matches(cached[1]):
-                    os.close(cached[1][0])
-        except (AttributeError, OSError):
-            pass
-
-    @staticmethod
-    def _open_shard(session_fd: int, ref: str, *, create: bool) -> int:
-        if create:
-            try:
-                os.mkdir(ref[:2], mode=0o700, dir_fd=session_fd)
-            except FileExistsError:
-                pass
-        shard_fd = os.open(ref[:2], DIRECTORY_OPEN_FLAGS, dir_fd=session_fd)
-        if create:
-            os.fchmod(shard_fd, 0o700)
-        return shard_fd
-
-    def _open_ref_fd(self, ref: str) -> int:
-        if not _is_sha256_ref(ref):
-            raise FileNotFoundError(ref)
-        if not _SUPPORTS_DESCRIPTOR_ARTIFACT_IO:
-            return self._open_ref_with_paths(ref)
-        session_fd, owns_session_fd = self._active_or_open_session_fd(create=False)
-        try:
-            shard_fd = self._open_shard(session_fd, ref, create=False)
-            try:
-                return _open_regular_at(shard_fd, f"{ref}.bin")
-            finally:
-                os.close(shard_fd)
-        finally:
-            if owns_session_fd:
-                os.close(session_fd)
-
-    def _delete_name(self, directory_fd: int, name: str) -> None:
-        try:
-            fd = _open_regular_at(directory_fd, name)
-        except OSError:
-            try:
-                named = os.stat(name, dir_fd=directory_fd, follow_symlinks=False)
-            except OSError:
-                return
-            if not stat.S_ISLNK(named.st_mode):
-                return
-        else:
-            os.close(fd)
-        try:
-            os.unlink(name, dir_fd=directory_fd)
-        except OSError:
-            return
-
-    def _stored_bytes(self) -> int:
-        if not _SUPPORTS_DESCRIPTOR_ARTIFACT_IO:
-            return self._stored_bytes_with_paths()
-        try:
-            session_fd, owns_session_fd = self._active_or_open_session_fd(create=False)
-        except FileNotFoundError:
-            return 0
-        total = 0
-        try:
-            with os.scandir(session_fd) as entries:
-                for entry in entries:
-                    try:
-                        metadata = entry.stat(follow_symlinks=False)
-                    except FileNotFoundError:
-                        continue
-                    if stat.S_ISLNK(metadata.st_mode) or not stat.S_ISDIR(metadata.st_mode):
-                        continue
-                    try:
-                        shard_fd = os.open(
-                            entry.name,
-                            DIRECTORY_OPEN_FLAGS,
-                            dir_fd=session_fd,
-                        )
-                    except FileNotFoundError:
-                        continue
-                    try:
-                        with os.scandir(shard_fd) as shard_entries:
-                            for child in shard_entries:
-                                if not child.name.endswith(".bin"):
-                                    continue
-                                total += self._regular_file_size_at(shard_fd, child.name)
-                    finally:
-                        os.close(shard_fd)
-            return total
-        finally:
-            if owns_session_fd:
-                os.close(session_fd)
-
-    def _ref_path(self, ref: str) -> Path:
+    def _path(self, ref: str) -> Path:
         return self._dir / ref[:2] / f"{ref}.bin"
 
-    def _cleanup_token_path(self, ref: str) -> Path:
-        return self._dir / ref[:2] / f"{ref}.token"
-
-    def _managed_artifact_epoch_path(self, ref: str) -> Path:
-        return self._dir / ref[:2] / f"{ref}{_MANAGED_ARTIFACT_SUFFIX}"
-
-    def _accounting_path(self) -> Path:
-        return self._dir / _ACCOUNTING_FILENAME
-
-    def _open_ref_with_paths(self, ref: str) -> int:
-        path = self._ref_path(ref)
-        if path_has_link_or_reparse(path):
-            raise FileNotFoundError(ref)
-        fd = os.open(path, _FILE_OPEN_FLAGS)
-        try:
-            if stat.S_ISREG(os.fstat(fd).st_mode):
-                return fd
-        except BaseException:
-            os.close(fd)
-            raise
-        os.close(fd)
-        raise FileNotFoundError(ref)
-
-    def _put_with_paths(self, ref: str, payload: bytes) -> None:
-        # Descriptor-less platforms cannot close an external ancestor-swap
-        # race with Python's path APIs. This compatibility path assumes the
-        # configured data directory is caller-controlled, while rejecting any
-        # link/reparse point or metadata error visible at each checkpoint.
-        path = self._ref_path(ref)
-        if path_has_link_or_reparse(path):
-            raise OSError(f"Refusing symlinked artifact path: {path}")
-        self._dir.mkdir(parents=True, exist_ok=True, mode=0o700)
-        os.chmod(self._dir, 0o700)
-        path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-        os.chmod(path.parent, 0o700)
-        if path_has_link_or_reparse(path):
-            raise OSError(f"Refusing symlinked artifact path: {path}")
-        self._replace_file_with_paths(path, payload)
-
-    def _replace_file_with_paths(
-        self,
-        path: Path,
-        payload: bytes,
-    ) -> None:
-        if path_has_link_or_reparse(path):
-            raise OSError(f"Refusing symlinked artifact path: {path}")
-        path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-        os.chmod(path.parent, 0o700)
-        tmp = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
-        try:
-            with tmp.open("xb") as stream:
-                if stream.write(payload) != len(payload):
-                    raise OSError("Artifact write was incomplete")
-                os.chmod(tmp, 0o600)
-            os.replace(tmp, path)
-        except BaseException:
-            try:
-                tmp.unlink()
-            except OSError:
-                pass
-            raise
-
-    def _read_cleanup_token_with_paths(self, ref: str) -> str | None:
-        path = self._cleanup_token_path(ref)
-        try:
-            if path_has_link_or_reparse(path) or not path.is_file():
-                return None
-            metadata = path.stat()
-            if metadata.st_nlink != 1 or metadata.st_size > 64:
-                return None
-            token = path.read_text(encoding="ascii")
-        except (OSError, UnicodeDecodeError):
+    def _open(self, ref: str) -> int | None:
+        if not is_artifact_ref(ref):
             return None
-        return token if _is_cleanup_token(token) else None
-
-    def _create_cleanup_token_with_paths(self, ref: str, payload: bytes) -> None:
-        path = self._cleanup_token_path(ref)
-        if path_has_link_or_reparse(path):  # noqa: SIM102 nested branches preserve decision context
-            if not self._delete_cleanup_token_with_paths(ref):
-                raise OSError(f"Refusing symlinked artifact cleanup token: {path}")
-        path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-        os.chmod(path.parent, 0o700)
         try:
-            _create_exclusive_file(path, payload)
-        except FileExistsError:
-            if not self._delete_cleanup_token_with_paths(ref):
-                raise OSError(f"Could not revoke stale artifact cleanup token: {path}") from None
-            _create_exclusive_file(path, payload)
-
-    def _delete_cleanup_token_with_paths(self, ref: str) -> bool:
-        path = self._cleanup_token_path(ref)
-        try:
-            if path_has_link_or_reparse(path):
-                if path_is_link_or_reparse(path):
-                    path.unlink()
-                    return True
-                return False
-            path.unlink()
-        except FileNotFoundError:
-            return True
+            return open_file(self._path(ref))
         except OSError:
+            return None
+
+    def get(self, ref: str) -> bytes | None:
+        return self.get_head_tail(ref, byte_cap=0)
+
+    def get_head_tail(self, ref: str, *, byte_cap: int, align: int = 1) -> bytes | None:
+        fd = self._open(ref)
+        if fd is None:
+            return None
+        try:
+            with open(fd, "rb") as file:
+                head, tail = _head_and_tail(os.fstat(fd).st_size, byte_cap, align)
+                data = file.read(head.stop)
+                file.seek(tail.start)
+                return data + file.read(tail.stop - tail.start)
+        except OSError:
+            return None
+
+    def has(self, ref: str) -> bool:
+        fd = self._open(ref)
+        if fd is None:
             return False
+        os.close(fd)
         return True
 
-    def _delete_managed_artifact_epoch_with_paths(self, ref: str) -> bool:
-        path = self._managed_artifact_epoch_path(ref)
+    def _prepare(self) -> int:
+        stored = bytes_below(self._dir, ".bin")
+        mkdir_private(self._dir.parent)
+        mkdir_private(self._dir)
+        return stored
+
+    def _write(self, ref: str, payload: bytes) -> None:
+        write_file(self._path(ref), payload)
+
+    def _delete(self, ref: str) -> int | None:
+        fd = self._open(ref)
+        if fd is None:
+            return None
+        size = os.fstat(fd).st_size
+        os.close(fd)
         try:
-            if path_has_link_or_reparse(path):
-                if path_is_link_or_reparse(path):
-                    path.unlink()
-                    return True
-                return False
-            path.unlink()
-        except FileNotFoundError:
-            return True
+            delete_file(self._path(ref))
         except OSError:
-            return False
-        return True
+            logger.warning("Could not delete artifact %s", ref, exc_info=True)
+            return None
+        return size
 
-    def _managed_artifact_epochs_with_paths(self) -> dict[str, str | None]:
-        if path_has_link_or_reparse(self._dir):
-            raise OSError(f"Refusing unsafe artifact session path: {self._dir}")
-        try:
-            metadata = self._dir.lstat()
-        except FileNotFoundError:
-            return {}
-        if not stat.S_ISDIR(metadata.st_mode):
-            raise OSError(f"Artifact session path is not a directory: {self._dir}")
-        managed: dict[str, str | None] = {}
-        candidates = self._dir.glob(f"*/*{_MANAGED_ARTIFACT_SUFFIX}")
-        for path in candidates:
-            ref = path.name.removesuffix(_MANAGED_ARTIFACT_SUFFIX)
-            if not _is_sha256_ref(ref) or path.parent.name != ref[:2]:
-                continue
-            try:
-                if path_has_link_or_reparse(path):
-                    continue
-                marker_metadata = path.stat()
-                if (
-                    not stat.S_ISREG(marker_metadata.st_mode)
-                    or marker_metadata.st_nlink != 1
-                    or marker_metadata.st_size > _MAX_ARTIFACT_EPOCH_FILE_BYTES
-                ):
-                    continue
-                managed[ref] = _artifact_epoch_from_bytes(path.read_bytes())
-            except (OSError, ValueError):
-                logger.warning(
-                    "Artifact ownership metadata is invalid for ref=%s; preserving",
-                    ref,
-                    exc_info=True,
-                )
-        return managed
+    def close(self) -> None:
+        pass
 
-    def _delete_with_paths(self, ref: str) -> None:
-        path = self._ref_path(ref)
-        try:
-            if path_has_link_or_reparse(path):
-                if path_is_link_or_reparse(path):
-                    path.unlink()
-                return
-            if path.is_file():
-                path.unlink()
-        except OSError:
-            return
 
-    def _stored_bytes_with_paths(self) -> int:  # noqa: C901 - fail-closed traversal
-        if path_has_link_or_reparse(self._dir):
-            raise OSError(f"Refusing unsafe artifact session path: {self._dir}")
-        try:
-            metadata = self._dir.lstat()
-        except FileNotFoundError:
-            return 0
-        if not stat.S_ISDIR(metadata.st_mode):
-            raise OSError(f"Artifact session path is not a directory: {self._dir}")
-        total = 0
-        pending = [self._dir]
-        while pending:
-            directory = pending.pop()
-            try:
-                entries = os.scandir(directory)
-            except FileNotFoundError:
-                continue
-            with entries:
-                for entry in entries:
-                    try:
-                        metadata = entry.stat(follow_symlinks=False)
-                    except FileNotFoundError:
-                        continue
-                    if metadata_is_link_or_reparse(metadata):
-                        continue
-                    if stat.S_ISDIR(metadata.st_mode):
-                        pending.append(Path(entry.path))
-                        continue
-                    if entry.name.endswith(".bin") and stat.S_ISREG(metadata.st_mode):
-                        total += metadata.st_size
-        return total
+def remove_session_artifacts(root: Path, session_id: str) -> None:
+    """Delete the artifacts of a session. A link stays, and so does what it points to."""
+    folder = root / "artifacts" / session_id
+    if path_is_link_or_reparse(folder.parent) or path_is_link_or_reparse(folder):
+        return
+    try:
+        shutil.rmtree(folder)
+    except FileNotFoundError:
+        pass
+    except OSError:
+        logger.warning("Could not delete the artifacts in %s", folder, exc_info=True)

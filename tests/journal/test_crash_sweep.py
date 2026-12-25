@@ -5,7 +5,6 @@ from __future__ import annotations
 import hashlib
 import os
 import select
-import shutil
 import sqlite3
 import subprocess
 import sys
@@ -82,7 +81,7 @@ def _crash_one(
     j._release_live_journal()
 
 
-def _crash_with_managed_artifacts(session_id: str, data_dir) -> tuple[str, str]:
+def _crash_with_artifacts(session_id: str, data_dir) -> tuple[str, str]:
     journal = SqliteJournal(session_id, data_dir=data_dir)
     store = FilesystemArtifactStore(session_id, data_dir=data_dir)
     committed_ref = store.put(b"committed crash artifact")
@@ -129,8 +128,7 @@ def _crash_with_incomplete_artifact_snapshot(session_id: str, data_dir) -> tuple
         journal._conn.close()
         journal._closed = True
     journal._release_live_journal()
-    store._ref_path(missing_ref).unlink()
-    store.close()
+    store.delete(missing_ref)
     return missing_ref, available_ref
 
 
@@ -178,141 +176,47 @@ def test_crash_dump_snapshots_artifacts_away_from_reused_session(tmp_path) -> No
     copied = snapshot / ref[:2] / f"{ref}.bin"
     assert copied.read_bytes() == payload
 
-    # A future session is free to remove/recreate its own artifact root;
-    # that cannot make this crash dump's post-mortem blobs disappear.
-    shutil.rmtree(tmp_path / "artifacts" / session_id)
-    assert copied.read_bytes() == payload
+
+def _artifact_files(tmp_path) -> list[str]:
+    return sorted(path.stem for path in (tmp_path / "artifacts").rglob("*.bin"))
 
 
-def test_different_session_sweep_retires_crashed_live_artifacts(tmp_path) -> None:
-    committed_ref, orphan_ref = _crash_with_managed_artifacts("unique-old", tmp_path)
+def test_a_sweep_moves_the_artifacts_of_a_crashed_session_into_the_dump(tmp_path) -> None:
+    committed_ref, _orphan_ref = _crash_with_artifacts("unique-old", tmp_path)
+
     sweep_schedule._clear_crash_sweep_states()
+    SqliteJournal("unique-new", data_dir=tmp_path).close()
 
-    fresh = SqliteJournal("unique-new", data_dir=tmp_path)
-    fresh.close()
-
-    crash_path = tmp_path / "crash-dumps" / "unique-old.sqlite"
-    copied = crash_dump_artifact_root(crash_path) / committed_ref[:2] / f"{committed_ref}.bin"
-    assert copied.read_bytes() == b"committed crash artifact"
-    old_store = FilesystemArtifactStore("unique-old", data_dir=tmp_path)
-    try:
-        assert old_store.has(committed_ref) is False
-        assert old_store.has(orphan_ref) is False
-        assert old_store._current_bytes == 0
-    finally:
-        old_store.close()
-    assert FilesystemArtifactStore._pending_journal_retirements(tmp_path) == ()
+    dump = crash_dump_artifact_root(tmp_path / "crash-dumps" / "unique-old.sqlite")
+    assert [path.stem for path in dump.rglob("*.bin")] == [committed_ref]
+    assert _artifact_files(tmp_path) == []
 
 
-def test_sweep_retries_retirement_after_source_journal_is_gone(
-    tmp_path,
-    monkeypatch: pytest.MonkeyPatch,
+def test_a_later_sweep_removes_what_an_interrupted_one_left(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    committed_ref, orphan_ref = _crash_with_managed_artifacts("retry-old", tmp_path)
-    original_complete = FilesystemArtifactStore._complete_journal_retirement
-    monkeypatch.setattr(
-        FilesystemArtifactStore,
-        "_complete_journal_retirement",
-        lambda self: False,
-    )
+    refs = _crash_with_artifacts("old", tmp_path)
+    staged = FilesystemArtifactStore("no-journal-yet", data_dir=tmp_path).put(b"staged")
+    with monkeypatch.context() as patch:
+        patch.setattr(crash_sweep_module, "remove_session_artifacts", lambda *_args: None)
+        assert sweep_crashed_journals(tmp_path) == 1
+    assert _artifact_files(tmp_path) == sorted([*refs, staged])
 
-    assert sweep_crashed_journals(tmp_path) == 1
-    assert not (tmp_path / "journals" / "retry-old.sqlite").exists()
-    leaked = FilesystemArtifactStore("retry-old", data_dir=tmp_path)
-    try:
-        assert leaked.has(committed_ref)
-        assert leaked.has(orphan_ref)
-    finally:
-        leaked.close()
-    assert FilesystemArtifactStore._pending_journal_retirements(tmp_path) == ("retry-old",)
-
-    monkeypatch.setattr(
-        FilesystemArtifactStore,
-        "_complete_journal_retirement",
-        original_complete,
-    )
     assert sweep_crashed_journals(tmp_path) == 0
-    retired = FilesystemArtifactStore("retry-old", data_dir=tmp_path)
-    try:
-        assert retired.has(committed_ref) is False
-        assert retired.has(orphan_ref) is False
-        assert retired._current_bytes == 0
-    finally:
-        retired.close()
-    assert FilesystemArtifactStore._pending_journal_retirements(tmp_path) == ()
+
+    assert _artifact_files(tmp_path) == [staged]
 
 
-def test_retirement_prepare_failure_keeps_source_for_retry(
-    tmp_path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    committed_ref, orphan_ref = _crash_with_managed_artifacts("prepare-retry", tmp_path)
-    original_write_epoch = FilesystemArtifactStore._write_artifact_epoch_locked
-
-    def fail_epoch_write(self, epoch: str) -> None:
-        raise OSError("injected epoch rotation failure")
-
-    monkeypatch.setattr(
-        FilesystemArtifactStore,
-        "_write_artifact_epoch_locked",
-        fail_epoch_write,
-    )
-    assert sweep_crashed_journals(tmp_path) == 0
-    assert (tmp_path / "journals" / "prepare-retry.sqlite").exists()
-    assert not (tmp_path / "crash-dumps" / "prepare-retry.sqlite").exists()
-    assert FilesystemArtifactStore._pending_journal_retirements(tmp_path) == ("prepare-retry",)
-
-    monkeypatch.setattr(
-        FilesystemArtifactStore,
-        "_write_artifact_epoch_locked",
-        original_write_epoch,
-    )
+def test_a_sweep_keeps_the_artifacts_of_a_session_that_uses_an_old_id_again(tmp_path) -> None:
+    _crash_one("reused", tmp_path)
     assert sweep_crashed_journals(tmp_path) == 1
-    assert not (tmp_path / "journals" / "prepare-retry.sqlite").exists()
-    store = FilesystemArtifactStore("prepare-retry", data_dir=tmp_path)
-    try:
-        assert store.has(committed_ref) is False
-        assert store.has(orphan_ref) is False
-        assert store._current_bytes == 0
-    finally:
-        store.close()
-    assert FilesystemArtifactStore._pending_journal_retirements(tmp_path) == ()
 
+    journal = SqliteJournal("reused", data_dir=tmp_path)
+    ref = FilesystemArtifactStore("reused", data_dir=tmp_path).put(b"live audio")
+    sweep_crashed_journals(tmp_path)
 
-def test_same_id_reopen_completes_deferred_artifact_retirement(
-    tmp_path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    committed_ref, orphan_ref = _crash_with_managed_artifacts("retry-same", tmp_path)
-    original_complete = FilesystemArtifactStore._complete_journal_retirement
-    monkeypatch.setattr(
-        FilesystemArtifactStore,
-        "_complete_journal_retirement",
-        lambda self: False,
-    )
-    assert sweep_crashed_journals(tmp_path) == 1
-    monkeypatch.setattr(
-        FilesystemArtifactStore,
-        "_complete_journal_retirement",
-        original_complete,
-    )
-    prestaged = FilesystemArtifactStore("retry-same", data_dir=tmp_path)
-    replacement_ref = prestaged.put(b"replacement session artifact")
-    prestaged.close()
-
-    reopened = SqliteJournal("retry-same", data_dir=tmp_path)
-    try:
-        store = FilesystemArtifactStore("retry-same", data_dir=tmp_path)
-        try:
-            assert store.has(committed_ref) is False
-            assert store.has(orphan_ref) is False
-            assert store.get(replacement_ref) == b"replacement session artifact"
-            assert store._current_bytes == len(b"replacement session artifact")
-        finally:
-            store.close()
-        assert FilesystemArtifactStore._pending_journal_retirements(tmp_path) == ()
-    finally:
-        reopened.close()
+    assert _artifact_files(tmp_path) == [ref]
+    journal.close()
 
 
 def test_crash_dump_does_not_snapshot_artifacts_through_parent_symlink(tmp_path) -> None:
@@ -343,11 +247,7 @@ def test_artifact_snapshot_rejects_symlinked_source_ancestor(tmp_path) -> None:
     ref = hashlib.sha256(payload).hexdigest()
     _crash_one(session_id, tmp_path, input_ref=ref)
     artifacts = tmp_path / "artifacts"
-    artifacts.mkdir(exist_ok=True)
-    # Journal startup may create live artifact-epoch metadata even when no
-    # payload has been published. Replace that managed directory with the
-    # unsafe ancestor this regression is intended to exercise.
-    shutil.rmtree(artifacts / session_id)
+    artifacts.mkdir()
     outside = tmp_path / "outside"
     shard = outside / ref[:2]
     shard.mkdir(parents=True)
@@ -840,13 +740,11 @@ def test_failed_source_removal_does_not_accumulate_duplicate_dumps(
 
     assert source.exists()
     assert list((tmp_path / "crash-dumps").iterdir()) == []
-    assert FilesystemArtifactStore._pending_journal_retirements(tmp_path) == ("stuck",)
 
     monkeypatch.setattr(crash_sweep_module, "_remove_journal", original_remove)
     assert sweep_crashed_journals(tmp_path) == 1
     assert not source.exists()
     assert (tmp_path / "crash-dumps" / "stuck.sqlite").exists()
-    assert FilesystemArtifactStore._pending_journal_retirements(tmp_path) == ()
 
 
 def test_sweep_promotes_orphan_when_pid_was_reused(tmp_path) -> None:
