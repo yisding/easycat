@@ -1,18 +1,17 @@
-"""Transport implementations for EasyCat.
+"""How audio gets in and out: one class per kind of connection.
 
-Provides LocalTransport (mic/speaker), WebSocketTransport, TwilioTransport,
-WebRTCTransport, and WebTransportTransport.
+``local`` is this computer's microphone and speaker. ``webrtc``, ``websocket`` and
+``webtransport`` reach a browser or another program, and ``twilio`` and ``telnyx`` carry
+the audio of a phone call. The servers that give each connection a session live in
+:mod:`easycat.server` and :mod:`easycat.telephony`.
 
-Also exports the building blocks for out-of-tree transports:
-``AudioQueueMixin`` (inbound audio queue, ``receive_audio`` iterator, and
-``TransportDegraded`` emission), ``ServerTransportBase`` (for transports that
-host a WebSocket server), and the ``TransportDegraded`` event itself. See
-``docs/extending/transport.md`` for the provider-author guide.
+To write your own, start from ``docs/extending/transport.md``. ``base`` has the parts:
+:class:`AudioQueueMixin` queues incoming audio and :class:`ServerTransportBase` hosts a
+WebSocket server. ``limits`` caps what a peer may send, and ``pacing`` keeps a sender
+from running ahead of the listener.
 
-Exports load lazily via PEP 562 so importing a single transport submodule
-(e.g. ``from easycat.transports.local import LocalTransportConfig``) does not
-drag in every other transport — keeping ``EasyConfig.mic(...)`` cold starts
-cheap for local-mic developers who never touch Twilio/WebRTC/WebTransport.
+A transport is imported only when it is accessed, so that a bot on the local microphone
+never loads the others.
 """
 
 from __future__ import annotations

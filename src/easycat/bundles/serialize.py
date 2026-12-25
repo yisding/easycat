@@ -18,6 +18,8 @@ import dataclasses
 from collections.abc import Mapping, Sequence
 from typing import Any
 
+from easycat.journal.sanitize import safe_config_snapshot
+
 
 def json_safe_value(value: Any) -> Any:
     """Recursively coerce *value* into a JSON-serializable structure.
@@ -68,15 +70,10 @@ def record_to_dict(record: Any) -> dict[str, Any]:
 def safe_config_snapshot_from_session(session: Any) -> dict[str, Any]:
     """Return the allowlisted, secret-redacted config snapshot for *session*.
 
-    Prefers ``_easycat_config`` (the original user-facing config) over
-    ``_config`` (the wired SessionParts holding live provider instances) so the
-    snapshot captures meaningful settings like debug mode, journal backend, and
-    turn-taking policy instead of ``<object at 0x…>`` repr strings.
+    A session that EasyCat built keeps the settings it was built from in
+    ``_easycat_config``. One made of ready parts has only ``_config``, whose
+    providers show as ``<object>``.
     """
-    try:
-        from easycat.journal.sanitize import safe_config_snapshot
-    except ImportError:
-        return {}
     config = getattr(session, "_easycat_config", None) or getattr(session, "_config", None)
     if config is None:
         return {}

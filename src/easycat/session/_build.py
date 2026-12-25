@@ -237,8 +237,8 @@ def _record_versions(journal: Any, session_id: str, providers: Providers, agent:
 def _settings_for_bundles(bot: Resolved) -> SimpleNamespace:
     """Copy the settings that a debug bundle may show.
 
-    A copy of a config does not follow a change the caller makes later. The bundle
-    reduces each provider to its name, so no key reaches it.
+    A copy of a config does not follow a change the caller makes later. The configs
+    still hold their keys here, and ``safe_config_snapshot`` masks them on export.
     """
     debug = bot.debug
     settings: dict[str, Any] = {

@@ -1,8 +1,11 @@
-"""TTS provider implementations for EasyCat.
+"""Text to speech: one module per provider, named after it.
 
-Exports load lazily via PEP 562 ``__getattr__`` so importing the
-package doesn't pull every provider SDK off disk — only the provider
-the caller actually touches.
+``factory`` is the table of providers, and :func:`create_tts` builds one from a name
+such as ``"cartesia/sonic-3"`` or from a config. A provider takes text and returns audio
+chunks. :class:`TTSBase` in ``base`` is the class to start your own from.
+
+A provider is imported only when it is accessed, so that ``import easycat.tts`` stays
+light.
 """
 
 from __future__ import annotations

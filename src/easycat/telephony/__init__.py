@@ -1,15 +1,20 @@
-"""EasyCat telephony features: DTMF, voicemail, outbound calls, screening, IVR.
+"""Phone calls: the servers a carrier connects to, and what a bot does on the line.
 
-The package root exposes the helpers an application typically wires up
-directly — TwiML helpers, the DTMF aggregator, the outbound call
-manager, voicemail policy, compliance/DNC helpers, and IVR navigation.
-Internal classifier types (state machines, fusion classifiers, screening
-pattern sets, etc.) live in their submodules; reach for them via the
-explicit module path when extending the pipeline.
+* Answering: ``twilio_server`` and ``telnyx_server`` take the carrier's webhook and its
+  audio stream. ``twilio_app`` and ``telnyx_app`` read their settings from the
+  environment, ``twiml`` and ``telnyx_webhooks`` speak each carrier's protocol, and
+  ``stream_tokens`` lets only the call's own stream in.
+* Calling: ``outbound`` places a call. ``call_state`` follows it, with ``voicemail``,
+  ``screening`` and ``ivr`` for whatever answers. ``compliance``, ``retry`` and
+  ``number_health`` decide whether and when to call.
+* During a call: ``dtmf`` reads the keys the caller presses, ``session_actions``
+  transfers or ends the call, and ``call_identity`` says who is on it.
 
-Exports load lazily via PEP 562 so importing a single telephony submodule
-(e.g. ``from easycat.telephony.dtmf import DTMFAggregatorConfig``) does not
-drag in the whole telephony stack — keeping non-telephony cold starts cheap.
+``config`` holds the settings, and ``wiring`` connects these parts to a session. The
+audio itself travels through :mod:`easycat.transports`.
+
+A module is imported only when it is accessed, so that a bot without a phone never loads
+them.
 """
 
 from __future__ import annotations

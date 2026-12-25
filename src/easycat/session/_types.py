@@ -1,4 +1,4 @@
-"""Session types: protocols, enums, and configuration dataclass."""
+"""Session types: the agent protocol, the policies, and :class:`SessionParts`."""
 
 from __future__ import annotations
 
@@ -196,8 +196,8 @@ class SessionParts:
     # Greeting synthesized automatically on the first
     # :class:`~easycat.events.CallAnswered` so the bot speaks first —
     # the canonical pattern for outbound calls and a common ask for
-    # inbound.  ``None`` (default) leaves the old behaviour (the agent
-    # speaks only after the first user utterance).  The greeting text
+    # inbound.  With ``None`` (default) the agent speaks only after the
+    # first user utterance.  The greeting text
     # flows through the configured TTS provider; callers that want
     # per-call templating (e.g. ``"Hi {caller_name}"``) can pass an
     # f-string formatted against ``session.call_identity``.

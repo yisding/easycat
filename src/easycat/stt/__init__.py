@@ -1,8 +1,12 @@
-"""Speech-to-text provider implementations for EasyCat.
+"""Speech to text: one module per provider, named after it.
 
-Exports load lazily via PEP 562 ``__getattr__`` so importing the
-package doesn't pull every provider SDK off disk — only the provider
-the caller actually touches.
+``factory`` is the table of providers, and :func:`create_stt` builds one from a name
+such as ``"deepgram/flux"`` or from a config. A provider takes audio chunks and emits
+partial and final transcripts. :class:`STTBase` in ``base`` is the class to start your
+own from.
+
+A provider is imported only when it is accessed, so that ``import easycat.stt`` stays
+light.
 """
 
 from __future__ import annotations

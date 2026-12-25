@@ -1,4 +1,26 @@
-"""Session: the core runtime for a single voice conversation."""
+"""One conversation, from the microphone to the speaker.
+
+A :class:`Session` holds one caller, one agent and the providers between them. This
+is the way of one turn, and the module to open for each step:
+
+1. ``_audio_router`` reads the caller's audio from the transport. It removes the echo
+   and the noise, and the VAD listens for speech.
+2. ``turn_manager`` decides when the caller starts and stops speaking.
+   ``_stt_committer`` sends the speech to the STT and collects the transcript.
+3. ``_turn_runner`` runs the turn: it gives the transcript to the agent.
+4. ``_streaming`` cuts the agent's reply into sentences while it arrives.
+   ``_tts_scheduler`` turns each one into audio.
+5. ``_audio_router`` sends that audio to the transport, no faster than it can play.
+6. When the caller speaks over the bot, ``_session`` cancels the turn, and
+   ``interruption`` estimates how much of the reply the caller heard.
+
+``_stages`` holds the provider calls, and each one writes to the journal. ``actions``
+is what an agent can ask of the call, such as to end or transfer it.
+
+Before the first turn, ``_resolve`` makes every choice the settings leave open and
+``_build`` constructs the parts. ``_components`` and ``_wiring`` connect them, and
+``_session`` starts and stops the whole.
+"""
 
 from __future__ import annotations
 

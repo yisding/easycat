@@ -1,7 +1,6 @@
 """Shared TTS synthesis logic for both basic and streaming agent paths.
 
-Extracts the duplicated TTS iteration loop — event dispatching,
-audio queueing — into one reusable helper.
+It runs the provider, puts the audio on the outbound queue, and emits the events.
 """
 
 from __future__ import annotations
