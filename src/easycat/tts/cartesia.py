@@ -8,13 +8,13 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from easycat._internal.extras import make_version_info
+from easycat._internal.numeric import require_positive_int
 from easycat.events import TTSEvent
 from easycat.reconnecting_ws import ReconnectCallback, ReconnectingWebSocket
 from easycat.tts._multi_context_base import _MultiContextTTSBase
 from easycat.tts._multi_context_ws import (
     MultiContextWSManager,
     _Context,
-    validate_context_queue_maxsize,
 )
 from easycat.tts._websocket_base import WebSocketTTSConfig
 from easycat.tts.base import _AudioConversionState
@@ -45,7 +45,7 @@ class CartesiaTTSConfig(WebSocketTTSConfig):
 
     def __post_init__(self) -> None:
         super().__post_init__()
-        validate_context_queue_maxsize(self.context_queue_maxsize, provider="Cartesia")
+        require_positive_int("CartesiaTTSConfig.context_queue_maxsize", self.context_queue_maxsize)
         if self.speed is not None and not 0.6 <= self.speed <= 1.5:
             raise ValueError(f"Cartesia speed must be in [0.6, 1.5], got {self.speed}")
         if self.volume is not None and not 0.5 <= self.volume <= 2.0:

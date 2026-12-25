@@ -56,7 +56,7 @@ class TestElevenLabsTTSConfig:
 class TestElevenLabsTTSValidation:
     @pytest.mark.parametrize("sample_rate", [8000, 48000])
     def test_unsupported_sample_rate_rejected_at_config(self, sample_rate):
-        with pytest.raises(ValueError, match="ElevenLabs sample_rate must be one of"):
+        with pytest.raises(ValueError, match="ElevenLabsTTSConfig.sample_rate must be one of"):
             ElevenLabsTTSConfig(api_key="key", sample_rate=sample_rate)
 
     @pytest.mark.parametrize("sample_rate", [16000, 22050, 24000, 44100])

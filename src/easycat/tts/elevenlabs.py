@@ -5,10 +5,11 @@ from __future__ import annotations
 import base64
 import json
 from dataclasses import dataclass, field
-from typing import Any, ClassVar
+from typing import Any, ClassVar, Literal
 
+from easycat._internal.choices import require_choice
 from easycat._internal.extras import make_version_info
-from easycat._internal.numeric import is_finite_number
+from easycat._internal.numeric import is_finite_number, require_positive_int
 from easycat.audio.format import AudioFormat
 from easycat.events import TTSEvent
 from easycat.reconnecting_ws import ReconnectCallback, ReconnectingWebSocket
@@ -17,7 +18,6 @@ from easycat.tts._multi_context_base import _MultiContextTTSBase
 from easycat.tts._multi_context_ws import (
     MultiContextWSManager,
     _Context,
-    validate_context_queue_maxsize,
 )
 from easycat.tts._websocket_base import WebSocketTTSConfig
 from easycat.tts.base import _AudioConversionState
@@ -49,7 +49,7 @@ class ElevenLabsTTSConfig(WebSocketTTSConfig):
     use_speaker_boost: bool = True
     # Whether numbers, dates and the like are spelled out: "auto", "on" or "off".
     # ``eleven_flash_v2_5`` accepts "on" only with an Enterprise plan.
-    apply_text_normalization: str = "auto"
+    apply_text_normalization: Literal["auto", "on", "off"] = "auto"
     base_url: str = "https://api.elevenlabs.io/v1"
     # Speak each text at once. EasyCat sends whole sentences, so nothing is gained by waiting
     # for more.
@@ -61,17 +61,15 @@ class ElevenLabsTTSConfig(WebSocketTTSConfig):
 
     def __post_init__(self) -> None:
         super().__post_init__()
-        validate_context_queue_maxsize(self.context_queue_maxsize, provider="ElevenLabs")
-        if self.sample_rate not in self._wire_rates:
-            raise ValueError(
-                f"ElevenLabs sample_rate must be one of {self._wire_rates}, "
-                f"got {self.sample_rate!r}"
-            )
-        if self.apply_text_normalization not in {"auto", "on", "off"}:
-            raise ValueError(
-                "ElevenLabs apply_text_normalization must be 'auto', 'on', or 'off', "
-                f"got {self.apply_text_normalization!r}"
-            )
+        require_positive_int(
+            "ElevenLabsTTSConfig.context_queue_maxsize", self.context_queue_maxsize
+        )
+        require_choice("ElevenLabsTTSConfig.sample_rate", self.sample_rate, self._wire_rates)
+        require_choice(
+            "ElevenLabsTTSConfig.apply_text_normalization",
+            self.apply_text_normalization,
+            ("auto", "on", "off"),
+        )
         for name in ("stability", "similarity_boost", "style"):
             value = getattr(self, name)
             if not is_finite_number(value) or not 0.0 <= value <= 1.0:
