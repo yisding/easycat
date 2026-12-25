@@ -685,6 +685,26 @@ class TestSqliteJournalLifecycle:
         reopened = SqliteJournal("close-hardening", data_dir=tmp_path)
         reopened.close()
 
+    def test_a_file_system_without_chmod_does_not_make_a_clean_stop_look_like_a_crash(
+        self, tmp_path
+    ):
+        journal = SqliteJournal("no-chmod", data_dir=tmp_path)
+        journal.append(kind=JournalRecordKind.EVENT, name="said", session_id="no-chmod")
+
+        with mock.patch.object(
+            journal_sqlite, "harden_sqlite_files", side_effect=PermissionError("chmod refused")
+        ):
+            journal.flush()
+            journal.finalize()
+            journal.close()
+
+        reopened = SqliteJournal("no-chmod", data_dir=tmp_path)
+        try:
+            assert reopened.read() == []  # Without a recovery marker, and with nothing dumped.
+        finally:
+            reopened.close()
+        assert not (tmp_path / "crash-dumps").exists()
+
     def test_append_started_before_close_is_dropped_without_degrading(self, tmp_path):
         """A writer that loses the close race is not a storage failure.
 

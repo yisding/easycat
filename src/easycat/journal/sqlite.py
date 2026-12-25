@@ -565,7 +565,7 @@ class SqliteJournal:
                         self._commit_transaction_locked(reopen=False)
                     except (sqlite3.OperationalError, sqlite3.ProgrammingError):
                         pass  # no active transaction or already closed
-                    self._harden_files_on_close()
+                    self._harden_files()
                     try:
                         self._conn.execute(
                             "INSERT OR REPLACE INTO session_state "
@@ -583,7 +583,7 @@ class SqliteJournal:
                         self._conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
                     except (sqlite3.OperationalError, sqlite3.ProgrammingError):
                         logger.debug("WAL checkpoint skipped on close", exc_info=True)
-                    self._harden_files_on_close()
+                    self._harden_files()
                 finally:
                     try:
                         self._conn.close()
@@ -599,11 +599,12 @@ class SqliteJournal:
         except Exception:
             logger.debug("Retention sweep failed", exc_info=True)
 
-    def _harden_files_on_close(self) -> None:
+    def _harden_files(self) -> None:
+        """Make the files private. Some file systems refuse, and the journal still works there."""
         try:
             harden_sqlite_files(self._db_path)
         except OSError:
-            logger.warning("Failed to harden SQLite journal files during close", exc_info=True)
+            logger.warning("Could not make the journal files private", exc_info=True)
 
     def flush(self) -> None:
         """Commit the current transaction and start a new one."""
@@ -612,9 +613,9 @@ class SqliteJournal:
         with self._lock:
             try:
                 self._commit_transaction_locked()
-                harden_sqlite_files(self._db_path)
             except sqlite3.OperationalError:
                 pass
+            self._harden_files()
 
     def finalize(self) -> None:
         """Write clean_close marker and checkpoint the WAL without closing the connection.
@@ -629,9 +630,9 @@ class SqliteJournal:
         with self._lock:
             try:
                 self._commit_transaction_locked(reopen=False)
-                harden_sqlite_files(self._db_path)
             except (sqlite3.OperationalError, sqlite3.ProgrammingError):
                 pass
+            self._harden_files()
             try:
                 self._conn.execute(
                     "INSERT OR REPLACE INTO session_state (key, value) VALUES ('clean_close', '1')"
@@ -645,9 +646,9 @@ class SqliteJournal:
                 pass
             try:
                 self._conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
-                harden_sqlite_files(self._db_path)
             except (sqlite3.OperationalError, sqlite3.ProgrammingError):
                 logger.debug("WAL checkpoint skipped on finalize", exc_info=True)
+            self._harden_files()
             # Restart a transaction so subsequent appends are batched.
             try:
                 self._conn.execute("BEGIN")
