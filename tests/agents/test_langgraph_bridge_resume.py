@@ -178,10 +178,7 @@ class TestLangGraphBridgeBaselineAfterStateWrite:
         assert graph.update_state_calls  # the rewrite actually fired
         assert bridge._last_checkpoint_id == "cp-2"
 
-        # Turn 2: history grew to [cp-3, cp-2, cp-1] (newest→oldest).
-        # With the advanced baseline the walk stops at cp-2, so only
-        # this turn's cp-3 is recorded — the rewrite's cp-2 is *not*
-        # misattributed to turn 2.
+        # The rewrite made cp-2, so only cp-3 is of the second turn.
         graph._state = _MockState(checkpoint_id="cp-3")
         graph.state_history = [
             _MockState(checkpoint_id="cp-3"),

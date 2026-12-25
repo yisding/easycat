@@ -850,10 +850,7 @@ async def test_await_drain_extends_playout_deadline_beyond_fixed_timeout(monkeyp
     monkeypatch.setattr(asyncio, "get_running_loop", lambda: clock)
     monkeypatch.setattr(asyncio, "sleep", _advancing_sleep)
 
-    # No outbound task in flight and the queue is empty, so await_drain goes
-    # straight to the playout wait. With the fixed-2s deadline this would bail
-    # at clock.now == start + 2.0 while pending is still 5000ms; the
-    # pending-derived deadline keeps waiting until the buffer truly empties.
+    # Nothing is queued, so ``await_drain`` waits only for the audio that the speaker still has.
     await audio.output.await_drain(timeout=2.0)
 
     # await_drain waited past the fixed 2s timeout and returned only once the

@@ -171,11 +171,8 @@ class _HitlHandler:
         return _result().__await__()
 
     async def stream_events(self, expose_internal: bool = False) -> AsyncIterator[Any]:
-        # A real WorkflowHandler exposes a single live event stream: it
-        # yields the prompt, stays suspended until ctx.send_event() delivers
-        # the human response, then yields the post-response events. It does
-        # NOT restart from the prompt on a second stream_events() call, so
-        # the bridge must resume this same cursor rather than re-stream.
+        # The one stream of a workflow: the question, then nothing until ``send_event()`` brings
+        # the answer, then the rest. A second ``stream_events()`` does not start over.
         self.stream_calls += 1
         yield InputRequiredEvent(prefix="What is your name?")
         await self._response_ready.wait()

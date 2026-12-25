@@ -243,10 +243,7 @@ async def test_twilio_outbound_track_and_wrong_stream_sid_are_ignored(
     session = handle.session
     assert session is not None
 
-    # Each valid inbound frame is 160 bytes μ-law -> ~320 bytes PCM16 @
-    # 8 kHz -> 640 bytes PCM16 @ 16 kHz after resampling.  Ten frames of
-    # real inbound audio should be around ~6400 bytes; twenty frames
-    # (if outbound_track leaks through) would double to ~12800 bytes.
+    # A frame is 160 bytes of μ-law and 640 bytes of PCM16 at 16 kHz. Ten make 6,400 bytes.
     total_audio = sum(len(c.data) for c in stt.sent_audio)
     valid_upper_bound = n_valid * 640 + n_valid * 320  # generous ceiling
     assert total_audio <= valid_upper_bound, (

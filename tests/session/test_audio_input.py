@@ -196,10 +196,7 @@ async def test_sustained_chunk_errors_tear_down_session():
     await audio.input._run_pipeline()
 
     errors = [evt for evt in state["emitted"] if isinstance(evt, Error)]
-    # Exactly one Error per failed frame, including the threshold frame that
-    # tears the session down: the fatal frame surfaces a single Error (no
-    # duplicate from the outer handler), so the count is the threshold, not
-    # threshold + 1.
+    # One error for each failed frame, and no second one for the frame that ends the session.
     assert len(errors) == threshold
     # The session is torn down once the threshold is hit.
     assert state["running"] is False

@@ -274,11 +274,7 @@ class TestRemoteLlamaAgentsBridge:
         async for _ in bridge.invoke(AgentTurnInput.from_text("again"), make_recorder()):
             pass
 
-        # The next turn continues from the preserved (terminal but still
-        # persisted) handler instead of starting a fresh one and losing all
-        # workflow state. The event cursor is carried forward -- exactly like
-        # the completed-handler preserve_context path -- so the resumed
-        # handler's accumulating event log is not replayed.
+        # The next turn continues the same handler, after the events that it has already sent.
         assert client.run_calls[1]["handler_id"] == "h1"
         assert client.stream_calls[1]["after_sequence"] == 0
 

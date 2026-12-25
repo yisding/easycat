@@ -120,10 +120,9 @@ class ProviderErrorEmitter:
             return
         current = asyncio.current_task()
         if current in scope.tasks(_PROVIDER_EVENT_TASK_NAME):
-            # An Error subscriber may initiate provider/session teardown from
-            # inside the tracked emit task. Do not await sibling emit tasks
-            # here either: another subscriber can be joining this same
-            # teardown, which would otherwise create a cross-task cycle.
+            # An ``Error`` handler may tear the provider down, and it runs in one of these tasks.
+            # Waiting for the others here could be a cycle: another handler may wait for this
+            # one.
             return
         await scope.drain(_PROVIDER_EVENT_TASK_NAME, suppress_errors=True)
         await self._event_tasks.release_standalone_if_empty()

@@ -39,10 +39,8 @@ from easycat.journal.records import ErrorInfo
 
 logger = logging.getLogger(__name__)
 
-# The tool lifecycle.  These are also the only kinds that may still be yielded
-# once the caller has cancelled and the bridge is draining pending tool calls;
-# everything else (model text) is suppressed so post-cancel output cannot reach
-# TTS.
+# The events of a tool call. Only these are still yielded after a cancellation, while pending
+# calls finish. Text of the model would be spoken.
 _TOOL_LIFECYCLE_KINDS: frozenset[str] = frozenset({"tool_started", "tool_delta", "tool_result"})
 
 
@@ -591,10 +589,8 @@ class RemoteResponsesAPIBridge:
             )
         )
 
-        # If we have replay items from an interrupted turn, prepend them.
-        # Note: we do NOT clear _replay_items / _pending_interruption_note
-        # here — they are cleared in invoke() only after the request
-        # succeeds, so a transient HTTP failure doesn't lose them.
+        # The items and the note of an interrupted turn come first. ``invoke()`` clears them when
+        # the request has succeeded, so that a failed one does not lose them.
         if self._replay_items:
             input_items.extend(self._replay_items)
 

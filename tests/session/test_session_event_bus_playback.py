@@ -460,11 +460,8 @@ async def test_buffered_transport_delivery_reaches_audio_out_with_its_session(
 
 
 async def test_buffered_transport_delivery_unscoped_falls_back_to_active_turn() -> None:
-    # A custom reporting transport on a private (single-session) bus may emit
-    # a bare TransportAudioDelivered with no session_id/turn_id/turn_ref. That
-    # fully-unscoped callback must still count bytes against the active turn
-    # and emit exactly one AudioOut — otherwise older reporting transports
-    # regress to silently dropping buffered-playback accounting.
+    # A transport with a bus of its own need not say which session or turn it means. Its report
+    # counts for the active turn.
     session = Session(_full_config(transport=ReportingTransport()))
     turn = session._begin_turn("test-turn")
 

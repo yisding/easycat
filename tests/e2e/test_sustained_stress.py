@@ -16,14 +16,8 @@ from tests.e2e._assertions import (
 )
 from tests.e2e._samples import EventLoopLagSampler, append_sample
 
-# The global 60s `timeout` in pyproject is a unit-test safety net ("no single
-# test should run for minutes"). These are deliberately sustained: 50 turns
-# and 10 concurrent sessions, ~52s and ~55s including teardown on an idle
-# 8-core box. Under `-n auto` they share that box with seven siblings, so they
-# routinely cross 60s -- and crossing it does not fail the test, it force-exits
-# the worker PROCESS. Give the stress lane a budget that matches what it
-# actually does, so a timeout here means genuinely stuck rather than merely
-# contended.
+# These tests take almost a minute on an idle machine, which is the limit for a unit test. A
+# timeout ends the whole pytest worker, so it should mean that a test hangs.
 _STRESS_TIMEOUT_S = 300
 
 

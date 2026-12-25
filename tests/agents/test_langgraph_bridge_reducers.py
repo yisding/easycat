@@ -80,11 +80,7 @@ class TestLangGraphBridgeReducerGuard:
         assert all(_id_of(m) for m in values["messages"])
 
     async def test_generic_reducer_channel_skips_destructive_purge(self):
-        # ``Annotated[list, operator.add]`` only appends, so a
-        # ``RemoveMessage`` marker would be appended as a fresh tail
-        # (polluting checkpointed history / emptying ``done.text``)
-        # rather than removing the injected context — the bridge must
-        # treat it like a no-reducer channel and skip the purge.
+        # ``operator.add`` only appends, and would append the ``RemoveMessage`` as well.
         graph = _MockCompiledGraph([_node_start("p", "n1"), _node_end("p", "n1")])
         graph.channels = {"messages": _GenericReducerChannel()}
         graph._state.values["messages"] = [_MockMessage("assistant", "kept")]

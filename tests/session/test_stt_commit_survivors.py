@@ -214,10 +214,8 @@ async def test_successor_turn_drains_scoped_segment_commit_before_starting() -> 
         old_turn = session._turn
         assert old_turn is not None
 
-        # Model schedule_turn_ended(): it has cancelled the cached handle,
-        # but the runtime still owns an unfinished commit task. Remove the
-        # event-consumer signal so this test specifically exercises the
-        # scoped-commit handoff guard.
+        # As after ``schedule_turn_ended()``: the handle is gone, and the commit still runs.
+        # Without the signal of the event consumer only the check of the scope is left.
         event_task = session._stt_committer.stt_task
         assert event_task is not None
         event_task.cancel()

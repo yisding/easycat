@@ -306,10 +306,8 @@ class OpenAIAgentsBridge:
                 yield AgentBridgeEvent(kind="done")
                 return
             result = Runner.run_streamed(run_agent, input_data, **kwargs)
-            # ``run_streamed`` has accepted the input at this point.  Do not
-            # consume a pending interruption while constructing it: a
-            # synchronous SDK startup failure means the server never saw the
-            # note, and a retry must include it again.
+            # The input is accepted now. Were the interruption used up before, a failed start
+            # would lose the note, and the retry would not tell the model.
             if (
                 pending_interruption is not None
                 and self._pending_interruption == pending_interruption
@@ -392,10 +390,8 @@ class OpenAIAgentsBridge:
             recorder.record_framework_error(ErrorInfo.from_exception(exc))
             raise
         finally:
-            # ``result.stream_events()`` may own an SDK event generator. An
-            # outer consumer close only injects ``GeneratorExit`` into this
-            # bridge, not into that delegated iterator, so release it before
-            # snapshotting the now-settled SDK state.
+            # ``async for`` does not close what it iterates, so close the stream of the SDK here,
+            # before the snapshot of a state that no longer changes.
             await aclose_quietly(event_stream)
             # This can fail for a run that was cancelled. The unit is closed all the same.
             try:

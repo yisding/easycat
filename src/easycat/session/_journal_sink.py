@@ -92,12 +92,8 @@ _JOURNAL_ATTRS = (
     "structured_output",
 )
 
-# ``Any``-typed event fields that may carry Pydantic models / dataclasses /
-# other non-JSON-native objects.  Persistent backends serialize ``data`` with
-# ``json.dumps(..., default=str)``, which would silently repr-stringify these
-# (discarding the model's fields), while the in-memory backend keeps them live
-# — the same record would round-trip to a different shape per backend.  We
-# normalize them once here so all backends store identical JSON-native shapes.
+# Event fields that can hold a Pydantic model or a dataclass. They become plain JSON values here,
+# so that every backend stores the same. SQLite alone would store their ``repr``.
 _JSONABLE_ATTRS = frozenset({"structured_output", "result", "action"})
 _NONEMPTY_ATTRS = frozenset({"provider", "replacement"})
 _MAX_TRANSPORT_DEGRADED_DETAIL_CHARS = 512

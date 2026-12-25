@@ -134,10 +134,8 @@ async def test_successor_turn_closes_stranded_stt_stream_before_starting() -> No
         old_turn = session._turn
         assert old_turn is not None
 
-        # Model the committed-transcript fast path: the old turn has released
-        # its active flag, but the provider close task and event consumer still
-        # own the prior stream. STTBase correctly refuses a second start until
-        # that lifecycle has completed.
+        # The turn before has let go of the STT, and its stream is still closing. ``STTBase``
+        # refuses a second stream until then.
         session._stt_committer.mark_inactive()
         close_task = session._runtime_scope.create_task(
             session._stt_committer.FINAL_CLOSE_TASK_NAME,

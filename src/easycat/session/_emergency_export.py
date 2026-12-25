@@ -12,14 +12,9 @@ from easycat.session._session import Session
 logger = logging.getLogger(__name__)
 
 
-# Module-level registry shared by every armed session. Chaining many
-# sessions through per-session ``sys.excepthook`` closures was un-restorable:
-# the second armed session orphaned the first's hook forever. Instead we keep
-# ONE installed excepthook + atexit hook for the whole process and fan out to
-# the registered exporters; arming adds an exporter and disarming removes just
-# that one, restoring the original ``sys.excepthook``/atexit state only when
-# the registry drains. ``_EXPORT_REGISTRY`` preserves insertion order so
-# exporters fire oldest-first on a crash.
+# All armed sessions share one ``sys.excepthook`` and one ``atexit`` hook. If each session had
+# its own, the second would hold the first's for good. The hooks go away with the last exporter.
+# A crash runs the exporters in the order they were added.
 _EXPORT_REGISTRY: dict[int, Callable[[], None]] = {}
 _EXPORT_INSTALLED = False
 _EXPORT_PREVIOUS_EXCEPTHOOK: Callable[..., None] | None = None

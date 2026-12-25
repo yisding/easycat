@@ -149,11 +149,7 @@ _TEARDOWN_TIMEOUT_S = 5.0
 
 
 async def _stop_ws_server(handle: WSServerHandle) -> None:
-    # Every wait here is bounded. Teardown runs in a fixture finalizer, so an
-    # unbounded await does not fail the test that caused it -- it hangs the
-    # worker until the global pytest timeout force-exits the process, which
-    # costs the whole run a worker and blames whichever test happened to be
-    # holding the fixture.
+    # Every wait here is bounded. One that never ends would take the whole pytest worker along.
     sessions = getattr(handle, "_sessions_to_stop", None) or []
     for session in sessions:
         try:
@@ -163,11 +159,7 @@ async def _stop_ws_server(handle: WSServerHandle) -> None:
     if handle.server is not None:
         handle.server.close()
         try:
-            # ``wait_closed()`` waits for every live connection handler to
-            # return. A handler parked in ``session.start()`` or
-            # ``ws.wait_closed()`` never does, so this must not be unbounded:
-            # the sockets are already closed by ``close()`` above, and a
-            # leaked handler task is a far cheaper failure than a dead worker.
+            # It waits for every handler, and one that hangs in ``start()`` never returns.
             await asyncio.wait_for(handle.server.wait_closed(), timeout=_TEARDOWN_TIMEOUT_S)
         except Exception:  # noqa: BLE001, S110 intentional boundary or best-effort cleanup
             pass
