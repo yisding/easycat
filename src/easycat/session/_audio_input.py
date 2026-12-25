@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import struct
 from typing import TYPE_CHECKING, Any
 
 from easycat._internal import telemetry
@@ -369,15 +368,11 @@ def _chunk_has_speech_energy(chunk: AudioChunk, *, threshold: int = 500) -> bool
     if not data:
         return False
 
-    try:
-        import numpy as np
+    import numpy as np
 
-        # Widen to int32 before abs so abs(-32768) does not overflow int16.
-        samples = np.frombuffer(data, dtype="<i2").astype(np.int32)
-        return bool(np.abs(samples).max() >= threshold)
-    except ImportError:
-        decoded = struct.unpack(f"<{len(data) // 2}h", data)
-        return max(abs(s) for s in decoded) >= threshold
+    # Widen to int32 before abs so abs(-32768) does not overflow int16.
+    samples = np.frombuffer(data, dtype="<i2").astype(np.int32)
+    return bool(np.abs(samples).max() >= threshold)
 
 
 __all__ = ["AudioInput"]

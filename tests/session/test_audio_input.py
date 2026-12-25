@@ -3,10 +3,14 @@
 from __future__ import annotations
 
 import asyncio
+import struct
 from collections.abc import AsyncIterator
 
+from hypothesis import example, given
+from hypothesis import strategies as st
+
 from easycat._internal import telemetry
-from easycat.audio.format import AudioChunk
+from easycat.audio.format import PCM16_MONO_16K, AudioChunk
 from easycat.cancel import CancelToken
 from easycat.events import (
     AudioIn,
@@ -14,7 +18,10 @@ from easycat.events import (
     ErrorStage,
 )
 from easycat.journal import InMemoryRingBuffer
-from easycat.session._audio_input import _MAX_CONSECUTIVE_CHUNK_ERRORS
+from easycat.session._audio_input import (
+    _MAX_CONSECUTIVE_CHUNK_ERRORS,
+    _chunk_has_speech_energy,
+)
 from easycat.session._turn_context import TurnContext
 from tests.observability._observability_helpers import _FakeMeter, _FakeTracer
 from tests.session._audio_helpers import (
@@ -307,3 +314,22 @@ async def test_ingress_reports_one_span_and_its_bytes_and_frames(monkeypatch):
     }
     assert totals["easycat.audio.bytes.total"] == [320, 160]
     assert totals["easycat.audio.frames.total"] == [1, 1]
+
+
+@given(
+    samples=st.lists(st.integers(-32768, 32767), max_size=200),
+    threshold=st.integers(min_value=1, max_value=40000),
+)
+@example(samples=[-32768], threshold=32768)
+def test_speech_energy_is_the_loudest_sample(samples: list[int], threshold: int) -> None:
+    chunk = AudioChunk(data=struct.pack(f"<{len(samples)}h", *samples), format=PCM16_MONO_16K)
+
+    loudest = max(map(abs, samples), default=0)
+    assert _chunk_has_speech_energy(chunk, threshold=threshold) is (loudest >= threshold)
+
+
+def test_speech_energy_ignores_half_a_sample_at_the_end() -> None:
+    chunk = AudioChunk(data=struct.pack("<h", 1000) + b"\x7f", format=PCM16_MONO_16K)
+
+    assert _chunk_has_speech_energy(chunk, threshold=1000)
+    assert not _chunk_has_speech_energy(chunk, threshold=1001)
