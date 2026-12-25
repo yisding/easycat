@@ -1,6 +1,11 @@
 # Peripheral Backlog
 
-Status: active backlog.
+> **Status: historical record.** Archived 2026-12-25 from `plan/peripherals/README.md`.
+> Current source of truth: [../roadmap/open-backlog.md](../roadmap/open-backlog.md), which
+> carries items 1 to 8.
+> Known drift: every path is from before the redesign. Smart Turn is on by default for the
+> microphone, and `EasyConfig` is gone.
+> Retained for "Commands NOT in This Plan", and for the ideas behind items 9 to 17.
 
 Snapshot: every item below was verified against the tree on 2026-08-03.
 

@@ -1,6 +1,11 @@
 # EasyCat's next level: a shorter path from app to reliable change
 
-Status: active backlog.
+> **Status: historical record.** Archived 2026-12-25 from
+> `plan/roadmap/2026-09-05-next-level-developer-experience.md`. Current source of truth:
+> [../roadmap/open-backlog.md](../roadmap/open-backlog.md), which carries DX4 to DX7.
+> Known drift: DX1 to DX3 landed, and the redesign then removed the planner, the manifests and
+> `EasyConfig` that this plan builds on. Nobody has to keep the old API working any more.
+
 Date: 2026-09-05.
 Evidence baseline: `2c59760107d963807d009f4c9aa2ad8d13e45efb`.
 Progress: DX1 to DX3 landed (`src/easycat/_pipeline_decisions.py`,
@@ -14,10 +19,10 @@ understand why it cannot start, test their own behavior offline, and turn a
 failure into a useful regression. A maintainer can change one runtime policy
 without rediscovering its lifecycle obligations across the package.
 
-This is the execution detail for [open backlog §8](open-backlog.md#8-next-level-developer-experience).
+This is the execution detail for [open backlog §8](2026-08-03-open-backlog.md#8-next-level-developer-experience).
 It proposes future behavior; it does not document shipped APIs. The
 bug-resistant work it cites as WS1, WS2, and so on is in the
-[archived refactor plan](../archive/2026-08-02-bug-resistant-refactor-plan.md).
+[archived refactor plan](2026-08-02-bug-resistant-refactor-plan.md).
 Items referenced below retain their original owner; they are not new copies
 of that work. Implement one concern per PR and refresh its evidence first.
 
@@ -36,7 +41,7 @@ The source inspection found strong foundations worth preserving:
 | [Import Linter contracts and mypy](../../pyproject.toml) and [the `just` recipes](../../justfile) are established. | The wiring still includes `Any` and broad callables; stricter mypy settings are incremental. | Strengthen the interfaces changed by this program using the existing tools. |
 
 These are scoped observations, not a fresh audit of every backlog claim. The
-[July snapshot](../archive/current-code-status.md) and August backlog contain historical
+[July snapshot](current-code-status.md) and August backlog contain historical
 premises; for example, the current README already leads with `VoiceApp`.
 Use current code and tests before reviving an old API cleanup.
 
@@ -207,14 +212,14 @@ Run `just test-contracts` and the `stress` tests when an adoption changes their 
 
 ## DX5: make failure capture portable and regression tests meaningful
 
-**Change.** First deliver the existing [export/promotion privacy work](open-backlog.md#1-security-and-privacy-now)
-and [artifact-store gap](open-backlog.md#4-critique-residue-api-dx-and-packaging).
+**Change.** First deliver the existing [export/promotion privacy work](2026-08-03-open-backlog.md#1-security-and-privacy-now)
+and [artifact-store gap](2026-08-03-open-backlog.md#4-critique-residue-api-dx-and-packaging).
 Read artifacts through the public store contract using references from a
 consistent journal snapshot, or a narrowly defined optional snapshot capability
 if enumeration is necessary. Avoid requiring access to private backing storage.
 Report missing/truncated artifacts and the resulting replay fidelity explicitly.
 
-Then resolve [promotion's existing surface decision](open-backlog.md#32-decide-the-promotion-surface-q13)
+Then resolve [promotion's existing surface decision](2026-08-03-open-backlog.md#32-decide-the-promotion-surface-q13)
 by extending `journal promote`. Offer clearly described saved-record assertions
 and an application-rerun test template built on DX3. A saved bundle can prove
 record consistency; it cannot by itself prove that current application code
@@ -261,7 +266,7 @@ collision, unknown capabilities, and clear contract failure messages. Keep
 provider SDK dependencies optional and the default contract path offline.
 
 **Verify:** `just test-contracts`, `uv run pytest tests/cli`, and the installed
-fixture smoke. This work owns the journey; [backlog 4.7 and 6.1](open-backlog.md)
+fixture smoke. This work owns the journey; [backlog 4.7 and 6.1](2026-08-03-open-backlog.md)
 continue to own the broader bridge matrix and provider cassette coverage.
 
 ## DX7: make the contributor loop reflect the change
@@ -316,6 +321,6 @@ independently revertible and remove the duplicate path it supersedes.
 
 Defer new providers/transports, a plugin marketplace, a package split, an eval
 platform, public namespace culling, and a new lifecycle engine. They do not
-advance the first milestone. Preserve the [existing do-not-revive decisions](open-backlog.md#7-decided-do-not-revive).
+advance the first milestone. Preserve the [existing do-not-revive decisions](2026-08-03-open-backlog.md#7-decided-do-not-revive).
 Publishing a package or changing release policy is a separate decision; this
 plan prepares installed-package evidence without scheduling a publication.

@@ -7,9 +7,10 @@ Supersedes: nothing. This is the first record of the peer-set decision.
 Known drift: the refactor plan, its metrics, and
 `tests/test_refactor_metrics.py` were retired on 2026-12-24, so "Measurement
 membership" below is history. The decision and its obligations still hold.
-`tests/integrations/agents/test_bridge_lifecycle_matrix.py` and
+`tests/agents/test_bridge_lifecycle_matrix.py` and
 `tests/transports/test_lifecycle_matrix.py` check that every peer runs every
-required scenario.
+required scenario. The bridges moved from `src/easycat/integrations/agents/` to
+`src/easycat/agents/`, and `generic_workflow.py` is `workflow.py` there.
 
 This ADR discharges the blocking decision named in
 [the bug-resistant refactor plan](../archive/2026-08-02-bug-resistant-refactor-plan.md)

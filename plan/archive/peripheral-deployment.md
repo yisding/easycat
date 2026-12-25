@@ -1,6 +1,12 @@
 # Peripheral: Deployment
 
-Status: active backlog.
+> **Status: historical record.** Archived 2026-12-25 from
+> `plan/peripherals/peripheral-deployment.md`. Current source of truth:
+> [docker.md](../../docs/deployment/docker.md) and
+> [production-servers.md](../../docs/deployment/production-servers.md).
+> Known drift: the libSQL and in-process Litestream journals are gone. Litestream runs next to
+> the app now, as `docker.md` shows.
+> Retained for the comparison of hosting platforms, and for why some of them cannot hold a call.
 
 Snapshot: 2026-08-04. `docs/deployment/` contains only `docker.md` and
 `production-servers.md`, so every Tier-1, Tier-2, and Tier-3 runbook below is
