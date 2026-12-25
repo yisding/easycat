@@ -34,7 +34,7 @@ from easycat.telephony import (
 )
 from easycat.telephony.ivr import classify_ivr_prompt
 from easycat.telephony.screening import match_screening_platform
-from easycat.transports import StreamTokenStore
+from easycat.telephony.stream_tokens import StreamTokenStore
 from easycat.transports.twilio import twiml_connect_stream
 
 AUTH_TOKEN = "chapter-10-test-auth-token"

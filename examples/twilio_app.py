@@ -42,8 +42,8 @@ from easycat.telephony import (
     twilio_stream_parameters_from_form,
     twilio_webhook_idempotency_key,
 )
+from easycat.telephony.stream_tokens import StreamTokenStore
 from easycat.transports import (
-    StreamTokenStore,
     TwilioConnectionTransport,
     TwilioTransportConfig,
     twilio_websocket_signature_process_request,

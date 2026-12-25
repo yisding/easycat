@@ -15,11 +15,10 @@ from easycat.events import EventBus
 from easycat.server import CapacityGate
 from easycat.server.health import OperationalEndpoints
 from easycat.telephony import CallSessionIndex, twilio_stream_parameters_from_form
-from easycat.telephony.stream_tokens import STREAM_TOKEN_PARAMETER
+from easycat.telephony.stream_tokens import STREAM_TOKEN_PARAMETER, StreamTokenStore
 from easycat.telephony.twilio_server import (
     TwilioServerConfig,
 )
-from easycat.transports import StreamTokenStore
 from easycat.transports.limits import MAX_WEBSOCKET_MESSAGE_BYTES
 from easycat.transports.twilio import (
     twiml_connect_stream,

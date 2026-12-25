@@ -22,9 +22,6 @@ from easycat._internal.lazy_exports import lazy_exports
 
 if TYPE_CHECKING:
     from easycat.events import TransportDegraded as TransportDegraded
-    from easycat.telephony.stream_tokens import STREAM_TOKEN_PARAMETER as STREAM_TOKEN_PARAMETER
-    from easycat.telephony.stream_tokens import StreamTokenContext as StreamTokenContext
-    from easycat.telephony.stream_tokens import StreamTokenStore as StreamTokenStore
     from easycat.transports.base import AudioQueueMixin as AudioQueueMixin
     from easycat.transports.base import ServerTransportBase as ServerTransportBase
     from easycat.transports.local import LocalTransport as LocalTransport
@@ -66,9 +63,6 @@ else:
             "LocalTransport": "easycat.transports.local",
             "LocalTransportConfig": "easycat.transports.local",
             "ServerTransportBase": "easycat.transports.base",
-            "STREAM_TOKEN_PARAMETER": "easycat.telephony.stream_tokens",
-            "StreamTokenContext": "easycat.telephony.stream_tokens",
-            "StreamTokenStore": "easycat.telephony.stream_tokens",
             "TelnyxConnectionTransport": "easycat.transports.telnyx",
             "TelnyxTransport": "easycat.transports.telnyx",
             "TelnyxTransportConfig": "easycat.transports.telnyx",

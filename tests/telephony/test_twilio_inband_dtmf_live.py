@@ -66,8 +66,9 @@ from easycat.session import Session
 from easycat.session._silent import NoopAgent
 from easycat.session._types import SessionParts
 from easycat.telephony import DTMFToneConfig
+from easycat.telephony.stream_tokens import StreamTokenStore
 from easycat.telephony.twiml import validate_twilio_webhook_signature
-from easycat.transports import StreamTokenStore, TwilioTransportConfig
+from easycat.transports import TwilioTransportConfig
 from easycat.transports.twilio import (
     TwilioConnectionTransport,
     twiml_connect_stream,

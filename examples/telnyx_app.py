@@ -50,11 +50,8 @@ from easycat.telephony import (
     telnyx_webhook_idempotency_key,
     verify_telnyx_webhook_signature,
 )
-from easycat.telephony.outbound import (
-    LONGEST_RINGING_S,
-    OutboundCallManager,
-    TelnyxOutboundClient,
-)
+from easycat.telephony.outbound import LONGEST_RINGING_S, OutboundCallManager
+from easycat.telephony.outbound_clients import TelnyxOutboundClient
 from easycat.telephony.stream_tokens import StreamTokenStore
 from easycat.telephony.telnyx_client import TelnyxCallControlClient
 from easycat.telephony.telnyx_webhooks import (
