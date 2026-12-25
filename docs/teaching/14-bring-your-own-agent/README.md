@@ -50,9 +50,8 @@ bridge needs.
 - [Chapter 6](../06-streaming-agent/) for streaming and [chapter 9](../09-interruption/) for
   interruption.
 - `uv sync --extra quickstart --group dev`
-- `OPENAI_API_KEY`. Check it with `uv run easycat doctor`, or
-  `uv run easycat doctor --env-file .env` if it lives in `.env`; in that case also
-  add `--env-file .env` after `uv run` in the commands below.
+- `OPENAI_API_KEY`. If it lives in `.env`, add `--env-file .env` after `uv run` in the commands
+  below.
 - Live runs may incur charges and send your audio and transcripts to OpenAI: review your billing and
   usage limits and the provider data-handling policies, and use non-sensitive test content.
 
@@ -307,8 +306,8 @@ in the journal, and the caller says "hello?" into a silent line. One setting cha
 `main.py` uses it:
 
 ```python
-config = EasyConfig(
-    agent=workflow,
+app = VoiceApp(
+    workflow,
     on_agent_failure="Sorry, I lost my train of thought. Could you say that again?",
 )
 ```
@@ -320,22 +319,21 @@ EasyCat gives up on an agent after 30 seconds, which is far longer than a caller
 calls something slow, choose a shorter limit:
 
 ```python
-from easycat.timeouts import TimeoutConfig
+from easycat import TimeoutConfig, VoiceApp
 
-config = EasyConfig(agent=workflow, timeouts=TimeoutConfig(agent_timeout=8))
+app = VoiceApp(workflow, timeouts=TimeoutConfig(agent_timeout=8))
 ```
 
 ## How EasyCat does it
 
-`EasyConfig(agent=...)` looks at the object you pass and picks the bridge. `MyWorkflow` has a method
-called `on_user_turn`, so it gets `GenericWorkflowBridge`. Whatever you pass, the session on the
+`VoiceApp` looks at the agent you pass and picks the bridge. `MyWorkflow` has a method called `on_user_turn`, so it gets `GenericWorkflowBridge`. Whatever you pass, the session on the
 other side sees the same thing: text that arrives in pieces, and methods to cancel, repair and
 reset.
 
-| You have | Pass as `agent=` | Left for you |
+| You have | Pass to `VoiceApp` | Left for you |
 |---|---|---|
 | An agent built with the OpenAI Agents SDK, PydanticAI, LangChain, LangGraph or LlamaAgents | the framework's object | nothing; its bridge streams and handles the history |
-| A server with a Responses API | its URL | the server keeps the conversation |
+| A server with a Responses API | `RemoteResponsesAPIBridge(base_url=..., model=...)` | nothing; the server keeps the conversation |
 | Your own loop around a model | an object with `on_user_turn` | `apply_interruption` |
 | A function from text to text | an object with `run` | living with the delay, keeping a history |
 | A framework of your own | a subclass of `BridgeTemplate` | translating its events and its state |
@@ -344,7 +342,7 @@ Start at the top. If your team already uses one of those frameworks, there is no
 the agent for voice. The [agent bridges page](../../using-easycat/05-agent-bridges/) compares them,
 and [writing a custom agent bridge](../../extending/agent-bridge.md) covers the last row. If your
 framework has its own agent class, `register_agent_detector(matches, build_bridge)` teaches
-`EasyConfig` to recognise it.
+`VoiceApp` to recognise it.
 
 ### Tools on an MCP server
 
@@ -352,8 +350,8 @@ Some tools do not live in your program but on a server that speaks MCP, the Mode
 agent built with the OpenAI Agents SDK gets them from one more setting:
 
 ```python
-config = EasyConfig(
-    agent=agent,
+app = VoiceApp(
+    agent,
     mcp_servers=["stdio:///path/to/mcp-server", "sse://localhost:4000/sse"],
 )
 ```
@@ -363,12 +361,12 @@ EasyCat opens both when the session starts, adds their tools to the agent's own,
 the session stops. PydanticAI agents take the same setting, with `http://` instead of `sse://`. A
 class like `MyWorkflow` only receives the addresses, in `recorder.context.mcp_servers`, and has to
 connect by itself. The other frameworks ignore the setting and want their MCP tools configured in the
-framework. The [reference](../../reference/easyconfig.md#mcp-servers) has the details.
+framework. The [reference](../../reference/voice-app.md#mcp-servers) has the details.
 
 ### The configure_runtime contract
 
-You can skip this unless you write a full bridge. `EasyConfig` has settings that belong to the
-agent: `mcp_servers`, a model name, an API key. A bridge that wants them offers this method:
+You can skip this unless you write a full bridge. The MCP servers of a session, and for some agents
+a model name and an API key, belong to the agent. A bridge that wants them offers this method:
 
 ```python
 def configure_runtime(
@@ -420,8 +418,10 @@ Compared with chapter 13's `main.py`:
   from the API and corrects its history.
 - `SessionActions` is a queue shared by the agent and the session. The agent asks for a hang-up
   there.
-- `output_processors` and `on_agent_failure` are new settings on the same `EasyConfig`.
+- `output_processors` and `on_agent_failure` are new settings on the same `VoiceApp`.
 - The script creates the OpenAI client itself, so it also closes it, after the session has stopped.
+  The client needs an event loop that is already running, and there `await app.serve("local")` takes
+  the place of `app.run("local")`.
 
 <!-- BEGIN auto:diff prev=13-swap-providers-and-transports src=main.py trim_blank_context=true -->
 <details markdown="1">
@@ -430,18 +430,25 @@ Compared with chapter 13's `main.py`:
 ```diff
 --- docs/teaching/13-swap-providers-and-transports/main.py
 +++ docs/teaching/14-bring-your-own-agent/main.py
-@@ -1,38 +1,19 @@
+@@ -1,85 +1,46 @@
 -"""Chapter 13 — swap providers and transports.
--
++"""Chapter 14 — bring your own agent.
+
 -One bot, two choices on the command line:
--
++Chapter 13 handed EasyCat an agent built with the OpenAI Agents SDK. This script uses
++the same audio pipeline with a plain Python class as the agent. The class:
+
 -    --provider-mix openai            OpenAI Realtime STT + OpenAI TTS
 -    --provider-mix deepgram-eleven   Deepgram STT + ElevenLabs TTS
--
++1. streams its reply, so the first sentence can be spoken while the rest is written;
++2. stops writing when the caller interrupts, and corrects its own history afterwards;
++3. hangs up when the caller says goodbye, after the farewell has been spoken.
+
 -    --transport local                your microphone and speaker
--    --transport webrtc               a browser tab
+-    --transport browser              a web page, over WebRTC
 -    --transport twilio               a phone call
--
++Three output processors also adjust each piece of text just before the TTS reads it.
+
 -Start with the local transport and change only the providers:
 -
 -    uv run python docs/teaching/13-swap-providers-and-transports/main.py \\
@@ -449,74 +456,62 @@ Compared with chapter 13's `main.py`:
 -    uv run python docs/teaching/13-swap-providers-and-transports/main.py \\
 -        --provider-mix deepgram-eleven --transport local
 -
--Then keep the providers and change the transport. Open
--http://localhost:8080/webrtc_client.html once this is running:
+-Then keep the providers and change the transport. Open the address it prints:
 -
 -    uv run python docs/teaching/13-swap-providers-and-transports/main.py \\
--        --provider-mix openai --transport webrtc
+-        --provider-mix openai --transport browser
 -
--A phone call also needs a public address and a webhook that points Twilio at this
--process. `examples/twilio_app.py` has both; read it before you try `--transport twilio`.
-+"""Chapter 14 — bring your own agent.
-+
-+Chapter 13 handed EasyCat an agent built with the OpenAI Agents SDK. This script uses
-+the same audio pipeline with a plain Python class as the agent. The class:
-+
-+1. streams its reply, so the first sentence can be spoken while the rest is written;
-+2. stops writing when the caller interrupts, and corrects its own history afterwards;
-+3. hangs up when the caller says goodbye, after the farewell has been spoken.
-+
-+Three output processors also adjust each piece of text just before the TTS reads it.
-+
+-A phone call also needs a Twilio number and a public address. The script says what is
+-missing, and docs/reference/telephony.md explains how to get it.
 +    uv run python docs/teaching/14-bring-your-own-agent/main.py
 
  Dependencies:
      uv sync --extra quickstart --group dev
--    For deepgram-eleven: --extra deepgram --extra elevenlabs
--    For WebRTC: --extra browser
+-    For the browser: --extra browser
 -    For Twilio: --extra twilio
 -    OPENAI_API_KEY (always)
 -    DEEPGRAM_API_KEY, ELEVENLABS_API_KEY (for the deepgram-eleven mix)
--    TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN (for the twilio transport)
-+    export OPENAI_API_KEY=...
-     uv run easycat doctor
-     uv run easycat doctor --env-file .env         # if keys live in .env
-     uv run easycat doctor --env-file .env --json  # for parseable checks
-@@ -41,18 +22,28 @@
+-    TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, TWILIO_STREAM_URL (for the twilio transport)
+-    Add `--env-file .env` after `uv run` if your keys live in `.env`.
++    export OPENAI_API_KEY=...    # or add `--env-file .env` after `uv run`
+ """
 
  from __future__ import annotations
 
 -import argparse
- import asyncio
++import asyncio
++import contextlib
  import os
  import shlex
- import time
 +from collections.abc import AsyncIterator
  from pathlib import Path
--
 +from typing import TYPE_CHECKING
-+
+
+-from easycat import TelephonyConfig, VoiceApp
++from easycat import SessionActions, VoiceApp
 +from easycat.agents.base import AgentRecorder
- from easycat.bundles import export_debug_bundle
 +from easycat.cancel import CancelToken
- from easycat.config import EasyConfig, create_session
- from easycat.helpers import attach_runtime_feedback, wait_for_shutdown_signal
-+from easycat.session.actions import EndCallAction, SessionActions
-+from easycat.text import MarkdownStripProcessor, default_pronunciation_processors
-+from easycat.text.processors import LLMOutputProcessor
- from easycat.transports import LocalTransportConfig
++from easycat.session.actions import EndCallAction
++from easycat.text import (
++    LLMOutputProcessor,
++    MarkdownStripProcessor,
++    default_pronunciation_processors,
++)
 
 +if TYPE_CHECKING:
 +    from openai import AsyncOpenAI
 +
 +MODEL = "gpt-5.6-luna"
  RUNS_DIR = Path(__file__).parent / "runs"
-
-
-@@ -72,109 +63,174 @@
-     )
-
-
+-
+-#: The parts that hear and speak, by name. `VoiceApp` turns each name into a provider.
+-PROVIDER_MIXES = {
+-    # "openai" alone would pick the batch STT, which starts work after you stop talking.
+-    "openai": {"stt": "openai-realtime", "tts": "openai"},
+-    "deepgram-eleven": {"stt": "deepgram/nova-2", "tts": "elevenlabs"},
+-}
+-
+-
 -def build_agent() -> object:
 -    """The same agent in every combination. It only ever sees text."""
 -    from agents import Agent  # type: ignore[import-untyped]
@@ -524,59 +519,33 @@ Compared with chapter 13's `main.py`:
 -    return Agent(
 -        name="assistant",
 -        instructions="You are a helpful voice assistant. Keep replies brief.",
-+def pronunciation_command(path: Path) -> str:
-+    """List the exact text that was handed to the TTS."""
-+    return shlex.join(
-+        [
-+            "uv",
-+            "run",
-+            "easycat",
-+            "journal",
-+            "grep",
-+            str(_display_path(path)),
-+            "--query",
-+            "tts_payload_prepared",
-+            "--json",
-+        ]
-     )
-
-
--def transport_config(name: str):
--    if name == "local":
--        return LocalTransportConfig()
--    if name == "webrtc":
--        # Needs `uv sync --extra browser --group dev`. The transport starts a small web
--        # server on 127.0.0.1:8080. It serves the demo page, and the page and this
--        # process use it to agree on how to exchange audio.
--        from easycat.transports import WebRTCTransportConfig
--
--        return WebRTCTransportConfig()
--    if name == "twilio":
--        # Needs `uv sync --extra twilio --group dev`. Twilio opens a WebSocket to this
--        # process for each call. `examples/twilio_app.py` shows the webhook that tells
--        # Twilio where to connect.
--        from easycat.transports.twilio import TwilioTransportConfig
--
--        return TwilioTransportConfig()
--    raise SystemExit(f"Unknown transport: {name}")
+-    )
 -
 -
--def telephony_config(name: str):
+-def telephony_config(transport: str) -> TelephonyConfig | None:
 -    """Let the bot hang up or transfer a real call. Only a phone line needs this."""
--    if name != "twilio":
+-    if transport != "twilio":
 -        return None
 -    account_sid = os.getenv("TWILIO_ACCOUNT_SID", "")
 -    auth_token = os.getenv("TWILIO_AUTH_TOKEN", "")
 -    if not account_sid or not auth_token:
 -        raise SystemExit("Twilio actions need TWILIO_ACCOUNT_SID + TWILIO_AUTH_TOKEN.")
 -
--    from easycat import TelephonyConfig
 -    from easycat.telephony import TwilioSessionActionConfig
 -
 -    return TelephonyConfig(
 -        twilio_actions=TwilioSessionActionConfig(
 -            account_sid=account_sid,
 -            auth_token=auth_token,
+-        )
+-    )
+
+
+ def measurement_command(recordings: Path) -> str | None:
+@@ -92,25 +53,134 @@
+     return shlex.join(["uv", "run", "easycat", "latency", str(newest)])
+
+
 +def build_output_processors() -> list[LLMOutputProcessor]:
 +    """Turn text written for a screen into text written for a voice."""
 +    return [
@@ -630,20 +599,7 @@ Compared with chapter 13's `main.py`:
 +            reasoning_effort="none",
 +            messages=self._history,
 +            stream=True,
-         )
--    )
--
--
--def provider_mix(name: str) -> dict:
--    """Name the STT and TTS. `EasyConfig` turns each string into a provider config."""
--    if name == "openai":
--        # "openai" alone would pick the batch STT, which starts work after you stop talking.
--        return {"stt": "openai-realtime", "tts": "openai"}
--    if name == "deepgram-eleven":
--        if not os.getenv("DEEPGRAM_API_KEY") or not os.getenv("ELEVENLABS_API_KEY"):
--            raise SystemExit("deepgram-eleven mix needs DEEPGRAM_API_KEY + ELEVENLABS_API_KEY.")
--        return {"stt": "deepgram/nova-2", "tts": "elevenlabs"}
--    raise SystemExit(f"Unknown provider mix: {name}")
++        )
 +        full = ""
 +        try:
 +            async with stream as response_stream:
@@ -692,96 +648,49 @@ Compared with chapter 13's `main.py`:
 +            "last_assistant_chars": len(last_assistant),
 +            "session_action_pending": self._actions.has_pending,
 +        }
-
-
- async def main() -> None:
--    ap = argparse.ArgumentParser()
--    ap.add_argument("--provider-mix", choices=("openai", "deepgram-eleven"), default="openai")
--    ap.add_argument("--transport", choices=("local", "webrtc", "twilio"), default="local")
--    args = ap.parse_args()
++
++
++async def talk() -> None:
 +    from openai import AsyncOpenAI
-
-     if not os.getenv("OPENAI_API_KEY"):
-         raise SystemExit("Set OPENAI_API_KEY.")
-
--    tag = f"{args.provider_mix}-{args.transport}"
--    print(f"=== {tag} ===")
--
--    mix = provider_mix(args.provider_mix)
--    config = EasyConfig(
--        agent=build_agent(),
--        transport=transport_config(args.transport),
--        telephony=telephony_config(args.transport),
--        debug="light",  # keep a journal in memory so there is something to export
--        **mix,
--    )
--    session = create_session(config)
--    attach_runtime_feedback(session)
--
++
 +    # This script created the client, so this script closes it, after the session.
 +    async with AsyncOpenAI() as client:
 +        actions = SessionActions()  # the workflow adds requests, the session runs them
-+        workflow = MyWorkflow(client, actions)
-+
-+        config = EasyConfig(
-+            agent=workflow,  # EasyCat finds on_user_turn and wraps it in a bridge
-+            transport=LocalTransportConfig(),
-+            stt="openai-realtime",
-+            tts="openai",
-+            on_agent_failure="Sorry, I lost my train of thought. Could you say that again?",
-+            output_processors=build_output_processors(),
++        app = VoiceApp(
++            MyWorkflow(client, actions),  # EasyCat finds on_user_turn and wraps it in a bridge
 +            session_actions=actions,
-+            debug="light",
++            output_processors=build_output_processors(),
++            on_agent_failure="Sorry, I lost my train of thought. Could you say that again?",
++            record_to=RUNS_DIR,
 +        )
-+        session = create_session(config)
-+        attach_runtime_feedback(session)
-+
-+        try:
-+            async with session:
-+                print("Talk to your custom agent. Say 'goodbye' to have it hang up.\n")
-+                await wait_for_shutdown_signal(session)
-+        finally:
-+            # The session has stopped by now, but its journal can still be read.
-+            RUNS_DIR.mkdir(exist_ok=True)
-+            path = RUNS_DIR / f"ch14-bridge-{int(time.time())}.bundle"
-+            try:
-+                export_debug_bundle(session, path, overwrite=True)
-+                print(f"Wrote bundle → {_display_path(path)}")
-+                human_command, json_command = measurement_commands(path)
-+                print("Measure it with:")
-+                print(f"  {human_command}")
-+                print(f"  {json_command}")
-+                print("See the exact text the TTS was given with:")
-+                print(f"  {pronunciation_command(path)}")
-+            except Exception as exc:  # noqa: BLE001 — teaching script
-+                print(f"(no bundle written: {exc})")
++        print("Talk to your custom agent. Say 'goodbye' to have it hang up.\n")
++        # app.run() does the same with an event loop of its own. This one is running already.
++        await app.serve("local")
 +
 +
-+if __name__ == "__main__":
-     try:
--        async with session:
--            print("Session started. Talk (or connect a client).  Ctrl-C to stop.\n")
--            await wait_for_shutdown_signal(session)
--    finally:
--        # The session has stopped by now, but its journal can still be read.
--        RUNS_DIR.mkdir(exist_ok=True)
--        path = RUNS_DIR / f"ch13-{tag}-{int(time.time())}.bundle"
--        try:
--            export_debug_bundle(session, path, overwrite=True)
--            print(f"Wrote bundle → {_display_path(path)}")
--            human_command, json_command = measurement_commands(path)
--            print("Measure it with:")
--            print(f"  {human_command}")
--            print(f"  {json_command}")
--        except Exception as exc:  # noqa: BLE001 — teaching script
--            print(f"(no bundle written: {exc})")
+ def main() -> None:
+-    ap = argparse.ArgumentParser()
+-    ap.add_argument("--provider-mix", choices=tuple(PROVIDER_MIXES), default="openai")
+-    ap.add_argument("--transport", choices=("local", "browser", "twilio"), default="local")
+-    args = ap.parse_args()
 -
+     if not os.getenv("OPENAI_API_KEY"):
+         raise SystemExit("Set OPENAI_API_KEY.")
 -
--if __name__ == "__main__":
--    asyncio.run(main())
-+        asyncio.run(main())
-+    except KeyboardInterrupt:
-+        pass
+-    recordings = RUNS_DIR / f"{args.provider_mix}-{args.transport}"
+-    app = VoiceApp(
+-        build_agent(),
+-        telephony=telephony_config(args.transport),
+-        record_to=recordings,  # one file per call, written when the call is over
+-        **PROVIDER_MIXES[args.provider_mix],
+-    )
+-    app.run(args.transport)  # until Ctrl-C
+-
+-    if command := measurement_command(recordings):
++    with contextlib.suppress(KeyboardInterrupt):
++        asyncio.run(talk())
++    if command := measurement_command(RUNS_DIR):
+         print(f"Measure the last call with:\n  {command}")
 ```
 
 </details>

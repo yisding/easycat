@@ -235,9 +235,9 @@ Try it first, then open one hint at a time.
 <details markdown="1">
 <summary>Hint 1 of 3</summary>
 
-`EasyConfig(record_to="runs")` writes one bundle for each session.
-   `uv run easycat bundles show PATH` lists its turns, and
-   `uv run easycat journal promote PATH TURN_ID --out turns/call_1.bundle` cuts one out.
+`VoiceApp(agent, record_to="runs")` writes one bundle for each session.
+   `uv run easycat show PATH` lists its turns, and
+   `uv run easycat promote PATH TURN_ID --out turns/call_1.bundle` cuts one out.
    `evals.py` wants exactly that: one turn in each file.
 
 </details>

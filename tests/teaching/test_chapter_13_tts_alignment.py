@@ -1,4 +1,4 @@
-"""Keep Chapter 13's raw-vs-resolved TTS format lesson executable."""
+"""EasyCat asks each TTS for the sample rate that the transport plays."""
 
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ PROBE = CHAPTER / "tts_alignment_probe.py"
 PROVIDERS = {"cartesia", "deepgram", "elevenlabs", "openai"}
 
 
-def test_tts_alignment_probe_uses_public_easyconfig_resolution() -> None:
+def test_tts_alignment_probe_shows_the_rate_for_each_transport() -> None:
     completed = script_runner.run(
         [sys.executable, str(PROBE)],
         cwd=ROOT,
@@ -55,13 +55,7 @@ def test_tts_alignment_probe_uses_public_easyconfig_resolution() -> None:
         "elevenlabs": 16_000,
         "openai": 24_000,
     }
-    assert payload["controls"] == {
-        "twilio_auto_align_disabled": {
-            "provider_request_rate_hz": 24_000,
-            "transport_output_rate_hz": 24_000,
-        },
-        "twilio_explicit_16k_preserved": {
-            "provider_request_rate_hz": 24_000,
-            "transport_output_rate_hz": 16_000,
-        },
+    assert payload["your_own_16k_on_twilio"] == {
+        "provider_request_rate_hz": 24_000,
+        "transport_output_rate_hz": 16_000,
     }

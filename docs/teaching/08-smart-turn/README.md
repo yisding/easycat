@@ -304,7 +304,7 @@ digit number should simply wait longer.
 | asks after 200 ms of quiet, about 350 in practice | asks as soon as the voice detector reports a pause: 50 ms by setting, about 190 in practice ([chapter 4](../04-vad-preroll/) measured both) | about 150 ms of waiting on every turn |
 | "not done" allows 800 ms more | allows `end_of_turn_silence_ms` more, 500 by default (`TurnManager` in `session/turn_manager.py`) | a turn that never ends |
 | stops with an error if the model fails | an error, or no answer within 2 seconds, counts as "not done" | a call that dies because of a helper |
-| always on | on by default for the local microphone, and off if the STT service finds the end of the turn itself. Otherwise you choose, with `EasyConfig(smart_turn=True)` | two judges that disagree |
+| always on | on by default for the local microphone, and off if the STT service finds the end of the turn itself. Otherwise you choose, with `VoiceApp(agent, smart_turn=True)` | two judges that disagree |
 | loaded before the microphone opens | warmed up while the session starts | a slow first turn |
 | after a wrong "done", answers half a sentence | when you go on speaking, cancels the reply that was on its way and starts a new turn | an answer to a question you had not finished |
 

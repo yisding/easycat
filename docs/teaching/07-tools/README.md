@@ -332,7 +332,7 @@ message needs a phone provider connected to it.
 | text and tool pieces kept apart by hand | the bridge labels every event, and only text goes to the voice (`session/_streaming.py`) | JSON read out loud |
 | `tool.call.started` and `tool.call.result` in the journal | `tool_call_started` and `tool_call_result` in the journal, and `session.on(ToolCallStarted, ...)` and `session.on(ToolCallResult, ...)` for your own code | a slow turn that nobody can explain |
 | 8 seconds for each tool | 30 seconds for the whole agent run, by default (`TimeoutConfig.agent_timeout`). A limit for a single tool is up to you | a caller waiting on a stuck service |
-| a failed tool becomes text for the model | agent frameworks do much the same. If the agent itself fails, `EasyConfig(on_agent_failure="Sorry, ...")` says a line of your choice | a crash that the caller hears as silence |
+| a failed tool becomes text for the model | agent frameworks do much the same. If the agent itself fails, `VoiceApp(agent, on_agent_failure="Sorry, ...")` says a line of your choice | a crash that the caller hears as silence |
 | a filler after 300 ms | **EasyCat has none.** The user hears what the agent writes, and nothing else | nothing: this one is yours to add |
 
 The last row deserves a plain warning. When you move an agent from a chat window to EasyCat, its

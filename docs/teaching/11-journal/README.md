@@ -305,7 +305,7 @@ The [journal record reference](../../reference/journal-records.md) lists all of 
 Most are written in `src/easycat/session/_journal_sink.py`, which subscribes to the event bus and
 writes one record for each event.
 
-**How much is kept.** `EasyConfig(debug="light")` is the default. It keeps the last 10,000 records in
+**How much is kept.** `VoiceApp(agent, debug="light")` is the default. It keeps the last 10,000 records in
 memory, and they are gone when the process ends unless you export them. `debug="full"` writes to a
 SQLite file under `.easycat/journals/`, keeps the audio too, and adds a `stage_start` and
 `stage_complete` pair for every stage. In light mode only the agent gets such a pair, so do not
@@ -313,7 +313,7 @@ conclude from a missing pair that the voice never ran.
 
 **Getting one.** While a session runs, and after it has stopped, `session.journal.read()` returns the
 records. `session.export_debug_bundle("call.bundle")` writes a **bundle**, one file with the journal and
-whatever belongs to it. `EasyConfig(record_to="runs")` does that at the end of every session. Your own
+whatever belongs to it. `VoiceApp(agent, record_to="runs")` does that at the end of every session. Your own
 facts can go in the same list with `session.record("app.order_placed", data={"order": 17})`.
 
 A loaded bundle and a running session answer the same questions in slightly different forms:

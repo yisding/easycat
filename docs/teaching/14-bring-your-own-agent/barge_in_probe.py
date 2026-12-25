@@ -15,9 +15,8 @@ from __future__ import annotations
 
 import asyncio
 import json
-import os
 
-from easycat.config import EasyConfig, create_session
+from easycat import TurnTakingConfig, VoiceApp
 from easycat.events import (
     BotStartedSpeaking,
     Interruption,
@@ -25,7 +24,6 @@ from easycat.events import (
     STTEventType,
     VADStartSpeaking,
 )
-from easycat.session.turn_manager import TurnTakingConfig
 from easycat.testing.scripted import ScriptedSTT, ScriptedTransport, ScriptedTTS, ScriptedVAD
 
 FORECAST = (
@@ -138,17 +136,14 @@ class SteadyTTS(ScriptedTTS):
 
 async def interrupt(agent: Forecaster) -> dict[str, object]:
     caller = Caller(start_chunk=2, stop_chunk=12)
-    session = create_session(
-        EasyConfig(
-            agent=agent,
-            transport=PhoneLine(400),
-            vad=caller,
-            stt=QuickSTT("What is the weather this week?"),
-            tts=SteadyTTS(),
-            turn_taking=TurnTakingConfig(end_of_turn_silence_ms=100),
-            smart_turn=False,
-        )
+    app = VoiceApp(
+        agent,
+        vad=caller,
+        stt=QuickSTT("What is the weather this week?"),
+        tts=SteadyTTS(),
+        turn_taking=TurnTakingConfig(end_of_turn_silence_ms=100),
     )
+    session = app.session(PhoneLine(400))
     interrupted = asyncio.Event()
     loop = asyncio.get_running_loop()
     session.on(
@@ -192,5 +187,4 @@ async def probe() -> dict[str, object]:
 
 
 if __name__ == "__main__":
-    os.environ.setdefault("EASYCAT_LOG_LEVEL", "error")  # keep the output to one JSON document
     print(json.dumps(asyncio.run(probe()), indent=2))

@@ -3,15 +3,14 @@
 from __future__ import annotations
 
 import asyncio
-import importlib.util
-import sys
 from collections.abc import AsyncIterator
 from pathlib import Path
-from types import ModuleType, SimpleNamespace, TracebackType
+from types import SimpleNamespace, TracebackType
 from typing import Self
 
 import pytest
 
+from easycat import DebugConfig, VoiceApp
 from easycat.agents.base import (
     NULL_RECORDER,
     AgentTurnInput,
@@ -19,28 +18,15 @@ from easycat.agents.base import (
 )
 from easycat.agents.workflow import GenericWorkflowBridge
 from easycat.cancel import CancelToken
-from easycat.config import create_text_session
+from tests.teaching._lessons import load_script
 
 ROOT = Path(__file__).resolve().parents[2]
 CHAPTER = ROOT / "docs" / "teaching" / "14-bring-your-own-agent"
 
 
-def _load_main_module(monkeypatch: pytest.MonkeyPatch) -> ModuleType:
-    path = CHAPTER / "main.py"
-    monkeypatch.setitem(sys.modules, "openai", SimpleNamespace(AsyncOpenAI=object))
-    spec = importlib.util.spec_from_file_location("teaching_ch14_interruption", path)
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module
-    spec.loader.exec_module(module)
-    return module
-
-
 @pytest.mark.asyncio
-async def test_deep_workflow_rewrites_private_history_to_delivered_text(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    chapter = _load_main_module(monkeypatch)
+async def test_deep_workflow_rewrites_private_history_to_delivered_text() -> None:
+    chapter = load_script(CHAPTER / "main.py")
 
     class ResponseStream:
         def __init__(self) -> None:
@@ -161,12 +147,8 @@ async def test_shallow_text_session_records_failed_state_notification(tmp_path: 
     bridge = GenericWorkflowBridge(workflow)
     # Full debug mode writes a durable SQLite journal; keep xdist workers out
     # of the repository-wide default data directory.
-    session = create_text_session(
-        agent=bridge,
-        debug="full",
-        wrap_agent=False,
-        data_dir=tmp_path,
-    )
+    app = VoiceApp(bridge, debug=DebugConfig(level="full", data_dir=tmp_path))
+    session = app.session("text")
 
     first_turn = asyncio.create_task(session.send_text("first"))
     await workflow.started.wait()

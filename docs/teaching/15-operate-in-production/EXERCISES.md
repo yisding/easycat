@@ -141,8 +141,7 @@ Predict the `reason` and the exit code for each of these, then try them:
 - the same with `--min-samples 20`
 
 Which of the three results would you want to stop a release? With a key and a microphone, record
-about twenty turns with `main.py` (check the key with `uv run easycat doctor`) and choose a limit
-from what you measure.
+about twenty turns with `main.py` and choose a limit from what you measure.
 
 <!-- BEGIN auto:exercise-hints -->
 **Hints**

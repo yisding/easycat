@@ -13,15 +13,12 @@ from __future__ import annotations
 
 import asyncio
 import json
-import os
 from types import SimpleNamespace
 
 import main as chapter
 
-from easycat.agents import GenericWorkflowBridge
-from easycat.config import create_session
-from easycat.session.actions import SessionActions
-from easycat.testing.scripted import ScriptedTransport, ScriptedTTS, scripted_turn_config
+from easycat import SessionActions
+from easycat.testing import ScriptedTransport, ScriptedTTS, scripted_session
 
 STEPS = (
     "stt_final",
@@ -50,17 +47,14 @@ class PhoneLine(ScriptedTransport):
 async def probe() -> dict[str, object]:
     actions = SessionActions()
     no_client = SimpleNamespace()  # the goodbye branch never calls the model
-    workflow = chapter.MyWorkflow(no_client, actions)
-    config = scripted_turn_config(
-        agent=GenericWorkflowBridge(workflow),
+    session = scripted_session(
+        chapter.MyWorkflow(no_client, actions),
         transcript="goodbye",
+        transport=PhoneLine(3),
+        tts=ScriptedTTS(50),  # 50 chunks of 20 ms for each piece of text
+        session_actions=actions,
+        output_processors=chapter.build_output_processors(),
     )
-    config.transport = PhoneLine(3)
-    config.tts = ScriptedTTS(50)  # 50 chunks of 20 ms for each piece of text
-    config.session_actions = actions
-    config.output_processors = chapter.build_output_processors()
-
-    session = create_session(config)
     async with session:
         # Nobody calls stop() here. The action ends the session.
         await asyncio.wait_for(session.wait_ended(), timeout=20)
@@ -76,5 +70,4 @@ async def probe() -> dict[str, object]:
 
 
 if __name__ == "__main__":
-    os.environ.setdefault("EASYCAT_LOG_LEVEL", "error")  # keep the output to one JSON document
     print(json.dumps(asyncio.run(probe()), indent=2))

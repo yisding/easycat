@@ -15,12 +15,10 @@ from __future__ import annotations
 
 import asyncio
 import json
-import os
 import time
 from itertools import pairwise
 
-from easycat import SessionManager
-from easycat.config import EasyConfig, create_session
+from easycat import SessionManager, VoiceApp
 from easycat.events import STTEvent, STTEventType
 from easycat.testing.scripted import (
     ScriptedAgent,
@@ -82,17 +80,13 @@ class QuickSTT(ScriptedSTT):
 
 def start_call(agent: object):
     line = PhoneLine()
-    session = create_session(
-        EasyConfig(
-            agent=agent,
-            transport=line,
-            vad=ScriptedVAD(start_chunk=2, stop_chunk=12),
-            stt=QuickSTT(),
-            tts=ScriptedTTS(),
-            smart_turn=False,
-        )
+    app = VoiceApp(
+        agent,
+        vad=ScriptedVAD(start_chunk=2, stop_chunk=12),
+        stt=QuickSTT(),
+        tts=ScriptedTTS(),
     )
-    return line, session
+    return line, app.session(line)
 
 
 async def two_calls(callers_b_agent: object) -> dict[str, int]:
@@ -137,5 +131,4 @@ async def probe() -> dict[str, dict[str, int]]:
 
 
 if __name__ == "__main__":
-    os.environ.setdefault("EASYCAT_LOG_LEVEL", "error")  # keep the output to one JSON document
     print(json.dumps(asyncio.run(probe()), indent=2))

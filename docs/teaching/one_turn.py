@@ -17,9 +17,8 @@ import asyncio
 import math
 import time
 
-from easycat import AudioChunk
+from easycat import AudioChunk, VoiceApp
 from easycat.audio import PCM16_MONO_16K
-from easycat.config import EasyConfig, create_session
 from easycat.events import (
     AudioIn,
     BotStartedSpeaking,
@@ -195,11 +194,8 @@ def print_timeline(records) -> None:
 
 async def main() -> None:
     line, agent = Line(), WeatherAgent()
-    session = create_session(
-        EasyConfig(
-            transport=line, vad=LoudnessVAD(), stt=ScriptedSTT(), agent=agent, tts=FastTTS()
-        )
-    )
+    app = VoiceApp(agent, vad=LoudnessVAD(), stt=ScriptedSTT(), tts=FastTTS())
+    session = app.session(line)
 
     def on_event(event) -> None:
         if not isinstance(event, AudioIn):  # 50 of these arrive every second

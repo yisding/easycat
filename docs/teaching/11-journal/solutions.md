@@ -103,8 +103,8 @@ own words, and that answer is cut off as well.
 
 **Fix.** Install the real echo canceller, or use headphones. When LiveKit's audio module is missing,
 EasyCat uses the passthrough by default. With
-`EasyConfig(echo_cancellation=EchoCancellationConfig(enabled=True, fallback_policy="error"))` it refuses
-to start instead. [Chapter 10](../10-cleaning-signal/) builds the fix.
+`VoiceApp(agent, echo_cancellation=EchoCancellationConfig(fallback_policy="error"))` it refuses to
+start instead. [Chapter 10](../10-cleaning-signal/) builds the fix.
 
 `easycat inspect --issues` finds nothing here. Each reply was stopped quickly after speech began, which
 is the right behaviour for a real interruption. Only the words show that nobody was there.

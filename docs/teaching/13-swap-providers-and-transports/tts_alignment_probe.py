@@ -1,11 +1,9 @@
-"""Compare raw TTS config defaults with transport-resolved EasyConfig output.
-
-Run from the repository root:
+"""Chapter 13 — see which sample rate EasyCat asks each TTS for on each transport.
 
     uv run python docs/teaching/13-swap-providers-and-transports/tts_alignment_probe.py
 
-The probe constructs configuration objects with placeholder keys. It opens
-no device or network connection and sends no credential or provider request.
+The probe only makes configuration objects, with placeholder keys. It opens no device and
+no connection, and sends nothing to a provider.
 """
 
 from __future__ import annotations
@@ -13,89 +11,71 @@ from __future__ import annotations
 import json
 from collections.abc import Callable
 
+from easycat import VoiceApp
 from easycat.audio import PCM16_MONO_16K
-from easycat.config import EasyConfig
-from easycat.stt.openai_realtime import OpenAIRealtimeSTTConfig
-from easycat.transports.local import LocalTransportConfig
-from easycat.transports.twilio import TwilioTransportConfig
-from easycat.transports.webrtc import WebRTCTransportConfig
-from easycat.transports.websocket import WebSocketTransportConfig
-from easycat.tts.cartesia import CartesiaTTSConfig
-from easycat.tts.deepgram import DeepgramTTSConfig
-from easycat.tts.elevenlabs import ElevenLabsTTSConfig
-from easycat.tts.openai import _OPENAI_PCM_FORMAT, OpenAITTSConfig
+from easycat.session._resolve import resolve
+from easycat.testing import ScriptedAgent, ScriptedSTT
+from easycat.transports import (
+    LocalTransportConfig,
+    TwilioTransportConfig,
+    WebRTCTransportConfig,
+    WebSocketTransportConfig,
+)
+from easycat.tts import (
+    CartesiaTTSConfig,
+    DeepgramTTSConfig,
+    ElevenLabsTTSConfig,
+    OpenAITTSConfig,
+)
+from easycat.tts.openai import _OPENAI_PCM_FORMAT  # OpenAI sends 24 kHz, whatever you ask for
 
 TTSConfig = CartesiaTTSConfig | DeepgramTTSConfig | ElevenLabsTTSConfig | OpenAITTSConfig
 
-# OpenAI's raw PCM rate is a fixed provider boundary, not a configurable
-# request field. This repo-local drift probe reads the runtime constant;
-# application code should not import underscore-prefixed names.
+KEY = "provider-free-probe"
 TTS_FACTORIES: dict[str, Callable[[], TTSConfig]] = {
-    "cartesia": lambda: CartesiaTTSConfig(api_key="provider-free-probe"),
-    "deepgram": lambda: DeepgramTTSConfig(api_key="provider-free-probe"),
-    "elevenlabs": lambda: ElevenLabsTTSConfig(api_key="provider-free-probe"),
-    "openai": lambda: OpenAITTSConfig(api_key="provider-free-probe"),
+    "cartesia": lambda: CartesiaTTSConfig(api_key=KEY),
+    "deepgram": lambda: DeepgramTTSConfig(api_key=KEY),
+    "elevenlabs": lambda: ElevenLabsTTSConfig(api_key=KEY),
+    "openai": lambda: OpenAITTSConfig(api_key=KEY),
 }
-TRANSPORT_FACTORIES: dict[str, Callable[[], object]] = {
-    "local": LocalTransportConfig,
-    "webrtc": WebRTCTransportConfig,
-    "websocket": WebSocketTransportConfig,
-    "twilio": TwilioTransportConfig,
+TRANSPORTS = {
+    "local": LocalTransportConfig(),
+    "webrtc": WebRTCTransportConfig(),
+    "websocket": WebSocketTransportConfig(),
+    "twilio": TwilioTransportConfig(),
 }
-
-
-def _provider_request_rate_hz(tts: TTSConfig) -> int:
-    if isinstance(tts, OpenAITTSConfig):
-        return _OPENAI_PCM_FORMAT.sample_rate
-    return tts.sample_rate
 
 
 def _rates(tts: TTSConfig) -> dict[str, int]:
+    is_openai = isinstance(tts, OpenAITTSConfig)
     return {
-        "provider_request_rate_hz": _provider_request_rate_hz(tts),
+        "provider_request_rate_hz": (
+            _OPENAI_PCM_FORMAT.sample_rate if is_openai else tts.sample_rate
+        ),
         "transport_output_rate_hz": tts.output_format.sample_rate,
     }
 
 
-def _resolve(tts: TTSConfig, transport: object, *, auto_align: bool = True) -> TTSConfig:
-    config = EasyConfig(
-        stt=OpenAIRealtimeSTTConfig(api_key="provider-free-probe"),
-        tts=tts,
-        transport=transport,
-        auto_align_tts_output_to_transport=auto_align,
-    )
-    return config.tts
+def _for_transport(tts: TTSConfig, transport: object) -> TTSConfig:
+    """Return the TTS config that a session on this transport would use."""
+    app = VoiceApp(ScriptedAgent(), stt=ScriptedSTT(), tts=tts)
+    return resolve(app, transport).tts
 
 
 def probe() -> dict[str, object]:
-    raw_defaults = {name: _rates(factory()) for name, factory in TTS_FACTORIES.items()}
-    resolved = {
-        transport_name: {
-            provider_name: _rates(_resolve(tts_factory(), transport_factory()))
-            for provider_name, tts_factory in TTS_FACTORIES.items()
-        }
-        for transport_name, transport_factory in TRANSPORT_FACTORIES.items()
-    }
-
-    explicit_openai = OpenAITTSConfig(
-        api_key="provider-free-probe",
-        output_format=PCM16_MONO_16K,
-    )
-    alignment_disabled = OpenAITTSConfig(api_key="provider-free-probe")
-
+    chosen_16k = OpenAITTSConfig(api_key=KEY, output_format=PCM16_MONO_16K)
     return {
-        "controls": {
-            "twilio_auto_align_disabled": _rates(
-                _resolve(alignment_disabled, TwilioTransportConfig(), auto_align=False)
-            ),
-            "twilio_explicit_16k_preserved": _rates(
-                _resolve(explicit_openai, TwilioTransportConfig())
-            ),
+        "your_own_16k_on_twilio": _rates(_for_transport(chosen_16k, TRANSPORTS["twilio"])),
+        "raw_defaults": {name: _rates(factory()) for name, factory in TTS_FACTORIES.items()},
+        "resolved": {
+            transport_name: {
+                name: _rates(_for_transport(factory(), transport))
+                for name, factory in TTS_FACTORIES.items()
+            }
+            for transport_name, transport in TRANSPORTS.items()
         },
-        "raw_defaults": raw_defaults,
-        "resolved": resolved,
     }
 
 
 if __name__ == "__main__":
-    print(json.dumps(probe(), indent=2, sort_keys=True))
+    print(json.dumps(probe(), indent=2))

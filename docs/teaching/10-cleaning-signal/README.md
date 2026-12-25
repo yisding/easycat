@@ -387,11 +387,11 @@ has little left to do, and what it gets no longer resembles the reference.
 | `fallback_policy="error"` | The default is a warning | See below. |
 | `--nr on` | RNNoise if it is installed, else nothing | Off unless you ask for it. |
 
-EasyCat's own canceller is on by default in two cases: with `LocalTransport`, and with the
-`EasyConfig.browser()` preset, where it runs after the browser's. With WebSockets, WebTransport,
-Twilio and Telnyx it is off, because it belongs at the other end. `enable_echo_cancellation=` in
-`EasyConfig` overrides the default. If the browser already removes the echo and your users lose words
-when they interrupt, try `EasyConfig.browser(enable_echo_cancellation=False)`.
+EasyCat's own canceller is on by default in two places: at your own microphone, and in the browser,
+where it runs after the browser's. With WebSockets, WebTransport, Twilio and Telnyx it is off,
+because it belongs at the other end. `echo_cancellation=` in `VoiceApp` overrides the default. If the
+browser already removes the echo and your users lose words when they interrupt, try
+`echo_cancellation=False`.
 
 Three things to check when a bot still interrupts itself:
 

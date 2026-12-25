@@ -1,134 +1,89 @@
 """Chapter 15 — operate in production.
 
-Run one live call the way a server runs many: a ``SessionManager`` starts the session,
-holds it under a key while the call lasts, and stops it when the call ends. Afterwards the
-journal can still be read, so the script counts what happened, saves a bundle, and prints
-the commands that open it.
+Run one live call the way a server runs many: one `VoiceApp` describes the bot, each call
+gets a session of its own, and a `SessionManager` holds the sessions while the calls last.
+Afterwards the journal can still be read, so the script counts what happened, saves a
+bundle, and prints the commands that open it.
 
 Dependencies:
     uv sync --extra quickstart --group dev
-    export OPENAI_API_KEY=...
-    uv run easycat doctor
-    uv run easycat doctor --env-file .env         # if keys live in .env
-    uv run easycat doctor --env-file .env --json  # for parseable checks
-    Add `--env-file .env` after `uv run` on script commands if keys live in `.env`.
+    export OPENAI_API_KEY=...    # or add `--env-file .env` after `uv run`
 """
 
 from __future__ import annotations
 
 import asyncio
+import collections
+import contextlib
 import os
 import shlex
-import time
 from pathlib import Path
 
-from easycat import SessionManager
-from easycat.bundles import export_debug_bundle
-from easycat.config import EasyConfig, create_session
-from easycat.helpers import attach_runtime_feedback, wait_for_shutdown_signal
+from easycat import Session, SessionManager, VoiceApp
+from easycat.events import AgentFinal, STTFinal
 from easycat.journal import JournalRecordKind
-from easycat.transports import LocalTransportConfig
 
 RUNS_DIR = Path(__file__).parent / "runs"
 
 
 def _display_path(path: Path) -> Path:
-    try:
-        return path.relative_to(Path.cwd())
-    except ValueError:
-        return path
+    return path.relative_to(Path.cwd()) if path.is_relative_to(Path.cwd()) else path
 
 
-def measurement_commands(path: Path) -> tuple[str, str]:
-    """The two `easycat latency` commands that read this recording."""
-    base = ["uv", "run", "easycat", "latency", str(_display_path(path))]
-    return (
-        shlex.join(base),
-        shlex.join([*base, "--json"]),
-    )
+def reading_commands(bundle: Path) -> list[str]:
+    """How to measure this recording, and how to open it in the browser debugger."""
+    easycat = ["uv", "run", "easycat"]
+    path = str(_display_path(bundle))
+    return [
+        shlex.join([*easycat, "latency", path]),
+        shlex.join([*easycat, "debugger", "serve", path]),
+    ]
 
 
-def debugger_command(path: Path, *, port: int = 8765) -> str:
-    """The command that opens this recording in the browser debugger."""
-    return shlex.join(
-        [
-            "uv",
-            "run",
-            "easycat",
-            "debugger",
-            "serve",
-            str(_display_path(path)),
-            "--port",
-            str(port),
-        ]
-    )
-
-
-def build_session():
-    """Build a fresh session. A server calls this once per call and never reuses one."""
+def build_app() -> VoiceApp:
+    """Describe the bot. A server does this once, when it starts."""
     from agents import Agent  # type: ignore[import-untyped]
 
-    config = EasyConfig(
-        agent=Agent(
-            name="assistant",
-            instructions="You are a helpful voice assistant. Keep replies brief.",
-        ),
-        transport=LocalTransportConfig(),
-        stt="openai-realtime",
-        tts="openai",
-        debug="light",  # "full" writes the journal to disk, so it survives a crash
+    agent = Agent(
+        name="assistant",
+        instructions="You are a helpful voice assistant. Keep replies brief.",
     )
-    return create_session(config)
+    # debug="full" would write the journal to disk, so that it survives a crash.
+    return VoiceApp(agent, debug="light")
 
 
-async def main() -> None:
+async def take_call(app: VoiceApp, manager: SessionManager) -> Session:
+    """Serve one caller. A server does this for each of them, with a fresh session."""
+    session = app.session("local")
+    session.on(STTFinal, lambda event: print(f"You: {event.text}"))
+    session.on(AgentFinal, lambda event: print(f"Bot: {event.text}"))
+    print(f"Session {session.session_id} starts. Talk, and press Ctrl-C to stop.\n")
+    with contextlib.suppress(asyncio.CancelledError):  # Ctrl-C
+        await manager.run(session)
+    return session
+
+
+def report(session: Session) -> None:
+    """Read the journal of a session that has stopped, and save it."""
+    counts = collections.Counter(
+        record.name for record in session.journal.read() if record.kind is JournalRecordKind.EVENT
+    )
+    print("\nThe call is over. Its most frequent events:")
+    for name, count in counts.most_common(5):
+        print(f"  {count:>4}  {name}")
+
+    bundle = RUNS_DIR / f"ch15-{session.session_id}.bundle"
+    RUNS_DIR.mkdir(exist_ok=True)
+    session.export_debug_bundle(bundle)
+    print(f"\nWrote {_display_path(bundle)}. Measure it, and look at it, with:")
+    print(*(f"  {command}" for command in reading_commands(bundle)), sep="\n")
+
+
+def main() -> None:
     if not os.getenv("OPENAI_API_KEY"):
         raise SystemExit("Set OPENAI_API_KEY.")
-
-    # A server has one manager and many connections. Here there is one microphone, so
-    # there is one key.
-    manager: SessionManager[str] = SessionManager()
-    session = build_session()
-    attach_runtime_feedback(session)
-
-    session_key = f"local-{int(time.time())}"
-    async with manager.connection(session_key, session):
-        print(f"Session {session_key!r} started via SessionManager.")
-        print("Talk. Ctrl-C to stop.\n")
-        try:
-            await wait_for_shutdown_signal(session)
-        except (KeyboardInterrupt, asyncio.CancelledError):
-            pass
-    # Leaving the block stopped the session and freed its key.
-    print("Session stopped; manager released the slot.")
-
-    # The live resources are closed, but the journal stays readable.
-    assert session.journal is not None
-    records = session.journal.read()
-    counts: dict[str, int] = {}
-    for rec in records:
-        if rec.kind is not JournalRecordKind.EVENT:
-            continue
-        counts[rec.name] = counts.get(rec.name, 0) + 1
-    print("\nPost-stop event counts (top 5):")
-    for name, n in sorted(counts.items(), key=lambda kv: -kv[1])[:5]:
-        print(f"  {n:>4}  {name}")
-
-    RUNS_DIR.mkdir(exist_ok=True)
-    bundle_path = RUNS_DIR / f"ch15-{session_key}.bundle"
-    export_debug_bundle(session, bundle_path, overwrite=True)
-    print(f"\nWrote bundle → {_display_path(bundle_path)}")
-    human_command, json_command = measurement_commands(bundle_path)
-    print("Measure it with:")
-    print(f"  {human_command}")
-    print(f"  {json_command}")
-
-    print("\nOpen the debugger UI on this bundle:")
-    print(f"  {debugger_command(bundle_path)}")
+    report(asyncio.run(take_call(build_app(), SessionManager())))
 
 
 if __name__ == "__main__":
-    try:
-        asyncio.run(main())
-    except KeyboardInterrupt:
-        pass
+    main()
