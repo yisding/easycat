@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import ClassVar
 
 from easycat._internal.auth import EASYCAT_SERVE_TOKEN_ENV
+from easycat._internal.env import is_truthy
 from easycat._internal.net import normalize_auth_token
 from easycat.audio.convert import validate_pcm16_format
 from easycat.audio.format import PCM16_MONO_16K, AudioFormat
@@ -111,10 +112,6 @@ class WebRTCTransportConfig:
             )
 
 
-def _env_flag(name: str) -> bool:
-    return os.getenv(name, "").strip().lower() in {"1", "true", "yes", "on"}
-
-
 def sanitize_webrtc_base(raw: str) -> str:
     """Return a safe same-origin path prefix from an untrusted base value."""
     if not raw or not raw.startswith("/"):
@@ -126,28 +123,24 @@ def sanitize_webrtc_base(raw: str) -> str:
     return raw.rstrip("/")
 
 
-def webrtc_ice_servers_from_env(
-    *,
-    turn_url_env: str = "TURN_SERVER_URL",
-    turn_username_env: str = "TURN_USERNAME",
-    turn_credential_env: str = "TURN_CREDENTIAL",
-    include_public_stun: bool = True,
-) -> list[ICEServer]:
-    """Build STUN/TURN servers from the standard WebRTC environment."""
-    servers: list[ICEServer] = []
-    if include_public_stun:
-        servers.append(ICEServer(urls="stun:stun.l.google.com:19302"))
-
-    turn_url = os.getenv(turn_url_env, "").strip()
+def webrtc_ice_servers_from_env() -> list[ICEServer]:
+    """Return a public STUN server, and the TURN server that the environment describes."""
+    servers = [ICEServer(urls="stun:stun.l.google.com:19302")]
+    turn_url = os.getenv("TURN_SERVER_URL", "").strip()
     if turn_url:
         servers.append(
             ICEServer(
                 urls=turn_url,
-                username=os.getenv(turn_username_env),
-                credential=os.getenv(turn_credential_env),
+                username=os.getenv("TURN_USERNAME"),
+                credential=os.getenv("TURN_CREDENTIAL"),
             )
         )
     return servers
+
+
+def ice_credentials_exposed_by_env() -> bool:
+    """Whether the environment allows the browser page to read the TURN credentials."""
+    return is_truthy(os.getenv("WEBRTC_EXPOSE_ICE_CREDENTIALS"))
 
 
 def webrtc_transport_config_from_env(
@@ -155,7 +148,6 @@ def webrtc_transport_config_from_env(
     host_env: str = "SIGNALING_HOST",
     port_env: str = "SIGNALING_PORT",
     max_sessions_env: str = "WEBRTC_MAX_SESSIONS",
-    expose_ice_credentials_env: str = "WEBRTC_EXPOSE_ICE_CREDENTIALS",
     static_dir: str | None = WebRTCTransportConfig._USE_BUNDLED,
 ) -> WebRTCTransportConfig:
     """Build browser WebRTC transport config from deployment environment."""
@@ -166,5 +158,5 @@ def webrtc_transport_config_from_env(
         static_dir=static_dir,
         auth_token=normalize_auth_token(os.getenv(EASYCAT_SERVE_TOKEN_ENV)),
         max_sessions=int(os.getenv(max_sessions_env, "64")),
-        expose_ice_credentials=_env_flag(expose_ice_credentials_env),
+        expose_ice_credentials=ice_credentials_exposed_by_env(),
     )

@@ -17,16 +17,18 @@ import sys
 
 from rich.console import Console
 
+from easycat._internal.env import is_truthy
+
 
 def color_enabled() -> bool:
     """Return whether ANSI color is allowed on stderr.
 
-    Honors ``NO_COLOR`` and ``CI=true`` (color off) before falling back to a
+    Honors ``NO_COLOR`` and ``CI`` (color off) before falling back to a
     stderr TTY check.
     """
     if os.getenv("NO_COLOR"):
         return False
-    if os.getenv("CI") == "true":
+    if is_truthy(os.getenv("CI")):
         return False
     return sys.stderr.isatty()
 

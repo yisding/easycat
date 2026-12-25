@@ -144,17 +144,6 @@ class TestWebRTCTransportConfig:
 
         assert config.auth_token is None
 
-    def test_env_ice_server_helper_can_skip_public_stun(self, monkeypatch):
-        monkeypatch.setenv("TURN_SERVER_URL", "turn:example.com:3478")
-
-        servers = webrtc_ice_servers_from_env(include_public_stun=False)
-
-        assert len(servers) == 1
-        assert servers[0].urls == ["turn:example.com:3478"]
-        # Unset optional credentials stay None, matching the ICEServer hints.
-        assert servers[0].username is None
-        assert servers[0].credential is None
-
     def test_env_ice_server_helper_ignores_blank_turn_url(self, monkeypatch):
         monkeypatch.setenv("TURN_SERVER_URL", "   ")
 

@@ -500,9 +500,11 @@ def test_color_enabled_honors_no_color(monkeypatch: pytest.MonkeyPatch) -> None:
     assert color_enabled() is False
 
 
-def test_color_enabled_honors_ci(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("value", ["true", "1"])
+def test_color_enabled_honors_ci(monkeypatch: pytest.MonkeyPatch, value: str) -> None:
     monkeypatch.delenv("NO_COLOR", raising=False)
-    monkeypatch.setenv("CI", "true")
+    monkeypatch.setenv("CI", value)
+    monkeypatch.setattr("sys.stderr.isatty", lambda: True)
     assert color_enabled() is False
 
 

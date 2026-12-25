@@ -21,6 +21,7 @@ from typing import Any, TypeVar, overload
 
 import typer
 
+from easycat._internal.env import is_truthy
 from easycat.cli._output import emit_json, error, json_envelope, stderr_console
 from easycat.errors import EasyCatError
 
@@ -74,7 +75,7 @@ def handle_easycat_error(
         )
     else:
         error(err.code, err.message, fix=fix)
-    if os.getenv("EASYCAT_DEBUG") == "1":
+    if is_truthy(os.getenv("EASYCAT_DEBUG")):
         stderr_console.print_exception(show_locals=False)
     return code_exit
 

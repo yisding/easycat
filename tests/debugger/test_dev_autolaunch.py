@@ -195,6 +195,28 @@ def test_falsy_disable_flag_keeps_the_dev_debugger(monkeypatch: pytest.MonkeyPat
     assert len(launches) == 1
 
 
+@pytest.mark.parametrize(
+    ("value", "opens"), [(None, True), ("", True), ("1", True), ("0", False), ("false", False)]
+)
+def test_the_browser_tab_can_be_switched_off(
+    monkeypatch: pytest.MonkeyPatch, value: str | None, opens: bool
+):
+    server = pytest.importorskip("easycat.debugger.server")
+    from easycat.debugger import dev as dev_mod
+
+    if value is None:
+        monkeypatch.delenv("EASYCAT_DEBUGGER_OPEN_BROWSER", raising=False)
+    else:
+        monkeypatch.setenv("EASYCAT_DEBUGGER_OPEN_BROWSER", value)
+    started: list[bool] = []
+    monkeypatch.setattr(
+        server, "serve_dev_registry", lambda *_, open_browser, **__: started.append(open_browser)
+    )
+
+    dev_mod._launch_dev_ui(port=0)
+    assert started == [opens]
+
+
 def test_dev_no_op_without_a_terminal(monkeypatch: pytest.MonkeyPatch):
     """A daemonised server has no TTY, so it must not open a tab."""
     from easycat.debugger import dev as dev_mod

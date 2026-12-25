@@ -19,6 +19,7 @@ import websockets
 
 from easycat._internal.auth import BearerTokenAuth
 from easycat._internal.concurrency import RuntimeSupervisor
+from easycat._internal.env import is_truthy
 from easycat._internal.extras import is_installed
 from easycat._internal.logging import WEBSOCKET_SERVER_LOGGER
 from easycat._internal.net import is_loopback_host
@@ -153,7 +154,7 @@ class PhoneServerConfig(ServerConfig):
 def _read_setting(variable: str, value: str, *, like: Any) -> Any:
     """Turn the text of an environment variable into the type of ``like``."""
     if isinstance(like, bool):
-        return value.lower() in ("1", "true", "yes", "on")
+        return is_truthy(value)
     if not isinstance(like, float):
         return value
     try:

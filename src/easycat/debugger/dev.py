@@ -198,7 +198,7 @@ def _launch_dev_ui(*, port: int) -> None:
             get_registry(),
             host="127.0.0.1",
             port=port,
-            open_browser=os.getenv("EASYCAT_DEBUGGER_OPEN_BROWSER", "1") != "0",
+            open_browser=is_truthy(os.getenv("EASYCAT_DEBUGGER_OPEN_BROWSER") or "1"),
             in_thread=True,
         )
     except OSError as exc:
