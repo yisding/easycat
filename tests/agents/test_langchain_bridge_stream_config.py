@@ -16,6 +16,8 @@ from ._langchain_bridge_support import (
     pytest,
 )
 
+pytestmark = pytest.mark.usefixtures("langchain_messages")
+
 
 class TestLangChainBridgeStreamConfig:
     """``astream_events`` must carry ``configurable.session_id``.

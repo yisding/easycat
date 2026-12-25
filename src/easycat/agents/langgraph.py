@@ -47,6 +47,7 @@ from easycat.agents._langchain_events import (
     cancellation_drain_state,
     close_top_ended_cursors,
     route_tool_cancellation_events,
+    stream_event_object,
     translate_stream_event,
 )
 from easycat.agents._langchain_messages import (
@@ -83,27 +84,6 @@ _GRAPH_STREAM_MODES: frozenset[str] = frozenset(
 _DEFAULT_STREAM_MODES: tuple[str, ...] = ("custom", "updates")
 
 logger = logging.getLogger(__name__)
-
-
-def _stream_event_object(event: Any) -> dict[str, Any] | None:
-    """Return a stream event object, dropping malformed provider items."""
-    if not isinstance(event, dict):
-        logger.warning("Ignoring malformed LangGraph stream event: expected an object")
-        return None
-    parent_ids = event.get("parent_ids")
-    if parent_ids is not None and (
-        not isinstance(parent_ids, Sequence) or isinstance(parent_ids, (str, bytes, bytearray))
-    ):
-        logger.warning("Ignoring malformed LangGraph stream event: parent_ids must be an array")
-        return None
-    metadata = event.get("metadata")
-    checkpoint_ns = metadata.get("langgraph_checkpoint_ns") if isinstance(metadata, dict) else None
-    if checkpoint_ns is not None and not isinstance(checkpoint_ns, str):
-        logger.warning(
-            "Ignoring malformed LangGraph stream event: langgraph_checkpoint_ns must be a string"
-        )
-        return None
-    return event
 
 
 # No default ``include_types`` filter.  LangChain's ``astream_events``
@@ -624,7 +604,7 @@ class LangGraphBridge:
 
                 # ``astream_events`` is a third-party streaming boundary;
                 # graph-chunk extraction and lifecycle helpers expect objects.
-                if (event := _stream_event_object(event)) is None:
+                if (event := stream_event_object(event, "LangGraph")) is None:
                     continue
 
                 bridge_events, stop_after_event = self._route_stream_event(
@@ -703,7 +683,7 @@ class LangGraphBridge:
             if cancelled:
                 return (), False
             mode_name, payload = graph_chunk
-            bridge_events = tuple(self._handle_graph_stream_chunk(mode_name, payload, recorder))
+            bridge_events = tuple(self._handle_graph_stream_chunk(mode_name, payload))
             for bridge_event in bridge_events:
                 if bridge_event.kind == "text_delta":
                     acc.accumulated += bridge_event.text
@@ -1028,13 +1008,7 @@ class LangGraphBridge:
     def _interruption_note_update(self, note: str) -> dict[str, Any] | None:
         if not self._messages_key_uses_add_messages():
             return None
-        try:
-            from langchain_core.messages import SystemMessage
-
-            new_msg: Any = SystemMessage(content=note)
-        except ImportError:
-            new_msg = {"role": "system", "content": note}
-        return {self._messages_key or "messages": [new_msg]}
+        return {self._messages_key or "messages": [{"role": "system", "content": note}]}
 
     def _build_input(
         self,
@@ -1107,16 +1081,8 @@ class LangGraphBridge:
         # markers and lose the checkpointed conversation.
         if not self._messages_key_uses_add_messages():
             return
-        try:
-            from langchain_core.messages import RemoveMessage
-
-            removals: list[Any] = [RemoveMessage(id=mid) for mid in ids]
-        except ImportError:
-            # ``langgraph`` always installs ``langchain-core``; this only
-            # trips under duck-typed tests, where the mock graph's
-            # ``update_state`` dedupes by id and the removal markers are
-            # still observable for assertions.
-            removals = [{"role": "system", "content": "", "id": mid} for mid in ids]
+        # ``add_messages`` turns the role "remove" into a ``RemoveMessage``.
+        removals = [{"role": "remove", "content": "", "id": mid} for mid in ids]
         try:
             await self._update_state(self._config(), {self._messages_key or "messages": removals})
         except Exception as exc:
@@ -1142,15 +1108,13 @@ class LangGraphBridge:
             return
         if not self._messages_key_uses_add_messages():
             return
-        msg_id = f"easycat-partial-{uuid4().hex}"
+        message = {
+            "role": "assistant",
+            "content": text,
+            "id": f"easycat-partial-{uuid4().hex}",
+        }
         try:
-            from langchain_core.messages import AIMessage
-
-            msg: Any = AIMessage(content=text, id=msg_id)
-        except ImportError:
-            msg = {"role": "assistant", "content": text, "id": msg_id}
-        try:
-            await self._update_state(self._config(), {self._messages_key or "messages": [msg]})
+            await self._update_state(self._config(), {self._messages_key or "messages": [message]})
         except Exception as exc:
             recorder.record_framework_error(ErrorInfo.from_exception(exc))
             logger.warning("Failed to commit partial LangGraph turn on cancel", exc_info=True)
@@ -1183,7 +1147,6 @@ class LangGraphBridge:
         self,
         mode_name: str,
         payload: Any,
-        recorder: AgentRecorder,
     ) -> Iterator[AgentBridgeEvent]:
         """Translate a ``(mode_name, payload)`` graph-level stream chunk.
 

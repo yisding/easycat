@@ -13,8 +13,9 @@ so tests can run without it installed.
 from __future__ import annotations
 
 import json
+import logging
 from collections import Counter
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal
 
@@ -24,6 +25,32 @@ from easycat.agents.base import (
     AgentRecorder,
     ExecutionCursor,
 )
+
+logger = logging.getLogger(__name__)
+
+
+def stream_event_object(event: Any, framework: str) -> dict[str, Any] | None:
+    """Return the event, or ``None`` for one that would break the code that reads it."""
+    problem = _event_problem(event)
+    if problem is None:
+        return event
+    logger.warning("Ignoring malformed %s stream event: %s", framework, problem)
+    return None
+
+
+def _event_problem(event: Any) -> str | None:
+    if not isinstance(event, dict):
+        return "expected an object"
+    parent_ids = event.get("parent_ids")
+    if parent_ids is not None and (
+        not isinstance(parent_ids, Sequence) or isinstance(parent_ids, (str, bytes, bytearray))
+    ):
+        return "parent_ids must be an array"
+    metadata = event.get("metadata")
+    checkpoint_ns = metadata.get("langgraph_checkpoint_ns") if isinstance(metadata, dict) else None
+    if checkpoint_ns is not None and not isinstance(checkpoint_ns, str):
+        return "langgraph_checkpoint_ns must be a string"
+    return None
 
 
 def _custom_event_text(payload: Any) -> str:

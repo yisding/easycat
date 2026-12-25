@@ -287,17 +287,20 @@ class LlamaAgentsBridge:
                     fn()
                 except Exception:
                     logger.debug("LlamaAgents reset delegate failed", exc_info=True)
-        self._ctx = None
-        self._remote_handler_id = None
+        self._forget_run()
         self._remote_event_sequence = -1
-        self._active_handler_id = None
-        self._pending_local_handler = None
-        self._pending_local_stream = None
-        self._pending_remote_handler_id = None
         self._pending_interruption_note = None
         self._last_output = None
         self._last_output_text = ""
         self._run_count = 0
+
+    def _forget_run(self) -> None:
+        self._ctx = None
+        self._remote_handler_id = None
+        self._active_handler_id = None
+        self._pending_local_handler = None
+        self._pending_local_stream = None
+        self._pending_remote_handler_id = None
 
     def _teardown_pending_handlers(self) -> None:
         """Cancel any handler/stream left paused by a HITL InputRequiredEvent.
@@ -378,12 +381,7 @@ class LlamaAgentsBridge:
                         await result
                 except Exception:
                     logger.debug("LlamaAgents aclose delegate failed", exc_info=True)
-        self._ctx = None
-        self._remote_handler_id = None
-        self._active_handler_id = None
-        self._pending_local_handler = None
-        self._pending_local_stream = None
-        self._pending_remote_handler_id = None
+        self._forget_run()
 
     async def _aclose_pending_handlers(self) -> None:
         """Await teardown of a handler/stream left paused by a HITL pause.

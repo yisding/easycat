@@ -366,8 +366,7 @@ class AgentBridge(Protocol):
     # ``MANAGES_CONVERSATION_HISTORY`` is another optional extension marker.
     # Stateful bridges that set it to true tell ``AgentRunner`` not to inject
     # the runner's advisory shadow history into ``AgentTurnInput.context``.
-    # Bridges without the marker retain the historical default and receive
-    # runner-managed history.
+    # A bridge without the marker receives it.
 
 
 # ── Errors ───────────────────────────────────────────────────────

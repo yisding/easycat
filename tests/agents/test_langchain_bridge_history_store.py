@@ -24,6 +24,8 @@ from ._langchain_bridge_support import (
     pytest,
 )
 
+pytestmark = pytest.mark.usefixtures("langchain_messages")
+
 
 class TestLangChainBridgeSnapshot:
     def test_snapshot_state_kind(self):

@@ -21,6 +21,8 @@ from ._langgraph_bridge_support import (
     _MockState,
 )
 
+pytestmark = pytest.mark.usefixtures("langchain_messages")
+
 
 class _CloseAwareEvents:
     def __init__(self, events: list[dict[str, Any]]) -> None:

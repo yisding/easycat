@@ -23,6 +23,8 @@ from ._langchain_bridge_support import (
     pytest,
 )
 
+pytestmark = pytest.mark.usefixtures("langchain_messages")
+
 
 class TestLangChainBridgeConstruction:
     def test_rejects_none(self):

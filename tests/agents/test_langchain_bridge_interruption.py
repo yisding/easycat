@@ -26,6 +26,8 @@ from ._langchain_bridge_support import (
     pytest,
 )
 
+pytestmark = pytest.mark.usefixtures("langchain_messages")
+
 
 class TestLangChainBridgeInterruption:
     def test_apply_interruption_rewrites_last_ai(self):

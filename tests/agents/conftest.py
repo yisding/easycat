@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib.util
 import sys
 import types
 
@@ -31,3 +32,20 @@ def fake_workflows_modules(monkeypatch):
     events.HumanResponseEvent = HumanResponseEvent
     monkeypatch.setitem(sys.modules, "workflows", workflows)
     monkeypatch.setitem(sys.modules, "workflows.events", events)
+
+
+@pytest.fixture
+def langchain_messages(monkeypatch):
+    """Stand in for the message classes when langchain-core is not installed."""
+    if importlib.util.find_spec("langchain_core") is not None:
+        return
+    messages = types.ModuleType("langchain_core.messages")
+    for name, message_type in (
+        ("AIMessage", "ai"),
+        ("HumanMessage", "human"),
+        ("SystemMessage", "system"),
+        ("ToolMessage", "tool"),
+    ):
+        setattr(messages, name, type(name, (types.SimpleNamespace,), {"type": message_type}))
+    monkeypatch.setitem(sys.modules, "langchain_core", types.ModuleType("langchain_core"))
+    monkeypatch.setitem(sys.modules, "langchain_core.messages", messages)

@@ -26,10 +26,11 @@ from easycat.agents._langchain_events import (
     cancellation_drain_state,
     close_top_ended_cursors,
     route_tool_cancellation_events,
+    stream_event_object,
     translate_stream_event,
 )
 from easycat.agents._langchain_messages import (
-    context_to_message,
+    make_message,
     message_role,
     message_summary,
     replace_message_text,
@@ -48,20 +49,6 @@ from easycat.cancel import CancelToken
 from easycat.journal.records import ErrorInfo
 
 logger = logging.getLogger(__name__)
-
-
-def _stream_event_object(event: Any) -> dict[str, Any] | None:
-    """Return a stream event object, dropping malformed provider items."""
-    if not isinstance(event, dict):
-        logger.warning("Ignoring malformed LangChain stream event: expected an object")
-        return None
-    parent_ids = event.get("parent_ids")
-    if parent_ids is not None and (
-        not isinstance(parent_ids, Sequence) or isinstance(parent_ids, (str, bytes, bytearray))
-    ):
-        logger.warning("Ignoring malformed LangChain stream event: parent_ids must be an array")
-        return None
-    return event
 
 
 # No default ``include_types`` filter — LangChain's ``astream_events``
@@ -355,7 +342,7 @@ class LangChainBridge:
 
                 # ``astream_events`` is a third-party streaming boundary;
                 # lifecycle and translator helpers below expect an object.
-                if (event := _stream_event_object(event)) is None:
+                if (event := stream_event_object(event, "LangChain")) is None:
                     continue
 
                 if event.get("event") == "on_chain_start" and not (event.get("parent_ids") or ()):  # noqa: SIM102 nested branches preserve decision context
@@ -568,17 +555,8 @@ class LangChainBridge:
 
     def _append_note(self, note: str) -> None:
         """Append an interruption note so the next turn sees it."""
-        try:
-            from langchain_core.messages import SystemMessage
-
-            new_msg: Any = SystemMessage(content=note)
-            self._message_history.append(new_msg)
-        except ImportError:
-            new_msg = {"role": "system", "content": note}
-            self._message_history.append(new_msg)
-        except Exception:
-            logger.debug("Failed to append interruption note to LangChain history", exc_info=True)
-            return
+        new_msg = make_message("system", note)
+        self._message_history.append(new_msg)
         # ``RunnableWithMessageHistory`` rebuilds the prompt from its own
         # session store and overwrites the bridge's ``history`` key, so
         # the shadow-list append above is invisible to the next turn
@@ -606,7 +584,7 @@ class LangChainBridge:
             # type``.  Thread prior turns (and per-turn context) as
             # messages so the auto-adapted model stays conversational.
             history = self._history_with_context(context)
-            return [*history, context_to_message({"role": "user", "content": text})]
+            return [*history, make_message("user", text)]
         if self._input_key is None:
             return text
         payload: dict[str, Any] = {self._input_key: text}
@@ -628,27 +606,14 @@ class LangChainBridge:
         context_msgs = normalize_context_messages(context, own_history=True)
         if not context_msgs:
             return list(self._message_history)
-        converted = [context_to_message(item) for item in context_msgs]
+        converted = [make_message(item["role"], item["content"]) for item in context_msgs]
         return [*converted, *self._message_history]
 
     def _append_to_history(self, user_text: str, assistant_text: str) -> None:
-        """Extend message history after a successful turn.
-
-        Uses LangChain's typed message classes when available, falling
-        back to plain dicts otherwise.  The fallback path lets this
-        bridge function against duck-typed test doubles that don't
-        depend on ``langchain_core``.
-        """
-        try:
-            from langchain_core.messages import AIMessage, HumanMessage
-
-            self._message_history.append(HumanMessage(content=user_text))
-            if assistant_text:
-                self._message_history.append(AIMessage(content=assistant_text))
-        except ImportError:
-            self._message_history.append({"role": "user", "content": user_text})
-            if assistant_text:
-                self._message_history.append({"role": "assistant", "content": assistant_text})
+        """Extend message history after a successful turn."""
+        self._message_history.append(make_message("user", user_text))
+        if assistant_text:
+            self._message_history.append(make_message("assistant", assistant_text))
 
     def _mirror_partial_turn_to_store(self, user_text: str, assistant_text: str) -> None:
         """Persist a cancel-interrupted turn into a wrapped history store.
@@ -663,26 +628,15 @@ class LangChainBridge:
         *previous* turn's assistant message — or no-ops on turn one —
         corrupting/losing conversation history on barge-in.  Plain
         runnables expose no store (``_history_store`` → ``None``) and are
-        unaffected.  Best-effort: any store failure is swallowed.  Uses
-        typed messages when ``langchain_core`` is importable, falling
-        back to plain dicts (matching :meth:`_append_to_history`) for
-        duck-typed stores.
+        unaffected.  Best-effort: any store failure is swallowed.
         """
         store = self._history_store()
         if store is None:
             return
         try:
-            try:
-                from langchain_core.messages import AIMessage, HumanMessage
-
-                user_msg: Any = HumanMessage(content=user_text)
-                assistant_msg: Any = AIMessage(content=assistant_text)
-            except ImportError:
-                user_msg = {"role": "user", "content": user_text}
-                assistant_msg = {"role": "assistant", "content": assistant_text}
-            store.add_message(user_msg)
+            store.add_message(make_message("user", user_text))
             if assistant_text:
-                store.add_message(assistant_msg)
+                store.add_message(make_message("assistant", assistant_text))
         except Exception:
             logger.debug(
                 "Failed to mirror partial turn into wrapped history store",

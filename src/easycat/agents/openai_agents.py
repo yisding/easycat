@@ -176,9 +176,7 @@ class OpenAIAgentsBridge:
         self._use_previous_response_id = use_previous_response_id
         self._max_turns = max_turns
         self._hooks = hooks
-        self._mcp_servers = mcp_servers
         self._user_mcp_servers, self._mcp_specs = parse_mcp_servers(mcp_servers or ())
-        self._session_mcp_servers: list[Any] = []
         self._session_mcp_specs: list[MCPServerSpec] = []
         self._mcp_connections = MCPConnections()
         self._previous_response_id: str | None = None
@@ -572,7 +570,7 @@ class OpenAIAgentsBridge:
         ones an earlier session set.
         """
         if mcp_servers is not None:
-            self._session_mcp_servers, self._session_mcp_specs = parse_mcp_servers(mcp_servers)
+            _, self._session_mcp_specs = parse_mcp_servers(mcp_servers)
 
     def use_session_actions(self, actions: Any) -> None:
         """Let the tools reach the session's actions, unless they have a context already."""
@@ -657,7 +655,7 @@ class OpenAIAgentsBridge:
         the original, one caller's session could reach another's connections.
         """
         connected = await self._connect_mcp_servers()
-        added = [*self._user_mcp_servers, *self._session_mcp_servers, *connected]
+        added = [*self._user_mcp_servers, *connected]
         if not added:
             return self._agent
         servers = list(getattr(self._agent, "mcp_servers", None) or [])

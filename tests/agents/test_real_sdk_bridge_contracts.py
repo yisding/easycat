@@ -13,6 +13,7 @@ from typing import Any
 import httpx
 import pytest
 
+from easycat.agents.base import AgentTurnInput
 from easycat.agents.langchain import LangChainBridge
 from easycat.agents.langgraph import LangGraphBridge
 from easycat.agents.llama_agents import LlamaAgentsBridge
@@ -22,6 +23,7 @@ from easycat.agents.responses_api import RemoteResponsesAPIBridge
 from easycat.agents.workflow import GenericWorkflowBridge
 from easycat.testing import AgentBridgeContractSuite
 
+from ._recorder_support import make_recorder
 from .mock_responses_server import MockResponsesServer
 
 pytestmark = [
@@ -196,6 +198,29 @@ class TestRealLangGraphBridgeContract(AgentBridgeContractSuite):
 
     async def settle_interruption(self, provider: LangGraphBridge) -> None:
         await provider.aclose()
+
+    async def test_the_context_of_a_turn_leaves_the_checkpoint_when_the_turn_ends(self) -> None:
+        bridge = _langgraph_bridge()
+        turn = AgentTurnInput.from_text(
+            "hi", context=[{"role": "system", "content": "Caller id: +15551234"}]
+        )
+
+        async for _ in bridge.invoke(turn, make_recorder()):
+            pass
+
+        state = await bridge._get_state(bridge._config())
+        assert [message.type for message in state.values["messages"]] == ["human", "ai"]
+
+    async def test_an_interruption_note_is_in_the_checkpoint(self) -> None:
+        bridge = _langgraph_bridge()
+        async for _ in bridge.invoke(AgentTurnInput.from_text("hi"), make_recorder()):
+            pass
+
+        bridge.apply_interruption("hello", note="The user interrupted you.", recorder=None)
+        await bridge.aclose()
+
+        state = await bridge._get_state(bridge._config())
+        assert state.values["messages"][-1].type == "system"
 
 
 @pytest.mark.integration_external
