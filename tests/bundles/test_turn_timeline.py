@@ -40,6 +40,22 @@ def test_transcript_fallback_keeps_flat_deltas_as_appends():
     assert entry["agent_seq"] == 1
 
 
+def test_a_typed_turn_shows_what_the_agent_was_asked():
+    asked = {
+        "sequence": 1,
+        "name": "stage_start",
+        "turn_id": "t1",
+        "data": {"stage": "agent", "input": "Hello?"},
+    }
+    heard = {"sequence": 2, "name": "stt_final", "turn_id": "t1", "data": {"text": "Hello"}}
+
+    [typed] = extract_turn_transcripts([asked])
+    [spoken] = extract_turn_transcripts([asked, heard])
+
+    assert (typed["user"], typed["user_seq"]) == ("Hello?", 1)
+    assert (spoken["user"], spoken["user_seq"]) == ("Hello", 2)
+
+
 # ── Milestone deltas (gh 1106) ────────────────────────────────────
 
 

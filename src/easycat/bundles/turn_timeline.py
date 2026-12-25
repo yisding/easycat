@@ -498,7 +498,8 @@ def extract_turn_transcripts(records: list[dict[str, Any]]) -> list[dict[str, An
     render this, so the projection lives here (dependency-free) rather than in
     the aiohttp-optional ``debugger/server.py``.  Sources:
 
-    - User text: ``stt_final`` event records (``data.text`` / ``data.transcript``).
+    - User text: ``stt_final`` event records (``data.text`` / ``data.transcript``), or what the
+      agent was asked (``data.input`` of its ``stage_start``) in a turn that was typed.
     - Agent reply: AgentStage ``stage_complete`` records (``data.response``) for
       the basic path; replayed ``agent_delta`` ``TEXT_DELTA`` / ``TEXT_REPLACE``
       records for the streaming path; ``agent_final`` ``data.text`` as the
@@ -534,6 +535,11 @@ def extract_turn_transcripts(records: list[dict[str, Any]]) -> list[dict[str, An
             txt = data.get("text") or data.get("transcript")
             if isinstance(txt, str) and txt:
                 bucket["user"] = txt
+                bucket["user_seq"] = seq
+        elif name == STAGE_START_RECORD_NAME and data.get("stage") == "agent":
+            asked = data.get("input")
+            if isinstance(asked, str) and not bucket["user"]:
+                bucket["user"] = asked
                 bucket["user_seq"] = seq
         elif name == STAGE_COMPLETE_RECORD_NAME and data.get("stage") == "agent":
             resp = data.get("response")
