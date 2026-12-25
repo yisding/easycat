@@ -30,11 +30,8 @@ from easycat.events import (
     DTMF,
     EventBus,
 )
-from easycat.telephony.stream_tokens import (
-    STREAM_TOKEN_PARAMETER,
-    StreamTokenContext,
-    StreamTokenStore,
-)
+from easycat.telephony.stream_tokens import STREAM_TOKEN_PARAMETER
+from easycat.telephony.telnyx_webhooks import decode_client_state
 from easycat.transports._telephony_lifecycle import (
     TelephonyConnectionTransportBase,
     TelephonyListenerTransportBase,
@@ -51,7 +48,6 @@ from easycat.transports._telephony_protocol import (
 from easycat.transports._telnyx_messages import (
     _accepted_telnyx_media,
     _codec_bytes_per_ms,
-    _decode_client_state,
     _is_active_telnyx_stream_event,
     _parse_telnyx_dtmf_digit,
     _parse_telnyx_start_identity,
@@ -70,8 +66,6 @@ logger = logging.getLogger(__name__)
 
 TelnyxCodec = Literal["L16", "PCMU"]
 TELNYX_PREFERRED_TTS_OUTPUT_FORMAT = PCM16_MONO_16K
-TelnyxStreamTokenStore = StreamTokenStore
-
 _DEGRADED_TELNYX_MEDIA_FORMAT = "telnyx_unsupported_media_format"
 _DEGRADED_TELNYX_ERROR = "telnyx_stream_error"
 
@@ -106,8 +100,6 @@ class TelnyxTransportConfig:
     send_silence_when_idle: bool = True
     audio_format: AudioFormat = field(default_factory=lambda: PCM16_MONO_16K)
     max_pending_chunks: int = 200
-    # Legacy validators receive the raw token string. Annotating the accepted
-    # parameter as StreamTokenContext explicitly opts into start-frame context.
     stream_token_validator: StreamTokenValidator | None = None
     stream_token_parameter: str = STREAM_TOKEN_PARAMETER
     stream_token_validation_timeout_s: float = 5.0
@@ -313,7 +305,7 @@ class _TelnyxProtocolMixin(TelephonyProtocolMixin):
         return _parse_telnyx_start_identity(
             start,
             self._call_control_id,
-            _decode_client_state(start.get("client_state")),
+            decode_client_state(start.get("client_state")),
         )
 
     # ── Outbound frames ───────────────────────────────────────────
@@ -562,13 +554,9 @@ class TelnyxConnectionTransport(_TelnyxProtocolMixin, TelephonyConnectionTranspo
 
 
 __all__ = [
-    "STREAM_TOKEN_PARAMETER",
     "TELNYX_PREFERRED_TTS_OUTPUT_FORMAT",
-    "StreamTokenContext",
-    "StreamTokenStore",
     "TelnyxCodec",
     "TelnyxConnectionTransport",
-    "TelnyxStreamTokenStore",
     "TelnyxTransport",
     "TelnyxTransportConfig",
     "handshake_stream_token",

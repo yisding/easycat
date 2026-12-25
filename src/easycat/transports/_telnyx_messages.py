@@ -10,8 +10,6 @@ from easycat.transports._telephony_media import parse_call_direction
 if TYPE_CHECKING:
     from easycat.transports.telnyx import TelnyxTransportConfig
 
-import base64
-import json
 from collections.abc import Callable, Mapping
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
@@ -89,23 +87,6 @@ async def _telnyx_stream_token_claims(
     )
 
 
-def _decode_client_state(raw: Any) -> dict[str, str]:
-    """Best-effort decode the base64 ``client_state`` blob we minted server-side."""
-    if not isinstance(raw, str) or not raw:
-        return {}
-    try:
-        decoded = json.loads(base64.b64decode(raw, validate=True).decode("utf-8"))
-    except Exception:  # noqa: BLE001 intentional boundary or best-effort cleanup
-        return {}
-    if not isinstance(decoded, dict):
-        return {}
-    return {
-        str(key): str(value)
-        for key, value in decoded.items()
-        if isinstance(value, str | int) and not isinstance(value, bool)
-    }
-
-
 def _clean_telnyx_number(value: Any) -> str:
     if isinstance(value, str):
         return value.strip()
@@ -115,7 +96,7 @@ def _clean_telnyx_number(value: Any) -> str:
 def _parse_telnyx_start_identity(
     start: dict[str, Any],
     call_control_id: str | None,
-    client_state_fields: Mapping[str, str],
+    client_state: Mapping[str, Any],
 ) -> CallIdentity:
     """Build a :class:`CallIdentity` from a Telnyx ``start`` frame.
 
@@ -123,8 +104,12 @@ def _parse_telnyx_start_identity(
     ``client_state`` blob embedded by our answer/dial commands (defaulting to
     inbound). Remaining client-state fields survive as custom fields.
     """
-    fields = dict(client_state_fields)
-    direction = parse_call_direction(str(fields.pop("direction", "")))
+    fields = {
+        str(key): str(value)
+        for key, value in client_state.items()
+        if isinstance(value, str | int) and not isinstance(value, bool)
+    }
+    direction = parse_call_direction(fields.pop("direction", ""))
     caller = _clean_telnyx_number(start.get("from")) or fields.pop("from_", "")
     called = _clean_telnyx_number(start.get("to")) or fields.pop("to", "")
     if direction == "outbound":

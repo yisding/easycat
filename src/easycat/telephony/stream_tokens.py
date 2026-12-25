@@ -96,10 +96,6 @@ class StreamTokenStore:
             )
         )
 
-    def issue_parameter(self) -> dict[str, str]:
-        """Return the TwiML ``<Parameter>`` mapping for a fresh token."""
-        return {STREAM_TOKEN_PARAMETER: self.issue()}
-
     def consume(self, token: str) -> bool:
         """Validate and consume a token, returning ``False`` on replay/expiry."""
         with self._lock:

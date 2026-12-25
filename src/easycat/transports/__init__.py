@@ -22,6 +22,9 @@ from easycat._internal.lazy_exports import lazy_exports
 
 if TYPE_CHECKING:
     from easycat.events import TransportDegraded as TransportDegraded
+    from easycat.telephony.stream_tokens import STREAM_TOKEN_PARAMETER as STREAM_TOKEN_PARAMETER
+    from easycat.telephony.stream_tokens import StreamTokenContext as StreamTokenContext
+    from easycat.telephony.stream_tokens import StreamTokenStore as StreamTokenStore
     from easycat.transports.base import AudioQueueMixin as AudioQueueMixin
     from easycat.transports.base import ServerTransportBase as ServerTransportBase
     from easycat.transports.local import LocalTransport as LocalTransport
@@ -29,12 +32,7 @@ if TYPE_CHECKING:
     from easycat.transports.telnyx import TelnyxConnectionTransport as TelnyxConnectionTransport
     from easycat.transports.telnyx import TelnyxTransport as TelnyxTransport
     from easycat.transports.telnyx import TelnyxTransportConfig as TelnyxTransportConfig
-    from easycat.transports.twilio import (
-        TWILIO_STREAM_TOKEN_PARAMETER as TWILIO_STREAM_TOKEN_PARAMETER,
-    )
-    from easycat.transports.twilio import StreamTokenContext as StreamTokenContext
     from easycat.transports.twilio import TwilioConnectionTransport as TwilioConnectionTransport
-    from easycat.transports.twilio import TwilioStreamTokenStore as TwilioStreamTokenStore
     from easycat.transports.twilio import TwilioTransport as TwilioTransport
     from easycat.transports.twilio import TwilioTransportConfig as TwilioTransportConfig
     from easycat.transports.twilio import (
@@ -77,14 +75,14 @@ else:
             "LocalTransport": "easycat.transports.local",
             "LocalTransportConfig": "easycat.transports.local",
             "ServerTransportBase": "easycat.transports.base",
-            "StreamTokenContext": "easycat.transports.twilio",
-            "TWILIO_STREAM_TOKEN_PARAMETER": "easycat.transports.twilio",
+            "STREAM_TOKEN_PARAMETER": "easycat.telephony.stream_tokens",
+            "StreamTokenContext": "easycat.telephony.stream_tokens",
+            "StreamTokenStore": "easycat.telephony.stream_tokens",
             "TelnyxConnectionTransport": "easycat.transports.telnyx",
             "TelnyxTransport": "easycat.transports.telnyx",
             "TelnyxTransportConfig": "easycat.transports.telnyx",
             "TransportDegraded": "easycat.events",
             "TwilioConnectionTransport": "easycat.transports.twilio",
-            "TwilioStreamTokenStore": "easycat.transports.twilio",
             "TwilioTransport": "easycat.transports.twilio",
             "TwilioTransportConfig": "easycat.transports.twilio",
             "WebRTCTransport": "easycat.transports.webrtc",

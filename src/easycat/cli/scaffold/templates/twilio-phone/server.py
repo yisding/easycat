@@ -18,7 +18,7 @@ from easycat.telephony import (
 )
 from easycat.transports import (
     TwilioConnectionTransport,
-    TwilioStreamTokenStore,
+    StreamTokenStore,
     TwilioTransportConfig,
     twilio_websocket_signature_process_request,
 )
@@ -72,7 +72,7 @@ def create_app() -> FastAPI:
     force_shutdown_timeout_s = float(os.getenv("TWILIO_FORCE_SHUTDOWN_TIMEOUT_S", "10"))
     public_twiml_url = os.getenv("TWILIO_PUBLIC_TWIML_URL", "").strip()
     manager: SessionManager[int] = SessionManager()
-    stream_tokens = TwilioStreamTokenStore()
+    stream_tokens = StreamTokenStore()
 
     async def build_session(ws: ServerConnection) -> Session | None:
         transport = TwilioConnectionTransport(

@@ -3,7 +3,7 @@
 All tests are offline: the server helper is monkeypatched (or driven with fakes)
 so no real socket is opened, and ``per_session`` returns a fake session in the
 media-lifecycle tests. The TwiML/token path exercises the real
-:class:`TwilioStreamTokenStore` and :func:`twiml_connect_stream`.
+:class:`StreamTokenStore` and :func:`twiml_connect_stream`.
 """
 
 from __future__ import annotations
@@ -21,13 +21,13 @@ from easycat.events import EventBus
 from easycat.server import CapacityGate
 from easycat.server.health import OperationalEndpoints
 from easycat.telephony import CallSessionIndex, twilio_stream_parameters_from_form
+from easycat.telephony.stream_tokens import STREAM_TOKEN_PARAMETER
 from easycat.telephony.twilio_server import (
     TwilioServerConfig,
 )
-from easycat.transports import TwilioStreamTokenStore
+from easycat.transports import StreamTokenStore
 from easycat.transports.limits import MAX_WEBSOCKET_MESSAGE_BYTES
 from easycat.transports.twilio import (
-    TWILIO_STREAM_TOKEN_PARAMETER,
     twiml_connect_stream,
 )
 from tests.telephony._voice_server_harness import (
@@ -575,7 +575,7 @@ def test_session_twilio_raises() -> None:
 def test_twiml_handler_embeds_consumable_stream_token() -> None:
     """The /twiml handler returns XML embedding a token the same store accepts
     exactly once; replay and forged tokens are rejected."""
-    store = TwilioStreamTokenStore()
+    store = StreamTokenStore()
     token = store.issue()
     form_items = [
         ("From", "+15551234567"),
@@ -592,7 +592,7 @@ def test_twiml_handler_embeds_consumable_stream_token() -> None:
     assert xml.startswith('<?xml version="1.0"')
     assert "<Connect>" in xml
     assert "wss://example/media" in xml
-    assert TWILIO_STREAM_TOKEN_PARAMETER in xml
+    assert STREAM_TOKEN_PARAMETER in xml
     assert token in xml
     assert 'name="From" value="+15551234567"' in xml
 
@@ -645,7 +645,7 @@ def test_twiml_handler_returns_application_xml(monkeypatch: pytest.MonkeyPatch) 
     assert response.content_type == "application/xml"
     assert "<Connect>" in response.text
     assert "wss://example/media" in response.text
-    assert TWILIO_STREAM_TOKEN_PARAMETER in response.text
+    assert STREAM_TOKEN_PARAMETER in response.text
     # Shutdown tore down both listeners.
     assert harness.media_server.closed is True
     assert harness.web.site_stopped is True
@@ -718,11 +718,11 @@ def test_twiml_handler_validates_signature(monkeypatch: pytest.MonkeyPatch) -> N
     # Valid signature -> TwiML with an embedded stream token.
     assert result["good"].status == 200
     assert result["good"].content_type == "application/xml"
-    assert TWILIO_STREAM_TOKEN_PARAMETER in result["good"].text
+    assert STREAM_TOKEN_PARAMETER in result["good"].text
     assert result["good_retry"].text == result["good"].text
     # Forged / missing signature -> 403, no token minted.
     assert result["bad"].status == 403
-    assert TWILIO_STREAM_TOKEN_PARAMETER not in result["bad"].text
+    assert STREAM_TOKEN_PARAMETER not in result["bad"].text
     assert result["missing"].status == 403
 
 

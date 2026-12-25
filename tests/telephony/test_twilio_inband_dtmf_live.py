@@ -67,7 +67,7 @@ from easycat.session._silent import NoopAgent
 from easycat.session._types import SessionParts
 from easycat.telephony import DTMFToneConfig
 from easycat.telephony.twiml import validate_twilio_webhook_signature
-from easycat.transports import TwilioStreamTokenStore, TwilioTransportConfig
+from easycat.transports import StreamTokenStore, TwilioTransportConfig
 from easycat.transports.twilio import (
     TwilioConnectionTransport,
     twiml_connect_stream,
@@ -241,7 +241,7 @@ def _process_request(
 
 @contextlib.asynccontextmanager
 async def _loopback_server(env: _LoopbackEnv, state: _LoopbackState) -> AsyncIterator[Any]:
-    tokens = TwilioStreamTokenStore()
+    tokens = StreamTokenStore()
 
     async def handle(ws: ServerConnection) -> None:
         transport = TwilioConnectionTransport(

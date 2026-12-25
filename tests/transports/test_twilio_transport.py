@@ -17,6 +17,7 @@ from websockets.http11 import Request
 
 from easycat._internal.task_scope import RuntimeScope, RuntimeSupervisor
 from easycat.audio.format import PCM16_MONO_8K, PCM16_MONO_16K, AudioChunk
+from easycat.audio.g711 import mulaw_to_pcm16, pcm16_to_mulaw
 from easycat.events import (
     DTMF,
     CallAnswered,
@@ -27,29 +28,26 @@ from easycat.events import (
     TransportDegraded,
 )
 from easycat.telephony import compute_twilio_webhook_signature
+from easycat.telephony.stream_tokens import (
+    STREAM_TOKEN_PARAMETER,
+    StreamTokenContext,
+    StreamTokenStore,
+)
 from easycat.transports._twilio_messages import (
     _DEGRADED_TWILIO_SEQUENCE_GAP,
     _DEGRADED_TWILIO_TIMESTAMP_GAP,
 )
 from easycat.transports.base import ServerTransportBase
 from easycat.transports.twilio import (
-    TWILIO_STREAM_TOKEN_PARAMETER,
-    StreamTokenContext,
     TwilioConnectionTransport,
-    TwilioStreamTokenStore,
     TwilioTransport,
     TwilioTransportConfig,
-    mulaw_to_pcm16,
-    pcm16_to_mulaw,
     twilio_websocket_signature_process_request,
     twiml_connect_stream,
-    twiml_stream,
 )
 
 from ._webrtc_fakes import _UsesPytestTcpPortFactory
 from .conftest import make_chunk
-
-TwilioContextAlias = StreamTokenContext
 
 _make_chunk = make_chunk
 
@@ -213,14 +211,14 @@ class _MalformedTrickleWebSocket(_ScriptedTwilioWebSocket):
         return "{not-json"
 
 
-class TestTwilioStreamTokenStore:
+class TestStreamTokenStore:
     @pytest.mark.parametrize("ttl_s", [True, 0, -1, float("nan"), float("inf")])
     def test_rejects_invalid_ttl(self, ttl_s: float) -> None:
         with pytest.raises(ValueError, match="ttl_s must be a finite positive number"):
-            TwilioStreamTokenStore(ttl_s=ttl_s)
+            StreamTokenStore(ttl_s=ttl_s)
 
     def test_consumes_token_once(self) -> None:
-        store = TwilioStreamTokenStore()
+        store = StreamTokenStore()
         token = store.issue()
 
         assert store.consume(token)
@@ -228,7 +226,7 @@ class TestTwilioStreamTokenStore:
         assert not store.consume(f"{token}x")
 
     def test_refuses_a_forged_or_malformed_token_and_keeps_the_real_one(self) -> None:
-        store = TwilioStreamTokenStore()
+        store = StreamTokenStore()
         token = store.issue()
 
         for bad in (token[:-1], token[::-1], "", "é"):
@@ -237,7 +235,7 @@ class TestTwilioStreamTokenStore:
 
     def test_consumes_fractional_ttl_without_rounding_down(self) -> None:
         current = 100.25
-        store = TwilioStreamTokenStore(ttl_s=0.1, now=lambda: current)
+        store = StreamTokenStore(ttl_s=0.1, now=lambda: current)
 
         assert store.consume(store.issue())
 
@@ -247,7 +245,7 @@ class TestTwilioStreamTokenStore:
         def now() -> float:
             return current
 
-        store = TwilioStreamTokenStore(ttl_s=1, now=now)
+        store = StreamTokenStore(ttl_s=1, now=now)
         token = store.issue()
         current = 1002.0
 
@@ -255,7 +253,7 @@ class TestTwilioStreamTokenStore:
 
     def test_idempotent_webhook_retry_after_consumption_yields_fresh_grant(self) -> None:
         """A retried webhook authorizes its media stream; spent tokens stay dead."""
-        store = TwilioStreamTokenStore()
+        store = StreamTokenStore()
         token = store.issue(idempotency_key="signed-request", claims={"CallSid": "CA1"})
         context = StreamTokenContext(
             token=token,
@@ -293,7 +291,7 @@ class TestTwilioStreamTokenStore:
         )
 
     def test_claimed_grant_rejects_different_call_sid(self) -> None:
-        store = TwilioStreamTokenStore()
+        store = StreamTokenStore()
         token = store.issue(claims={"CallSid": "CA1", "Direction": "inbound"})
 
         assert not store.consume_start(
@@ -334,7 +332,7 @@ async def test_twilio_transport_rejects_unauthenticated_public_bind(
     [
         TwilioTransportConfig(
             host="0.0.0.0",
-            stream_token_validator=lambda _token: True,
+            stream_token_validator=lambda _context: True,
         ),
         TwilioTransportConfig(host="0.0.0.0", unsafe_allow_no_auth=True),
     ],
@@ -424,7 +422,7 @@ class TestTwilioStreamTokenValidation:
             PCM16_MONO_16K,
             200,
             None,
-            TWILIO_STREAM_TOKEN_PARAMETER,
+            STREAM_TOKEN_PARAMETER,
             0.25,
         )
 
@@ -438,7 +436,7 @@ class TestTwilioStreamTokenValidation:
             PCM16_MONO_16K,
             200,
             None,
-            TWILIO_STREAM_TOKEN_PARAMETER,
+            STREAM_TOKEN_PARAMETER,
             0.25,
             True,
         )
@@ -448,9 +446,9 @@ class TestTwilioStreamTokenValidation:
 
     @pytest.mark.asyncio
     async def test_server_transport_consumes_token_and_hides_parameter(self) -> None:
-        store = TwilioStreamTokenStore()
+        store = StreamTokenStore()
         token = store.issue()
-        config = TwilioTransportConfig(stream_token_validator=store.consume)
+        config = TwilioTransportConfig(stream_token_validator=store.consume_start)
         transport = TwilioTransport(config)
 
         await transport._handle_message(
@@ -458,7 +456,7 @@ class TestTwilioStreamTokenValidation:
                 "STREAM1",
                 "CALL1",
                 custom_parameters={
-                    TWILIO_STREAM_TOKEN_PARAMETER: token,
+                    STREAM_TOKEN_PARAMETER: token,
                     "crm_account_id": "ACC-42",
                 },
             )
@@ -473,7 +471,7 @@ class TestTwilioStreamTokenValidation:
             _twilio_start_msg(
                 "STREAM2",
                 "CALL2",
-                custom_parameters={TWILIO_STREAM_TOKEN_PARAMETER: token},
+                custom_parameters={STREAM_TOKEN_PARAMETER: token},
             )
         )
         assert replay.stream_sid is None
@@ -484,7 +482,7 @@ class TestTwilioStreamTokenValidation:
         ws = _DummyTwilioWebSocket()
         transport = TwilioConnectionTransport(
             ws,
-            config=TwilioTransportConfig(stream_token_validator=lambda _token: True),
+            config=TwilioTransportConfig(stream_token_validator=lambda _context: True),
         )
 
         await transport._handle_message(_twilio_start_msg("STREAM1", "CALL1"))
@@ -495,18 +493,18 @@ class TestTwilioStreamTokenValidation:
 
     @pytest.mark.asyncio
     async def test_connection_transport_accepts_valid_token(self) -> None:
-        store = TwilioStreamTokenStore()
+        store = StreamTokenStore()
         ws = _DummyTwilioWebSocket()
         transport = TwilioConnectionTransport(
             ws,
-            config=TwilioTransportConfig(stream_token_validator=store.consume),
+            config=TwilioTransportConfig(stream_token_validator=store.consume_start),
         )
 
         await transport._handle_message(
             _twilio_start_msg(
                 "STREAM1",
                 "CALL1",
-                custom_parameters={TWILIO_STREAM_TOKEN_PARAMETER: store.issue()},
+                custom_parameters={STREAM_TOKEN_PARAMETER: store.issue()},
             )
         )
 
@@ -519,7 +517,7 @@ class TestTwilioStreamTokenValidation:
         ws = _DummyTwilioWebSocket()
         validation_called = False
 
-        def validator(_token: str) -> bool:
+        def validator(_context: StreamTokenContext) -> bool:
             nonlocal validation_called
             validation_called = True
             return True
@@ -528,7 +526,7 @@ class TestTwilioStreamTokenValidation:
             _twilio_start_msg(
                 "STREAM1",
                 "CALL1",
-                custom_parameters={TWILIO_STREAM_TOKEN_PARAMETER: "token-1"},
+                custom_parameters={STREAM_TOKEN_PARAMETER: "token-1"},
             )
         )
         message.pop("streamSid")
@@ -552,19 +550,19 @@ class TestTwilioStreamTokenValidation:
 
     @pytest.mark.asyncio
     async def test_connection_transport_preflight_accepts_token_once(self) -> None:
-        store = TwilioStreamTokenStore()
+        store = StreamTokenStore()
         token = store.issue()
         ws = _ScriptedTwilioWebSocket(
             _twilio_connected_msg(),
             _twilio_start_msg(
                 "STREAM1",
                 "CALL1",
-                custom_parameters={TWILIO_STREAM_TOKEN_PARAMETER: token},
+                custom_parameters={STREAM_TOKEN_PARAMETER: token},
             ),
         )
         transport = TwilioConnectionTransport(
             ws,
-            config=TwilioTransportConfig(stream_token_validator=store.consume),
+            config=TwilioTransportConfig(stream_token_validator=store.consume_start),
         )
 
         assert await transport.wait_for_start()
@@ -584,7 +582,7 @@ class TestTwilioStreamTokenValidation:
     ) -> None:
         validation_called = False
 
-        def validator(_token: str) -> bool:
+        def validator(_context: StreamTokenContext) -> bool:
             nonlocal validation_called
             validation_called = True
             return True
@@ -593,7 +591,7 @@ class TestTwilioStreamTokenValidation:
             _twilio_start_msg(
                 "STREAM1",
                 "CALL1",
-                custom_parameters={TWILIO_STREAM_TOKEN_PARAMETER: "token-1"},
+                custom_parameters={STREAM_TOKEN_PARAMETER: "token-1"},
             )
         )
         message.pop("streamSid")
@@ -616,7 +614,7 @@ class TestTwilioStreamTokenValidation:
         ws = _ScriptedTwilioWebSocket(_twilio_start_msg("STREAM1", "CALL1"))
         transport = TwilioConnectionTransport(
             ws,
-            config=TwilioTransportConfig(stream_token_validator=lambda _token: False),
+            config=TwilioTransportConfig(stream_token_validator=lambda _context: False),
         )
 
         assert not await transport.wait_for_start()
@@ -656,12 +654,12 @@ class TestTwilioStreamTokenValidation:
 
     @pytest.mark.asyncio
     async def test_deferred_start_handler_failure_rolls_back_connection(self) -> None:
-        store = TwilioStreamTokenStore()
+        store = StreamTokenStore()
         ws = _ScriptedTwilioWebSocket(
             _twilio_start_msg(
                 "STREAM1",
                 "CALL1",
-                custom_parameters={TWILIO_STREAM_TOKEN_PARAMETER: store.issue()},
+                custom_parameters={STREAM_TOKEN_PARAMETER: store.issue()},
             )
         )
         bus = EventBus(handler_error_policy="raise")
@@ -673,7 +671,7 @@ class TestTwilioStreamTokenValidation:
         transport = TwilioConnectionTransport(
             ws,
             event_bus=bus,
-            config=TwilioTransportConfig(stream_token_validator=store.consume),
+            config=TwilioTransportConfig(stream_token_validator=store.consume_start),
         )
         assert await transport.wait_for_start()
 
@@ -686,12 +684,12 @@ class TestTwilioStreamTokenValidation:
 
     @pytest.mark.asyncio
     async def test_cancelled_deferred_start_closes_and_rolls_back(self) -> None:
-        store = TwilioStreamTokenStore()
+        store = StreamTokenStore()
         ws = _ScriptedTwilioWebSocket(
             _twilio_start_msg(
                 "STREAM1",
                 "CALL1",
-                custom_parameters={TWILIO_STREAM_TOKEN_PARAMETER: store.issue()},
+                custom_parameters={STREAM_TOKEN_PARAMETER: store.issue()},
             )
         )
         bus = EventBus()
@@ -705,7 +703,7 @@ class TestTwilioStreamTokenValidation:
         transport = TwilioConnectionTransport(
             ws,
             event_bus=bus,
-            config=TwilioTransportConfig(stream_token_validator=store.consume),
+            config=TwilioTransportConfig(stream_token_validator=store.consume_start),
         )
         assert await transport.wait_for_start()
         connecting = asyncio.create_task(transport.connect())
@@ -972,12 +970,12 @@ class TestTwilioStreamTokenValidation:
     async def test_disconnect_during_deferred_start_does_not_spawn_receiver(
         self,
     ) -> None:
-        store = TwilioStreamTokenStore()
+        store = StreamTokenStore()
         ws = _ScriptedTwilioWebSocket(
             _twilio_start_msg(
                 "STREAM1",
                 "CALL1",
-                custom_parameters={TWILIO_STREAM_TOKEN_PARAMETER: store.issue()},
+                custom_parameters={STREAM_TOKEN_PARAMETER: store.issue()},
             )
         )
         bus = EventBus()
@@ -992,7 +990,7 @@ class TestTwilioStreamTokenValidation:
         transport = TwilioConnectionTransport(
             ws,
             event_bus=bus,
-            config=TwilioTransportConfig(stream_token_validator=store.consume),
+            config=TwilioTransportConfig(stream_token_validator=store.consume_start),
         )
         assert await transport.wait_for_start()
         connecting = asyncio.create_task(transport.connect())
@@ -1021,7 +1019,7 @@ class TestTwilioStreamTokenValidation:
                 "STREAM1",
                 "CALL1",
                 custom_parameters={
-                    TWILIO_STREAM_TOKEN_PARAMETER: "token-1",
+                    STREAM_TOKEN_PARAMETER: "token-1",
                     "tenant_id": "spoofed-tenant",
                     "crm_account_id": "ACC-42",
                 },
@@ -1034,7 +1032,7 @@ class TestTwilioStreamTokenValidation:
         assert seen[0].token == "token-1"
         assert seen[0].stream_sid == "STREAM1"
         assert seen[0].call_sid == "CALL1"
-        assert seen[0].parameters[TWILIO_STREAM_TOKEN_PARAMETER] == "token-1"
+        assert seen[0].parameters[STREAM_TOKEN_PARAMETER] == "token-1"
         assert transport.call_identity.custom_fields == {
             "tenant_id": "verified-tenant",
             "crm_account_id": "ACC-42",
@@ -1053,173 +1051,19 @@ class TestTwilioStreamTokenValidation:
             _twilio_start_msg(
                 "STREAM1",
                 "CALL1",
-                custom_parameters={TWILIO_STREAM_TOKEN_PARAMETER: "token-1"},
+                custom_parameters={STREAM_TOKEN_PARAMETER: "token-1"},
             )
         )
 
         assert transport.stream_sid == "STREAM1"
         assert transport.call_sid == "CALL1"
-
-    @pytest.mark.asyncio
-    async def test_keyword_only_context_validator_is_called_by_keyword(self) -> None:
-        seen: list[StreamTokenContext] = []
-
-        def validator(*, context: StreamTokenContext) -> bool:
-            seen.append(context)
-            return context.token == "token-1"
-
-        transport = TwilioTransport(TwilioTransportConfig(stream_token_validator=validator))
-
-        await transport._handle_message(
-            _twilio_start_msg(
-                "STREAM1",
-                "CALL1",
-                custom_parameters={TWILIO_STREAM_TOKEN_PARAMETER: "token-1"},
-            )
-        )
-
-        assert [context.token for context in seen] == ["token-1"]
-        assert transport.stream_sid == "STREAM1"
-        assert transport.call_sid == "CALL1"
-
-    @pytest.mark.asyncio
-    async def test_str_annotation_overrides_context_like_parameter_name(self) -> None:
-        seen: list[str] = []
-
-        def validator(context: str) -> bool:
-            seen.append(context)
-            return context == "token-1"
-
-        transport = TwilioTransport(TwilioTransportConfig(stream_token_validator=validator))
-
-        await transport._handle_message(
-            _twilio_start_msg(
-                "STREAM1",
-                "CALL1",
-                custom_parameters={TWILIO_STREAM_TOKEN_PARAMETER: "token-1"},
-            )
-        )
-
-        assert seen == ["token-1"]
-        assert transport.stream_sid == "STREAM1"
-        assert transport.call_sid == "CALL1"
-
-    @pytest.mark.asyncio
-    async def test_non_context_annotation_overrides_context_like_parameter_name(self) -> None:
-        seen: list[object] = []
-
-        def validator(ctx: object) -> bool:
-            seen.append(ctx)
-            return ctx == "token-1"
-
-        transport = TwilioTransport(TwilioTransportConfig(stream_token_validator=validator))
-
-        await transport._handle_message(
-            _twilio_start_msg(
-                "STREAM1",
-                "CALL1",
-                custom_parameters={TWILIO_STREAM_TOKEN_PARAMETER: "token-1"},
-            )
-        )
-
-        assert seen == ["token-1"]
-        assert transport.stream_sid == "STREAM1"
-        assert transport.call_sid == "CALL1"
-
-    @pytest.mark.asyncio
-    async def test_unannotated_legacy_validator_still_receives_raw_token(self) -> None:
-        seen: list[object] = []
-
-        def validator(candidate):  # type: ignore[no-untyped-def]
-            seen.append(candidate)
-            return candidate == "token-1"
-
-        transport = TwilioTransport(TwilioTransportConfig(stream_token_validator=validator))
-
-        await transport._handle_message(
-            _twilio_start_msg(
-                "STREAM1",
-                "CALL1",
-                custom_parameters={TWILIO_STREAM_TOKEN_PARAMETER: "token-1"},
-            )
-        )
-
-        assert seen == ["token-1"]
-        assert transport.stream_sid == "STREAM1"
-        assert transport.call_sid == "CALL1"
-
-    @pytest.mark.asyncio
-    async def test_unannotated_context_named_validator_receives_raw_token(self) -> None:
-        seen: list[object] = []
-
-        def validator(context):  # type: ignore[no-untyped-def]
-            seen.append(context)
-            return context == "token-1"
-
-        transport = TwilioTransport(TwilioTransportConfig(stream_token_validator=validator))
-        await transport._handle_message(
-            _twilio_start_msg(
-                "STREAM1",
-                "CALL1",
-                custom_parameters={TWILIO_STREAM_TOKEN_PARAMETER: "token-1"},
-            )
-        )
-
-        assert seen == ["token-1"]
-        assert transport.stream_sid == "STREAM1"
-
-    @pytest.mark.asyncio
-    async def test_aliased_context_annotation_opts_into_context(self) -> None:
-        seen: list[StreamTokenContext] = []
-
-        def validator(value: TwilioContextAlias) -> bool:
-            seen.append(value)
-            return True
-
-        transport = TwilioTransport(TwilioTransportConfig(stream_token_validator=validator))
-        await transport._handle_message(
-            _twilio_start_msg(
-                "STREAM1",
-                "CALL1",
-                custom_parameters={TWILIO_STREAM_TOKEN_PARAMETER: "token-1"},
-            )
-        )
-
-        assert seen[0].stream_sid == "STREAM1"
-
-    @pytest.mark.asyncio
-    async def test_required_context_parameter_follows_optional_parameter(self) -> None:
-        seen: list[StreamTokenContext] = []
-
-        def validator(
-            verbose: bool = False,
-            *,
-            context: StreamTokenContext,
-        ) -> bool:
-            assert not verbose
-            seen.append(context)
-            return True
-
-        transport = TwilioTransport(
-            TwilioTransportConfig(stream_token_validator=validator)  # type: ignore[arg-type]
-        )
-        await transport._handle_message(
-            _twilio_start_msg(
-                "STREAM1",
-                "CALL1",
-                custom_parameters={TWILIO_STREAM_TOKEN_PARAMETER: "token-1"},
-            )
-        )
-
-        assert seen[0].token == "token-1"
-        assert transport.stream_sid == "STREAM1"
 
     @pytest.mark.asyncio
     async def test_rejects_conflicting_stream_sid_before_validation(self) -> None:
         ws = _DummyTwilioWebSocket()
         called = False
 
-        def validator(_token: str) -> bool:
+        def validator(_context: StreamTokenContext) -> bool:
             nonlocal called
             called = True
             return True
@@ -1228,7 +1072,7 @@ class TestTwilioStreamTokenValidation:
             _twilio_start_msg(
                 "NESTED",
                 "CALL1",
-                custom_parameters={TWILIO_STREAM_TOKEN_PARAMETER: "token-1"},
+                custom_parameters={STREAM_TOKEN_PARAMETER: "token-1"},
             )
         )
         message["streamSid"] = "TOP"
@@ -1253,15 +1097,15 @@ class TestTwilioStreamTokenValidation:
             _twilio_start_msg(
                 "STREAM1",
                 "CALL1",
-                custom_parameters={TWILIO_STREAM_TOKEN_PARAMETER: "token-1"},
+                custom_parameters={STREAM_TOKEN_PARAMETER: "token-1"},
             )
         )
 
-        assert TWILIO_STREAM_TOKEN_PARAMETER not in transport.call_identity.custom_fields
+        assert STREAM_TOKEN_PARAMETER not in transport.call_identity.custom_fields
 
     @pytest.mark.asyncio
     async def test_async_validator_timeout_rejects_stream(self) -> None:
-        async def validator(_token: str) -> bool:
+        async def validator(_context: StreamTokenContext) -> bool:
             await asyncio.Event().wait()
             return True
 
@@ -1278,7 +1122,7 @@ class TestTwilioStreamTokenValidation:
             _twilio_start_msg(
                 "STREAM1",
                 "CALL1",
-                custom_parameters={TWILIO_STREAM_TOKEN_PARAMETER: "token-1"},
+                custom_parameters={STREAM_TOKEN_PARAMETER: "token-1"},
             )
         )
 
@@ -1289,7 +1133,7 @@ class TestTwilioStreamTokenValidation:
     async def test_sync_validator_timeout_rejects_without_blocking_event_loop(self) -> None:
         release = threading.Event()
 
-        def validator(_token: str) -> bool:
+        def validator(_context: StreamTokenContext) -> bool:
             release.wait(timeout=0.2)
             return True
 
@@ -1307,7 +1151,7 @@ class TestTwilioStreamTokenValidation:
                 _twilio_start_msg(
                     "STREAM1",
                     "CALL1",
-                    custom_parameters={TWILIO_STREAM_TOKEN_PARAMETER: "token-1"},
+                    custom_parameters={STREAM_TOKEN_PARAMETER: "token-1"},
                 )
             )
         finally:
@@ -1319,7 +1163,7 @@ class TestTwilioStreamTokenValidation:
 
     @pytest.mark.asyncio
     async def test_raising_validator_rejects_stream(self) -> None:
-        def validator(_token: str) -> bool:
+        def validator(_context: StreamTokenContext) -> bool:
             raise RuntimeError("validator unavailable")
 
         ws = _DummyTwilioWebSocket()
@@ -1332,7 +1176,7 @@ class TestTwilioStreamTokenValidation:
             _twilio_start_msg(
                 "STREAM1",
                 "CALL1",
-                custom_parameters={TWILIO_STREAM_TOKEN_PARAMETER: "token-1"},
+                custom_parameters={STREAM_TOKEN_PARAMETER: "token-1"},
             )
         )
 
@@ -2347,7 +2191,7 @@ class TestTwiML:
         assert '<?xml version="1.0"' in xml
         assert "<Connect>" in xml
         assert '<Stream url="wss://example.com/stream"' in xml
-        assert 'track="inbound_track"' in xml
+        assert "track=" not in xml  # Twilio sends the caller's audio, which is all it can.
         assert "</Response>" in xml
         assert "<Parameter" not in xml
 
@@ -2357,49 +2201,6 @@ class TestTwiML:
             status_callback_url="https://example.com/status",
         )
         assert 'statusCallback="https://example.com/status"' in xml
-
-    def test_twiml_connect_stream_custom_track(self):
-        xml = twiml_connect_stream("wss://example.com/stream", track="inbound_track")
-        assert 'track="inbound_track"' in xml
-
-    def test_twiml_connect_stream_emits_only_twilio_inbound_track(self):
-        """Regression: the default used to emit ``track="both"``.
-
-        ``both`` is not a Twilio track token, and bidirectional
-        ``<Connect><Stream>`` only supports ``inbound_track``.
-        """
-        for kwargs in ({}, {"stream_token": "token-1"}):
-            xml = twiml_connect_stream("wss://example.com/stream", **kwargs)
-            assert 'track="inbound_track"' in xml
-            assert 'track="both"' not in xml
-
-    def test_twiml_connect_stream_track_none_omits_attribute(self):
-        for kwargs in ({}, {"parameters": {"From": "+15551234567"}}):
-            xml = twiml_connect_stream("wss://example.com/stream", track=None, **kwargs)
-            assert "track=" not in xml
-            assert '<Stream url="wss://example.com/stream"' in xml
-
-    @pytest.mark.parametrize("legacy", ["both", "inbound"])
-    def test_twiml_connect_stream_legacy_track_normalized(self, legacy: str):
-        with pytest.warns(DeprecationWarning, match="not a Twilio track value"):
-            xml = twiml_connect_stream("wss://example.com/stream", track=legacy)
-        assert 'track="inbound_track"' in xml
-        assert f'track="{legacy}"' not in xml
-
-    @pytest.mark.parametrize(
-        "track", ["outbound_track", "both_tracks", "outbound", "", "INBOUND_TRACK"]
-    )
-    def test_twiml_connect_stream_rejects_unsupported_track(self, track: str):
-        with pytest.raises(ValueError, match="Connect><Stream>"):
-            twiml_connect_stream("wss://example.com/stream", track=track)
-
-    def test_twiml_connect_stream_disable_caller_id(self):
-        xml = twiml_connect_stream(
-            "wss://example.com/stream",
-            forward_caller_id=False,
-        )
-        assert "<Parameter" not in xml
-        assert "<Stream" in xml and "/>" in xml
 
     def test_twiml_connect_stream_custom_parameters(self):
         xml = twiml_connect_stream(
@@ -2412,7 +2213,7 @@ class TestTwiML:
 
     def test_twiml_connect_stream_with_stream_token(self):
         xml = twiml_connect_stream("wss://example.com/stream", stream_token="token-1")
-        assert f'<Parameter name="{TWILIO_STREAM_TOKEN_PARAMETER}" value="token-1"/>' in xml
+        assert f'<Parameter name="{STREAM_TOKEN_PARAMETER}" value="token-1"/>' in xml
 
     def test_twiml_connect_stream_explicit_caller_id_parameters(self):
         xml = twiml_connect_stream(
@@ -2422,45 +2223,16 @@ class TestTwiML:
                 "From": "+15551234567",
                 "To": "+15557654321",
             },
-            forward_caller_id=True,
         )
         assert '<Parameter name="Direction" value="inbound"/>' in xml
         assert '<Parameter name="From" value="+15551234567"/>' in xml
         assert '<Parameter name="To" value="+15557654321"/>' in xml
         assert "{{From}}" not in xml
 
-    def test_twiml_connect_stream_forward_caller_id_requires_values(self):
-        with pytest.raises(ValueError, match="explicit caller-ID values"):
-            twiml_connect_stream("wss://example.com/stream", forward_caller_id=True)
-        with pytest.raises(ValueError, match="explicit caller-ID values"):
-            twiml_connect_stream(
-                "wss://example.com/stream",
-                parameters={"From": "{{From}}"},
-                forward_caller_id=True,
-            )
-
     def test_twiml_connect_stream_escapes_parameter_values_once(self):
         xml = twiml_connect_stream(
             "wss://example.com/stream",
             parameters={"company": "AT&T <Gold>"},
-            forward_caller_id=False,
         )
         assert '<Parameter name="company" value="AT&amp;T &lt;Gold&gt;"/>' in xml
         assert "amp;amp" not in xml
-
-    def test_twiml_stream(self):
-        xml = twiml_stream("wss://example.com/stream")
-        assert "<Start>" in xml
-        assert '<Stream url="wss://example.com/stream"' in xml
-        assert 'track="inbound_track"' in xml
-        assert "<Pause" in xml
-
-    def test_twiml_stream_with_parameters_and_stream_token(self):
-        xml = twiml_stream(
-            "wss://example.com/stream",
-            parameters={"crm_account_id": "ACC-42"},
-            stream_token="token-1",
-        )
-        assert '<Parameter name="crm_account_id" value="ACC-42"/>' in xml
-        assert f'<Parameter name="{TWILIO_STREAM_TOKEN_PARAMETER}" value="token-1"/>' in xml
-        assert "</Stream>" in xml

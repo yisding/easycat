@@ -21,6 +21,7 @@ import websockets
 
 from easycat.audio.dtmf_tones import render_dtmf_pcm16
 from easycat.audio.format import PCM16_MONO_8K, AudioChunk
+from easycat.audio.g711 import mulaw_to_pcm16
 from easycat.events import DTMF, EventBus, PlaybackMarkAck
 from easycat.providers import (
     PROTECTED_PLAYBACK_CHUNK_ATTR,
@@ -32,7 +33,6 @@ from easycat.transports.twilio import (
     TwilioConnectionTransport,
     TwilioTransport,
     TwilioTransportConfig,
-    mulaw_to_pcm16,
 )
 from tests.telephony._dtmf_decoder import decode_dtmf
 

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import struct
 
-from easycat.transports.twilio import (
+from easycat.audio.g711 import (
     _mulaw_decode_sample,
     _mulaw_encode_sample,
     mulaw_to_pcm16,

@@ -8,10 +8,10 @@ from collections.abc import Callable
 import pytest
 import websockets
 
+from easycat.audio.g711 import pcm16_to_mulaw
 from easycat.config import create_session
 from easycat.events import DTMF, PlaybackMarkAck, STTFinal
 from easycat.transports import TwilioConnectionTransport
-from easycat.transports.twilio import pcm16_to_mulaw
 
 from .harness import (
     EventCollector,

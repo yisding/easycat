@@ -428,9 +428,9 @@ many calls at once or too quickly, when carriers have blocked it `block_count_th
 and 608), or when too few people answer: a rate below `answer_rate_threshold` over at least
 `answer_rate_min_calls` calls. It looks only at calls within `record_ttl_s`.
 
-**Your own token check.** For several customers on one media server, `stream_token_validator` can accept a
-`StreamTokenContext` (from `easycat.transports`). Annotate the parameter with that type, and it receives
-the token, `CallSid`, `StreamSid` and custom parameters. Without the annotation it receives only the
-token text. A mapping that it returns is added to `session.call_identity.custom_fields`.
+**Your own token check.** For several customers on one media server, `stream_token_validator` can be your
+own function. It gets a `StreamTokenContext` (from `easycat.transports`) with the token, `CallSid`,
+`StreamSid` and custom parameters, and returns whether the call may connect. A mapping that it returns is
+added to `session.call_identity.custom_fields`.
 
 </details>

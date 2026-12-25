@@ -11,11 +11,11 @@ from typing import Any, ClassVar
 import pytest
 
 from easycat.audio.format import PCM16_MONO_16K, AudioChunk
+from easycat.audio.g711 import pcm16_to_mulaw
 from easycat.events import EventBus, TransportDegraded
 from easycat.transports.twilio import (
     TwilioConnectionTransport,
     TwilioTransportConfig,
-    pcm16_to_mulaw,
 )
 from tests._lifecycle.transports import (
     ConnectLeadershipObservation,
