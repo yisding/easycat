@@ -465,6 +465,8 @@ class _Reconnect:
         self.arrive = asyncio.Event()
         self._waiting = asyncio.Event()
         self.ws = _make(self._connect, max_retries=1, **{"on_reconnect": AsyncMock(), **options})
+        # Not the short delay of the retries, which is where it comes from.
+        self.ws._send_wait_timeout = 5
 
     async def _connect(self, *_args: Any, **_headers: Any) -> FakeConnection:
         if not self.ws._ever_connected:
