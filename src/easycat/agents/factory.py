@@ -250,11 +250,7 @@ def _reject_pydantic_graph(agent: Any, _model: str | None) -> _AdaptedAgent | No
 
 
 def _adapt_pydantic_agent(agent: Any, _model: str | None) -> _AdaptedAgent | None:
-    try:
-        from pydantic_ai import Agent as PydanticAgent
-    except ImportError:
-        return None
-    if not isinstance(agent, PydanticAgent):
+    if not _is_loaded_instance(agent, "pydantic_ai", "Agent"):
         return None
     from easycat.agents.pydantic_ai import PydanticAIBridge
 
@@ -262,11 +258,7 @@ def _adapt_pydantic_agent(agent: Any, _model: str | None) -> _AdaptedAgent | Non
 
 
 def _adapt_openai_agent(agent: Any, _model: str | None) -> _AdaptedAgent | None:
-    try:
-        from agents import Agent as OpenAIAgent
-    except ImportError:
-        return None
-    if not isinstance(agent, OpenAIAgent):
+    if not _is_loaded_instance(agent, "agents", "Agent"):
         return None
     from easycat.agents.openai_agents import OpenAIAgentsBridge
 
@@ -290,11 +282,7 @@ def _adapt_langgraph(agent: Any, _model: str | None) -> _AdaptedAgent | None:
 
 
 def _adapt_langchain(agent: Any, _model: str | None) -> _AdaptedAgent | None:
-    try:
-        from langchain_core.runnables import Runnable
-    except ImportError:
-        return None
-    if not isinstance(agent, Runnable):
+    if not _is_loaded_instance(agent, "langchain_core.runnables", "Runnable"):
         return None
     from easycat.agents.langchain import LangChainBridge
 
