@@ -111,7 +111,7 @@ class SpokenReply:
         self._drain_session_actions = parts.wiring.drain_session_actions
         self._fence_session_actions = parts.wiring.fence_session_actions
         self._caller_id_system_message = parts.wiring.caller_id_system_message
-        self._cut_off_tts_for_text_replacement = parts.wiring.cut_off_tts_for_text_replacement
+        self._cancel_tts_playback = parts.wiring.cancel_tts_playback
         self._reset_turn_state = parts.wiring.reset_turn_state
         self._stop = parts.wiring.stop
         self._emit = parts.wiring.emit
@@ -176,7 +176,7 @@ class SpokenReply:
                 first_tts_payload_ready=st.first_tts_payload_ready,
                 abort_event=st.agent_stream_aborted,
                 is_active=lambda: self._streaming_turn_is_current(st),
-                on_tts_replacement_conflict=self._cut_off_tts_for_text_replacement,
+                on_tts_replacement_conflict=self._cancel_tts_playback,
                 consumer_gone=lambda: _tts_consumer_is_gone(st),
             )
 

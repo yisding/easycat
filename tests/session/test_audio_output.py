@@ -577,16 +577,37 @@ async def test_gated_replay_enqueues_chunks_and_transitions_to_bot_speaking():
     assert audio.output._replay_chunks_pending == 2
 
 
-async def test_cutting_off_a_gated_replay_forgets_its_chunks():
-    """Otherwise the next reply would count as the end of that replay."""
+async def test_cutting_off_a_gated_replay_ends_it():
+    """Otherwise the bot would count as speaking for good, or until its next reply ends."""
     session = Session(_full_config())
-    output = session._audio_output
+    stopped: list[BotStoppedSpeaking] = []
+    session.event_bus.subscribe(BotStoppedSpeaking, stopped.append)
 
-    await output.gated_replay([TTSAudio(chunk=_make_chunk())])
-    assert output._replay_chunks_pending == 1
+    await session.replay_gated_audio([TTSAudio(chunk=_make_chunk())])
+    assert session._audio_output.is_replaying
     await session.cancel_tts_playback()
+    await session._runtime_scope.drain("gated_replay_playout")
 
-    assert output._replay_chunks_pending == 0
+    assert not session._audio_output.is_replaying
+    assert session._turn_manager.state == TurnManagerState.IDLE
+    assert len(stopped) == 1
+
+
+async def test_a_gated_replay_ends_when_it_has_been_heard():
+    transport = _FakeTransport()
+    session = Session(_full_config(transport=transport))
+
+    await session.replay_gated_audio(
+        [TTSAudio(chunk=_make_chunk()), TTSAudio(chunk=_make_chunk())]
+    )
+    await session._audio_output._drain_outbound_audio()
+
+    # Everything was sent at once, so the far end still has it to play.
+    assert len(transport.sent) == 2
+    assert session._turn_manager.state == TurnManagerState.BOT_SPEAKING
+
+    await session._runtime_scope.drain("gated_replay_playout")
+    assert session._turn_manager.state == TurnManagerState.IDLE
 
 
 @pytest.mark.parametrize("live_chunks", [0, 1])

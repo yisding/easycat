@@ -287,7 +287,7 @@ class AudioOutput:
             self._replay_chunks_pending = 0
             replay_pending_finished = True
         if replay_pending_finished and self._turn_manager.state == TurnManagerState.BOT_SPEAKING:
-            self._finish_replay_after_playout()
+            self.finish_replay()
 
     def _update_outbound_idle(self) -> None:
         """Set/clear the idle event based on queue depth and in-flight sends."""
@@ -736,7 +736,12 @@ class AudioOutput:
         if self._turn_manager.state == TurnManagerState.BOT_SPEAKING:
             await self._turn_manager.bot_stopped_speaking()
 
-    def _finish_replay_after_playout(self) -> None:
+    @property
+    def is_replaying(self) -> bool:
+        """Whether replayed audio is still to be sent."""
+        return self._replay_chunks_pending > 0
+
+    def finish_replay(self) -> None:
         """Leave BOT_SPEAKING once the replayed audio has been heard.
 
         Runs as its own task because the caller is the outbound drain loop,

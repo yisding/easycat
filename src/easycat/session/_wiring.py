@@ -95,7 +95,7 @@ class SessionWiringContext:
 
     # ── Lifecycle verbs ──────────────────────────────────────────
     cancel_turn: Callable[..., Awaitable[None]]
-    cut_off_tts_for_text_replacement: Callable[[], Awaitable[None]]
+    cancel_tts_playback: Callable[[], Awaitable[None]]
     stop: Callable[[], Awaitable[None]]
 
 
@@ -142,7 +142,7 @@ def build_wiring(session: Session) -> SessionWiringContext:
         clear_turn=_clear_turn,
         reset_turn_state=session._cancellation.reset_turn_state,
         cancel_turn=session.cancel_turn,
-        cut_off_tts_for_text_replacement=session._cancellation.cut_off_tts_for_text_replacement,
+        cancel_tts_playback=session._cancellation.cancel_tts_playback,
         stop=lambda: session.stop(),
     )
 

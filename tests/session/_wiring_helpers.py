@@ -45,7 +45,7 @@ def make_wiring(**overrides: Any) -> SessionWiringContext:
         "clear_turn": lambda: None,
         "reset_turn_state": lambda: None,
         "cancel_turn": _noop_async,
-        "cut_off_tts_for_text_replacement": _noop_async,
+        "cancel_tts_playback": _noop_async,
         "stop": _noop_async,
     }
     return SessionWiringContext(**(defaults | overrides))

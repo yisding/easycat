@@ -288,23 +288,17 @@ class TurnCancellation:
     async def cancel_tts_playback(self) -> None:
         """Stop the bot's voice, and let the agent finish its answer unheard.
 
-        Never cancel ``active_turn_task`` or the turn's token here: both cover the
-        agent's stream too.
+        The turn ends when the agent does. Do not cancel ``active_turn_task`` or
+        reset the turn here: both stop the agent too.
         """
-        session = self._session
-        turn = session._turn
+        output = self._session._audio_output
+        replaying = output.is_replaying
+        activity = self._session._turn_manager.capture_activity()
         await self._stop_bot_audio(stop_tts=True)
-        # A barge-in can start the next turn during the transport clear.
-        if session._turn is turn and session._turn_manager.state == TurnManagerState.BOT_SPEAKING:
-            self.reset_turn_state()
-
-    async def cut_off_tts_for_text_replacement(self) -> None:
-        """Stop speaking when the agent replaces text the caller may have heard part of.
-
-        Speaking the replacement would repeat that part, so the rest of the reply
-        goes to the transcript only.
-        """
-        await self._stop_bot_audio(stop_tts=True)
+        # A replay ends with its last chunk, which is not sent now. A barge-in can
+        # start the next turn during the transport clear.
+        if replaying and activity.guard():
+            output.finish_replay()
 
     async def reset_state(self) -> None:
         """Cancel everything and return to idle/listening state.

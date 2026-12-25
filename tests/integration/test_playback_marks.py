@@ -6,14 +6,11 @@ import asyncio
 
 import pytest
 
-from easycat import Session
 from easycat.events import AgentFinal, PlaybackMarkAck
-from easycat.session._types import SessionParts
 from easycat.session.turn_manager import TurnTakingConfig
 
 from .harness import (
     EventCollector,
-    IdentityNoiseReducer,
     QueuePlaybackTransport,
     RecordingTTS,
     ScriptedSTT,
@@ -63,62 +60,6 @@ async def test_playback_transport_full_turn() -> None:
 
         # The session should have detected the transport's send_playback_mark capability.
         assert session._audio_output._playback_ack_transport is transport
-    finally:
-        await transport.finish_input()
-        await session.stop()
-
-
-async def test_replay_gated_audio_enqueues_chunks() -> None:
-    """replay_gated_audio should enqueue buffered TTS chunks to the transport.
-
-    Constructs a Session directly via SessionParts with an audio gate that
-    initially buffers, then replays the gated audio.
-    """
-    from easycat.events import TTSAudio
-
-    transport = QueuePlaybackTransport()
-    stt = ScriptedSTT(["hello"])
-    tts = RecordingTTS(chunk_sizes=(640,))
-    vad = ScriptedVAD(["start", "stop"])
-
-    gate_open = False
-
-    def audio_gate() -> bool:
-        return not gate_open
-
-    session = Session(
-        SessionParts(
-            stt=stt,
-            tts=tts,
-            vad=vad,
-            noise_reducer=IdentityNoiseReducer(),
-            transport=transport,
-            agent=UpperAgent(),
-            turn_taking=FAST_TURN,
-            audio_gate=audio_gate,
-        )
-    )
-
-    await session.start()
-    try:
-        # Push audio to trigger a turn.
-        await transport.push_audio(make_chunk(), make_chunk())
-
-        # Wait for the agent to produce output (TTS chunks get gated).
-        await asyncio.sleep(0.5)
-
-        # No audio should have been sent to transport because the gate is closed.
-        sent_before = len(transport.sent)
-
-        # Open the gate and replay the buffered audio.
-        gate_open = True
-        gated_events = [TTSAudio(chunk=make_chunk(640)), TTSAudio(chunk=make_chunk(640))]
-        await session.replay_gated_audio(gated_events)
-
-        # Give the outbound drainer time to send the replayed chunks.
-        await asyncio.sleep(0.3)
-
-        assert len(transport.sent) > sent_before
     finally:
         await transport.finish_input()
         await session.stop()

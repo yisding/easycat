@@ -72,16 +72,14 @@ async def test_prompt_agent_runs_journaled_spoken_turn():
     assert stage_records[0].turn_id == stage_records[1].turn_id
 
 
-async def test_spoken_prompt_agent_recovers_playback_after_replacement_cutoff():
+async def test_a_prompt_is_spoken_after_the_bot_was_silenced():
     bridge = ContextCapturingBridge(response_prefix="app")
     tts = FakeTTS()
     session = make_voice_session(bridge, tts=tts)
 
     await session.start()
     try:
-        # A replacement conflict suppresses playback for the rest of its turn;
-        # the next spoken application turn must speak again.
-        await session._cancellation.cut_off_tts_for_text_replacement()
+        await session.cancel_tts_playback()
         assert session._tts_scheduler.is_playback_suppressed
         response = await session.prompt_agent("Switch to message capture.")
     finally:
