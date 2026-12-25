@@ -292,7 +292,7 @@ async def test_voice_barge_in_does_not_wait_for_resistant_prompt_cleanup():
 
         assert bridge.cancelled.is_set()
         assert not bridge.finished.is_set()
-        assert transport.clear_count == 1
+        assert transport.clear_calls == 1
         assert session._turn_manager.state is TurnManagerState.USER_SPEAKING
     finally:
         bridge.release_cleanup.set()

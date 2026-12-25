@@ -98,17 +98,6 @@ class MarkerFirstTTS:
         pass
 
 
-class FailingTTS:
-    """TTS that raises mid-stream."""
-
-    async def synthesize(self, payload: TTSInput) -> AsyncIterator[TTSEvent]:
-        yield TTSEvent(type=TTSEventType.AUDIO, audio=_chunk())
-        raise RuntimeError("TTS failed")
-
-    async def cancel(self) -> None:
-        pass
-
-
 class CancelledTTS:
     """TTS that raises CancelledError mid-stream."""
 

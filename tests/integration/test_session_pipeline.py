@@ -75,27 +75,6 @@ class FailingAgent:
         raise RuntimeError("agent exploded")
 
 
-class EmptyResponseAgent:
-    """Agent that returns empty string."""
-
-    async def run(self, text: str) -> str:
-        return ""
-
-
-class WhitespaceOnlyAgent:
-    """Agent that returns only whitespace."""
-
-    async def run(self, text: str) -> str:
-        return "   \n  \t  "
-
-
-class NewlineAgent:
-    """Agent that returns newlines between words."""
-
-    async def run(self, text: str) -> str:
-        return "Hello\n\nWorld"
-
-
 class SlowStreamingAgent(_TestBridgeBase):
     """Streaming agent with configurable delay between chunks."""
 
@@ -117,23 +96,6 @@ class SlowStreamingAgent(_TestBridgeBase):
         yield AgentBridgeEvent(kind="done", text=accumulated)
 
 
-class MultiSentenceStreamingAgent(_TestBridgeBase):
-    """Streaming agent yielding word-by-word deltas for sentence boundary testing."""
-
-    async def invoke(
-        self, turn_input, recorder, cancel_token: CancelToken | None = None
-    ) -> AsyncIterator[AgentBridgeEvent]:
-        words = ["Hello", "world.", "How", "are", "you?", "I", "am", "fine."]
-        accumulated = ""
-        for i, word in enumerate(words):
-            if cancel_token and cancel_token.is_cancelled:
-                break
-            token = word if i == 0 else " " + word
-            accumulated += token
-            yield AgentBridgeEvent(kind="text_delta", text=token)
-        yield AgentBridgeEvent(kind="done", text=accumulated)
-
-
 class StreamingAgentWithToolCall(_TestBridgeBase):
     """Streaming agent that makes a tool call mid-response."""
 
@@ -148,27 +110,6 @@ class StreamingAgentWithToolCall(_TestBridgeBase):
             return
         yield AgentBridgeEvent(kind="text_delta", text="After tool.")
         yield AgentBridgeEvent(kind="done", text="Before tool. After tool.")
-
-
-class StreamingWhitespaceAgent(_TestBridgeBase):
-    """Streaming agent that produces only whitespace deltas."""
-
-    async def invoke(
-        self, turn_input, recorder, cancel_token: CancelToken | None = None
-    ) -> AsyncIterator[AgentBridgeEvent]:
-        yield AgentBridgeEvent(kind="text_delta", text="   ")
-        yield AgentBridgeEvent(kind="text_delta", text="\n\t")
-        yield AgentBridgeEvent(kind="done", text="   \n\t")
-
-
-class StreamingEmptyDoneAgent(_TestBridgeBase):
-    """Streaming agent that yields deltas but DONE has empty text."""
-
-    async def invoke(
-        self, turn_input, recorder, cancel_token: CancelToken | None = None
-    ) -> AsyncIterator[AgentBridgeEvent]:
-        yield AgentBridgeEvent(kind="text_delta", text="Hello")
-        yield AgentBridgeEvent(kind="done", text="")
 
 
 class SlowToolCallAgent(_TestBridgeBase):
@@ -186,27 +127,6 @@ class SlowToolCallAgent(_TestBridgeBase):
             return
         yield AgentBridgeEvent(kind="text_delta", text="After.")
         yield AgentBridgeEvent(kind="done", text="Before. After.")
-
-
-class StreamingMultiSentenceAgent(_TestBridgeBase):
-    """Streaming agent that yields text word by word."""
-
-    def __init__(self, text: str = "First sentence. Second sentence."):
-        super().__init__()
-        self._text = text
-
-    async def invoke(
-        self, turn_input, recorder, cancel_token: CancelToken | None = None
-    ) -> AsyncIterator[AgentBridgeEvent]:
-        words = self._text.split(" ")
-        accumulated = ""
-        for i, word in enumerate(words):
-            if cancel_token and cancel_token.is_cancelled:
-                break
-            token = word if i == 0 else " " + word
-            accumulated += token
-            yield AgentBridgeEvent(kind="text_delta", text=token)
-        yield AgentBridgeEvent(kind="done", text=accumulated)
 
 
 class ZeroAudioTTS:

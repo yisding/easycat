@@ -107,8 +107,7 @@ class SelectorLineReader:
         self._pending: deque[str | Exception | None] = deque()
         self._ready = asyncio.Event()
         self._registered = False
-        # A CR ended the previous chunk: a single LF opening the next one is
-        # the other half of that terminator, not an empty line.
+        # The last read ended in CR. An LF at the start of the next one belongs to it.
         self._skip_lf = False
         self._buffer = _adopt_buffered_text(stream, fd)
         self._publish_complete_lines()
@@ -116,17 +115,10 @@ class SelectorLineReader:
         self._registered = True
 
     def _publish_complete_lines(self) -> None:
-        """Report one line per universal-newline terminator in the buffer.
+        """Report the lines in the buffer, which may end in LF, CR or both.
 
-        ``TextIOWrapper`` translated bare ``\r`` and ``\r\n`` into ``\n``, so
-        splitting bytes on ``\n`` alone would strand CR-terminated input (a tty
-        with ``ICRNL`` off sends ``\r`` for Enter) and never toggle.
-
-        A CR at the end of the buffer is reported immediately and its LF half,
-        should one follow, is swallowed on the next read -- the same carry an
-        incremental newline decoder keeps.  Holding the CR back until the next
-        byte disambiguated it would instead make every CR-only keypress lag by
-        one, which is the very bug this reader exists to fix.
+        A terminal with ``ICRNL`` off sends CR for Enter. That is a line at once:
+        waiting for an LF would make every Enter count one too late.
         """
         while self._buffer:
             if self._skip_lf:
@@ -152,16 +144,14 @@ class SelectorLineReader:
         try:
             data = os.read(self._fd, self._READ_SIZE)
         except (BlockingIOError, InterruptedError):
-            # Spurious readability on a non-blocking fd, or a signal raced the
-            # read; the reader stays armed for the next callback.
+            # Nothing to read after all. The loop calls again.
             return
         except Exception as exc:  # noqa: BLE001 intentional boundary or best-effort cleanup
             self.close()
             self._publish(exc)
             return
         if not data:
-            # EOF. A trailing unterminated line is still a line, matching
-            # ``readline()``'s behaviour, and is reported before the close.
+            # The end. What is left is a line too, as for ``readline()``.
             self.close()
             if self._buffer:
                 self._publish(self._decode(self._buffer))
