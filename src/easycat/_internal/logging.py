@@ -206,10 +206,6 @@ def _plain_text_handler() -> logging.StreamHandler:
     return handler
 
 
-def _wants_json_logs() -> bool:
-    return _resolve_log_format() == "json"
-
-
 def _resolve_log_format() -> str:
     log_format = os.getenv("EASYCAT_LOG_FORMAT", "").strip().lower()
     if log_format:

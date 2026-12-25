@@ -38,10 +38,6 @@ class TelnyxAppSettings:
     force_shutdown_timeout_s: float = SERVER_FORCE_SHUTDOWN_TIMEOUT_S
 
     @property
-    def webhook_verification_enabled(self) -> bool:
-        return bool(self.public_key)
-
-    @property
     def telnyx_actions_enabled(self) -> bool:
         return bool(self.api_key)
 

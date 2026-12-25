@@ -35,28 +35,3 @@ def is_provider_instance(value: Any, methods: Sequence[str]) -> bool:
     return not isinstance(value, type) and all(
         callable(getattr(value, name, None)) for name in methods
     )
-
-
-def is_stt_provider_instance(value: Any) -> bool:
-    """Whether ``value`` is a live STT provider rather than an STT config."""
-    return is_provider_instance(value, STT_INSTANCE_METHODS)
-
-
-def is_tts_provider_instance(value: Any) -> bool:
-    """Whether ``value`` is a live TTS provider rather than a TTS config."""
-    return is_provider_instance(value, TTS_INSTANCE_METHODS)
-
-
-def is_vad_provider_instance(value: Any) -> bool:
-    """Whether ``value`` is a live VAD provider rather than a VAD config."""
-    return is_provider_instance(value, VAD_INSTANCE_METHODS)
-
-
-def is_noise_reducer_instance(value: Any) -> bool:
-    """Whether ``value`` is a live noise reducer rather than a reducer config."""
-    return is_provider_instance(value, NOISE_REDUCER_INSTANCE_METHODS)
-
-
-def is_echo_canceller_instance(value: Any) -> bool:
-    """Whether ``value`` is a live echo canceller rather than an AEC config."""
-    return is_provider_instance(value, ECHO_CANCELLER_INSTANCE_METHODS)

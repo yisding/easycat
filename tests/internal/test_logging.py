@@ -33,7 +33,6 @@ from easycat._internal.logging import (
     _JsonFormatter,
     _make_handler,
     _resolve_log_format,
-    _wants_json_logs,
     enable_console_logging,
     set_easycat_log_level,
 )
@@ -461,13 +460,12 @@ def test_explicit_log_format_overrides_prod_env(monkeypatch: pytest.MonkeyPatch)
     monkeypatch.setenv("EASYCAT_LOG_FORMAT", "text")
     monkeypatch.setenv("EASYCAT_ENV", "prod")
     assert _resolve_log_format() == "text"
-    assert _wants_json_logs() is False
 
 
 def test_log_format_rejects_unknown_value(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("EASYCAT_LOG_FORMAT", "jsn")
     with pytest.raises(ValueError, match="Unknown EASYCAT_LOG_FORMAT: 'jsn'"):
-        _wants_json_logs()
+        _resolve_log_format()
 
 
 def test_explicit_text_log_format_forces_plain_stream(
