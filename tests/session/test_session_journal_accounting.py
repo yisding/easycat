@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import functools
 import zipfile
 
 import pytest
@@ -14,7 +15,7 @@ from easycat.events import (
 )
 from easycat.journal import InMemoryRingBuffer, SqliteJournal
 from easycat.journal.artifacts import FilesystemArtifactStore, InMemoryArtifactStore
-from easycat.journal.records import JournalRecordKind
+from easycat.journal.records import JournalRecord, JournalRecordKind
 from easycat.session._session import Session
 from easycat.session._turn_context import TurnContext
 from easycat.session.turn_manager import TurnManagerState, TurnTakingConfig
@@ -25,6 +26,7 @@ from tests.session._session_core_helpers import (
     _full_config,
     _make_chunk,
 )
+from tests.session._session_streaming_helpers import HeldOpenTransport
 
 
 async def test_stop_keeps_sqlite_journal_and_bundle_readable(tmp_path):
@@ -224,32 +226,22 @@ async def test_audio_queue_drop_recorded_when_queue_overflows():
     assert drops[0].data["total_drops"] == 1
 
 
-async def test_pipeline_heartbeat_emits_records_at_interval():
-    """Drive ``_emit_heartbeats`` directly with a short interval and
-    verify each record carries the expected shape (loop_lag_ms,
-    queue len, drops)."""
+async def test_a_running_session_records_a_heartbeat(monkeypatch: pytest.MonkeyPatch) -> None:
     journal = InMemoryRingBuffer(capacity=64)
-    session = Session(_full_config(journal=journal))
-    session._is_running = True
+    session = Session(_full_config(journal=journal, transport=HeldOpenTransport([])))
+    every_50_ms = functools.partial(session._lifecycle._emit_heartbeats, interval_s=0.05)
+    monkeypatch.setattr(session._lifecycle, "_emit_heartbeats", every_50_ms)
 
-    task = asyncio.create_task(session._lifecycle._emit_heartbeats(interval_s=0.05))
-    try:
-        await asyncio.sleep(0.25)
-    finally:
-        session._is_running = False
-        task.cancel()
-        try:
-            await task
-        except asyncio.CancelledError:
-            pass
+    def heartbeats() -> list[JournalRecord]:
+        return [record for record in journal.read() if record.name == "pipeline_heartbeat"]
 
-    heartbeats = [r for r in journal.read() if r.name == "pipeline_heartbeat"]
-    assert len(heartbeats) >= 2, f"expected at least 2 heartbeats, got {len(heartbeats)}"
-    data = heartbeats[0].data
+    async with session, asyncio.timeout(5):
+        while len(heartbeats()) < 2:
+            await asyncio.sleep(0.01)
+
+    data = heartbeats()[0].data
     assert data["interval_ms"] == 50
-    assert "loop_lag_ms" in data
-    assert "outbound_queue_len" in data
-    assert "outbound_queue_drops" in data
+    assert {"loop_lag_ms", "outbound_queue_len", "outbound_queue_drops"} <= data.keys()
 
 
 async def test_pause_commit_journals_segment_commit_and_final():

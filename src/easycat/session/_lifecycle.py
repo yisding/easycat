@@ -102,8 +102,8 @@ class SessionLifecycle:
 
         try:
             # Load models and open provider connections before the transport:
-            # this can take seconds, and nothing reads the transport's audio until
-            # ``start_ingress()`` below, so its queue would overflow meanwhile.
+            # this can take seconds, and nobody reads the transport's audio until the
+            # audio input starts below, so its queue would overflow meanwhile.
             await session._warmup.run(select=lambda name: name != "transport")
 
             # Before ``connect()``, which can already emit events they listen to.
