@@ -1428,7 +1428,7 @@ function _applyHashToState() {
   const params = new URLSearchParams(raw);
   let tab = null;
   const tabParam = params.get("tab");
-  if (tabParam && Object.prototype.hasOwnProperty.call(TAB_LOADERS, tabParam)) {
+  if (tabParam && TAB_LOADERS.has(tabParam)) {
     tab = tabParam;
   }
   const turnParam = params.get("turn");
@@ -1454,7 +1454,8 @@ const ANNOTATION_FAILURE_TYPES = [
   "asr_error", "barge_in_miss", "tts_cutoff", "wrong_tool", "hallucination", "self_echo",
 ];
 
-const TAB_LOADERS = {
+// A Map, so a tab name from the URL hash can only find what is listed here.
+const TAB_LOADERS = new Map(Object.entries({
   overview: renderOverviewView,
   timeline: renderTimelineView,
   live: renderLiveView,
@@ -1465,7 +1466,7 @@ const TAB_LOADERS = {
   // The AEC view lives in /static/aec.js (window.EasyCatAec); delegate to it.
   aec: () => window.EasyCatAec && window.EasyCatAec.renderAecView(),
   replay: renderReplayView,
-};
+}));
 
 // ── HTTP helpers ────────────────────────────────────────────────
 async function getJSON(url) {
@@ -1717,13 +1718,17 @@ function activateTab(name) {
     v.classList.toggle("active", v.id === `${name}-view`);
   }
   state.activeTab = name;
-  TAB_LOADERS[name]?.();
+  runTabLoader(name);
   _writeHash();
 }
 
 function rerenderActiveTab() {
-  const fn = TAB_LOADERS[state.activeTab || "overview"];
-  fn?.();
+  runTabLoader(state.activeTab || "overview");
+}
+
+function runTabLoader(name) {
+  const load = TAB_LOADERS.get(name);
+  if (typeof load === "function") load();
 }
 
 function fmtMs(value) {
