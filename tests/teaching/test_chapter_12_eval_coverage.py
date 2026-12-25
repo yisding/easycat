@@ -2,40 +2,20 @@
 
 from __future__ import annotations
 
-import importlib.util
 import json
 import re
 import shutil
 import sys
 import types
-from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
 
 from easycat.testing.turns import load_bundle
+from tests.teaching._lessons import load_script
 
 ROOT = Path(__file__).parents[2]
 CHAPTER = ROOT / "docs" / "teaching" / "12-evals-and-latency"
-
-
-@pytest.fixture(autouse=True)
-def _chapter_imports(monkeypatch) -> Iterator[None]:
-    monkeypatch.setitem(sys.modules, "openai", types.SimpleNamespace(AsyncOpenAI=object))
-    monkeypatch.syspath_prepend(str(CHAPTER))
-    yield
-    sys.modules.pop("latency_budget", None)
-
-
-def load_script(filename: str):
-    path = CHAPTER / filename
-    name = f"teaching_ch12_coverage_{path.stem}"
-    spec = importlib.util.spec_from_file_location(name, path)
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[name] = module
-    spec.loader.exec_module(module)
-    return module
 
 
 def _turn(*texts: str, sound: bool = True) -> list[dict]:
@@ -49,7 +29,7 @@ def _turn(*texts: str, sound: bool = True) -> list[dict]:
 
 
 def test_coverage_errors_name_every_silent_exclusion() -> None:
-    evals = load_script("evals.py")
+    evals = load_script(CHAPTER / "evals.py")
     bundles = [Path("turn_a.bundle"), Path("turn_b.bundle")]
 
     evals._validate_coverage(bundles, {"turn_a.bundle": {}, "turn_b.bundle": {}})
@@ -67,7 +47,7 @@ def test_coverage_errors_name_every_silent_exclusion() -> None:
 
 
 def test_ground_truth_rejects_duplicate_and_mistyped_labels(tmp_path: Path) -> None:
-    evals = load_script("evals.py")
+    evals = load_script(CHAPTER / "evals.py")
     duplicate = tmp_path / "duplicate.csv"
     duplicate.write_text(
         "bundle,reference_transcript,had_real_barge_in\na.bundle,hello,0\na.bundle,hello,1\n",
@@ -86,7 +66,7 @@ def test_ground_truth_rejects_duplicate_and_mistyped_labels(tmp_path: Path) -> N
 
 
 def test_evals_cli_fails_closed_on_incomplete_manifest(tmp_path: Path, monkeypatch) -> None:
-    evals = load_script("evals.py")
+    evals = load_script(CHAPTER / "evals.py")
     partial = tmp_path / "partial.csv"
     partial.write_text(
         "bundle,reference_transcript,had_real_barge_in\nturn_01_fast.bundle,what time is it,0\n",
@@ -103,7 +83,7 @@ def test_evals_cli_fails_closed_on_incomplete_manifest(tmp_path: Path, monkeypat
 
 
 def test_single_turn_contract_rejects_missing_and_multi_turn_metrics() -> None:
-    evals = load_script("evals.py")
+    evals = load_script(CHAPTER / "evals.py")
 
     with pytest.raises(ValueError, match="never reached tts_audio; .* must not vanish"):
         evals._stats_from_records(_turn("hello", sound=False), bundle_name="silent.bundle")
@@ -112,7 +92,7 @@ def test_single_turn_contract_rejects_missing_and_multi_turn_metrics() -> None:
 
 
 def test_barge_f1_is_not_invented_without_positive_examples(capsys, monkeypatch) -> None:
-    evals = load_script("evals.py")
+    evals = load_script(CHAPTER / "evals.py")
     monkeypatch.setattr(
         sys,
         "argv",
@@ -173,7 +153,7 @@ def test_barge_f1_is_zero_when_every_positive_case_is_wrong(
     matrix: dict[str, int],
     scores: str,
 ) -> None:
-    evals = load_script("evals.py")
+    evals = load_script(CHAPTER / "evals.py")
     bundles, csv_path = _copy_labeled_set(tmp_path, labels)
     monkeypatch.setattr(sys, "argv", ["evals.py", str(bundles), str(csv_path)])
 
@@ -184,7 +164,7 @@ def test_barge_f1_is_zero_when_every_positive_case_is_wrong(
 
 
 def test_labels_reject_a_mistyped_early_reply_column(tmp_path: Path) -> None:
-    evals = load_script("evals.py")
+    evals = load_script(CHAPTER / "evals.py")
     labels = tmp_path / "labels.csv"
     labels.write_text(
         "bundle,reference_transcript,had_real_barge_in,user_had_finished\na.bundle,hello,0,no\n",
@@ -204,7 +184,7 @@ def test_labels_reject_a_mistyped_early_reply_column(tmp_path: Path) -> None:
     ],
 )
 def test_alignment_marks_each_kind_of_error(said: str, heard: str, marks: list[str]) -> None:
-    evals = load_script("evals.py")
+    evals = load_script(CHAPTER / "evals.py")
     rows = evals.align(said, heard)
 
     assert [mark for mark, _, _ in rows] == marks
@@ -227,7 +207,7 @@ def test_fixtures_are_one_turn_each_on_one_clock() -> None:
 
 
 def test_judge_reads_the_transcript_and_not_what_was_really_said() -> None:
-    judge = load_script("llm_judge.py")
+    judge = load_script(CHAPTER / "llm_judge.py")
 
     assert judge.extract_transcript(CHAPTER / "bundles" / "turn_05_medium.bundle") == (
         "User: remind me to buy silk\n"
@@ -237,7 +217,7 @@ def test_judge_reads_the_transcript_and_not_what_was_really_said() -> None:
 
 @pytest.mark.asyncio
 async def test_llm_judge_closes_client_and_validates_scores(monkeypatch) -> None:
-    judge = load_script("llm_judge.py")
+    judge = load_script(CHAPTER / "llm_judge.py")
     events: list[str] = []
     raw = json.dumps(
         {
@@ -293,5 +273,5 @@ async def test_llm_judge_closes_client_and_validates_scores(monkeypatch) -> None
     ],
 )
 def test_llm_judge_rejects_invalid_json_objects(payload, error: str) -> None:
-    judge = load_script("llm_judge.py")
+    judge = load_script(CHAPTER / "llm_judge.py")
     assert judge.parse_judgment(json.dumps(payload))["error"] == error

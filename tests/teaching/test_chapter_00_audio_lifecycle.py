@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
-import importlib.util
 import sys
 import types
 from collections.abc import Sized
 from pathlib import Path
 
 import pytest
+
+from tests.teaching._lessons import load_script
 
 ROOT = Path(__file__).resolve().parents[2]
 CHAPTER = ROOT / "docs" / "teaching" / "00-hello-audio"
@@ -18,14 +19,7 @@ def _load_main(monkeypatch: pytest.MonkeyPatch, stream: object):
     sounddevice = types.ModuleType("sounddevice")
     sounddevice.OutputStream = lambda **_kwargs: stream  # type: ignore[attr-defined]
     monkeypatch.setitem(sys.modules, "sounddevice", sounddevice)
-    monkeypatch.syspath_prepend(str(CHAPTER))
-
-    path = CHAPTER / "main.py"
-    spec = importlib.util.spec_from_file_location("teaching_ch00_audio", path)
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+    return load_script(CHAPTER / "main.py")
 
 
 class _FakeStream:

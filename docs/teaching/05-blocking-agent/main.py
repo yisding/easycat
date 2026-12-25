@@ -98,10 +98,9 @@ class FirstAudioProbe:
 
     async def send_audio(self, chunk: AudioChunk) -> bool:
         accepted = await self._transport.send_audio(chunk)
-        normalized = accepted is None or bool(accepted)
-        if normalized and self.first_audio_at is None:
+        if accepted and self.first_audio_at is None:
             self.first_audio_at = time.monotonic()
-        return normalized
+        return accepted
 
     def pending_playout_ms(self) -> float:
         """How much sound the speaker still has to play. ``speak`` asks before each chunk."""

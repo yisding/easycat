@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import importlib.util
 import json
 import sys
 from pathlib import Path
@@ -13,18 +12,11 @@ import pytest
 from easycat.bundles.export import export_debug_bundle
 from easycat.journal import InMemoryRingBuffer, JournalRecordKind
 from tests.teaching import _script_runner as script_runner
+from tests.teaching._lessons import load_script
 
 ROOT = Path(__file__).resolve().parents[2]
 CHAPTER = ROOT / "docs" / "teaching" / "08-smart-turn"
 SWEEP = CHAPTER / "threshold_sweep.py"
-
-
-def _load_sweep_module():
-    spec = importlib.util.spec_from_file_location("teaching_ch08_threshold_sweep", SWEEP)
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
 
 
 def _bundle(tmp_path: Path) -> Path:
@@ -98,7 +90,7 @@ def test_labeled_sweep_distinguishes_helpful_acceptance_from_false_positive(
 
 
 def test_threshold_sweep_matches_runtime_strict_boundary() -> None:
-    sweep = _load_sweep_module()
+    sweep = load_script(SWEEP)
     report = sweep.sweep_records(
         [
             {"sequence": 1, "name": "smart_turn.classify", "data": {"probability": 0.3}},

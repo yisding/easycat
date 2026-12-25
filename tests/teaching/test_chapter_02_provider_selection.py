@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import importlib.util
 import json
 import sys
 from pathlib import Path
@@ -16,6 +15,7 @@ from easycat.events import STTEvent, STTEventType
 from easycat.journal import InMemoryRingBuffer
 from easycat.testing.turns import load_bundle
 from tests.teaching import _script_runner as script_runner
+from tests.teaching._lessons import load_script
 
 pytest.importorskip("numpy")
 
@@ -23,16 +23,6 @@ ROOT = Path(__file__).resolve().parents[2]
 CHAPTER = ROOT / "docs" / "teaching" / "02-transcribe"
 LOUD = AudioChunk(data=b"\x00\x10" * 480, format=PCM16_MONO_24K)
 QUIET = AudioChunk(data=b"\x01\x00" * 480, format=PCM16_MONO_24K)
-
-
-def _load_streaming():
-    path = CHAPTER / "streaming.py"
-    spec = importlib.util.spec_from_file_location("teaching_ch02_streaming", path)
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module
-    spec.loader.exec_module(module)
-    return module
 
 
 class FakeTransport:
@@ -91,7 +81,7 @@ async def test_streaming_selector_drives_factory_and_bundle(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
-    chapter = _load_streaming()
+    chapter = load_script(CHAPTER / "streaming.py")
     secret = f"secret-for-{provider}"
     monkeypatch.setenv(env_var, secret)
     chapter.RUNS_DIR = tmp_path / "runs"
@@ -154,7 +144,7 @@ def test_selector_names_the_missing_provider_credential(
     env_var: str,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    chapter = _load_streaming()
+    chapter = load_script(CHAPTER / "streaming.py")
     monkeypatch.delenv(env_var, raising=False)
 
     with pytest.raises(SystemExit, match=env_var):
@@ -162,7 +152,7 @@ def test_selector_names_the_missing_provider_credential(
 
 
 def test_streaming_defaults_to_easycats_own_default_provider() -> None:
-    first = _load_streaming().PROVIDERS[0]
+    first = load_script(CHAPTER / "streaming.py").PROVIDERS[0]
 
     default = EasyConfig(openai_api_key="test").stt
     assert EasyConfig(openai_api_key="test", stt=first).stt == default
@@ -172,7 +162,7 @@ def test_streaming_defaults_to_easycats_own_default_provider() -> None:
 async def test_finals_are_joined_and_the_wait_starts_at_the_last_sound(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    chapter = _load_streaming()
+    chapter = load_script(CHAPTER / "streaming.py")
 
     class TwoSegmentSTT(FakeSTT):
         async def events(self):
@@ -207,7 +197,7 @@ async def test_finals_are_joined_and_the_wait_starts_at_the_last_sound(
 async def test_a_failed_run_still_writes_its_bundle(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    chapter = _load_streaming()
+    chapter = load_script(CHAPTER / "streaming.py")
     monkeypatch.setenv("OPENAI_API_KEY", "placeholder")
     chapter.RUNS_DIR = tmp_path / "runs"
 

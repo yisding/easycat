@@ -433,7 +433,7 @@ After that, [chapter 8](../08-smart-turn/) shortens the wait before the transcri
 
 
  class MiniTurnDetector:
-@@ -89,76 +93,123 @@
+@@ -89,75 +93,123 @@
                  self._preroll.append(chunk)
 
 
@@ -446,10 +446,9 @@ After that, [chapter 8](../08-smart-turn/) shortens the wait before the transcri
 -
 -    async def send_audio(self, chunk: AudioChunk) -> bool:
 -        accepted = await self._transport.send_audio(chunk)
--        normalized = accepted is None or bool(accepted)
--        if normalized and self.first_audio_at is None:
+-        if accepted and self.first_audio_at is None:
 -            self.first_audio_at = time.monotonic()
--        return normalized
+-        return accepted
 -
 -    def pending_playout_ms(self) -> float:
 -        """How much sound the speaker still has to play. ``speak`` asks before each chunk."""
@@ -616,7 +615,7 @@ After that, [chapter 8](../08-smart-turn/) shortens the wait before the transcri
      # A turn can yield several FINAL segments; join them (as chapter 4
      # does) and stamp the gap start at the last one.
      finals: list[str] = []
-@@ -173,50 +224,23 @@
+@@ -172,50 +224,23 @@
      if not final_text.strip() or stt_final_t is None:
          return
 
@@ -683,7 +682,7 @@ After that, [chapter 8](../08-smart-turn/) shortens the wait before the transcri
      total_gap = None if first_audio_t is None else (first_audio_t - stt_final_t) * 1000
      speech_end_to_stt_final = (
          None if estimated_speech_end_t is None else (stt_final_t - estimated_speech_end_t) * 1000
-@@ -235,30 +259,25 @@
+@@ -234,30 +259,25 @@
              "total_gap_ms": total_gap,
              "estimated_speech_end_to_first_audio_ms": v2v_gap,
              "estimated_speech_end_to_stt_final_ms": speech_end_to_stt_final,
@@ -728,7 +727,7 @@ After that, [chapter 8](../08-smart-turn/) shortens the wait before the transcri
 
 
  async def collect_turns(transport, detector, stt_factory, client, tts, journal) -> None:
-@@ -332,7 +351,7 @@
+@@ -331,7 +351,7 @@
              tts = create_tts("openai")
              resources.push_async_callback(close_if_supported, tts)
 

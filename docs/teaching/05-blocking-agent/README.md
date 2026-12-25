@@ -223,7 +223,7 @@ Exercise 1 has you measure the difference.
 ## Deaf while it thinks
 
 There is a second problem that the waterfall does not show. Look at who is waiting. The loop in
-<!-- auto:linkhash src=main.py symbol=collect_turns -->[`collect_turns`](./main.py#L264-L296) reads
+<!-- auto:linkhash src=main.py symbol=collect_turns -->[`collect_turns`](./main.py#L263-L295) reads
 the microphone, and in the middle of that loop it calls `await run_turn(...)`. Until the reply has
 been written and turned into sound, nobody reads the microphone. On a long reply that takes most of
 the playback too: `speak()` stays at most about 5 seconds ahead of the speaker, so it returns only
@@ -401,7 +401,7 @@ Chapter 6 comes first because it removes the biggest bar.
  
      def __init__(
          self,
-@@ -90,100 +89,205 @@
+@@ -90,100 +89,204 @@
                  self._preroll.append(chunk)
  
  
@@ -423,10 +423,9 @@ Chapter 6 comes first because it removes the biggest bar.
 +
 +    async def send_audio(self, chunk: AudioChunk) -> bool:
 +        accepted = await self._transport.send_audio(chunk)
-+        normalized = accepted is None or bool(accepted)
-+        if normalized and self.first_audio_at is None:
++        if accepted and self.first_audio_at is None:
 +            self.first_audio_at = time.monotonic()
-+        return normalized
++        return accepted
 +
 +    def pending_playout_ms(self) -> float:
 +        """How much sound the speaker still has to play. ``speak`` asks before each chunk."""
@@ -679,7 +678,7 @@ Chapter 6 comes first because it removes the biggest bar.
      finally:
          if stt is not None:
              try:
-@@ -201,27 +305,8 @@
+@@ -201,27 +304,8 @@
  
  
  async def main() -> None:
@@ -709,7 +708,7 @@ Chapter 6 comes first because it removes the biggest bar.
  
      journal = InMemoryRingBuffer(capacity=10_000)
      transport = LocalTransport(LocalTransportConfig(audio_format=PCM16_MONO_24K))
-@@ -229,24 +314,31 @@
+@@ -229,24 +313,31 @@
      def stt_factory():
          return create_stt("deepgram", sample_rate=24000, event_bus=EventBus())
  

@@ -1,29 +1,17 @@
 from __future__ import annotations
 
-import importlib.util
-import sys
 import types
 from pathlib import Path
 
 from easycat.events import TTSEventType
+from tests.teaching._lessons import load_script
 
 ROOT = Path(__file__).resolve().parents[2]
 CHAPTER = ROOT / "docs" / "teaching" / "05-blocking-agent"
 
 
-def _load_chapter(monkeypatch):
-    monkeypatch.setitem(sys.modules, "openai", types.SimpleNamespace(AsyncOpenAI=object))
-    spec = importlib.util.spec_from_file_location(
-        "teaching_05_blocking_agent", CHAPTER / "main.py"
-    )
-    assert spec and spec.loader
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
 async def test_turn_gap_ends_at_first_accepted_audio_not_full_enqueue(monkeypatch, capsys) -> None:
-    chapter = _load_chapter(monkeypatch)
+    chapter = load_script(CHAPTER / "main.py")
     clock = {"now": 1.0}
     rows: list[dict] = []
 
@@ -73,23 +61,8 @@ async def test_turn_gap_ends_at_first_accepted_audio_not_full_enqueue(monkeypatc
     assert "bot done speaking" not in output
 
 
-async def test_first_audio_probe_normalizes_legacy_none(monkeypatch) -> None:
-    chapter = _load_chapter(monkeypatch)
-    clock = {"now": 3.5}
-
-    class LegacyTransport:
-        async def send_audio(self, _chunk) -> None:
-            return None
-
-    monkeypatch.setattr(chapter.time, "monotonic", lambda: clock["now"])
-    probe = chapter.FirstAudioProbe(LegacyTransport())
-
-    assert await probe.send_audio("chunk") is True
-    assert probe.first_audio_at == 3.5
-
-
-async def test_long_reply_survives_the_first_audio_probe(monkeypatch) -> None:
-    chapter = _load_chapter(monkeypatch)
+async def test_long_reply_survives_the_first_audio_probe() -> None:
+    chapter = load_script(CHAPTER / "main.py")
 
     class Speaker:
         """Holds ten chunks of one second. Two are played whenever the sender waits."""
@@ -125,7 +98,7 @@ async def test_long_reply_survives_the_first_audio_probe(monkeypatch) -> None:
 
 
 async def test_turn_gap_is_unavailable_when_transport_rejects_audio(monkeypatch, capsys) -> None:
-    chapter = _load_chapter(monkeypatch)
+    chapter = load_script(CHAPTER / "main.py")
     clock = {"now": 1.0}
     rows: list[dict] = []
 

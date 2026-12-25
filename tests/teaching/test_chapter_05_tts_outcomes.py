@@ -2,26 +2,16 @@
 
 from __future__ import annotations
 
-import importlib.util
-import sys
 import types
 from pathlib import Path
 
 import pytest
 
 from easycat.events import STTEvent, STTEventType
+from tests.teaching._lessons import load_script
 
 ROOT = Path(__file__).resolve().parents[2]
 CHAPTER = ROOT / "docs" / "teaching" / "05-blocking-agent"
-
-
-def _load_main(monkeypatch):
-    monkeypatch.setitem(sys.modules, "openai", types.SimpleNamespace(AsyncOpenAI=object))
-    spec = importlib.util.spec_from_file_location("teaching_ch05_outcomes", CHAPTER / "main.py")
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
 
 
 class ScriptedSTT:
@@ -48,7 +38,7 @@ class ScriptedTransport:
 async def test_missing_first_audio_names_its_cause(
     answers: list[bool], accepted: int, message: str, monkeypatch, capsys
 ) -> None:
-    chapter = _load_main(monkeypatch)
+    chapter = load_script(CHAPTER / "main.py")
     rows: list[dict] = []
     journal = types.SimpleNamespace(append=lambda **row: rows.append(row))
 

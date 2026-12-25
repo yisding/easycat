@@ -1,10 +1,9 @@
 from __future__ import annotations
 
-import importlib.util
-import sys
 import types
 from pathlib import Path
 
+from tests.teaching._lessons import load_script
 from tests.teaching._source_guards import assert_sources_match
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -16,19 +15,8 @@ TURN_GAP_SCRIPTS = [
 ]
 
 
-def _load_chapter(monkeypatch):
-    monkeypatch.setitem(sys.modules, "openai", types.SimpleNamespace(AsyncOpenAI=object))
-    spec = importlib.util.spec_from_file_location(
-        "teaching_06_streaming_agent", CHAPTER / "main.py"
-    )
-    assert spec and spec.loader
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
 async def test_streaming_turn_gap_ends_at_first_accepted_audio(monkeypatch, capsys) -> None:
-    chapter = _load_chapter(monkeypatch)
+    chapter = load_script(CHAPTER / "main.py")
     clock = {"now": 1.0}
     rows: list[dict] = []
 
@@ -73,7 +61,7 @@ async def test_streaming_turn_gap_ends_at_first_accepted_audio(monkeypatch, caps
 async def test_streaming_turn_gap_is_unavailable_without_accepted_audio(
     monkeypatch, capsys
 ) -> None:
-    chapter = _load_chapter(monkeypatch)
+    chapter = load_script(CHAPTER / "main.py")
     clock = {"now": 1.0}
     rows: list[dict] = []
 

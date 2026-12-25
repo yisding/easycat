@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import importlib.util
 import json
 import sys
 from pathlib import Path
@@ -10,22 +9,14 @@ from types import SimpleNamespace
 
 import pytest
 
+from tests.teaching._lessons import load_script
+
 ROOT = Path(__file__).resolve().parents[2]
 CHAPTER = ROOT / "docs" / "teaching" / "10-cleaning-signal"
 
 
-def _load(monkeypatch: pytest.MonkeyPatch, stem: str):
-    monkeypatch.setitem(sys.modules, "openai", SimpleNamespace(AsyncOpenAI=object))
-    spec = importlib.util.spec_from_file_location(f"teaching_ch10_{stem}", CHAPTER / f"{stem}.py")
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    monkeypatch.setitem(sys.modules, spec.name, module)
-    spec.loader.exec_module(module)
-    return module
-
-
-async def test_main_detector_journals_vad_decisions(monkeypatch: pytest.MonkeyPatch) -> None:
-    chapter = _load(monkeypatch, "main")
+async def test_main_detector_journals_vad_decisions() -> None:
+    chapter = load_script(CHAPTER / "main.py")
     rows: list[dict] = []
 
     class Journal:
@@ -57,7 +48,7 @@ async def test_main_detector_journals_vad_decisions(monkeypatch: pytest.MonkeyPa
 
 def test_disabled_stages_say_off_and_missing_ones_fail(monkeypatch: pytest.MonkeyPatch) -> None:
     """A requested stage that is not installed must not turn into a silent stand-in."""
-    chapter = _load(monkeypatch, "main")
+    chapter = load_script(CHAPTER / "main.py")
     aec, nr = chapter.create_cleaners("off", "off")
     assert aec.version_info() == nr.version_info() == {"provider": "off"}
 
@@ -75,7 +66,8 @@ def test_disabled_stages_say_off_and_missing_ones_fail(monkeypatch: pytest.Monke
 async def test_wrong_order_runs_the_real_main_with_only_the_transport_changed(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    wrong = _load(monkeypatch, "wrong_order")
+    wrong = load_script(CHAPTER / "wrong_order.py")
+    monkeypatch.setitem(sys.modules, "openai", SimpleNamespace(AsyncOpenAI=object))
     main = wrong.load_main()
     monkeypatch.setitem(sys.modules, main.__name__, main)
     monkeypatch.setenv("OPENAI_API_KEY", "test")

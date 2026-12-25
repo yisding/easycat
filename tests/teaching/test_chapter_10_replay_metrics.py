@@ -4,28 +4,15 @@ from __future__ import annotations
 
 import array
 import asyncio
-import importlib.util
-import sys
 from pathlib import Path
 
 import pytest
 
+from tests.teaching._lessons import load_script
+
 ROOT = Path(__file__).resolve().parents[2]
 CHAPTER = ROOT / "docs" / "teaching" / "10-cleaning-signal"
 RECORDINGS = CHAPTER / "recordings"
-
-
-def load_script(stem: str):
-    module_name = f"test_chapter_10_{stem}"
-    spec = importlib.util.spec_from_file_location(module_name, CHAPTER / f"{stem}.py")
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[module_name] = module
-    try:
-        spec.loader.exec_module(module)
-    finally:
-        sys.modules.pop(module_name, None)
-    return module
 
 
 class Stage:
@@ -60,7 +47,7 @@ class OneStartVAD:
 @pytest.fixture
 def replay(monkeypatch, tmp_path: Path):
     """``replay.py`` with scripted stages: the canceller quarters the signal."""
-    module = load_script("replay")
+    module = load_script(CHAPTER / "replay.py")
     module.calls = []
     module.records = []
     fmt = module.AudioFormat(sample_rate=8_000, channels=1, sample_width=2)
@@ -136,7 +123,7 @@ def test_replay_runs_aec_before_nr_and_counts_only_fed_reference(replay) -> None
 
 
 def test_replay_can_hand_over_the_reference_too_early() -> None:
-    replay = load_script("replay")
+    replay = load_script(CHAPTER / "replay.py")
     fmt = replay.AudioFormat(sample_rate=1_000, channels=1, sample_width=2)
     reference = array.array("h", range(1, 6)).tobytes()
 
@@ -147,7 +134,7 @@ def test_replay_can_hand_over_the_reference_too_early() -> None:
 
 
 def test_replay_journal_retains_more_than_default_capacity() -> None:
-    replay = load_script("replay")
+    replay = load_script(CHAPTER / "replay.py")
     audio_format = replay.AudioFormat(sample_rate=8_000, channels=1, sample_width=2)
     frame_bytes = audio_format.sample_rate * replay.FRAME_MS // 1000 * audio_format.frame_size
     frame_count = 10_050
@@ -173,7 +160,7 @@ def test_replay_journal_retains_more_than_default_capacity() -> None:
 
 def test_fixture_generator_reproduces_the_checked_in_recordings(monkeypatch, tmp_path) -> None:
     pytest.importorskip("numpy")
-    fixtures = load_script("generate_fixtures")
+    fixtures = load_script(CHAPTER / "generate_fixtures.py")
     sources = ("speakerphone_loop.ref.wav", "user_alone.wav")
     for name in sources:
         (tmp_path / name).write_bytes((RECORDINGS / name).read_bytes())
@@ -181,7 +168,7 @@ def test_fixture_generator_reproduces_the_checked_in_recordings(monkeypatch, tmp
 
     fixtures.main()
 
-    replay = load_script("replay")
+    replay = load_script(CHAPTER / "replay.py")
     for name in ("speakerphone_loop.mic.wav", "noisy_alone.wav"):
         built, fmt = replay._read_wav(tmp_path / name)
         kept, kept_fmt = replay._read_wav(RECORDINGS / name)
@@ -193,7 +180,7 @@ def test_fixture_generator_reproduces_the_checked_in_recordings(monkeypatch, tmp
 def _real_replay(monkeypatch, tmp_path: Path, **options) -> dict[str, object]:
     pytest.importorskip("livekit.rtc")
     pytest.importorskip("onnxruntime")
-    replay = load_script("replay")
+    replay = load_script(CHAPTER / "replay.py")
     monkeypatch.setattr(replay, "RUNS_DIR", tmp_path)
     return asyncio.run(
         replay.run(

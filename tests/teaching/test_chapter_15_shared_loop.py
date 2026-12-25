@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import importlib.util
 import json
 import sys
 from pathlib import Path
@@ -11,6 +10,7 @@ from typer.testing import CliRunner
 
 from easycat.cli._app import _register_commands, app
 from tests.teaching import _script_runner as script_runner
+from tests.teaching._lessons import load_script
 
 ROOT = Path(__file__).resolve().parents[2]
 CHAPTER = ROOT / "docs" / "teaching" / "15-operate-in-production"
@@ -43,11 +43,7 @@ def _cli_json(*args: str) -> dict:
 def test_incident_bundles_support_the_walkthrough(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setenv("EASYCAT_LOG_LEVEL", "error")
     path = CHAPTER / "incident.py"
-    spec = importlib.util.spec_from_file_location("teaching_ch15_incident", path)
-    assert spec is not None and spec.loader is not None
-    incident = importlib.util.module_from_spec(spec)
-    monkeypatch.setitem(sys.modules, spec.name, incident)
-    spec.loader.exec_module(incident)
+    incident = load_script(path)
     _register_commands()
 
     caller_a, caller_b = (str(bundle) for bundle in incident.record(tmp_path))
