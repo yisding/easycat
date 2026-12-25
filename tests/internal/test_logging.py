@@ -15,6 +15,7 @@ import subprocess
 import sys
 
 import pytest
+import websockets
 
 from easycat import Session
 from easycat._internal.console import color_enabled
@@ -27,6 +28,7 @@ from easycat._internal.log_context import (
 )
 from easycat._internal.logging import (
     _HANDLER_TAG,
+    WEBSOCKET_SERVER_LOGGER,
     _coerce_level,
     _JsonFormatter,
     _make_handler,
@@ -35,6 +37,7 @@ from easycat._internal.logging import (
     enable_console_logging,
     set_easycat_log_level,
 )
+from easycat.reconnecting_ws import ReconnectConfig, ReconnectingWebSocket
 from easycat.session._silent import NoopAgent, NoopSTT, NoopTransport, NoopTTS, NoopVAD
 from easycat.session._types import SessionParts
 
@@ -608,3 +611,26 @@ async def test_correlation_filter_enriches_record_bound_in_task(easycat_logger_s
     assert captured, "expected a captured record"
     assert captured[-1].session_id == "sess-in-task"
     assert captured[-1].turn_id == "turn-in-task"
+
+
+async def test_debug_logs_leave_out_the_keys_and_the_words_of_a_websocket(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    async def echo(connection: websockets.ServerConnection) -> None:
+        await connection.send(await connection.recv())
+
+    caplog.set_level(logging.DEBUG)
+    async with websockets.serve(echo, "127.0.0.1", 0, logger=WEBSOCKET_SERVER_LOGGER) as server:
+        port = server.sockets[0].getsockname()[1]
+        client = ReconnectingWebSocket(
+            f"ws://127.0.0.1:{port}/?token=query-secret",
+            ReconnectConfig(extra_headers={"Authorization": "Token header-secret"}),
+        )
+        await client.connect()
+        await client.send("spoken-secret")
+        assert await client.recv() == "spoken-secret"
+        await client.close()
+
+    assert "secret" not in caplog.text
+    # What went wrong is still logged.
+    assert WEBSOCKET_SERVER_LOGGER.isEnabledFor(logging.INFO)

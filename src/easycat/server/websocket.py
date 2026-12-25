@@ -14,6 +14,7 @@ from websockets.http11 import Request, Response
 
 from easycat._internal.auth import authorized_bind, from_websocket
 from easycat._internal.concurrency import RuntimeSupervisor
+from easycat._internal.logging import WEBSOCKET_SERVER_LOGGER
 from easycat.server._open_session import open_session
 from easycat.server.health import OperationalEndpoints
 from easycat.server.session_manager import SessionManager
@@ -95,6 +96,7 @@ async def serve(
             process_request=process_request,
             compression=None,
             max_size=MAX_WEBSOCKET_MESSAGE_BYTES,
+            logger=WEBSOCKET_SERVER_LOGGER,
         ),
     )
     try:

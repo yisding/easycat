@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 import websockets
 
+from easycat._internal.logging import WEBSOCKET_SERVER_LOGGER
 from easycat._internal.task_scope import RuntimeScope, RuntimeSupervisor
 from easycat.audio.format import AudioChunk
 from easycat.events import EventBus
@@ -589,6 +590,7 @@ async def test_server_websocket_transports_disable_compression(monkeypatch: pyte
             {
                 "compression": None,
                 "max_size": MAX_WEBSOCKET_MESSAGE_BYTES,
+                "logger": WEBSOCKET_SERVER_LOGGER,
             }
         ]
     finally:

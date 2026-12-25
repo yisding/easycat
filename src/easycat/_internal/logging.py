@@ -14,6 +14,8 @@ import json
 import logging
 import os
 import sys
+from collections.abc import MutableMapping
+from typing import Any
 
 _HANDLER_TAG = "_easycat_console"
 
@@ -103,6 +105,24 @@ def _coerce_level(level: int | str) -> int:
             "DEBUG, INFO, WARNING, ERROR, CRITICAL (or an int)."
         )
     return resolved
+
+
+class _WebSocketLogger(logging.LoggerAdapter):
+    """Leaves out what ``websockets`` writes at level DEBUG: each header and each message.
+
+    They hold API keys, the tokens of callers, and what people said.
+    """
+
+    def isEnabledFor(self, level: int) -> bool:
+        return level > logging.DEBUG and super().isEnabledFor(level)
+
+    def process(self, msg: object, kwargs: MutableMapping[str, Any]) -> Any:
+        return msg, kwargs  # Keeps the ``extra`` that ``websockets`` adds.
+
+
+#: Pass one of these as ``logger=`` wherever ``websockets`` opens or serves a connection.
+WEBSOCKET_CLIENT_LOGGER = _WebSocketLogger(logging.getLogger("websockets.client"), {})
+WEBSOCKET_SERVER_LOGGER = _WebSocketLogger(logging.getLogger("websockets.server"), {})
 
 
 class _JsonFormatter(logging.Formatter):

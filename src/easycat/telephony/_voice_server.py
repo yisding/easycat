@@ -20,6 +20,7 @@ import websockets
 from easycat._internal.auth import BearerTokenAuth
 from easycat._internal.concurrency import RuntimeSupervisor
 from easycat._internal.extras import is_installed
+from easycat._internal.logging import WEBSOCKET_SERVER_LOGGER
 from easycat._internal.net import is_loopback_host
 from easycat._internal.numeric import is_finite_number
 from easycat._internal.teardown_budgets import SERVER_DRAIN_TIMEOUT_S
@@ -209,6 +210,7 @@ async def serve_calls(
         process_request=process_request,
         compression=None,
         max_size=MAX_WEBSOCKET_MESSAGE_BYTES,
+        logger=WEBSOCKET_SERVER_LOGGER,
     )
     # The helper closes the already-bound media listener if its own setup fails
     # (e.g. port in use) so the port is not leaked before the steady-state
