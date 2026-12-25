@@ -73,23 +73,32 @@ def _bridge_event_text(event: Any, kind: Any) -> str:
     )
 
 
-async def _await_with_timeout(awaitable: Awaitable[_T], timeout: float | None) -> _T:
-    """Await in the caller task while enforcing an optional deadline.
+class _OutOfTime(Exception):
+    """The time of the runner is over. A ``TimeoutError`` can also come from the agent's code."""
 
-    ``asyncio.wait_for`` schedules a coroutine as a child task even when it
-    completes immediately. Agent streaming invokes this guard for every
-    provider event, so that task hand-off becomes framework-owned latency on
-    the path to first text. ``asyncio.timeout`` enforces the same cancellation
-    deadline on the current task without adding a scheduler round trip.
+
+async def _await_with_timeout(awaitable: Awaitable[_T], timeout: float | None) -> _T:
+    """Await in the caller task, for at most *timeout* seconds.
+
+    Not ``asyncio.wait_for``: it can make a task for each event of a streaming agent, and
+    that delays the first words.
     """
     if timeout is None:
         return await awaitable
     if timeout <= 0:
-        # No time at all: ``wait_for`` cancels the call before it starts, whereas
         # ``asyncio.timeout(0)`` would let a call without a suspension succeed.
-        return await asyncio.wait_for(awaitable, timeout=timeout)
-    async with asyncio.timeout(timeout):
-        return await awaitable
+        close = getattr(awaitable, "close", None)
+        if close is not None:
+            close()
+        raise _OutOfTime
+    deadline = asyncio.timeout(timeout)
+    try:
+        async with deadline:
+            return await awaitable
+    except TimeoutError:
+        if deadline.expired():
+            raise _OutOfTime from None
+        raise
 
 
 async def close_stream_after_done(stream: AsyncIterator[Any]) -> None:
@@ -160,19 +169,13 @@ async def _next_bridge_event(
     inner_iter: AsyncIterator[AgentBridgeEvent],
     *,
     deadline: float | None,
-    timeout: float | None,
     cancel_token: CancelToken | None,
     tool_drain: _BridgeToolDrain,
 ) -> tuple[AgentBridgeEvent | None, bool]:
     """Read the next deliverable event, draining pre-cancel tool lifecycles."""
     while True:
-        if deadline is not None:
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                raise AgentTimeoutError(timeout or 0)
-            event = await _await_with_timeout(inner_iter.__anext__(), remaining)
-        else:
-            event = await inner_iter.__anext__()
+        remaining = None if deadline is None else deadline - time.monotonic()
+        event = await _await_with_timeout(inner_iter.__anext__(), remaining)
         decision = tool_drain.route(
             event,
             cancelled=bool(cancel_token and cancel_token.is_cancelled),
@@ -349,14 +352,8 @@ class AgentRunner:
 
         timeout = self._timeout
         try:
-            if timeout is not None:
-                response = await asyncio.wait_for(
-                    self._agent.run(turn_input.text),
-                    timeout=timeout,
-                )
-            else:
-                response = await self._agent.run(turn_input.text)
-        except TimeoutError:
+            response = await _await_with_timeout(self._agent.run(turn_input.text), timeout)
+        except _OutOfTime:
             raise AgentTimeoutError(timeout or 0) from None
         response = _require_agent_text(response, source="plain agent response")
 
@@ -463,7 +460,6 @@ class AgentRunner:
                     event, stop_after = await _next_bridge_event(
                         inner_iter,
                         deadline=deadline,
-                        timeout=timeout,
                         cancel_token=cancel_token,
                         tool_drain=tool_drain,
                     )
@@ -471,7 +467,7 @@ class AgentRunner:
                     error = RuntimeError("Agent bridge ended before a terminal done event")
                     recorder.record_framework_error(ErrorInfo.from_exception(error))
                     raise error from exc
-                except TimeoutError:
+                except _OutOfTime:
                     # Let the inner bridge keep its own partial state; the
                     # runner never recorded this turn, so its shadow history
                     # stays in sync without a manual rollback.
@@ -538,10 +534,10 @@ class AgentRunner:
         try:
             response = await _await_with_timeout(self._agent.run(turn_input.text), timeout)
             response = _require_agent_text(response, source="plain agent response")
-        except TimeoutError:
+        except _OutOfTime:
             self._history.pop()
             self._close_simple_cursor(recorder, cursor, reason="timeout")
-            raise AgentTimeoutError(timeout or 0)
+            raise AgentTimeoutError(timeout or 0) from None
         except Exception:
             self._history.pop()
             self._close_simple_cursor(recorder, cursor, reason="error")
