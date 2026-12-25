@@ -17,7 +17,7 @@ import pytest
 
 from easycat import Session
 from easycat.audio.format import PCM16_MONO_16K, AudioChunk
-from easycat.errors import EasyConfigError
+from easycat.errors import ConfigError
 from easycat.events import (
     CallAnswered,
     CallEnded,
@@ -709,10 +709,10 @@ async def test_a_call_that_seems_to_come_in_is_explained(
 
 @pytest.mark.parametrize("wrong", ["leave_message", "", 5, "Hi, please call back."])
 def test_a_wrong_setting_is_refused(wrong: Any) -> None:
-    with pytest.raises(EasyConfigError, match="on_voicemail"):
+    with pytest.raises(ConfigError, match="on_voicemail"):
         OutboundCallConfig(from_number="+15550001111", on_voicemail=wrong)
 
 
 def test_an_empty_message_is_refused() -> None:
-    with pytest.raises(EasyConfigError, match="text to speak"):
+    with pytest.raises(ConfigError, match="text to speak"):
         LeaveMessage("  ")

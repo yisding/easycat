@@ -10,7 +10,7 @@ from easycat.cli._bot_file import Bot, load_voice_app
 from easycat.cli._errors import CommandError
 from easycat.cli.diagnose._env_checks import check_reachability, check_variable
 from easycat.cli.diagnose._results import CheckResult, Status
-from easycat.errors import EasyConfigError
+from easycat.errors import ConfigError
 from easycat.redaction import redact_text
 from easycat.session._resolve import Problem
 
@@ -64,6 +64,6 @@ def _problem_row(problem: Problem, bot: Bot, *, status: Status) -> CheckResult:
         requirement="optional" if problem.is_warning else "required",
         code="" if problem.is_warning else error.code,
         # A settings error says in its message what to do.
-        fix="" if isinstance(error, EasyConfigError) else error.rendered_fix() or "",
+        fix="" if isinstance(error, ConfigError) else error.rendered_fix() or "",
         field=error.context.get("var", ""),
     )

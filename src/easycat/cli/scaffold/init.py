@@ -29,7 +29,7 @@ from easycat.cli.scaffold._render import (
 from easycat.cli.scaffold._schema import InitConfig, parse_config
 from easycat.cli.scaffold._source import EasyCatSource, choose_source, easycat_requirement
 from easycat.cli.scaffold._templates import TEMPLATES, template_files
-from easycat.errors import EASYCAT_E101, EASYCAT_E102, EASYCAT_E103, EasyConfigError
+from easycat.errors import EASYCAT_E101, EASYCAT_E102, EASYCAT_E103, ConfigError
 
 DEFAULT_TEMPLATE = "openai-agents"
 
@@ -197,7 +197,7 @@ def _check_choices(cfg: InitConfig) -> None:
         )
     for problem in VoiceApp(agent=None, **settings).check(template.where).problems:
         if problem.kind == "settings" and problem.setting != "where":
-            if isinstance(problem.error, EasyConfigError):
+            if isinstance(problem.error, ConfigError):
                 raise EASYCAT_E102(problem=str(problem))
             raise problem.error
 

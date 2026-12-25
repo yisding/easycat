@@ -86,7 +86,7 @@ def _rebuild_easycat_error(cls: type[EasyCatError], args: tuple[Any, ...]) -> Ea
     return exc
 
 
-class EasyConfigError(ValueError, EasyCatError):
+class ConfigError(ValueError, EasyCatError):
     """A setting that is wrong or missing. Its message says what to do.
 
     It is a :class:`ValueError` too, like the error of any function that gets a bad argument.
@@ -585,8 +585,8 @@ __all__ = [
     "EASYCAT_E404",
     "EASYCAT_E501",
     "REGISTRY",
+    "ConfigError",
     "EasyCatError",
-    "EasyConfigError",
     "ErrorEntry",
     "ErrorFactory",
     "all_codes",

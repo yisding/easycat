@@ -18,7 +18,7 @@ from easycat.app import VoiceApp
 from easycat.audio.echo_cancellation import EchoCancellationConfig, PassthroughAEC
 from easycat.audio.format import PCM16_MONO_8K, PCM16_MONO_16K, AudioFormat
 from easycat.audio.noise_reduction import NoiseReducerConfig, PassthroughNoiseReducer
-from easycat.errors import EasyCatError, EasyConfigError
+from easycat.errors import ConfigError, EasyCatError
 from easycat.session import _resolve
 from easycat.session._resolve import (
     Problem,
@@ -241,7 +241,7 @@ def test_an_unknown_provider_name_raises() -> None:
 def test_an_error_that_a_provider_explains_itself_is_not_wrapped(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    explained = EasyConfigError("choose a model that speaks French")
+    explained = ConfigError("choose a model that speaks French")
 
     def config_cls(**_options: object) -> DeepgramSTTConfig:
         raise explained
@@ -249,7 +249,7 @@ def test_an_error_that_a_provider_explains_itself_is_not_wrapped(
     specs = _resolve.STT_PROVIDERS.specs
     monkeypatch.setitem(specs, "deepgram", replace(specs["deepgram"], config_cls=config_cls))
 
-    with pytest.raises(EasyConfigError) as raised:
+    with pytest.raises(ConfigError) as raised:
         resolve(_bot(stt="deepgram"), SOCKET, KEYS)
     assert raised.value is explained
 
@@ -397,7 +397,7 @@ def test_the_choice_does_not_wait_for_the_key() -> None:
 
 
 def test_smart_turn_must_be_a_switch_or_settings() -> None:
-    with pytest.raises(EasyConfigError, match="smart_turn must be a bool or SmartTurnConfig"):
+    with pytest.raises(ConfigError, match="smart_turn must be a bool or SmartTurnConfig"):
         resolve(_bot(smart_turn="yes"), SOCKET, KEYS)
 
 
@@ -495,7 +495,7 @@ def test_the_environment_wins_about_recording_the_echo_reference(
 
 def test_a_debug_level_is_short_for_debug_settings() -> None:
     assert resolve(_bot(debug="full"), "text", {}).debug == DebugConfig(level="full")
-    with pytest.raises(EasyConfigError, match="Invalid debug='loud'"):
+    with pytest.raises(ConfigError, match="Invalid debug='loud'"):
         resolve(_bot(debug="loud"), "text", {})
 
 
@@ -591,7 +591,7 @@ def test_one_problem_raises_its_own_error() -> None:
 def test_several_problems_are_listed_together(installed: set[str]) -> None:
     problems = resolve(_bot(smart_turn=True), SOCKET, {}).problems
 
-    with pytest.raises(EasyConfigError) as raised:
+    with pytest.raises(ConfigError) as raised:
         raise_problems(problems, "Not yet:")
 
     headline, *lines = raised.value.message.splitlines()
@@ -777,7 +777,7 @@ def _outbound(**changes: Any) -> dict[str, TelephonyConfig]:
 )
 @pytest.mark.parametrize("where", ["text", SOCKET], ids=["text", "audio"])
 def test_a_wrong_value_raises(where: Any, settings: dict[str, Any], message: str) -> None:
-    with pytest.raises(EasyConfigError, match=message):
+    with pytest.raises(ConfigError, match=message):
         resolve(_bot(**settings), where, KEYS)
 
 
@@ -799,7 +799,7 @@ def test_a_timeout_that_was_changed_to_a_wrong_value_raises() -> None:
     ],
 )
 def test_a_wrong_value_raises_where_there_is_audio(settings: Any, message: str) -> None:
-    with pytest.raises(EasyConfigError, match=message):
+    with pytest.raises(ConfigError, match=message):
         resolve(_bot(**settings), SOCKET, KEYS)
 
 

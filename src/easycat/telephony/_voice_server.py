@@ -24,7 +24,7 @@ from easycat._internal.logging import WEBSOCKET_SERVER_LOGGER
 from easycat._internal.net import is_loopback_host
 from easycat._internal.numeric import is_finite_number
 from easycat._internal.teardown_budgets import SERVER_DRAIN_TIMEOUT_S
-from easycat.errors import EASYCAT_E202, EasyConfigError
+from easycat.errors import EASYCAT_E202, ConfigError
 from easycat.server._open_session import open_session
 from easycat.server.config import ServerConfig, where_problem
 from easycat.server.health import OperationalEndpoints
@@ -158,7 +158,7 @@ def _read_setting(variable: str, value: str, *, like: Any) -> Any:
     try:
         return float(value)
     except ValueError:
-        raise EasyConfigError(f"{variable} must be a number of seconds (got {value!r}).") from None
+        raise ConfigError(f"{variable} must be a number of seconds (got {value!r}).") from None
 
 
 async def serve_calls(

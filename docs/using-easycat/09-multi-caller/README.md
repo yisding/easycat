@@ -117,7 +117,7 @@ production guide shows [the full pattern](../../deployment/production-servers.md
 ### Non-loopback binds fail closed
 
 `127.0.0.1` can only be reached from your own machine, so no token is required there. Listen on
-`0.0.0.0` without one and EasyCat raises `EasyConfigError` before it opens the port. If you meet that
+`0.0.0.0` without one and EasyCat raises `ConfigError` before it opens the port. If you meet that
 error in a deployment, add the token. `unsafe_allow_no_auth=True` turns the check off, and leaves
 your model bill open to whoever finds the address.
 

@@ -182,7 +182,7 @@ Everything else comes from the module that owns it:
 | `easycat.recipes` | `speak` and `transcribe_file`, for one call without a conversation. |
 | `easycat.testing` | Scripted callers, checks and contract suites. See [Testing](../testing-and-evals.md). |
 | `easycat.journal`, `easycat.bundles` | Reading what a session recorded. |
-| `easycat.errors` | `EasyConfigError`, for a wrong setting, and the [error codes](error-codes.md). |
+| `easycat.errors` | `ConfigError`, for a wrong setting, and the [error codes](error-codes.md). |
 
 Everything that EasyCat itself reports is an `EasyCatError`. A name that starts with an underscore can change at any
 time.

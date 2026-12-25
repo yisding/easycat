@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal
 
 from easycat._internal.numeric import is_finite_number
-from easycat.errors import EasyConfigError
+from easycat.errors import ConfigError
 from easycat.telephony.dtmf import DTMFAggregatorConfig
 
 if TYPE_CHECKING:
@@ -29,30 +29,30 @@ _VALID_CALLER_ID_EXPOSURES = ("off", "system_message", "tools_only")
 def _require_positive(name: str, value: object) -> None:
     """Require a finite built-in number greater than zero."""
     if not is_finite_number(value) or value <= 0:
-        raise EasyConfigError(f"{name} must be positive and finite")
+        raise ConfigError(f"{name} must be positive and finite")
 
 
 def _require_non_negative(name: str, value: object) -> None:
     """Require a finite built-in number greater than or equal to zero."""
     if not is_finite_number(value) or value < 0:
-        raise EasyConfigError(f"{name} must be non-negative and finite")
+        raise ConfigError(f"{name} must be non-negative and finite")
 
 
 def _require_positive_integer(name: str, value: object) -> None:
     """Require a positive integer suitable for a counter or timer."""
     if not is_finite_number(value) or not isinstance(value, int) or value <= 0:
-        raise EasyConfigError(f"{name} must be positive and a finite integer")
+        raise ConfigError(f"{name} must be positive and a finite integer")
 
 
 def _require_non_negative_integer(name: str, value: object) -> None:
     """Require a non-negative integer suitable for a provider parameter."""
     if not is_finite_number(value) or not isinstance(value, int) or value < 0:
-        raise EasyConfigError(f"{name} must be non-negative and a finite integer")
+        raise ConfigError(f"{name} must be non-negative and a finite integer")
 
 
 def _require_boolean(name: str, value: object) -> None:
     if not isinstance(value, bool):
-        raise EasyConfigError(f"{name} must be a boolean")
+        raise ConfigError(f"{name} must be a boolean")
 
 
 @dataclass
@@ -81,7 +81,7 @@ class VoicemailDetectionConfig:
     def validate(self) -> None:
         """Validate mutable answering-machine policy before provider dispatch."""
         if not isinstance(self.mode, str) or self.mode not in _VALID_VOICEMAIL_MODES:
-            raise EasyConfigError(
+            raise ConfigError(
                 f"Invalid voicemail_detection.mode={self.mode!r}. "
                 f"Must be one of {sorted(_VALID_VOICEMAIL_MODES)}."
             )
@@ -147,7 +147,7 @@ class LeaveMessage:
 
     def __post_init__(self) -> None:
         if not isinstance(self.text, str) or not self.text.strip():
-            raise EasyConfigError("LeaveMessage needs the text to speak.")
+            raise ConfigError("LeaveMessage needs the text to speak.")
 
 
 @dataclass
@@ -208,13 +208,11 @@ class OutboundCallConfig:
     def validate(self) -> None:
         """Revalidate mutable outbound policy before runtime wiring."""
         if not isinstance(self.voicemail_detection, VoicemailDetectionConfig):
-            raise EasyConfigError(
-                "voicemail_detection must be a VoicemailDetectionConfig instance."
-            )
+            raise ConfigError("voicemail_detection must be a VoicemailDetectionConfig instance.")
         self.voicemail_detection.validate()
         self._validate_on_voicemail()
         if self.provider not in ("twilio", "telnyx"):
-            raise EasyConfigError(
+            raise ConfigError(
                 f"Invalid outbound provider={self.provider!r}. Must be 'twilio' or 'telnyx'."
             )
         if self.provider == "telnyx":
@@ -228,7 +226,7 @@ class OutboundCallConfig:
             _require_boolean(name, getattr(self, name))
         places_calls = bool(self.twilio_account_sid or self.telnyx_api_key)
         if places_calls and not self.from_number.strip():
-            raise EasyConfigError("outbound.from_number must be a non-empty E.164 number.")
+            raise ConfigError("outbound.from_number must be a non-empty E.164 number.")
         _require_positive("classification_gate_timeout_s", self.classification_gate_timeout_s)
         _require_positive("max_call_duration_s", self.max_call_duration_s)
         _require_positive_integer("max_screening_turns", self.max_screening_turns)
@@ -242,12 +240,12 @@ class OutboundCallConfig:
     def _validate_telnyx(self) -> None:
         for name in ("telnyx_connection_id", "telnyx_api_key", "telnyx_stream_url"):
             if not getattr(self, name):
-                raise EasyConfigError(f"outbound.{name} is required when provider='telnyx'.")
+                raise ConfigError(f"outbound.{name} is required when provider='telnyx'.")
 
     def _validate_on_voicemail(self) -> None:
         choice = self.on_voicemail
         if choice not in ("hang_up", None) and not isinstance(choice, LeaveMessage):
-            raise EasyConfigError(
+            raise ConfigError(
                 f"Invalid on_voicemail={choice!r}. "
                 "Must be 'hang_up', LeaveMessage(\"...\") or None."
             )
@@ -255,7 +253,7 @@ class OutboundCallConfig:
     def _validate_ivr_dtmf(self) -> None:
         mode = self.ivr_dtmf_mode
         if mode not in _VALID_IVR_DTMF_MODES:
-            raise EasyConfigError(
+            raise ConfigError(
                 f"Invalid ivr_dtmf_mode={mode!r}. Must be one of "
                 f"{', '.join(repr(m) for m in _VALID_IVR_DTMF_MODES)}."
             )
@@ -263,10 +261,10 @@ class OutboundCallConfig:
             from easycat.audio.dtmf_tones import DTMFToneConfig
 
             if not isinstance(self.ivr_dtmf_tones, DTMFToneConfig):
-                raise EasyConfigError("ivr_dtmf_tones must be a DTMFToneConfig instance or None.")
+                raise ConfigError("ivr_dtmf_tones must be a DTMFToneConfig instance or None.")
         kind = self._validate_ivr_dtmf_delivery()
         if kind == "in_band" and self.ivr_dtmf_tones is not None:
-            raise EasyConfigError(
+            raise ConfigError(
                 "ivr_dtmf_tones cannot be combined with an InBandDTMFDelivery in "
                 "ivr_dtmf_delivery; set tone_config on the InBandDTMFDelivery instead."
             )
@@ -286,7 +284,7 @@ class OutboundCallConfig:
         from easycat.telephony.ivr import DTMFDelivery, InBandDTMFDelivery, IVRDTMFSender
 
         if not isinstance(delivery, IVRDTMFSender) or not _accepts_ivr_sender_calls(delivery):
-            raise EasyConfigError(
+            raise ConfigError(
                 "ivr_dtmf_delivery must provide async send_dtmf_with_retry(digits, *, "
                 "should_continue=None) and send_speech(text) (an IVRDTMFSender such "
                 "as DTMFDelivery)."
@@ -307,11 +305,9 @@ class OutboundCallConfig:
         if mode == "auto":
             return
         if self.provider != "twilio":
-            raise EasyConfigError(
-                f"ivr_dtmf_mode={mode!r} is supported only for provider='twilio'."
-            )
+            raise ConfigError(f"ivr_dtmf_mode={mode!r} is supported only for provider='twilio'.")
         if mode == "rest" and not is_rest_delivery:
-            raise EasyConfigError(
+            raise ConfigError(
                 "ivr_dtmf_mode='rest' requires ivr_dtmf_delivery to be a DTMFDelivery."
             )
         if (
@@ -319,7 +315,7 @@ class OutboundCallConfig:
             and self.ivr_dtmf_delivery is not None
             and not (is_rest_delivery or is_in_band_delivery)
         ):
-            raise EasyConfigError(
+            raise ConfigError(
                 "ivr_dtmf_mode='in_band' cannot be combined with a custom "
                 "ivr_dtmf_delivery; use ivr_dtmf_mode='auto' to keep the custom sender."
             )
@@ -358,7 +354,7 @@ class TelephonyConfig:
     def validate(self) -> None:
         """Revalidate mutable telephony switches and nested outbound policy."""
         if self.caller_id_exposure not in _VALID_CALLER_ID_EXPOSURES:
-            raise EasyConfigError(
+            raise ConfigError(
                 f"Invalid caller_id_exposure={self.caller_id_exposure!r}. "
                 f"Must be one of {', '.join(repr(e) for e in _VALID_CALLER_ID_EXPOSURES)}."
             )
@@ -367,18 +363,18 @@ class TelephonyConfig:
             from easycat.telephony.session_actions import TelnyxSessionActionConfig
 
             if not isinstance(self.telnyx_actions, TelnyxSessionActionConfig):
-                raise EasyConfigError(
+                raise ConfigError(
                     "telephony.telnyx_actions must be a TelnyxSessionActionConfig instance."
                 )
         if self.twilio_actions is not None:
             from easycat.telephony.session_actions import TwilioSessionActionConfig
 
             if not isinstance(self.twilio_actions, TwilioSessionActionConfig):
-                raise EasyConfigError(
+                raise ConfigError(
                     "telephony.twilio_actions must be a TwilioSessionActionConfig instance."
                 )
         if self.outbound is None:
             return
         if not isinstance(self.outbound, OutboundCallConfig):
-            raise EasyConfigError("telephony.outbound must be an OutboundCallConfig instance.")
+            raise ConfigError("telephony.outbound must be an OutboundCallConfig instance.")
         self.outbound.validate()

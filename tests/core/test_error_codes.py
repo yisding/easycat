@@ -12,8 +12,8 @@ from easycat.errors import (
     EASYCAT_E201,
     EASYCAT_E501,
     REGISTRY,
+    ConfigError,
     EasyCatError,
-    EasyConfigError,
     register,
     suggest_codes,
 )
@@ -33,7 +33,7 @@ def test_an_error_prints_its_fix_and_where_to_read_more() -> None:
 
 
 def test_a_wrong_setting_is_an_easycat_error_and_a_value_error() -> None:
-    error = EasyConfigError("agent is required")
+    error = ConfigError("agent is required")
 
     assert isinstance(error, EasyCatError)
     assert isinstance(error, ValueError)

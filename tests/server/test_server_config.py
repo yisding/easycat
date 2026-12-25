@@ -8,7 +8,7 @@ from typing import Any
 
 import pytest
 
-from easycat.errors import EasyConfigError
+from easycat.errors import ConfigError
 from easycat.server import (
     BrowserServerConfig,
     TelnyxServerConfig,
@@ -121,12 +121,12 @@ def test_the_token_stays_out_of_the_repr(config: Callable[..., Any]) -> None:
 def test_a_wrong_value_is_refused_where_it_is_written(
     config: Callable[..., Any], name: str, value: Any
 ) -> None:
-    with pytest.raises(EasyConfigError, match=rf"{name} must be"):
+    with pytest.raises(ConfigError, match=rf"{name} must be"):
         config(**{name: value})
 
 
 def test_a_phone_server_listens_on_two_ports() -> None:
-    with pytest.raises(EasyConfigError, match="media_port must be another port than port=8000"):
+    with pytest.raises(ConfigError, match="media_port must be another port than port=8000"):
         TwilioServerConfig(media_port=8000)
 
 

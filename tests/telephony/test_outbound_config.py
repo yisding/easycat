@@ -9,7 +9,7 @@ from typing import Any
 import pytest
 
 from easycat.audio.dtmf_tones import DTMFToneConfig, DTMFTonePlayback
-from easycat.errors import EasyConfigError
+from easycat.errors import ConfigError
 from easycat.events import (
     EventBus,
     ScreeningResponse,
@@ -529,12 +529,12 @@ class TestIVRDTMFModeConfig:
         ],
     )
     def test_rejected_combinations(self, overrides: dict[str, object], match: str) -> None:
-        with pytest.raises(EasyConfigError, match=match):
+        with pytest.raises(ConfigError, match=match):
             OutboundCallConfig(from_number="+1555", **overrides)  # type: ignore[arg-type]
 
     @pytest.mark.parametrize("mode", ["in_band", "rest"])
     def test_explicit_modes_require_twilio(self, mode: str) -> None:
-        with pytest.raises(EasyConfigError, match="only for provider='twilio'"):
+        with pytest.raises(ConfigError, match="only for provider='twilio'"):
             OutboundCallConfig(
                 from_number="+1555",
                 provider="telnyx",
@@ -549,7 +549,7 @@ class TestIVRDTMFModeConfig:
         cfg = OutboundCallConfig(from_number="+1555")
         cfg.ivr_dtmf_mode = "rest"
 
-        with pytest.raises(EasyConfigError, match="requires ivr_dtmf_delivery"):
+        with pytest.raises(ConfigError, match="requires ivr_dtmf_delivery"):
             cfg.validate()
 
     def test_plain_config_does_not_import_the_ivr_module(self) -> None:

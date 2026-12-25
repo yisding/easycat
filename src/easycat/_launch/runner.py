@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING, Any
 from easycat._internal.env import is_truthy
 from easycat._internal.signals import scoped_shutdown_signal_handlers
 from easycat._launch import places, terminal
-from easycat.errors import EasyConfigError
+from easycat.errors import ConfigError
 from easycat.server._open_session import open_session
 from easycat.server.config import ServerConfig
 from easycat.session.turn_manager import TurnMode
@@ -93,7 +93,7 @@ def _prepare(
 ) -> _Launch:
     """Check the app, and raise what stops it before anything is opened."""
     if place == places.TEXT and per_session is not None:
-        raise EasyConfigError(
+        raise ConfigError(
             "per_session= gets the transport of a caller, and a text chat has none. "
             'Change the app with app.replace(...), or use app.session("text").'
         )

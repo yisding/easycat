@@ -7,7 +7,7 @@ from typing import Any
 import pytest
 
 from easycat import DebugConfig
-from easycat.errors import EasyConfigError
+from easycat.errors import ConfigError
 
 
 async def _asynchronous() -> bool:
@@ -42,7 +42,7 @@ class _AsynchronousPolicy:
     ],
 )
 def test_a_wrong_value_is_refused(settings: dict[str, Any], message: str) -> None:
-    with pytest.raises(EasyConfigError, match=message):
+    with pytest.raises(ConfigError, match=message):
         DebugConfig(**settings)
 
 

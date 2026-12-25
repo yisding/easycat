@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from easycat._internal.numeric import is_finite_number
-from easycat.errors import EasyConfigError
+from easycat.errors import ConfigError
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -42,11 +42,11 @@ class DebugConfig:
         _one_of("debug", self.level, ("full", "light", "off"))
         threshold = self.slow_handler_threshold_s
         if threshold is not None and (not is_finite_number(threshold) or threshold < 0):
-            raise EasyConfigError("slow_handler_threshold_s must be non-negative and finite")
+            raise ConfigError("slow_handler_threshold_s must be non-negative and finite")
         _one_of("handler_error_policy", self.handler_error_policy, ("continue", "raise"))
         capacity = self.journal_capacity
         if not isinstance(capacity, int) or isinstance(capacity, bool) or capacity <= 0:
-            raise EasyConfigError("journal_capacity must be a positive integer")
+            raise ConfigError("journal_capacity must be a positive integer")
         _one_of("redaction", self.redaction, ("pii", "secrets"))
         _one_of("retention", self.retention, ("archive", "delete"))
         self._check_capture_audio()
@@ -56,11 +56,11 @@ class DebugConfig:
         if isinstance(policy, bool):
             return
         if not callable(policy):
-            raise EasyConfigError("capture_audio must be a bool or zero-argument callable")
+            raise ConfigError("capture_audio must be a bool or zero-argument callable")
         if any(inspect.iscoroutinefunction(call) for call in (policy, type(policy).__call__)):
-            raise EasyConfigError("capture_audio predicate must be synchronous")
+            raise ConfigError("capture_audio predicate must be synchronous")
 
 
 def _one_of(name: str, value: object, allowed: tuple[str, ...]) -> None:
     if not isinstance(value, str) or value not in allowed:
-        raise EasyConfigError(f"Invalid {name}={value!r}. Must be one of {list(allowed)}.")
+        raise ConfigError(f"Invalid {name}={value!r}. Must be one of {list(allowed)}.")

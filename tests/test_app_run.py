@@ -22,7 +22,7 @@ import websockets
 import easycat.transports.local as local_module
 from easycat import Session, TurnMode, TurnTakingConfig, VoiceApp
 from easycat._launch import runner, terminal
-from easycat.errors import EasyConfigError
+from easycat.errors import ConfigError
 from easycat.events import TurnStarted
 from easycat.providers import AudioChunk
 from easycat.server import WebSocketServerConfig
@@ -235,7 +235,7 @@ async def test_per_session_that_returns_nothing_is_explained(
 
 
 async def test_a_text_chat_has_no_transport_to_give_per_session() -> None:
-    with pytest.raises(EasyConfigError, match="a text chat has none"):
+    with pytest.raises(ConfigError, match="a text chat has none"):
         await make_app().serve("text", per_session=lambda app, transport: app)
 
 
@@ -350,7 +350,7 @@ def test_run_raises_what_check_reports(where: Any, microphone: type[Microphone])
     app = make_app(None)
     problems = app.check(where).problems
 
-    with pytest.raises(EasyConfigError) as raised:
+    with pytest.raises(ConfigError) as raised:
         app.run(where)
 
     for problem in problems:

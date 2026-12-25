@@ -45,10 +45,10 @@ def test_hand_built_error_survives_roundtrip(roundtrip) -> None:
 
 @pytest.mark.parametrize("roundtrip", _roundtrips())
 def test_subclass_errors_survive_roundtrip(roundtrip) -> None:
-    from easycat.errors import EasyConfigError
+    from easycat.errors import ConfigError
     from easycat.timeouts import STTTimeoutError
 
-    for original in (EasyConfigError("bad config"), STTTimeoutError("deepgram", 1.5)):
+    for original in (ConfigError("bad config"), STTTimeoutError("deepgram", 1.5)):
         clone = roundtrip(original)
 
         assert type(clone) is type(original)

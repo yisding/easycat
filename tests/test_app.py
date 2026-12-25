@@ -17,7 +17,7 @@ import pytest
 from easycat import EasyCatError, SessionActions, TelephonyConfig, TimeoutConfig, VoiceApp
 from easycat.agents import RemoteResponsesAPIBridge
 from easycat.app import AppCheck
-from easycat.errors import EasyConfigError
+from easycat.errors import ConfigError
 from easycat.events import AgentFinal, BotStoppedSpeaking
 from easycat.server import BrowserServerConfig, WebSocketServerConfig
 from easycat.server.config import ServerConfig
@@ -139,7 +139,7 @@ def test_a_settings_object_stands_for_its_word(where: Any, word: str) -> None:
 
 
 def test_an_unknown_place_suggests_the_nearest_word() -> None:
-    with pytest.raises(EasyConfigError, match="Did you mean 'browser'") as raised:
+    with pytest.raises(ConfigError, match="Did you mean 'browser'") as raised:
         make_app().check("browsr")  # type: ignore[arg-type]
 
     assert "'twilio'" in str(raised.value)
@@ -155,7 +155,7 @@ def test_an_unknown_place_suggests_the_nearest_word() -> None:
     ],
 )
 def test_an_unknown_option_suggests_the_right_one(where: Any, option: str, hint: str) -> None:
-    with pytest.raises(EasyConfigError) as raised:
+    with pytest.raises(ConfigError) as raised:
         make_app().check(where, **{option: 1})
 
     assert f"{where!r} has no option {option}=" in str(raised.value)
@@ -163,7 +163,7 @@ def test_an_unknown_option_suggests_the_right_one(where: Any, option: str, hint:
 
 
 def test_options_do_not_go_with_a_settings_object() -> None:
-    with pytest.raises(EasyConfigError, match="Put port= into the BrowserServerConfig"):
+    with pytest.raises(ConfigError, match="Put port= into the BrowserServerConfig"):
         make_app().check(BrowserServerConfig(), port=9000)
 
 
@@ -298,7 +298,7 @@ async def test_a_session_talks_through_the_transport_it_is_given() -> None:
 
 @pytest.mark.parametrize("where", ["browser", "twilio", BrowserServerConfig()])
 def test_a_server_is_not_one_conversation(where: Any) -> None:
-    with pytest.raises(EasyConfigError, match=r"Use app\.run\('(browser|twilio)'\)"):
+    with pytest.raises(ConfigError, match=r"Use app\.run\('(browser|twilio)'\)"):
         make_app().session(where)
 
 
@@ -306,12 +306,12 @@ def test_a_server_of_your_own_is_not_a_place_to_run() -> None:
     class CarrierPigeonConfig(ServerConfig):
         problems = transport_config = ready_message = None  # type: ignore[assignment]
 
-    with pytest.raises(EasyConfigError, match="There is no place .*CarrierPigeonConfig"):
+    with pytest.raises(ConfigError, match="There is no place .*CarrierPigeonConfig"):
         make_app().check(CarrierPigeonConfig())
 
 
 def test_something_that_is_no_transport_is_refused() -> None:
-    with pytest.raises(EasyConfigError, match="There is no place 5"):
+    with pytest.raises(ConfigError, match="There is no place 5"):
         make_app().session(5)
 
 
@@ -319,7 +319,7 @@ def test_the_session_id_can_be_chosen_and_is_checked() -> None:
     session = make_app().session("text", session_id="call-42")
     assert session.session_id == "call-42"
 
-    with pytest.raises(EasyConfigError):
+    with pytest.raises(ConfigError):
         make_app().session("text", session_id="../escape")
 
 
@@ -331,7 +331,7 @@ def test_a_transport_config_is_a_connection_too(where: Any) -> None:
 def test_a_session_that_cannot_run_says_why() -> None:
     with pytest.raises(EasyCatError, match="OPENAI_API_KEY"):
         VoiceApp(EchoAgent).session(FakeTransport())
-    with pytest.raises(EasyConfigError, match="A bot needs an agent"):
+    with pytest.raises(ConfigError, match="A bot needs an agent"):
         make_text_session(None)
 
 
@@ -433,7 +433,7 @@ def test_a_factory_that_wants_arguments_is_explained() -> None:
     app = make_app(NeedsCustomer)
 
     assert "NeedsCustomer" in str(app.check("text").problems[0])
-    with pytest.raises(EasyConfigError, match="NeedsCustomer"):
+    with pytest.raises(ConfigError, match="NeedsCustomer"):
         app.session("text")
 
 

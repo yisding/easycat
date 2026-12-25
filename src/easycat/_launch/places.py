@@ -11,7 +11,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass, fields
 from typing import Any
 
-from easycat.errors import EasyConfigError
+from easycat.errors import ConfigError
 from easycat.providers import Transport
 from easycat.server.config import (
     BrowserServerConfig,
@@ -71,7 +71,7 @@ def find_place(where: Any, options: dict[str, Any]) -> Any:
     """Return the settings that ``where`` and its options stand for, or ``"text"``."""
     if isinstance(where, SETTINGS):
         if options:
-            raise EasyConfigError(
+            raise ConfigError(
                 f"Put {_listed(options)} into the {type(where).__name__} you pass, "
                 "because options go with a word such as "
                 f"{word_for(where)!r}."
@@ -97,7 +97,7 @@ def find_connection(where: Any) -> Any:
     if where == "local":
         return LocalTransportConfig()
     if isinstance(where, ServerConfig) or where in [server.word for server in SERVERS]:
-        raise EasyConfigError(
+        raise ConfigError(
             f"{word_for(where)!r} is a server, and app.session() makes one conversation. Use "
             f"app.run({word_for(where)!r}). To change or watch the session of each caller, "
             "pass per_session=."
@@ -137,13 +137,13 @@ def _check_options(word: str, options: Iterable[str], valid: tuple[str, ...]) ->
     takes = f"It takes: {', '.join(valid)}." if valid else "It takes no options."
     close = difflib.get_close_matches(unknown[0], valid, n=1)
     hint = f" Did you mean {close[0]!r}?" if close else ""
-    raise EasyConfigError(f"{word!r} has no option {_listed(unknown)}.{hint} {takes}")
+    raise ConfigError(f"{word!r} has no option {_listed(unknown)}.{hint} {takes}")
 
 
-def _unknown_place(where: Any) -> EasyConfigError:
+def _unknown_place(where: Any) -> ConfigError:
     close = difflib.get_close_matches(where, WORDS, n=1) if isinstance(where, str) else ()
     hint = f" Did you mean {close[0]!r}?" if close else ""
-    return EasyConfigError(
+    return ConfigError(
         f"There is no place {where!r} to run a bot.{hint} "
         f"Use {', '.join(map(repr, WORDS))}, or the settings object for one of them."
     )

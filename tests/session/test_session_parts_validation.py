@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from easycat.errors import EasyCatError, EasyConfigError
+from easycat.errors import ConfigError, EasyCatError
 from easycat.session._types import SessionParts
 from easycat.telephony.call_identity import CallIdentity
 from tests.session._session_core_helpers import _full_config
@@ -34,7 +34,7 @@ def test_call_identity_rejects_invalid_direction() -> None:
 
 
 def test_session_parts_reject_missing_collaborators_before_session_wiring() -> None:
-    with pytest.raises(EasyConfigError, match="requires: agent, stt, tts, transport, vad") as exc:
+    with pytest.raises(ConfigError, match="requires: agent, stt, tts, transport, vad") as exc:
         SessionParts()
 
     assert isinstance(exc.value, EasyCatError)
@@ -44,7 +44,7 @@ def test_session_parts_reject_missing_collaborators_before_session_wiring() -> N
 
 
 def test_session_parts_name_the_one_collaborator_that_is_missing() -> None:
-    with pytest.raises(EasyConfigError, match=r"requires: agent\."):
+    with pytest.raises(ConfigError, match=r"requires: agent\."):
         _full_config(agent=None)
 
 

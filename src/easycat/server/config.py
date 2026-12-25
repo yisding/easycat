@@ -30,7 +30,7 @@ from easycat._internal.teardown_budgets import (
     STANDALONE_WEBRTC_FORCE_SHUTDOWN_TIMEOUT_S,
 )
 from easycat.audio.format import PCM16_MONO_16K, AudioFormat
-from easycat.errors import EasyConfigError
+from easycat.errors import ConfigError
 from easycat.session._resolve import Problem, ProblemKind
 from easycat.transports.webrtc_config import (
     ICEServer,
@@ -75,11 +75,9 @@ class ServerConfig(ABC):
             limits = f"from {lowest} to {highest}" if highest else f"of at least {lowest}"
             raise self._invalid(name, f"a whole number {limits}")
 
-    def _invalid(self, name: str, requirement: str) -> EasyConfigError:
+    def _invalid(self, name: str, requirement: str) -> ConfigError:
         value = getattr(self, name)
-        return EasyConfigError(
-            f"{type(self).__name__}.{name} must be {requirement} (got {value!r})."
-        )
+        return ConfigError(f"{type(self).__name__}.{name} must be {requirement} (got {value!r}).")
 
     def token(self) -> str | None:
         """Return the token to ask for, or ``None``. A blank token is no token."""
@@ -304,4 +302,4 @@ class WebTransportServerConfig(_TokenServerConfig):
 
 def where_problem(kind: ProblemKind, message: str) -> Problem:
     """Describe something that stops a bot in the place it was told to run."""
-    return Problem(kind, "where", EasyConfigError(message))
+    return Problem(kind, "where", ConfigError(message))

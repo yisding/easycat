@@ -34,7 +34,7 @@ from easycat.agents.factory import auto_adapt_agent, why_not_an_agent
 from easycat.agents.runner import AgentRunner, AgentRunnerConfig, inject_agent_runtime
 from easycat.audio.echo_cancellation import create_echo_canceller
 from easycat.audio.noise_reduction import create_noise_reducer
-from easycat.errors import EasyCatError, EasyConfigError
+from easycat.errors import ConfigError, EasyCatError
 from easycat.events import CallInitiated, EventBus
 from easycat.journal.artifacts import FilesystemArtifactStore, InMemoryArtifactStore
 from easycat.journal.memory import InMemoryRingBuffer
@@ -398,7 +398,7 @@ def _agent(bot: Resolved) -> Any:
             session_actions=bot.session_actions,
         )
         if reason := why_not_an_agent(agent):
-            raise EasyConfigError(reason)
+            raise ConfigError(reason)
     elif bot.where == "text":
         agent = NoopAgent()
     if agent is None or isinstance(agent, AgentRunner):

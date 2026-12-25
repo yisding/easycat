@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-from easycat.errors import EasyCatError, EasyConfigError
+from easycat.errors import ConfigError, EasyCatError
 from easycat.server.config import ServerConfig
 from easycat.session._resolve import Problem, describe, resolve
 
@@ -29,7 +29,7 @@ def look_over(
     except (EasyCatError, ValueError) as error:
         # A setting that is wrong everywhere, such as a provider that does not exist.
         if not isinstance(error, EasyCatError):
-            error = EasyConfigError(str(error))
+            error = ConfigError(str(error))
         return {}, (*problems, Problem("settings", "app", error))
     problems += resolved.problems
     if per_session is not None:

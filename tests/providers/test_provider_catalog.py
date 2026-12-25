@@ -11,7 +11,7 @@ from types import SimpleNamespace
 import pytest
 
 from easycat._internal.provider_catalog import ProviderCatalog, ProviderSpec, inject_event_bus
-from easycat.errors import EasyCatError, EasyConfigError
+from easycat.errors import ConfigError, EasyCatError
 
 
 class _CatalogProvider:
@@ -77,7 +77,7 @@ def test_rejects_missing_key_and_invalid_options(
             catalog.create("known", options)
         assert missing.value.code == "EASYCAT_E203"
 
-    with pytest.raises(EasyConfigError, match="Invalid options for 'known' Test provider"):
+    with pytest.raises(ConfigError, match="Invalid options for 'known' Test provider"):
         catalog.create("known", {"api_key": "given", "unknown": True})
 
 
@@ -89,7 +89,7 @@ def test_options_win_over_the_config_and_leave_it_unchanged():
 
     assert provider.config == _CatalogConfig(api_key="key", option="new")
     assert config.option == "old"
-    with pytest.raises(EasyConfigError, match="Invalid options for 'known' Test provider"):
+    with pytest.raises(ConfigError, match="Invalid options for 'known' Test provider"):
         catalog.create(config, {"unknown": True})
 
 
@@ -127,7 +127,7 @@ def test_copies_a_config_that_is_not_a_dataclass(
 
     assert (built.config.api_key, built.config.voice) == ("ambient", "coral")
     assert (shared.api_key, shared.voice) == ("", "alloy")
-    with pytest.raises(EasyConfigError, match="_PlainConfig has no field 'voise'"):
+    with pytest.raises(ConfigError, match="_PlainConfig has no field 'voise'"):
         catalog.create(shared, {"voise": "coral"})
 
 
@@ -140,7 +140,7 @@ def test_returns_a_built_provider_and_refuses_options_for_it():
     built = _Built()
 
     assert catalog.create(built) is built
-    with pytest.raises(EasyConfigError, match="_Built is already built.*got option"):
+    with pytest.raises(ConfigError, match="_Built is already built.*got option"):
         catalog.create(built, {"option": "value"})
 
 

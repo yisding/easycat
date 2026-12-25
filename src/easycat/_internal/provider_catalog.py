@@ -22,7 +22,7 @@ from typing import Any
 from easycat._internal.credentials import has_usable_credential
 from easycat._internal.provider_domains import register_sensitive_api_domains
 from easycat._internal.provider_instances import is_provider_instance
-from easycat.errors import EASYCAT_E104, EASYCAT_E203, EasyCatError, EasyConfigError
+from easycat.errors import EASYCAT_E104, EASYCAT_E203, ConfigError, EasyCatError
 
 logger = logging.getLogger("easycat")
 
@@ -329,7 +329,7 @@ class ProviderCatalog:
         options = options or {}
         if is_provider_instance(spec, self.instance_methods):
             if options:
-                raise EasyConfigError(
+                raise ConfigError(
                     f"{type(spec).__name__} is already built, so it takes no options "
                     f"(got {', '.join(sorted(options))}). Set them where you build it."
                 )
@@ -400,10 +400,10 @@ class ProviderCatalog:
 
     @contextmanager
     def _readable_errors(self, problem: str, name: str | None) -> Iterator[None]:
-        """Turn a constructor's ``TypeError`` or ``ValueError`` into ``EasyConfigError``."""
+        """Turn a constructor's ``TypeError`` or ``ValueError`` into ``ConfigError``."""
         try:
             yield
         except EasyCatError:
             raise
         except (TypeError, ValueError) as exc:
-            raise EasyConfigError(f"{problem} {name!r} {self.kind} provider: {exc}") from exc
+            raise ConfigError(f"{problem} {name!r} {self.kind} provider: {exc}") from exc

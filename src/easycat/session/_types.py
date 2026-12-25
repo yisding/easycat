@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Literal, Protocol, cast, runtime_checkable
 
 from easycat.audio.queue import BoundedAudioQueue
-from easycat.errors import EasyConfigError
+from easycat.errors import ConfigError
 from easycat.events import EventBus
 from easycat.providers import (
     EchoCanceller,
@@ -207,7 +207,7 @@ class SessionParts:
             if self.enable_vad and self.vad is None:
                 missing.append("vad")
         if missing:
-            raise EasyConfigError(
+            raise ConfigError(
                 f"A session with runtime_mode={self.runtime_mode!r} requires: "
                 f"{', '.join(missing)}. Use VoiceApp(agent).session(...), which makes them."
             )
