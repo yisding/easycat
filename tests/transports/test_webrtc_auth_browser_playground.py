@@ -27,7 +27,6 @@ from ._webrtc_fakes import (
 class TestWebRTCBrowserEventChannel:
     """The browser-created "events" data channel carries session events."""
 
-    @pytest.mark.asyncio
     async def test_offer_captures_events_data_channel(self, monkeypatch):
         _install_fake_webrtc_modules(monkeypatch)
         transport = WebRTCTransport()
@@ -46,7 +45,6 @@ class TestWebRTCBrowserEventChannel:
         pc._handlers["datachannel"](channel)
         assert transport._events_channel is channel
 
-    @pytest.mark.asyncio
     async def test_replacement_offer_drops_stale_events_channel(self, monkeypatch):
         _install_fake_webrtc_modules(monkeypatch)
         transport = WebRTCTransport()
@@ -65,7 +63,6 @@ class TestWebRTCBrowserEventChannel:
         stale_pc._handlers["datachannel"](_FakeEventsChannel())
         assert transport._events_channel is None
 
-    @pytest.mark.asyncio
     async def test_send_client_event_serializes_to_open_channel(self):
         transport = WebRTCTransport()
         channel = _FakeEventsChannel()
@@ -77,7 +74,6 @@ class TestWebRTCBrowserEventChannel:
             {"type": "stt_final", "text": "hi", "turn_id": "t1"}
         ]
 
-    @pytest.mark.asyncio
     async def test_send_client_event_noop_without_open_channel(self):
         transport = WebRTCTransport()
 
@@ -92,7 +88,6 @@ class TestWebRTCBrowserEventChannel:
 class TestWebRTCAuthToken:
     """Optional shared-token auth mirroring the WebSocket/docker defaults."""
 
-    @pytest.mark.asyncio
     async def test_offer_rejects_missing_token(self):
         transport = WebRTCTransport(WebRTCTransportConfig(auth_token="sekrit"))
         transport._prepare_external_signaling(_FakeWeb)
@@ -101,7 +96,6 @@ class TestWebRTCAuthToken:
 
         assert response.status == 401
 
-    @pytest.mark.asyncio
     async def test_offer_accepts_bearer_token(self, monkeypatch):
         _install_fake_webrtc_modules(monkeypatch)
         transport = WebRTCTransport(WebRTCTransportConfig(auth_token="sekrit"))
@@ -111,7 +105,6 @@ class TestWebRTCAuthToken:
 
         assert response.status == 200
 
-    @pytest.mark.asyncio
     async def test_offer_rejects_wrong_bearer_token(self):
         transport = WebRTCTransport(WebRTCTransportConfig(auth_token="sekrit"))
         transport._prepare_external_signaling(_FakeWeb)
@@ -154,7 +147,6 @@ def test_bundled_client_renders_playground_ui():
 @pytest.mark.integration_socket
 @pytest.mark.skipif(not _HAS_WEBRTC_DEPS, reason="aiortc/aiohttp not installed")
 class TestWebRTCServedPlaygroundPage(_UsesPytestTcpPortFactory):
-    @pytest.mark.asyncio
     async def test_bundled_client_served_with_playground_widgets(self):
         import aiohttp
 
@@ -176,7 +168,6 @@ class TestWebRTCServedPlaygroundPage(_UsesPytestTcpPortFactory):
         assert 'id="interruption"' in html
         assert 'id="debuggerLink"' in html
 
-    @pytest.mark.asyncio
     async def test_connect_wires_browser_event_forwarder_to_session_bus(self):
         from easycat.events import STTFinal
 

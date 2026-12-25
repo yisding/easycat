@@ -244,7 +244,6 @@ class TestWebTransportServerLoopback:
                         break
             result_audio.set_result(bytes(audio_buf[5 : 5 + len(pcm_in)]))
 
-    @pytest.mark.asyncio
     async def test_connect_requires_configured_bearer_token(
         self,
         tmp_path: Path,
@@ -284,7 +283,6 @@ class TestWebTransportServerLoopback:
         finally:
             await server.stop()
 
-    @pytest.mark.asyncio
     async def test_two_concurrent_clients(
         self,
         tmp_path: Path,

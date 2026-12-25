@@ -187,7 +187,6 @@ class TestNumberHealthMonitor:
         # With TTL=0, record is already expired.
         assert monitor.answer_rate("+1555") == 1.0  # No active records.
 
-    @pytest.mark.asyncio
     async def test_duplicate_terminal_events_are_recorded_once(self) -> None:
         bus = EventBus()
         monitor = NumberHealthMonitor(bus)
@@ -202,7 +201,6 @@ class TestNumberHealthMonitor:
         finally:
             monitor.stop()
 
-    @pytest.mark.asyncio
     async def test_status_callback_terminal_events_release_from_number_capacity(self) -> None:
         """Twilio terminal callbacks release the caller-ID concurrency bucket."""
         bus = EventBus()
@@ -245,7 +243,6 @@ class TestNumberHealthMonitor:
         finally:
             monitor.stop()
 
-    @pytest.mark.asyncio
     async def test_placement_failure_does_not_create_phantom_buckets(self) -> None:
         """A CallFailed with an empty SID and no number records nothing.
 
@@ -263,7 +260,6 @@ class TestNumberHealthMonitor:
         finally:
             monitor.stop()
 
-    @pytest.mark.asyncio
     async def test_initiated_callback_without_from_does_not_pin_empty_bucket(self) -> None:
         """Malformed initiated callbacks must not create unreleasable empty buckets."""
         bus = EventBus()
@@ -281,7 +277,6 @@ class TestNumberHealthMonitor:
         finally:
             monitor.stop()
 
-    @pytest.mark.asyncio
     async def test_untracked_sid_failure_does_not_masquerade_as_number(self) -> None:
         """A failure for an untracked SID with no number is skipped, not keyed by SID."""
         bus = EventBus()
@@ -294,7 +289,6 @@ class TestNumberHealthMonitor:
         finally:
             monitor.stop()
 
-    @pytest.mark.asyncio
     async def test_tracked_sid_failure_without_number_uses_from_number(self) -> None:
         """When the SID is tracked, the failure is recorded under the from-number."""
         bus = EventBus()
@@ -308,7 +302,6 @@ class TestNumberHealthMonitor:
         finally:
             monitor.stop()
 
-    @pytest.mark.asyncio
     async def test_failed_callbacks_are_bounded_by_number_cardinality(self, monkeypatch) -> None:
         bus = EventBus()
         monkeypatch.setattr(NumberHealthMonitor, "_MAX_TRACKED_NUMBERS", 3)
@@ -330,7 +323,6 @@ class TestNumberHealthMonitor:
         finally:
             monitor.stop()
 
-    @pytest.mark.asyncio
     async def test_all_active_capacity_fallback_drops_oldest(self, monkeypatch) -> None:
         """When every tracked number is in-flight, the oldest bucket is dropped anyway."""
         bus = EventBus()
@@ -398,7 +390,6 @@ class TestNumberHealthMonitor:
         assert monitor.block_count(busy) == 5
         assert monitor.can_place_call(busy) is False
 
-    @pytest.mark.asyncio
     async def test_force_dropped_number_terminal_event_does_not_decrement_phantom(
         self, monkeypatch
     ) -> None:
@@ -428,7 +419,6 @@ class TestNumberHealthMonitor:
         finally:
             monitor.stop()
 
-    @pytest.mark.asyncio
     async def test_evicted_sid_late_initiated_callback_is_ignored(self) -> None:
         """A late initiated callback for a tombstoned SID must not pin capacity."""
         bus = EventBus()
@@ -469,7 +459,6 @@ class TestNumberHealthMonitor:
         finally:
             monitor.stop()
 
-    @pytest.mark.asyncio
     async def test_evicted_sid_late_terminal_callback_does_not_double_decrement(self) -> None:
         """A late terminal callback for an SID-evicted call must not double-release.
 

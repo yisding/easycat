@@ -57,7 +57,6 @@ def _patch_serve_started(monkeypatch: pytest.MonkeyPatch) -> asyncio.Event:
     return server_started
 
 
-@pytest.mark.asyncio
 async def test_the_websocket_server_disables_compression(monkeypatch: pytest.MonkeyPatch):
     calls: list[dict[str, object]] = []
 
@@ -84,7 +83,6 @@ async def test_the_websocket_server_disables_compression(monkeypatch: pytest.Mon
     assert calls[0]["max_size"] == MAX_WEBSOCKET_MESSAGE_BYTES
 
 
-@pytest.mark.asyncio
 @pytest.mark.integration_socket
 async def test_the_websocket_server_manages_session_lifecycle(
     monkeypatch: pytest.MonkeyPatch,
@@ -112,7 +110,6 @@ async def test_the_websocket_server_manages_session_lifecycle(
         await asyncio.wait_for(task, timeout=1)
 
 
-@pytest.mark.asyncio
 @pytest.mark.integration_socket
 async def test_the_websocket_server_rejects_unauthorized_before_session_creation(
     monkeypatch: pytest.MonkeyPatch,
@@ -144,7 +141,6 @@ async def test_the_websocket_server_rejects_unauthorized_before_session_creation
         await asyncio.wait_for(task, timeout=1)
 
 
-@pytest.mark.asyncio
 @pytest.mark.integration_socket
 async def test_the_websocket_server_accepts_bearer_token(
     monkeypatch: pytest.MonkeyPatch,
@@ -177,7 +173,6 @@ async def test_the_websocket_server_accepts_bearer_token(
         await asyncio.wait_for(task, timeout=1)
 
 
-@pytest.mark.asyncio
 @pytest.mark.integration_socket
 async def test_the_websocket_server_rejects_duplicate_authorization_with_401(
     monkeypatch: pytest.MonkeyPatch,
@@ -222,7 +217,6 @@ async def test_the_websocket_server_rejects_duplicate_authorization_with_401(
         await asyncio.wait_for(task, timeout=1)
 
 
-@pytest.mark.asyncio
 @pytest.mark.integration_socket
 async def test_the_websocket_server_accepts_query_token_when_opted_in(
     monkeypatch: pytest.MonkeyPatch,
@@ -260,7 +254,6 @@ async def test_the_websocket_server_accepts_query_token_when_opted_in(
         await asyncio.wait_for(task, timeout=1)
 
 
-@pytest.mark.asyncio
 @pytest.mark.integration_socket
 async def test_the_websocket_server_rejects_query_token_by_default(
     monkeypatch: pytest.MonkeyPatch,
@@ -294,7 +287,6 @@ async def test_the_websocket_server_rejects_query_token_by_default(
         await asyncio.wait_for(task, timeout=1)
 
 
-@pytest.mark.asyncio
 @pytest.mark.integration_socket
 async def test_the_websocket_server_closes_extra_client_at_capacity(
     monkeypatch: pytest.MonkeyPatch,
@@ -329,7 +321,6 @@ async def test_the_websocket_server_closes_extra_client_at_capacity(
         await asyncio.wait_for(task, timeout=1)
 
 
-@pytest.mark.asyncio
 @pytest.mark.integration_socket
 async def test_per_session_gets_the_transport_of_the_client(
     monkeypatch: pytest.MonkeyPatch,
@@ -358,7 +349,6 @@ async def test_per_session_gets_the_transport_of_the_client(
         await asyncio.wait_for(task, timeout=1)
 
 
-@pytest.mark.asyncio
 async def test_the_websocket_server_non_loopback_requires_token() -> None:
     """A non-loopback bind without a token raises before opening a socket."""
     with pytest.raises(ValueError) as exc:
@@ -368,7 +358,6 @@ async def test_the_websocket_server_non_loopback_requires_token() -> None:
     assert "unsafe_allow_no_auth" in message
 
 
-@pytest.mark.asyncio
 async def test_the_websocket_server_non_loopback_unsafe_escape_hatch(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -397,7 +386,6 @@ async def test_the_websocket_server_non_loopback_unsafe_escape_hatch(
     assert len(served) == 1
 
 
-@pytest.mark.asyncio
 async def test_the_websocket_server_loopback_no_token_is_allowed(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

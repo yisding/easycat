@@ -30,7 +30,6 @@ class _DummySession:
         self.stopped += 1
 
 
-@pytest.mark.asyncio
 async def test_await_owned_stop_ignores_preexisting_cancellation_count() -> None:
     owned = asyncio.create_task(asyncio.Event().wait())
     owned.cancel()
@@ -53,7 +52,6 @@ async def test_await_owned_stop_ignores_preexisting_cancellation_count() -> None
     assert owned.cancelled()
 
 
-@pytest.mark.asyncio
 async def test_await_owned_stop_preserves_cancellation_pending_at_entry() -> None:
     owned = asyncio.create_task(asyncio.Event().wait())
 
@@ -72,7 +70,6 @@ async def test_await_owned_stop_preserves_cancellation_pending_at_entry() -> Non
     await asyncio.gather(owned, return_exceptions=True)
 
 
-@pytest.mark.asyncio
 async def test_await_owned_stop_prioritizes_new_caller_cancellation() -> None:
     owned_started = asyncio.Event()
     awaiting_owned = asyncio.Event()
@@ -115,7 +112,6 @@ async def test_await_owned_stop_prioritizes_new_caller_cancellation() -> None:
     assert not continued.is_set()
 
 
-@pytest.mark.asyncio
 async def test_session_manager_add_remove() -> None:
     manager: SessionManager[str] = SessionManager()
     session = _DummySession()
@@ -130,7 +126,6 @@ async def test_session_manager_add_remove() -> None:
     assert session.stopped == 1
 
 
-@pytest.mark.asyncio
 async def test_session_manager_releases_key_when_start_fails() -> None:
     manager: SessionManager[str] = SessionManager()
 
@@ -170,7 +165,6 @@ async def test_a_session_that_fails_to_start_closes_its_record(tmp_path: Path) -
     assert [name for name in os.listdir(tmp_path / "journals") if "wal" in name] == []
 
 
-@pytest.mark.asyncio
 async def test_session_manager_releases_key_when_start_is_cancelled() -> None:
     manager: SessionManager[str] = SessionManager()
     start_entered = asyncio.Event()
@@ -201,7 +195,6 @@ async def test_session_manager_releases_key_when_start_is_cancelled() -> None:
 
 
 @pytest.mark.parametrize("release_method", ["remove", "stop_all"])
-@pytest.mark.asyncio
 async def test_cancelled_add_does_not_remove_replacement_session(
     release_method: str,
 ) -> None:
@@ -235,7 +228,6 @@ async def test_cancelled_add_does_not_remove_replacement_session(
     assert replacement.stopped == 1
 
 
-@pytest.mark.asyncio
 async def test_cancelled_real_session_start_rolls_back_before_manager_untracks() -> None:
     manager: SessionManager[str] = SessionManager()
 
@@ -284,7 +276,6 @@ async def test_cancelled_real_session_start_rolls_back_before_manager_untracks()
     assert session._audio_router.outbound_task is None
 
 
-@pytest.mark.asyncio
 async def test_session_manager_stop_all() -> None:
     manager: SessionManager[str] = SessionManager()
     a = _DummySession()
@@ -307,7 +298,6 @@ async def test_session_manager_stop_all() -> None:
     assert report.failures == ()
 
 
-@pytest.mark.asyncio
 async def test_session_manager_stop_all_reports_failures_without_short_circuiting() -> None:
     manager: SessionManager[str] = SessionManager()
 
@@ -364,7 +354,6 @@ class _StopsOnlyByForce(_DummySession):
         self.forced = True
 
 
-@pytest.mark.asyncio
 async def test_a_call_that_is_over_is_stopped_by_force_when_it_has_to_be() -> None:
     manager: SessionManager[str] = SessionManager()
     session = _StopsOnlyByForce()
@@ -378,7 +367,6 @@ async def test_a_call_that_is_over_is_stopped_by_force_when_it_has_to_be() -> No
     await manager.add("call", _DummySession())  # type: ignore[arg-type]
 
 
-@pytest.mark.asyncio
 async def test_session_manager_stop_all_empty_report_is_successful() -> None:
     report = await SessionManager[str]().stop_all()
 
@@ -402,7 +390,6 @@ def test_session_manager_releases_stop_scope_before_cross_loop_reuse() -> None:
     assert manager.active_keys() == ()
 
 
-@pytest.mark.asyncio
 async def test_cancelled_remove_retains_session_for_force_sweep() -> None:
     manager: SessionManager[str] = SessionManager()
 
@@ -443,7 +430,6 @@ async def test_cancelled_remove_retains_session_for_force_sweep() -> None:
     assert manager._stop_task_scope.tasks() == ()
 
 
-@pytest.mark.asyncio
 async def test_force_sweep_runs_when_graceful_cancellation_raises() -> None:
     manager: SessionManager[str] = SessionManager()
 
@@ -477,7 +463,6 @@ async def test_force_sweep_runs_when_graceful_cancellation_raises() -> None:
     assert manager.get("call") is None
 
 
-@pytest.mark.asyncio
 async def test_session_manager_connection_can_print_the_transcript(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -496,7 +481,6 @@ async def test_session_manager_connection_can_print_the_transcript(
     assert session.stopped == 1
 
 
-@pytest.mark.asyncio
 async def test_session_manager_connection_prints_nothing_by_default(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

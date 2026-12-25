@@ -22,7 +22,6 @@ from ._webtransport_helpers import _audio_frame, _FakeStream, _make_session
 
 
 class TestWebTransportSession:
-    @pytest.mark.asyncio
     async def test_audio_tag_dispatches_inbound_pcm(self) -> None:
         session, _h3, in_q, _out_q = _make_session()
         pcm = b"\x00\x02\x00\x03\x00\x04"
@@ -31,7 +30,6 @@ class TestWebTransportSession:
         assert isinstance(chunk, AudioChunk)
         assert chunk.data == pcm
 
-    @pytest.mark.asyncio
     async def test_inline_rate_resamples_inbound_audio(self) -> None:
         """The mic rate is carried inline on the audio stream (not a
         ``config`` control frame), so it can't race the PCM bytes."""
@@ -43,7 +41,6 @@ class TestWebTransportSession:
         assert chunk.format.sample_rate == 16000
         assert len(chunk.data) == 32
 
-    @pytest.mark.asyncio
     async def test_inline_rate_header_split_across_deliveries(self) -> None:
         """The 4-byte rate header may be fragmented across stream-data
         deliveries (even split from the tag byte)."""
@@ -57,7 +54,6 @@ class TestWebTransportSession:
         assert chunk.format.sample_rate == 16000
         assert len(chunk.data) == 32
 
-    @pytest.mark.asyncio
     async def test_reopened_audio_stream_rereads_inline_rate(self) -> None:
         """A re-opened audio stream is fresh and self-describing — its
         inline rate header must be parsed again, not carried over."""
@@ -75,7 +71,6 @@ class TestWebTransportSession:
         second = in_q.get_nowait()
         assert second.data == b"\x01\x02" * 8
 
-    @pytest.mark.asyncio
     async def test_invalid_inline_rate_falls_back_to_target(self) -> None:
         session, _h3, in_q, _out_q = _make_session(target_rate=16000)
         pcm = b"\x00\x01" * 8
@@ -85,7 +80,6 @@ class TestWebTransportSession:
         assert chunk.format.sample_rate == 16000
         assert chunk.data == pcm
 
-    @pytest.mark.asyncio
     async def test_inbound_queue_full_drops_frame(self) -> None:
         session, _h3, in_q, _out_q = _make_session(in_max=1)
         pcm = b"\x00\x00" * 4
@@ -93,13 +87,11 @@ class TestWebTransportSession:
         session.handle_stream_data(stream_id=4, data=pcm, ended=False)
         assert in_q.qsize() == 1
 
-    @pytest.mark.asyncio
     async def test_unknown_tag_is_ignored(self) -> None:
         session, _h3, in_q, _out_q = _make_session()
         session.handle_stream_data(stream_id=4, data=bytes([0xFF, 0x00]), ended=False)
         assert in_q.empty()
 
-    @pytest.mark.asyncio
     async def test_outbound_audio_stream_is_self_describing(self) -> None:
         """The server→client audio stream carries its sample rate inline as
         ``[0x01][4-byte BE rate][PCM]``.  There is deliberately **no**
@@ -134,7 +126,6 @@ class TestWebTransportSession:
         # No audio_format control frame anywhere on the wire.
         assert b"audio_format" not in b"".join(bytes(b) for b in by_stream.values())
 
-    @pytest.mark.asyncio
     async def test_rate_change_opens_fresh_audio_stream(self) -> None:
         """A TTS sample-rate change FINs the old stream and opens a new one
         whose inline header carries the new rate."""
@@ -161,7 +152,6 @@ class TestWebTransportSession:
         assert struct.unpack_from(">I", by_stream[first_sid], 1)[0] == 16000
         assert struct.unpack_from(">I", by_stream[second_sid], 1)[0] == 24000
 
-    @pytest.mark.asyncio
     async def test_reset_audio_stream_aborts_in_flight_bytes(self) -> None:
         """After ``reset_audio_stream``, the next chunk opens a fresh stream."""
         session, _fake_h3, _in_q, out_q = _make_session()
@@ -187,7 +177,6 @@ class TestWebTransportSession:
         finally:
             await session.stop()
 
-    @pytest.mark.asyncio
     async def test_outbound_writer_signals_close_on_unexpected_error(self) -> None:
         """A crash in the writer must set ``on_close`` so the owning transport
         tears down instead of silently wedging."""
@@ -205,7 +194,6 @@ class TestWebTransportSession:
         finally:
             await session.stop()
 
-    @pytest.mark.asyncio
     async def test_outbound_backpressure_pauses_until_send_buffer_drains(self) -> None:
         """The writer must stop draining ``_out_queue`` while aioquic's
         per-stream send buffer is over the high-water mark, then resume once
@@ -222,7 +210,6 @@ class TestWebTransportSession:
         buf.clear()  # client caught up
         await asyncio.wait_for(task, timeout=1)
 
-    @pytest.mark.asyncio
     async def test_outbound_backpressure_returns_on_close(self) -> None:
         """A backpressured writer must still unwedge when the connection is
         lost, so the owning transport can tear down."""
@@ -237,14 +224,12 @@ class TestWebTransportSession:
         session._on_close.set()
         await asyncio.wait_for(task, timeout=1)
 
-    @pytest.mark.asyncio
     async def test_outbound_capacity_no_audio_stream_returns_immediately(self) -> None:
         """No open audio stream → nothing buffered → no backpressure."""
         session, _h3, _in_q, _out_q = _make_session()
         assert session._outbound_audio_stream_id is None
         await asyncio.wait_for(session._await_outbound_capacity(), timeout=1)
 
-    @pytest.mark.asyncio
     async def test_server_send_does_not_block_client_control_reception(self) -> None:
         """Regression: ``_send_control`` from ``start()`` must not poison the
         inbound control stream id.  Without distinct in/out tracking, the
@@ -280,7 +265,6 @@ class TestWebTransportSession:
         finally:
             await session.stop()
 
-    @pytest.mark.asyncio
     async def test_poisoned_control_codec_tears_down_session(self) -> None:
         """An oversized control length prefix must close the session, not just
         silently disable control (the codec's documented contract)."""
@@ -409,7 +393,6 @@ class TestWebTransportSession:
         assert session._on_close.is_set()
         assert session._quic_protocol.close_calls == [(0, "too many rejected streams")]
 
-    @pytest.mark.asyncio
     async def test_control_stream_end_resets_codec(self) -> None:
         """Regression: a control stream that closes mid-frame must not leave
         stale length/payload bytes that corrupt — and here poison — the first

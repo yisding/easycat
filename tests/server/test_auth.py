@@ -174,7 +174,6 @@ async def test_authorized_bind_rejects_before_constructing_binder() -> None:
     assert called is False
 
 
-@pytest.mark.asyncio
 async def test_authorized_bind_preserves_backend_result_and_error() -> None:
     result = object()
     bound_hosts: list[str] = []

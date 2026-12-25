@@ -84,7 +84,6 @@ class TestWebSocketConnectionTransport(_UsesPytestTcpPortFactory):
 
         assert transport.request is ws.request
 
-    @pytest.mark.asyncio
     async def test_connect_disconnect(self):
         port = self._unused_port()
         transport_holder: list[WebSocketConnectionTransport] = []
@@ -114,7 +113,6 @@ class TestWebSocketConnectionTransport(_UsesPytestTcpPortFactory):
         server.close()
         await server.wait_closed()
 
-    @pytest.mark.asyncio
     async def test_non_object_control_frame_does_not_end_receive_loop(self):
         port = self._unused_port()
         transport_holder: list[WebSocketConnectionTransport] = []
@@ -140,7 +138,6 @@ class TestWebSocketConnectionTransport(_UsesPytestTcpPortFactory):
         server.close()
         await server.wait_closed()
 
-    @pytest.mark.asyncio
     async def test_client_disconnect_ends_receive(self):
         port = self._unused_port()
         received: list[AudioChunk] = []
@@ -167,7 +164,6 @@ class TestWebSocketConnectionTransport(_UsesPytestTcpPortFactory):
         server.close()
         await server.wait_closed()
 
-    @pytest.mark.asyncio
     async def test_disconnect_idempotent(self):
         port = self._unused_port()
 
@@ -186,7 +182,6 @@ class TestWebSocketConnectionTransport(_UsesPytestTcpPortFactory):
         server.close()
         await server.wait_closed()
 
-    @pytest.mark.asyncio
     async def test_connect_idempotent(self):
         port = self._unused_port()
         ready_count = 0
@@ -226,7 +221,6 @@ class TestTwilioConnectionTransport(_UsesPytestTcpPortFactory):
 
         assert transport.request is ws.request
 
-    @pytest.mark.asyncio
     async def test_connect_disconnect(self):
         port = self._unused_port()
         transport_holder: list[TwilioConnectionTransport] = []
@@ -249,7 +243,6 @@ class TestTwilioConnectionTransport(_UsesPytestTcpPortFactory):
         server.close()
         await server.wait_closed()
 
-    @pytest.mark.asyncio
     async def test_malformed_frames_do_not_end_receive_loop(self):
         port = self._unused_port()
         transport_holder: list[TwilioConnectionTransport] = []

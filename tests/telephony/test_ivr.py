@@ -95,7 +95,6 @@ class TestIVRNavigator:
         nav.stop()
         assert nav._started is False
 
-    @pytest.mark.asyncio
     async def test_receives_stt_final_during_ivr_state(self) -> None:
         bus = EventBus()
         received_prompts: list[str] = []
@@ -113,7 +112,6 @@ class TestIVRNavigator:
         finally:
             nav.stop()
 
-    @pytest.mark.asyncio
     async def test_ignores_stt_when_not_active(self) -> None:
         bus = EventBus()
         received_prompts: list[str] = []
@@ -148,7 +146,6 @@ class TestIVRNavigator:
 
 
 class TestIVRAgentDecision:
-    @pytest.mark.asyncio
     async def test_deactivate_discards_blocked_agent_decision(self) -> None:
         bus = EventBus()
         actions: list[IVRAction] = []
@@ -184,7 +181,6 @@ class TestIVRAgentDecision:
                 await emit_task
             nav.stop()
 
-    @pytest.mark.asyncio
     async def test_reactivate_does_not_adopt_blocked_prior_activation_decision(self) -> None:
         bus = EventBus()
         actions: list[IVRAction] = []
@@ -222,7 +218,6 @@ class TestIVRAgentDecision:
                 await emit_task
             nav.stop()
 
-    @pytest.mark.asyncio
     async def test_agent_returns_dtmf_action(self) -> None:
         bus = EventBus()
         actions: list[IVRAction] = []
@@ -242,7 +237,6 @@ class TestIVRAgentDecision:
         finally:
             nav.stop()
 
-    @pytest.mark.asyncio
     async def test_agent_returns_speak_action(self) -> None:
         bus = EventBus()
         actions: list[IVRAction] = []
@@ -262,7 +256,6 @@ class TestIVRAgentDecision:
         finally:
             nav.stop()
 
-    @pytest.mark.asyncio
     async def test_agent_returns_wait_action(self) -> None:
         bus = EventBus()
         actions: list[IVRAction] = []
@@ -281,7 +274,6 @@ class TestIVRAgentDecision:
         finally:
             nav.stop()
 
-    @pytest.mark.asyncio
     async def test_agent_returns_hangup_action(self) -> None:
         bus = EventBus()
         actions: list[IVRAction] = []
@@ -300,7 +292,6 @@ class TestIVRAgentDecision:
         finally:
             nav.stop()
 
-    @pytest.mark.asyncio
     async def test_malformed_agent_result_waits_without_advancing(self) -> None:
         bus = EventBus()
         actions: list[IVRAction] = []
@@ -320,7 +311,6 @@ class TestIVRAgentDecision:
         finally:
             nav.stop()
 
-    @pytest.mark.asyncio
     async def test_returned_exception_is_a_malformed_result_not_a_crash(self) -> None:
         bus = EventBus()
         actions: list[IVRAction] = []
@@ -348,7 +338,6 @@ class TestIVRAgentDecision:
         finally:
             nav.stop()
 
-    @pytest.mark.asyncio
     async def test_agent_timeout_retries_prompt(self) -> None:
         bus = EventBus()
         actions: list[IVRAction] = []
@@ -376,7 +365,6 @@ class TestIVRAgentDecision:
         finally:
             nav.stop()
 
-    @pytest.mark.asyncio
     async def test_agent_persistent_crash_escalates_to_hangup(self) -> None:
         bus = EventBus()
         actions: list[IVRAction] = []
@@ -402,7 +390,6 @@ class TestIVRAgentDecision:
         finally:
             nav.stop()
 
-    @pytest.mark.asyncio
     async def test_agent_crash_then_recover(self) -> None:
         bus = EventBus()
         actions: list[IVRAction] = []
@@ -431,7 +418,6 @@ class TestIVRAgentDecision:
         finally:
             nav.stop()
 
-    @pytest.mark.asyncio
     async def test_agent_crash_then_timeout_is_transient(self) -> None:
         """A crash followed by a slow retry is transient, like timeout-then-timeout.
 
@@ -467,7 +453,6 @@ class TestIVRAgentDecision:
         finally:
             nav.stop()
 
-    @pytest.mark.asyncio
     async def test_agent_receives_full_context(self) -> None:
         bus = EventBus()
         captured_contexts: list[dict] = []
@@ -492,7 +477,6 @@ class TestIVRAgentDecision:
 
 
 class TestIVRNavigation:
-    @pytest.mark.asyncio
     async def test_single_level_navigation(self) -> None:
         bus = EventBus()
         actions: list[IVRAction] = []
@@ -511,7 +495,6 @@ class TestIVRNavigation:
         finally:
             nav.stop()
 
-    @pytest.mark.asyncio
     async def test_multi_level_navigation(self) -> None:
         bus = EventBus()
         actions: list[IVRAction] = []
@@ -538,7 +521,6 @@ class TestIVRNavigation:
         finally:
             nav.stop()
 
-    @pytest.mark.asyncio
     async def test_menu_depth_tracked(self) -> None:
         bus = EventBus()
 
@@ -555,7 +537,6 @@ class TestIVRNavigation:
         finally:
             nav.stop()
 
-    @pytest.mark.asyncio
     async def test_navigation_history_stored(self) -> None:
         bus = EventBus()
 
@@ -574,7 +555,6 @@ class TestIVRNavigation:
         finally:
             nav.stop()
 
-    @pytest.mark.asyncio
     async def test_max_depth_exceeded(self) -> None:
         bus = EventBus()
         actions: list[IVRAction] = []
@@ -597,7 +577,6 @@ class TestIVRNavigation:
         finally:
             nav.stop()
 
-    @pytest.mark.asyncio
     async def test_ivr_timeout_reprompt(self) -> None:
         bus = EventBus()
         actions: list[IVRAction] = []
@@ -619,7 +598,6 @@ class TestIVRNavigation:
         finally:
             nav.stop()
 
-    @pytest.mark.asyncio
     async def test_stop_cancels_owned_prompt_timer(self) -> None:
         bus = EventBus()
 
@@ -699,7 +677,6 @@ class TestIVRDetection:
 
 
 class TestIVRDTMFDelivery:
-    @pytest.mark.asyncio
     async def test_dtmf_sent_via_rest_api_not_websocket(self) -> None:
         mock_client = MagicMock()
         delivery = DTMFDelivery(
@@ -711,7 +688,6 @@ class TestIVRDTMFDelivery:
         twiml_arg = mock_client.calls("CA123").update.call_args.kwargs["twiml"]
         assert '<Play digits="1"/>' in twiml_arg
 
-    @pytest.mark.asyncio
     async def test_dtmf_inter_digit_delay(self) -> None:
         mock_client = MagicMock()
         delivery = DTMFDelivery(
@@ -722,7 +698,6 @@ class TestIVRDTMFDelivery:
         twiml_arg = mock_client.calls("CA123").update.call_args.kwargs["twiml"]
         assert '<Play digits="1W2W3"/>' in twiml_arg
 
-    @pytest.mark.asyncio
     async def test_dtmf_rejects_invalid_characters(self) -> None:
         """Digits containing non-DTMF characters are rejected to prevent TwiML injection."""
         mock_client = MagicMock()
@@ -733,7 +708,6 @@ class TestIVRDTMFDelivery:
         assert result is False
         mock_client.calls("CA123").update.assert_not_called()
 
-    @pytest.mark.asyncio
     async def test_dtmf_rejects_empty_digits(self) -> None:
         mock_client = MagicMock()
         delivery = DTMFDelivery(
@@ -743,7 +717,6 @@ class TestIVRDTMFDelivery:
         assert result is False
         mock_client.calls("CA123").update.assert_not_called()
 
-    @pytest.mark.asyncio
     async def test_dtmf_accepts_valid_characters(self) -> None:
         mock_client = MagicMock()
         delivery = DTMFDelivery(
@@ -752,7 +725,6 @@ class TestIVRDTMFDelivery:
         result = await delivery.send_dtmf("*#0123456789wW")
         assert result is True
 
-    @pytest.mark.asyncio
     async def test_dtmf_delivery_failure_fallback(self) -> None:
         bus = EventBus()
         actions: list[IVRAction] = []
@@ -1147,7 +1119,6 @@ class TestIVRDetectionSpelledOutKeys:
         assert classify_ivr_prompt(text) is False
 
     @pytest.mark.parametrize("expect_fused_voicemail", [False, True])
-    @pytest.mark.asyncio
     async def test_numeral_menu_routes_classifying_call_to_ivr(
         self, expect_fused_voicemail: bool
     ) -> None:
@@ -1157,7 +1128,6 @@ class TestIVRDetectionSpelledOutKeys:
         assert state == "ivr"
 
     @pytest.mark.parametrize("expect_fused_voicemail", [False, True])
-    @pytest.mark.asyncio
     async def test_spelled_out_menu_routes_classifying_call_to_ivr(
         self, expect_fused_voicemail: bool
     ) -> None:

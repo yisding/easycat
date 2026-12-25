@@ -188,7 +188,6 @@ class TestCallScreeningDetectorConfig:
 
 
 class TestCallScreeningDetector:
-    @pytest.mark.asyncio
     async def test_detects_ios_screening_from_stt_partial(self) -> None:
         bus = EventBus()
         received: list[CallScreening] = []
@@ -204,7 +203,6 @@ class TestCallScreeningDetector:
         finally:
             detector.stop()
 
-    @pytest.mark.asyncio
     async def test_detects_android_screening_from_stt_partial(self) -> None:
         bus = EventBus()
         received: list[CallScreening] = []
@@ -221,7 +219,6 @@ class TestCallScreeningDetector:
         finally:
             detector.stop()
 
-    @pytest.mark.asyncio
     async def test_detects_carrier_screening(self) -> None:
         bus = EventBus()
         received: list[CallScreening] = []
@@ -252,7 +249,6 @@ class TestCallScreeningDetector:
         finally:
             detector.stop()
 
-    @pytest.mark.asyncio
     async def test_no_false_positive_on_human_greeting(self) -> None:
         bus = EventBus()
         received: list[CallScreening] = []
@@ -266,7 +262,6 @@ class TestCallScreeningDetector:
         finally:
             detector.stop()
 
-    @pytest.mark.asyncio
     async def test_no_false_positive_on_voicemail(self) -> None:
         bus = EventBus()
         received: list[CallScreening] = []
@@ -282,7 +277,6 @@ class TestCallScreeningDetector:
         finally:
             detector.stop()
 
-    @pytest.mark.asyncio
     async def test_emits_only_once(self) -> None:
         bus = EventBus()
         received: list[CallScreening] = []
@@ -297,7 +291,6 @@ class TestCallScreeningDetector:
         finally:
             detector.stop()
 
-    @pytest.mark.asyncio
     async def test_uses_stt_partial_not_final(self) -> None:
         bus = EventBus()
         received: list[CallScreening] = []
@@ -320,7 +313,6 @@ class TestCallScreeningDetector:
         assert detector._started is False
         assert detector.state == ScreeningState.WAITING
 
-    @pytest.mark.asyncio
     async def test_repeated_start_does_not_leave_a_subscription_after_stop(self) -> None:
         bus = EventBus()
         detector = CallScreeningDetector(bus)
@@ -332,7 +324,6 @@ class TestCallScreeningDetector:
 
         assert not detector._call_answered
 
-    @pytest.mark.asyncio
     async def test_reset_allows_re_detection(self) -> None:
         bus = EventBus()
         received: list[CallScreening] = []
@@ -350,7 +341,6 @@ class TestCallScreeningDetector:
         finally:
             detector.stop()
 
-    @pytest.mark.asyncio
     async def test_filters_inbound_track_only(self) -> None:
         bus = EventBus()
         received: list[CallScreening] = []
@@ -378,7 +368,6 @@ class TestCallScreeningDetector:
         finally:
             detector.stop()
 
-    @pytest.mark.asyncio
     async def test_inbound_filter_accepts_track_less_events(self) -> None:
         """track_filter='inbound' must still accept track-less (None) events.
 
@@ -401,7 +390,6 @@ class TestCallScreeningDetector:
         finally:
             detector.stop()
 
-    @pytest.mark.asyncio
     async def test_short_partial_without_pattern_ignored(self) -> None:
         """Short partials that don't match a known pattern are ignored."""
         bus = EventBus()
@@ -416,7 +404,6 @@ class TestCallScreeningDetector:
         finally:
             detector.stop()
 
-    @pytest.mark.asyncio
     async def test_short_partial_with_known_pattern_triggers(self) -> None:
         """Short partials that match a known screening pattern still trigger."""
         bus = EventBus()
@@ -431,7 +418,6 @@ class TestCallScreeningDetector:
         finally:
             detector.stop()
 
-    @pytest.mark.asyncio
     async def test_sliding_window_accumulation_in_detector(self) -> None:
         """Successive partials accumulate; match triggers when length threshold met."""
         bus = EventBus()
@@ -453,7 +439,6 @@ class TestCallScreeningDetector:
 
 
 class TestScreeningResponseStatic:
-    @pytest.mark.asyncio
     async def test_static_response_emitted(self) -> None:
         bus = EventBus()
         responses: list[ScreeningResponse] = []
@@ -471,7 +456,6 @@ class TestScreeningResponseStatic:
         finally:
             detector.stop()
 
-    @pytest.mark.asyncio
     async def test_empty_static_response_skipped(self) -> None:
         bus = EventBus()
         responses: list[ScreeningResponse] = []
@@ -487,7 +471,6 @@ class TestScreeningResponseStatic:
 
 
 class TestScreeningResponseAgent:
-    @pytest.mark.asyncio
     async def test_agent_response_requested(self) -> None:
         bus = EventBus()
         responses: list[ScreeningResponse] = []
@@ -502,7 +485,6 @@ class TestScreeningResponseAgent:
         finally:
             detector.stop()
 
-    @pytest.mark.asyncio
     async def test_stop_cancels_owned_agent_timeout(self) -> None:
         bus = EventBus()
         detector = CallScreeningDetector(
@@ -522,7 +504,6 @@ class TestScreeningResponseAgent:
         assert timeout.cancelled()
         assert detector._timer_tasks.empty
 
-    @pytest.mark.asyncio
     async def test_agent_timeout_falls_back_to_static(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -550,7 +531,6 @@ class TestScreeningResponseAgent:
         finally:
             detector.stop()
 
-    @pytest.mark.asyncio
     async def test_agent_response_does_not_cancel_fallback_after_timeout_started(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -586,7 +566,6 @@ class TestScreeningResponseAgent:
         finally:
             detector.stop()
 
-    @pytest.mark.asyncio
     async def test_stop_cancels_fallback_while_static_subscriber_is_blocked(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -625,7 +604,6 @@ class TestScreeningResponseAgent:
         finally:
             detector.stop()
 
-    @pytest.mark.asyncio
     async def test_agent_response_includes_callee_context(self) -> None:
         # Agent mode emits with mode="agent"; context is provided at the
         # application layer, not by the detector itself.
@@ -651,7 +629,6 @@ class TestScreeningStateMachine:
         detector = CallScreeningDetector(bus)
         assert detector.state == ScreeningState.WAITING
 
-    @pytest.mark.asyncio
     async def test_screening_detected_transitions(self) -> None:
         bus = EventBus()
         detector = CallScreeningDetector(bus, screening_response="", track_filter=None)
@@ -663,7 +640,6 @@ class TestScreeningStateMachine:
         finally:
             detector.stop()
 
-    @pytest.mark.asyncio
     async def test_responding_state(self) -> None:
         bus = EventBus()
         detector = CallScreeningDetector(
@@ -682,7 +658,6 @@ class TestScreeningStateMachine:
         detector = CallScreeningDetector(bus)
         assert isinstance(detector.state, ScreeningState)
 
-    @pytest.mark.asyncio
     async def test_human_answered_outcome(self) -> None:
         bus = EventBus()
         detector = CallScreeningDetector(bus, track_filter=None)
@@ -696,7 +671,6 @@ class TestScreeningStateMachine:
         finally:
             detector.stop()
 
-    @pytest.mark.asyncio
     async def test_voicemail_outcome(self) -> None:
         bus = EventBus()
         detector = CallScreeningDetector(bus, track_filter=None)
@@ -710,7 +684,6 @@ class TestScreeningStateMachine:
         finally:
             detector.stop()
 
-    @pytest.mark.asyncio
     async def test_declined_outcome(self) -> None:
         bus = EventBus()
         detector = CallScreeningDetector(bus, track_filter=None)
@@ -731,7 +704,6 @@ class TestScreeningStateMachine:
 
 
 class TestScreeningMultiTurn:
-    @pytest.mark.asyncio
     async def test_max_screening_turns_enforced(self) -> None:
         bus = EventBus()
         detector = CallScreeningDetector(bus, max_screening_turns=3, track_filter=None)
@@ -752,7 +724,6 @@ class TestScreeningMultiTurn:
         finally:
             detector.stop()
 
-    @pytest.mark.asyncio
     async def test_android_multi_turn_follow_up(self) -> None:
         bus = EventBus()
         detector = CallScreeningDetector(bus, max_screening_turns=3, track_filter=None)

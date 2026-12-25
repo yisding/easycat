@@ -21,7 +21,6 @@ from easycat.telephony.call_state import (
 
 
 class TestLateVoicemailDetection:
-    @pytest.mark.asyncio
     async def test_human_to_voicemail_on_late_beep(self) -> None:
         """A VoicemailDetected(machine) during the late window transitions HUMAN → VOICEMAIL."""
         bus = EventBus()
@@ -39,7 +38,6 @@ class TestLateVoicemailDetection:
         finally:
             sm.stop()
 
-    @pytest.mark.asyncio
     async def test_late_voicemail_ignored_after_window_expires(self) -> None:
         """After the late voicemail window closes, machine events stay in HUMAN."""
         bus = EventBus()
@@ -58,7 +56,6 @@ class TestLateVoicemailDetection:
         finally:
             sm.stop()
 
-    @pytest.mark.asyncio
     async def test_late_voicemail_disabled_by_default(self) -> None:
         """With late_voicemail_window_s=0, HUMAN ignores late machine events."""
         bus = EventBus()
@@ -73,7 +70,6 @@ class TestLateVoicemailDetection:
         finally:
             sm.stop()
 
-    @pytest.mark.asyncio
     async def test_late_voicemail_emits_state_change(self) -> None:
         """HUMAN → VOICEMAIL transition emits CallStateChanged."""
         bus = EventBus()
@@ -95,7 +91,6 @@ class TestLateVoicemailDetection:
         finally:
             sm.stop()
 
-    @pytest.mark.asyncio
     async def test_late_voicemail_window_cancelled_on_call_end(self) -> None:
         """CallEnded cancels the late voicemail window."""
         bus = EventBus()
@@ -114,7 +109,6 @@ class TestLateVoicemailDetection:
         finally:
             sm.stop()
 
-    @pytest.mark.asyncio
     async def test_late_voicemail_respects_fused_voicemail(self) -> None:
         """With expect_fused_voicemail=True, raw AMD events are still ignored."""
         bus = EventBus()
@@ -140,7 +134,6 @@ class TestLateVoicemailDetection:
 
 
 class TestVoicemailPickupDetection:
-    @pytest.mark.asyncio
     async def test_voicemail_to_human_on_conversational_stt(self) -> None:
         """Conversational STTFinal during VOICEMAIL transitions to HUMAN."""
         bus = EventBus()
@@ -157,7 +150,6 @@ class TestVoicemailPickupDetection:
         finally:
             sm.stop()
 
-    @pytest.mark.asyncio
     async def test_voicemail_pickup_ignored_after_window_expires(self) -> None:
         """After the pickup window closes, conversational STT stays in VOICEMAIL."""
         bus = EventBus()
@@ -175,7 +167,6 @@ class TestVoicemailPickupDetection:
         finally:
             sm.stop()
 
-    @pytest.mark.asyncio
     async def test_voicemail_pickup_disabled_by_default(self) -> None:
         """With voicemail_pickup_window_s=0 (default), VOICEMAIL ignores pickup signals."""
         bus = EventBus()
@@ -190,7 +181,6 @@ class TestVoicemailPickupDetection:
         finally:
             sm.stop()
 
-    @pytest.mark.asyncio
     async def test_voicemail_system_prompt_does_not_trigger_pickup(self) -> None:
         """Voicemail system prompts do not trigger VOICEMAIL → HUMAN."""
         bus = EventBus()
@@ -207,7 +197,6 @@ class TestVoicemailPickupDetection:
         finally:
             sm.stop()
 
-    @pytest.mark.asyncio
     @pytest.mark.parametrize(
         "text",
         [
@@ -239,7 +228,6 @@ class TestVoicemailPickupDetection:
         finally:
             sm.stop()
 
-    @pytest.mark.asyncio
     async def test_missing_track_stt_ignored_during_voicemail(self) -> None:
         """Untracked STTFinal events do not trigger VOICEMAIL → HUMAN."""
         bus = EventBus()
@@ -256,7 +244,6 @@ class TestVoicemailPickupDetection:
         finally:
             sm.stop()
 
-    @pytest.mark.asyncio
     async def test_outbound_track_stt_ignored_during_voicemail(self) -> None:
         """Bot's own speech (outbound track) does not trigger pickup."""
         bus = EventBus()
@@ -275,7 +262,6 @@ class TestVoicemailPickupDetection:
             sm.stop()
 
     @pytest.mark.parametrize("track", ["inbound", "inbound_track", "caller", "INBOUND"])
-    @pytest.mark.asyncio
     async def test_whitelisted_inbound_tracks_trigger_pickup(self, track: str) -> None:
         """Every trusted inbound-track label (case-insensitive) reaches pickup.
 
@@ -297,7 +283,6 @@ class TestVoicemailPickupDetection:
         finally:
             sm.stop()
 
-    @pytest.mark.asyncio
     async def test_voicemail_pickup_emits_state_change(self) -> None:
         """VOICEMAIL → HUMAN transition emits CallStateChanged."""
         bus = EventBus()
@@ -321,7 +306,6 @@ class TestVoicemailPickupDetection:
         finally:
             sm.stop()
 
-    @pytest.mark.asyncio
     async def test_gate_reopens_on_voicemail_to_human(self) -> None:
         """Classification gate reopens when VOICEMAIL transitions to HUMAN."""
         bus = EventBus()
@@ -347,7 +331,6 @@ class TestVoicemailPickupDetection:
         finally:
             sm.stop()
 
-    @pytest.mark.asyncio
     async def test_voicemail_to_human_via_voicemail_detected_event(self) -> None:
         """VoicemailDetected(result='human') during VOICEMAIL transitions to HUMAN."""
         bus = EventBus()
@@ -364,7 +347,6 @@ class TestVoicemailPickupDetection:
         finally:
             sm.stop()
 
-    @pytest.mark.asyncio
     async def test_voicemail_pickup_raw_amd_ignored_with_fusion(self) -> None:
         """With expect_fused_voicemail=True, raw AMD human events are ignored."""
         bus = EventBus()
@@ -385,7 +367,6 @@ class TestVoicemailPickupDetection:
         finally:
             sm.stop()
 
-    @pytest.mark.asyncio
     async def test_voicemail_pickup_window_cancelled_on_call_end(self) -> None:
         """CallEnded cancels the voicemail pickup window."""
         bus = EventBus()
@@ -404,7 +385,6 @@ class TestVoicemailPickupDetection:
         finally:
             sm.stop()
 
-    @pytest.mark.asyncio
     async def test_roundtrip_human_voicemail_human(self) -> None:
         """HUMAN → VOICEMAIL (late) → HUMAN (pickup) roundtrip works."""
         bus = EventBus()

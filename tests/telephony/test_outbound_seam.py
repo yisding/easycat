@@ -110,7 +110,6 @@ class TestManagerDefaultsToTwilioClient:
 
 
 class TestInjectedClientPlacement:
-    @pytest.mark.asyncio
     async def test_place_call_and_hangup_drive_the_injected_client(self) -> None:
         bus = EventBus()
         client = _FakeOutboundClient()
@@ -243,7 +242,6 @@ class TestTelnyxOutboundClientRouting:
             client_factory=lambda: fake,
         )
 
-    @pytest.mark.asyncio
     async def test_dial_routes_to_control_client(self) -> None:
         fake = _FakeTelnyxControl()
         client = self._make_owner_client(fake)
@@ -254,7 +252,6 @@ class TestTelnyxOutboundClientRouting:
         assert response == {"data": {"call_control_id": "CC-DIAL"}}
         assert fake.closed is True
 
-    @pytest.mark.asyncio
     async def test_hangup_routes_to_control_client(self) -> None:
         fake = _FakeTelnyxControl()
         client = self._make_owner_client(fake)
@@ -309,7 +306,6 @@ class TestTelnyxOutboundClientRouting:
 
         assert fake.hangups == ["CC7"]
 
-    @pytest.mark.asyncio
     async def test_sync_create_from_async_context_raises_clear_error(self) -> None:
         fake = _FakeTelnyxControl()
         client = self._make_owner_client(fake)
@@ -317,7 +313,6 @@ class TestTelnyxOutboundClientRouting:
         with pytest.raises(RuntimeError, match="sync facade.*owner\\.dial"):
             client.calls.create(to="+1", from_="+2")
 
-    @pytest.mark.asyncio
     async def test_sync_update_from_async_context_raises_clear_error(self) -> None:
         fake = _FakeTelnyxControl()
         client = self._make_owner_client(fake)
@@ -464,7 +459,6 @@ class _NullTelnyxWebSocket:
         return None
 
 
-@pytest.mark.asyncio
 async def test_streamed_dial_start_frame_drives_outbound_state_machine() -> None:
     """The client_state a Dial embeds must make its media stream outbound (gh 1157).
 
@@ -523,7 +517,6 @@ async def test_streamed_dial_start_frame_drives_outbound_state_machine() -> None
 
 
 class TestEmitTelnyxCallEvent:
-    @pytest.mark.asyncio
     async def test_answered_envelope_emits_neutral_event(self) -> None:
         bus = EventBus()
         emitted: list[Any] = []
@@ -538,7 +531,6 @@ class TestEmitTelnyxCallEvent:
         assert event.call_sid == "CC9"
         assert len(emitted) == 1
 
-    @pytest.mark.asyncio
     async def test_initiated_envelope_carries_parties(self) -> None:
         bus = EventBus()
         emitted: list[Any] = []
@@ -555,7 +547,6 @@ class TestEmitTelnyxCallEvent:
         assert isinstance(event, CallInitiated)
         assert (event.to, event.from_) == ("+1555", "+1999")
 
-    @pytest.mark.asyncio
     async def test_unsupported_event_emits_nothing(self) -> None:
         bus = EventBus()
 

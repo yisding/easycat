@@ -179,7 +179,6 @@ def test_websocket_transports_share_wire_protocol_methods(method_name: str):
     )
 
 
-@pytest.mark.asyncio
 async def test_replaced_websocket_drops_prior_connection_resampler_tail(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -221,7 +220,6 @@ def test_connection_transport_handles_start_and_stop_control_messages(
     assert "Client sent stop signal" in caplog.messages
 
 
-@pytest.mark.asyncio
 async def test_connection_transport_ready_disconnect_is_not_raised():
     transport = WebSocketConnectionTransport(_ClosingReadyWebSocket())  # type: ignore[arg-type]
 
@@ -233,7 +231,6 @@ async def test_connection_transport_ready_disconnect_is_not_raised():
     assert transport._in_queue.get_nowait() is None
 
 
-@pytest.mark.asyncio
 async def test_connection_receive_loop_attaches_to_transport_scope():
     class _ConnectedWebSocket:
         def __init__(self) -> None:
@@ -281,7 +278,6 @@ async def test_connection_receive_loop_attaches_to_transport_scope():
     assert ws.close_calls == 1
 
 
-@pytest.mark.asyncio
 async def test_connection_transport_clear_audio_close_race_is_not_raised():
     transport = WebSocketConnectionTransport(_ClosingReadyWebSocket())  # type: ignore[arg-type]
     transport._connected = True
@@ -300,7 +296,6 @@ def test_connection_transport_ignores_large_integer_control_message():
     assert transport._audio_format.sample_rate == 24000
 
 
-@pytest.mark.asyncio
 async def test_connection_transport_connect_cancellation_keeps_socket_for_disconnect():
     ws = _BlockingReadyWebSocket()
     transport = WebSocketConnectionTransport(ws)  # type: ignore[arg-type]
@@ -318,7 +313,6 @@ async def test_connection_transport_connect_cancellation_keeps_socket_for_discon
     assert transport._ws is None
 
 
-@pytest.mark.asyncio
 async def test_connection_transport_ready_error_keeps_socket_for_disconnect():
     ws = _FailingReadyWebSocket()
     transport = WebSocketConnectionTransport(ws)  # type: ignore[arg-type]
@@ -333,7 +327,6 @@ async def test_connection_transport_ready_error_keeps_socket_for_disconnect():
     assert transport._ws is None
 
 
-@pytest.mark.asyncio
 async def test_connection_transport_concurrent_connects_share_ready_failure():
     class _DeferredFailingReadyWebSocket:
         def __init__(self) -> None:
@@ -373,7 +366,6 @@ async def test_connection_transport_concurrent_connects_share_ready_failure():
     assert ws.closed is True
 
 
-@pytest.mark.asyncio
 async def test_connection_transport_concurrent_disconnects_share_close_failure():
     class _BlockingFailOnceCloseWebSocket:
         def __init__(self) -> None:
@@ -419,7 +411,6 @@ async def test_connection_transport_concurrent_disconnects_share_close_failure()
     assert transport._disconnect_cleanup_error is None
 
 
-@pytest.mark.asyncio
 async def test_connection_transport_disconnect_follower_cancellation_is_shielded():
     class _BlockingCloseWebSocket:
         def __init__(self) -> None:
@@ -455,7 +446,6 @@ async def test_connection_transport_disconnect_follower_cancellation_is_shielded
     assert transport._ws is None
 
 
-@pytest.mark.asyncio
 async def test_connection_transport_disconnect_emit_observer_does_not_join_itself():
     class _BlockingCloseWebSocket:
         def __init__(self) -> None:
@@ -486,7 +476,6 @@ async def test_connection_transport_disconnect_emit_observer_does_not_join_itsel
     assert transport._ws is None
 
 
-@pytest.mark.asyncio
 async def test_connection_transport_emit_observer_can_initiate_disconnect():
     ws = _TrackingCloseWebSocket()
     transport = WebSocketConnectionTransport(ws)  # type: ignore[arg-type]
@@ -501,7 +490,6 @@ async def test_connection_transport_emit_observer_can_initiate_disconnect():
     assert transport._ws is None
 
 
-@pytest.mark.asyncio
 async def test_connection_transport_retries_failed_socket_close() -> None:
     ws = _FailOnceClosingWebSocket()
     transport = WebSocketConnectionTransport(ws)  # type: ignore[arg-type]
@@ -523,7 +511,6 @@ async def test_connection_transport_retries_failed_socket_close() -> None:
     assert transport._disconnect_cleanup_error is None
 
 
-@pytest.mark.asyncio
 async def test_connection_disconnect_preserves_caller_cancellation_and_cleanup_ownership() -> None:
     ws = _TrackingCloseWebSocket()
     transport = WebSocketConnectionTransport(ws)  # type: ignore[arg-type]
@@ -560,7 +547,6 @@ async def test_connection_disconnect_preserves_caller_cancellation_and_cleanup_o
     assert transport._disconnect_cleanup_error is None
 
 
-@pytest.mark.asyncio
 async def test_server_websocket_transports_disable_compression(monkeypatch: pytest.MonkeyPatch):
     calls: list[dict[str, object]] = []
 
@@ -591,7 +577,6 @@ async def test_server_websocket_transports_disable_compression(monkeypatch: pyte
         await transport.disconnect()
 
 
-@pytest.mark.asyncio
 async def test_concurrent_server_connects_publish_one_listener(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -635,7 +620,6 @@ async def test_concurrent_server_connects_publish_one_listener(
     assert listeners[0].close_calls == 1
 
 
-@pytest.mark.asyncio
 async def test_server_disconnect_retains_failed_client_close_for_retry() -> None:
     transport = WebSocketTransport(WebSocketTransportConfig())
     client = _FailOnceClosingWebSocket()
@@ -658,7 +642,6 @@ async def test_server_disconnect_retains_failed_client_close_for_retry() -> None
     assert transport._ws is None
 
 
-@pytest.mark.asyncio
 async def test_server_disconnect_treats_internal_client_cancel_as_retryable_failure() -> None:
     transport = WebSocketTransport(WebSocketTransportConfig())
     client = _CancelOnceClosingWebSocket()
@@ -685,7 +668,6 @@ async def test_server_disconnect_treats_internal_client_cancel_as_retryable_fail
     assert transport._disconnect_cleanup_error is None
 
 
-@pytest.mark.asyncio
 async def test_server_disconnect_invalidates_socket_lease_before_base_clears_pointer() -> None:
     transport = WebSocketTransport(WebSocketTransportConfig())
     client = _TrackingCloseWebSocket()
@@ -701,7 +683,6 @@ async def test_server_disconnect_invalidates_socket_lease_before_base_clears_poi
     assert transport._connection_epoch.capture().value is None
 
 
-@pytest.mark.asyncio
 async def test_server_disconnect_preserves_client_close_caller_cancel_for_retry() -> None:
     transport = WebSocketTransport(WebSocketTransportConfig())
     client = _BlockingFirstCloseWebSocket()
@@ -725,7 +706,6 @@ async def test_server_disconnect_preserves_client_close_caller_cancel_for_retry(
     assert transport._ws is None
 
 
-@pytest.mark.asyncio
 async def test_interrupted_server_wait_blocks_connect_and_retries_exact_cleanup() -> None:
     class _InterruptibleCloseServer:
         def __init__(self) -> None:
@@ -787,7 +767,6 @@ async def test_interrupted_server_wait_blocks_connect_and_retries_exact_cleanup(
     await root.drain_cohort(signal)
 
 
-@pytest.mark.asyncio
 async def test_internal_server_wait_cancel_ignores_preexisting_caller_cancel_count() -> None:
     class _CancelOnceWaitServer:
         def __init__(self) -> None:
@@ -837,7 +816,6 @@ async def test_internal_server_wait_cancel_ignores_preexisting_caller_cancel_cou
     assert transport._disconnect_cleanup_error is None
 
 
-@pytest.mark.asyncio
 async def test_interrupted_diagnostic_drain_is_retained_for_disconnect_retry() -> None:
     transport = WebSocketTransport(WebSocketTransportConfig())
     root = RuntimeScope.create_root(
@@ -899,7 +877,6 @@ async def test_interrupted_diagnostic_drain_is_retained_for_disconnect_retry() -
     await root.drain_cohort(signal)
 
 
-@pytest.mark.asyncio
 async def test_internal_diagnostic_cancel_ignores_preexisting_caller_cancel_count() -> None:
     transport = WebSocketTransport(WebSocketTransportConfig())
     transport._connected = True
@@ -944,7 +921,6 @@ async def test_internal_diagnostic_cancel_ignores_preexisting_caller_cancel_coun
     assert transport._disconnect_cleanup_error is None
 
 
-@pytest.mark.asyncio
 async def test_disconnect_queued_behind_connect_closes_late_browser_forwarder(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -983,7 +959,6 @@ async def test_disconnect_queued_behind_connect_closes_late_browser_forwarder(
 class TestWebSocketTransport(_UsesPytestTcpPortFactory):
     """Tests for WebSocketTransport with a real test client."""
 
-    @pytest.mark.asyncio
     async def test_connect_disconnect(self):
         port = self._unused_port()
         config = WebSocketTransportConfig(host="127.0.0.1", port=port)
@@ -996,7 +971,6 @@ class TestWebSocketTransport(_UsesPytestTcpPortFactory):
         await transport.disconnect()
         assert not transport.is_connected
 
-    @pytest.mark.asyncio
     async def test_default_host_accepts_loopback_client(self):
         port = self._unused_port()
         config = WebSocketTransportConfig(port=port)
@@ -1010,7 +984,6 @@ class TestWebSocketTransport(_UsesPytestTcpPortFactory):
         finally:
             await transport.disconnect()
 
-    @pytest.mark.asyncio
     async def test_server_rejects_message_over_wire_size_limit(self):
         port = self._unused_port()
         transport = WebSocketTransport(WebSocketTransportConfig(host="127.0.0.1", port=port))
@@ -1027,7 +1000,6 @@ class TestWebSocketTransport(_UsesPytestTcpPortFactory):
         finally:
             await transport.disconnect()
 
-    @pytest.mark.asyncio
     async def test_send_receive_audio(self):
         """Client sends audio, server yields it via receive_audio."""
         port = self._unused_port()
@@ -1061,7 +1033,6 @@ class TestWebSocketTransport(_UsesPytestTcpPortFactory):
         assert len(received_chunks) == 3
         assert all(len(c.data) == 320 for c in received_chunks)
 
-    @pytest.mark.asyncio
     async def test_server_sends_audio_to_client(self):
         """Server sends audio chunk, client receives binary frame."""
         port = self._unused_port()
@@ -1085,7 +1056,6 @@ class TestWebSocketTransport(_UsesPytestTcpPortFactory):
 
         await transport.disconnect()
 
-    @pytest.mark.asyncio
     async def test_clear_audio_sends_client_playback_reset(self):
         port = self._unused_port()
         transport = WebSocketTransport(WebSocketTransportConfig(host="127.0.0.1", port=port))
@@ -1103,7 +1073,6 @@ class TestWebSocketTransport(_UsesPytestTcpPortFactory):
         finally:
             await transport.disconnect()
 
-    @pytest.mark.asyncio
     async def test_server_forwards_session_events_as_json_text_frames(self):
         """Session events reach the browser as JSON control messages."""
         from easycat.events import STTFinal
@@ -1132,7 +1101,6 @@ class TestWebSocketTransport(_UsesPytestTcpPortFactory):
         # Teardown unsubscribes the forwarder; later emits must not raise.
         await bus.emit(STTFinal(text="late", turn_id="t2"))
 
-    @pytest.mark.asyncio
     async def test_control_message_config(self):
         """Client can send a config control message to negotiate format."""
         port = self._unused_port()
@@ -1148,7 +1116,6 @@ class TestWebSocketTransport(_UsesPytestTcpPortFactory):
 
         await transport.disconnect()
 
-    @pytest.mark.asyncio
     async def test_invalid_sample_rate_config_is_ignored(self):
         """Invalid config messages must not poison the negotiated audio format."""
         transport = WebSocketTransport()
@@ -1165,7 +1132,6 @@ class TestWebSocketTransport(_UsesPytestTcpPortFactory):
         transport._handle_control_message(json.dumps({"type": "config", "sample_rate": 44100}))
         assert transport._audio_format.sample_rate == 44100
 
-    @pytest.mark.asyncio
     async def test_client_disconnect_signals_end(self):
         """When client disconnects, receive_audio iterator should end."""
         port = self._unused_port()
@@ -1192,7 +1158,6 @@ class TestWebSocketTransport(_UsesPytestTcpPortFactory):
 
         await transport.disconnect()
 
-    @pytest.mark.asyncio
     async def test_audio_format_resets_after_client_disconnect(self):
         """Negotiated audio format resets to default when client disconnects."""
         port = self._unused_port()
@@ -1213,7 +1178,6 @@ class TestWebSocketTransport(_UsesPytestTcpPortFactory):
 
         await transport.disconnect()
 
-    @pytest.mark.asyncio
     async def test_rejects_second_client(self):
         """Only one client at a time is allowed."""
         port = self._unused_port()
@@ -1232,7 +1196,6 @@ class TestWebSocketTransport(_UsesPytestTcpPortFactory):
 
         await transport.disconnect()
 
-    @pytest.mark.asyncio
     async def test_wait_for_client_waits_for_new_connection_after_disconnect(self):
         """wait_for_client should not stay set after a client disconnects."""
         port = self._unused_port()

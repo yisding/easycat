@@ -91,7 +91,6 @@ class _FakeWebSocket:
         return None
 
 
-@pytest.mark.asyncio
 async def test_twilio_session_action_missing_sdk_install_hint() -> None:
     executor = TwilioSessionActionExecutor(
         TwilioSessionActionConfig(account_sid="AC123", auth_token="token")
@@ -136,7 +135,6 @@ def test_twilio_webhook_signature_validation_groups_duplicate_form_values() -> N
     )
 
 
-@pytest.mark.asyncio
 async def test_twilio_transfer_action_updates_call_with_twiml() -> None:
     client = _FakeTwilioClient()
     executor = TwilioSessionActionExecutor(TwilioSessionActionConfig(client=client))
@@ -158,7 +156,6 @@ async def test_twilio_transfer_action_updates_call_with_twiml() -> None:
     assert "ww1234" in twiml
 
 
-@pytest.mark.asyncio
 async def test_twilio_dtmf_action_inserts_delays() -> None:
     client = _FakeTwilioClient()
     executor = TwilioSessionActionExecutor(TwilioSessionActionConfig(client=client))
@@ -170,7 +167,6 @@ async def test_twilio_dtmf_action_inserts_delays() -> None:
     assert 'digits="1W2W3"' in client.calls.updater.updates[0]["twiml"]
 
 
-@pytest.mark.asyncio
 async def test_twilio_dtmf_action_requests_stop_because_update_ends_the_stream() -> None:
     """A Twilio call update replaces ``<Connect><Stream>``: the session must stop.
 
@@ -196,7 +192,6 @@ def test_apply_inter_digit_delay_clamps_large_delay() -> None:
     assert digits == "1" + ("W" * 10) + "2"
 
 
-@pytest.mark.asyncio
 async def test_twilio_connection_transport_session_action_uses_start_call_sid() -> None:
     client = _FakeTwilioClient()
     transport = TwilioConnectionTransport(_FakeWebSocket())
@@ -222,7 +217,6 @@ async def test_twilio_connection_transport_session_action_uses_start_call_sid() 
     assert 'digits="9"' in client.calls.updater.updates[0]["twiml"]
 
 
-@pytest.mark.asyncio
 async def test_twilio_sms_action_uses_configured_from_number() -> None:
     client = _FakeTwilioClient()
     executor = TwilioSessionActionExecutor(
@@ -287,7 +281,6 @@ def test_twilio_dtmf_mode_defaults_to_rest() -> None:
     assert TWILIO_DTMF_MODES == ("rest", "in_band", "auto")
 
 
-@pytest.mark.asyncio
 async def test_default_rest_mode_ignores_a_tone_capable_session() -> None:
     """The REST default is unchanged even when the session could play tones."""
     client = _FakeTwilioClient()
@@ -307,7 +300,6 @@ async def test_default_rest_mode_ignores_a_tone_capable_session() -> None:
     assert 'digits="12"' in client.calls.updater.updates[0]["twiml"]
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize("mode", ["in_band", "auto"])
 async def test_in_band_dtmf_keeps_the_session_and_skips_rest(mode: TwilioDTMFMode) -> None:
     tones = DTMFToneConfig(tone_ms=80)
@@ -340,7 +332,6 @@ async def test_in_band_dtmf_keeps_the_session_and_skips_rest(mode: TwilioDTMFMod
     }
 
 
-@pytest.mark.asyncio
 async def test_in_band_dtmf_never_touches_a_configured_rest_client() -> None:
     executor = TwilioSessionActionExecutor(
         TwilioSessionActionConfig(client=_ExplodingClient(), dtmf_mode="in_band")
@@ -351,7 +342,6 @@ async def test_in_band_dtmf_never_touches_a_configured_rest_client() -> None:
     assert result.metadata["delivery"] == "in_band"
 
 
-@pytest.mark.asyncio
 async def test_in_band_dtmf_without_waiting_reports_sent() -> None:
     executor = TwilioSessionActionExecutor(
         TwilioSessionActionConfig(dtmf_mode="in_band", dtmf_wait_for_playback=False)
@@ -365,7 +355,6 @@ async def test_in_band_dtmf_without_waiting_reports_sent() -> None:
     assert not session.playbacks[0].done()
 
 
-@pytest.mark.asyncio
 async def test_in_band_dtmf_unconfirmed_playback_counts_as_completed(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
@@ -383,7 +372,6 @@ async def test_in_band_dtmf_unconfirmed_playback_counts_as_completed(
     assert not any("5" in message for message in caplog.messages)
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize("outcome", ["estimated", "played"])
 async def test_in_band_dtmf_reports_the_playback_outcome(outcome: str) -> None:
     executor = TwilioSessionActionExecutor(TwilioSessionActionConfig(dtmf_mode="auto"))
@@ -393,7 +381,6 @@ async def test_in_band_dtmf_reports_the_playback_outcome(outcome: str) -> None:
     assert result.metadata["playback"] == outcome
 
 
-@pytest.mark.asyncio
 async def test_in_band_dtmf_disconnect_raises() -> None:
     executor = TwilioSessionActionExecutor(TwilioSessionActionConfig(dtmf_mode="in_band"))
 
@@ -401,7 +388,6 @@ async def test_in_band_dtmf_disconnect_raises() -> None:
         await executor.execute(_FakeToneSession("disconnected"), SendDTMFAction(digits="1"))
 
 
-@pytest.mark.asyncio
 async def test_in_band_mode_fails_closed_without_play_dtmf_tones() -> None:
     client = _FakeTwilioClient()
     executor = TwilioSessionActionExecutor(
@@ -414,7 +400,6 @@ async def test_in_band_mode_fails_closed_without_play_dtmf_tones() -> None:
     assert client.calls.updater.updates == []
 
 
-@pytest.mark.asyncio
 async def test_auto_mode_falls_back_to_rest_with_a_warning(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
@@ -438,7 +423,6 @@ async def test_auto_mode_falls_back_to_rest_with_a_warning(
     assert 'digits="1W2W3"' in client.calls.updater.updates[0]["twiml"]
 
 
-@pytest.mark.asyncio
 async def test_auto_mode_sends_an_over_long_sequence_over_rest(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
@@ -465,7 +449,6 @@ async def test_auto_mode_sends_an_over_long_sequence_over_rest(
     assert digits not in caplog.text
 
 
-@pytest.mark.asyncio
 async def test_auto_mode_uses_the_configured_tone_limit() -> None:
     tones = DTMFToneConfig(max_total_ms=600_000)
     client = _FakeTwilioClient()
@@ -497,7 +480,6 @@ class _RenderCheckingSession(_FakeToneSession):
         return await super().play_dtmf_tones(digits, **kwargs)
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize("delay", [1000.0, Decimal(1000)], ids=["float", "decimal"])
 @pytest.mark.parametrize("mode", ["in_band", "auto"])
 async def test_in_band_dtmf_rounds_a_float_delay_the_renderer_would_reject(
@@ -526,7 +508,6 @@ async def test_in_band_dtmf_rounds_a_float_delay_the_renderer_would_reject(
     assert client.calls.updater.updates == []
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize("delay", [1000.0, Decimal(1000)], ids=["float", "decimal"])
 async def test_auto_mode_checks_the_tone_limit_for_a_float_delay(delay: object) -> None:
     client = _FakeTwilioClient()
@@ -545,7 +526,6 @@ async def test_auto_mode_checks_the_tone_limit_for_a_float_delay(delay: object) 
     assert len(client.calls.updater.updates) == 1
 
 
-@pytest.mark.asyncio
 async def test_auto_mode_does_not_retry_over_rest_after_a_play_error() -> None:
     """Playback errors may follow sent frames, so auto never re-sends over REST."""
 
@@ -564,7 +544,6 @@ async def test_auto_mode_does_not_retry_over_rest_after_a_play_error() -> None:
     assert client.calls.updater.updates == []
 
 
-@pytest.mark.asyncio
 async def test_in_band_mode_still_fails_closed_on_an_over_long_sequence() -> None:
     class _RenderingSession(_FakeToneSession):
         async def play_dtmf_tones(self, digits: str, **kwargs: Any) -> DTMFTonePlayback:
@@ -583,7 +562,6 @@ async def test_in_band_mode_still_fails_closed_on_an_over_long_sequence() -> Non
     assert client.calls.updater.updates == []
 
 
-@pytest.mark.asyncio
 async def test_in_band_dtmf_propagates_play_errors() -> None:
     class _RejectingSession(_FakeToneSession):
         async def play_dtmf_tones(self, digits: str, **kwargs: Any) -> DTMFTonePlayback:
@@ -614,7 +592,6 @@ def test_twilio_dtmf_config_validation(overrides: dict[str, Any], error: type[Ex
         TwilioSessionActionConfig(**overrides)
 
 
-@pytest.mark.asyncio
 async def test_executor_revalidates_a_mutated_dtmf_config() -> None:
     config = TwilioSessionActionConfig(client=_FakeTwilioClient())
     executor = TwilioSessionActionExecutor(config)

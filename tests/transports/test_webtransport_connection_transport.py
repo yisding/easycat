@@ -59,13 +59,11 @@ class TestWebTransportConnectionTransport:
     def test_default_wire_audio_format_remains_valid(self) -> None:
         assert WebTransportTransportConfig().audio_format == PCM16_MONO_16K
 
-    @pytest.mark.asyncio
     async def test_send_audio_returns_false_when_not_connected(self) -> None:
         t = _build_connection_transport()
         result = await t.send_audio(AudioChunk(data=b"\x00\x00", format=PCM16_MONO_16K))
         assert result is False
 
-    @pytest.mark.asyncio
     async def test_connect_failure_rolls_back_before_retry_is_allowed(self) -> None:
         t = _build_connection_transport()
         session = t._session
@@ -90,7 +88,6 @@ class TestWebTransportConnectionTransport:
         assert t._connected is True
         await t.disconnect()
 
-    @pytest.mark.asyncio
     async def test_connect_preserves_startup_error_when_owned_rollback_fails(self) -> None:
         t = _build_connection_transport()
         session = t._session
@@ -119,7 +116,6 @@ class TestWebTransportConnectionTransport:
         assert t._session_stop_pending is False
         assert t._disconnect_cleanup_error is None
 
-    @pytest.mark.asyncio
     @pytest.mark.parametrize("cancel_count", [1, 2])
     async def test_connect_rollback_preserves_new_caller_cancellation(
         self,
@@ -154,7 +150,6 @@ class TestWebTransportConnectionTransport:
         assert t._session_stop_pending is False
         assert t._disconnect_cleanup_error is None
 
-    @pytest.mark.asyncio
     async def test_disconnect_preserves_caller_cancellation_while_reaping_writer(self) -> None:
         t = _build_connection_transport()
         session = t._session
@@ -195,7 +190,6 @@ class TestWebTransportConnectionTransport:
         assert t._connection_close_pending is False
         assert t._disconnect_cleanup_error is None
 
-    @pytest.mark.asyncio
     async def test_writer_uses_attached_transport_scope(self) -> None:
         transport = _build_connection_transport()
         root = RuntimeScope.create_root(
@@ -217,7 +211,6 @@ class TestWebTransportConnectionTransport:
 
         assert not root.tasks("webtransport_writer")
 
-    @pytest.mark.asyncio
     async def test_standalone_writer_releases_local_runtime_root(self) -> None:
         transport = _build_connection_transport()
         session = transport._session
@@ -232,7 +225,6 @@ class TestWebTransportConnectionTransport:
         assert session._writer_tasks.scope is None
         assert session._writer_tasks.owns_root is False
 
-    @pytest.mark.asyncio
     async def test_connected_writer_promotes_into_attached_transport_scope(self) -> None:
         transport = _build_connection_transport()
         session = transport._session
@@ -256,7 +248,6 @@ class TestWebTransportConnectionTransport:
 
         assert standalone.state.value == "closed"
 
-    @pytest.mark.asyncio
     async def test_clear_audio_drains_outbound_queue(self) -> None:
         t = _build_connection_transport()
         await t.connect()
@@ -269,7 +260,6 @@ class TestWebTransportConnectionTransport:
         finally:
             await t.disconnect()
 
-    @pytest.mark.asyncio
     async def test_send_audio_returns_false_when_queue_full(self) -> None:
         t = WebTransportConnectionTransport(
             config=WebTransportTransportConfig(outbound_max_pending=2),
@@ -286,7 +276,6 @@ class TestWebTransportConnectionTransport:
         finally:
             await t.disconnect()
 
-    @pytest.mark.asyncio
     async def test_large_audio_chunk_cannot_bypass_quic_send_buffer_high_water(self) -> None:
         """One giant TTS chunk must be fragmented before reaching aioquic.
 
@@ -325,7 +314,6 @@ class TestWebTransportConnectionTransport:
         finally:
             await t.disconnect()
 
-    @pytest.mark.asyncio
     async def test_disconnect_enqueues_sentinel(self) -> None:
         t = _build_connection_transport()
         await t.connect()
@@ -335,7 +323,6 @@ class TestWebTransportConnectionTransport:
             chunks.append(c)
         assert chunks == []
 
-    @pytest.mark.asyncio
     async def test_disconnect_cleanup_failures_are_best_effort_and_retryable(self) -> None:
         t = _build_connection_transport()
         await t.connect()
@@ -383,7 +370,6 @@ class TestWebTransportConnectionTransport:
         assert t._connection_close_pending is False
         assert t._disconnect_cleanup_error is None
 
-    @pytest.mark.asyncio
     async def test_disconnect_retries_real_protocol_close_failure(self) -> None:
         t = _build_connection_transport()
         await t.connect()
@@ -407,7 +393,6 @@ class TestWebTransportConnectionTransport:
         assert t._connection_close_pending is False
         assert t._disconnect_cleanup_error is None
 
-    @pytest.mark.asyncio
     async def test_disconnect_retries_diagnostic_only_cleanup_failure(self) -> None:
         t = _build_connection_transport()
         await t.connect()
@@ -437,7 +422,6 @@ class TestWebTransportConnectionTransport:
         await t.connect()
         await t.disconnect()
 
-    @pytest.mark.asyncio
     async def test_wait_closed_resolves_on_disconnect(self) -> None:
         t = _build_connection_transport()
         await t.connect()
@@ -445,7 +429,6 @@ class TestWebTransportConnectionTransport:
         await t.disconnect()
         await wait_task
 
-    @pytest.mark.asyncio
     async def test_clear_audio_resets_in_flight_quic_stream(self) -> None:
         """``clear_audio`` must reset the QUIC audio stream, not just the app queue."""
         t = _build_connection_transport()
@@ -466,7 +449,6 @@ class TestWebTransportConnectionTransport:
         finally:
             await t.disconnect()
 
-    @pytest.mark.asyncio
     async def test_send_audio_returns_false_after_disconnect(self) -> None:
         t = _build_connection_transport()
         await t.connect()
@@ -474,7 +456,6 @@ class TestWebTransportConnectionTransport:
         result = await t.send_audio(AudioChunk(data=b"\x00\x00", format=PCM16_MONO_16K))
         assert result is False
 
-    @pytest.mark.asyncio
     async def test_connect_preserves_frames_fed_before_connect(self) -> None:
         """Regression: mic frames the aioquic protocol enqueues between
         session-accept and the task-scheduled ``connect()`` must survive.
@@ -493,7 +474,6 @@ class TestWebTransportConnectionTransport:
         finally:
             await t.disconnect()
 
-    @pytest.mark.asyncio
     async def test_force_close_terminates_quic_before_connect(self) -> None:
         """Regression: overflow rejection must actively close the QUIC
         connection.  ``disconnect()`` early-returns pre-``connect()`` so it
@@ -517,7 +497,6 @@ class TestWebTransportConnectionTransport:
             chunks.append(c)
         assert chunks == []
 
-    @pytest.mark.asyncio
     async def test_force_close_wakes_consumers_when_quic_close_raises(self) -> None:
         t = _build_connection_transport()
         session = t._session
@@ -531,7 +510,6 @@ class TestWebTransportConnectionTransport:
         assert await t._in_queue.get() is None
         assert await t._out_queue.get() is None
 
-    @pytest.mark.asyncio
     async def test_connection_lost_marks_disconnected_and_wakes_writer(self) -> None:
         """On QUIC loss the transport must mark itself disconnected (so
         ``send_audio`` stops accepting undeliverable TTS) and still deliver
@@ -570,13 +548,11 @@ class TestWebTransportConnectionTransport:
 
 
 class TestWebTransportTransportConformance:
-    @pytest.mark.asyncio
     async def test_connect_requires_cert_files(self) -> None:
         t = WebTransportTransport()
         with pytest.raises(ValueError, match="certfile and keyfile"):
             await t.connect()
 
-    @pytest.mark.asyncio
     async def test_disconnect_retries_failed_internal_server_cleanup(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -621,7 +597,6 @@ class TestWebTransportTransportConformance:
         assert server.stop_calls == 2
         assert transport._server is None
 
-    @pytest.mark.asyncio
     async def test_concurrent_connects_publish_exactly_one_internal_server(
         self,
         monkeypatch: pytest.MonkeyPatch,
@@ -669,7 +644,6 @@ class TestWebTransportTransportConformance:
         assert transport._connected is True
         await transport.disconnect()
 
-    @pytest.mark.asyncio
     async def test_internal_connection_shares_wrapper_runtime_scope(
         self,
         monkeypatch: pytest.MonkeyPatch,
@@ -737,7 +711,6 @@ class TestWebTransportTransportConformance:
         assert len(outer._emit_scope.children()) == 1
         await outer.disconnect()
 
-    @pytest.mark.asyncio
     async def test_disconnect_waits_for_connect_and_cleans_the_same_server(
         self,
         monkeypatch: pytest.MonkeyPatch,
@@ -784,7 +757,6 @@ class TestWebTransportTransportConformance:
         assert transport._connected is False
         assert transport._server is None
 
-    @pytest.mark.asyncio
     async def test_receive_audio_exits_after_inner_session_ends(self) -> None:
         """When the inner session terminates, the wrapper's ``receive_audio``
         iteration must stop.  ``WebTransportTransport`` delegates directly to
@@ -811,7 +783,6 @@ class TestWebTransportTransportConformance:
         chunks = await asyncio.wait_for(recv_task, timeout=1)
         assert chunks == []
 
-    @pytest.mark.asyncio
     async def test_receive_audio_exits_when_disconnect_precedes_client(self) -> None:
         """If ``disconnect()`` runs before any client arrives, iterating
         ``receive_audio()`` must still exit (not hang on ``_client_connected``).

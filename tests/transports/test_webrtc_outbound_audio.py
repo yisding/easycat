@@ -74,7 +74,6 @@ class TestOutboundAudioSource:
         # Overflow — should not raise, and should report dropped frame.
         assert source.enqueue(bytes(100), original_chunk=chunk) is False
 
-    @pytest.mark.asyncio
     @pytest.mark.skipif(not _HAS_WEBRTC_DEPS, reason="aiortc/aiohttp not installed")
     async def test_recv_produces_silence_when_empty(self):
         source = OutboundAudioSource()
@@ -85,7 +84,6 @@ class TestOutboundAudioSource:
         data = bytes(frame.planes[0])
         assert data == bytes(960 * 2)
 
-    @pytest.mark.asyncio
     @pytest.mark.skipif(not _HAS_WEBRTC_DEPS, reason="aiortc/aiohttp not installed")
     async def test_recv_returns_enqueued_data(self):
         source = OutboundAudioSource()
@@ -98,7 +96,6 @@ class TestOutboundAudioSource:
         actual = bytes(frame.planes[0])
         assert actual == test_data
 
-    @pytest.mark.asyncio
     @pytest.mark.skipif(not _HAS_WEBRTC_DEPS, reason="aiortc/aiohttp not installed")
     async def test_recv_preserves_audio_order_with_remainder(self):
         """Verify that audio chunks larger than one frame don't reorder."""
@@ -140,7 +137,6 @@ class TestOutboundAudioSource:
         assert source._queue.empty()
         assert not source._pending
 
-    @pytest.mark.asyncio
     @pytest.mark.skipif(not _HAS_WEBRTC_DEPS, reason="aiortc/aiohttp not installed")
     async def test_clear_then_recv_produces_silence(self):
         source = OutboundAudioSource()
@@ -170,7 +166,6 @@ class TestOutboundAudioAecReference:
     near-end mic frame (mirroring the LocalTransport fix).
     """
 
-    @pytest.mark.asyncio
     @pytest.mark.skipif(not _HAS_WEBRTC_DEPS, reason="aiortc/aiohttp not installed")
     async def test_drain_matches_delivered_chunks_and_clears(self):
         source = OutboundAudioSource()
@@ -212,7 +207,6 @@ class TestOutboundAudioAecReference:
         # Draining clears the queue.
         assert source.drain_aec_reference_frames() == []
 
-    @pytest.mark.asyncio
     @pytest.mark.skipif(not _HAS_WEBRTC_DEPS, reason="aiortc/aiohttp not installed")
     async def test_recv_schedules_delivery_emit_without_blocking(self):
         """_recv must not await EventBus.emit on the RTP pacing path: the
@@ -244,7 +238,6 @@ class TestOutboundAudioAecReference:
         assert [e.chunk.data for e in delivered] == [played]
         assert not source._emit_tasks  # done-callback discarded it
 
-    @pytest.mark.asyncio
     @pytest.mark.skipif(not _HAS_WEBRTC_DEPS, reason="aiortc/aiohttp not installed")
     async def test_delivery_emits_preserve_chunk_order_with_suspending_handler(self):
         """Off-path emission must stay FIFO: a subscriber that suspends
@@ -279,7 +272,6 @@ class TestOutboundAudioAecReference:
         await source.aclose()
         assert delivered == [chunk_a, chunk_b, chunk_c]
 
-    @pytest.mark.asyncio
     @pytest.mark.skipif(not _HAS_WEBRTC_DEPS, reason="aiortc/aiohttp not installed")
     async def test_aclose_drains_scheduled_emit_tasks(self):
         """Teardown must drain the source's off-RTP-path emit tasks so in-flight
@@ -311,7 +303,6 @@ class TestOutboundAudioAecReference:
         assert [e.chunk.data for e in delivered] == [played]
         assert not source._emit_tasks
 
-    @pytest.mark.asyncio
     async def test_aclose_is_noop_without_pending_tasks(self):
         """aclose() on a source that never scheduled an emit is a safe no-op."""
         source = OutboundAudioSource()
@@ -319,7 +310,6 @@ class TestOutboundAudioAecReference:
         await source.aclose()
         assert not source._emit_tasks
 
-    @pytest.mark.asyncio
     async def test_delivery_backlog_is_bounded_drop_oldest(self):
         """The delivery-event backlog is bounded: overflow drops the oldest
         events while the retained ones keep FIFO order, so a slow subscriber
@@ -343,7 +333,6 @@ class TestOutboundAudioAecReference:
         await source.aclose()
         assert delivered == [i.to_bytes(2, "big") for i in range(5, total)]
 
-    @pytest.mark.asyncio
     async def test_aclose_cancels_hung_delivery_worker(self, monkeypatch):
         """A subscriber that never returns must not hang transport teardown:
         aclose() waits ``_ACLOSE_TIMEOUT_S`` then cancels the drain worker."""
@@ -366,7 +355,6 @@ class TestOutboundAudioAecReference:
         assert not source._emit_tasks
         assert not source._emit_queue
 
-    @pytest.mark.asyncio
     async def test_aclose_hard_bounds_cancellation_resistant_delivery_subscriber(
         self, monkeypatch
     ):
@@ -417,7 +405,6 @@ class TestOutboundAudioAecReference:
             assert not _background_emit_scope().tasks()
             await root.close()
 
-    @pytest.mark.asyncio
     async def test_aclose_is_safe_from_delivery_event_subscriber(self):
         """A delivery callback may tear down its owning transport.
 
@@ -442,7 +429,6 @@ class TestOutboundAudioAecReference:
         await asyncio.sleep(0)
         assert not source._emit_tasks
 
-    @pytest.mark.asyncio
     @pytest.mark.skipif(not _HAS_WEBRTC_DEPS, reason="aiortc/aiohttp not installed")
     async def test_disconnect_drains_outbound_emit_tasks(self):
         """WebRTCTransport.disconnect() must drain the outbound source's own
@@ -477,7 +463,6 @@ class TestOutboundAudioAecReference:
         assert not source._emit_tasks
         assert [e.chunk.data for e in delivered] == [played]
 
-    @pytest.mark.asyncio
     @pytest.mark.skipif(not _HAS_WEBRTC_DEPS, reason="aiortc/aiohttp not installed")
     async def test_clear_keeps_reference_but_drops_pending_audio(self):
         source = OutboundAudioSource()
@@ -508,7 +493,6 @@ class TestOutboundAudioAecReference:
         assert not source._pending
         assert source.drain_aec_reference_frames() == captured
 
-    @pytest.mark.asyncio
     @pytest.mark.skipif(not _HAS_WEBRTC_DEPS, reason="aiortc/aiohttp not installed")
     async def test_silent_recv_after_audio_appends_silence_reference(self):
         """A fully-silent render frame still appends a session-rate silence
@@ -536,7 +520,6 @@ class TestOutboundAudioAecReference:
         assert frames[-1].data == bytes(320 * 2)
         assert frames[-1].format == PCM16_MONO_16K
 
-    @pytest.mark.asyncio
     @pytest.mark.skipif(not _HAS_WEBRTC_DEPS, reason="aiortc/aiohttp not installed")
     async def test_partial_final_frame_pads_silence_reference(self):
         """A rendered frame that is part audio, part padding must record the
@@ -562,7 +545,6 @@ class TestOutboundAudioAecReference:
         assert b"".join(frame.data for frame in frames) == session_data + bytes(160 * 2)
         assert all(frame.format == PCM16_MONO_16K for frame in frames)
 
-    @pytest.mark.asyncio
     @pytest.mark.skipif(not _HAS_WEBRTC_DEPS, reason="aiortc/aiohttp not installed")
     async def test_silent_recv_before_any_audio_appends_nothing(self):
         """Before any audio has played there is no echo and no known session
@@ -584,7 +566,6 @@ class TestOutboundAudioAecReference:
         assert isinstance(frames, list)
         assert frames == []
 
-    @pytest.mark.asyncio
     @pytest.mark.skipif(not _HAS_WEBRTC_DEPS, reason="aiortc/aiohttp not installed")
     async def test_transport_drain_returns_played_reference(self):
         transport = WebRTCTransport()
@@ -605,7 +586,6 @@ class TestOutboundAudioAecReference:
         # Drained.
         assert transport.drain_aec_reference_frames() == []
 
-    @pytest.mark.asyncio
     @pytest.mark.skipif(not _HAS_WEBRTC_DEPS, reason="aiortc/aiohttp not installed")
     async def test_transport_clear_audio_keeps_reference(self):
         transport = WebRTCTransport()

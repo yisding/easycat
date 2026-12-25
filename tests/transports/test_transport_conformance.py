@@ -141,7 +141,6 @@ def test_a_config_and_its_transports_agree_on_echo_cancellation(
 class TestEmitTaskDrain:
     """Fire-and-forget _emit_degraded tasks are drained on disconnect."""
 
-    @pytest.mark.asyncio
     @pytest.mark.parametrize("transport_name", sorted(_make_connection_transports()))
     async def test_disconnect_drains_pending_emit_tasks(self, transport_name):
         from easycat.events import TransportDegraded
@@ -169,7 +168,6 @@ class TestEmitTaskDrain:
 
 
 class TestRemoteFirstDisconnect:
-    @pytest.mark.asyncio
     async def test_websocket_disconnect_releases_resources_after_remote_eof(self):
         release_eof = asyncio.Event()
         ws = _RemoteEOFWebSocket(release_eof=release_eof)
@@ -211,7 +209,6 @@ class TestRemoteFirstDisconnect:
         await transport.disconnect()
         assert ws.close_calls == 0
 
-    @pytest.mark.asyncio
     async def test_twilio_disconnect_releases_resources_after_remote_eof(self):
         ws = _RemoteEOFWebSocket((_twilio_start_msg(),))
         bus = EventBus()
@@ -249,7 +246,6 @@ class TestRemoteFirstDisconnect:
         await transport.disconnect()
         assert ws.close_calls == 1
 
-    @pytest.mark.asyncio
     async def test_twilio_self_disconnect_does_not_rearm_call_ended_latch(self):
         ws = _RemoteEOFWebSocket((_twilio_start_msg(),))
         bus = EventBus()

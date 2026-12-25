@@ -152,7 +152,6 @@ def test_builder_omits_disabled_optional_helpers() -> None:
     assert built.screening_detector is None
 
 
-@pytest.mark.asyncio
 async def test_active_call_fusion_ignores_duplicate_and_overlapping_initiations() -> None:
     bus = EventBus(handler_error_policy="raise")
     built = build_outbound_helpers(
@@ -199,7 +198,6 @@ async def test_active_call_fusion_ignores_duplicate_and_overlapping_initiations(
         _stop_helpers(built.helpers)
 
 
-@pytest.mark.asyncio
 async def test_active_screening_survives_stale_initiation_and_keeps_call_sid() -> None:
     bus = EventBus(handler_error_policy="raise")
     built = build_outbound_helpers(
@@ -250,7 +248,6 @@ async def test_active_screening_survives_stale_initiation_and_keeps_call_sid() -
         _stop_helpers(built.helpers)
 
 
-@pytest.mark.asyncio
 async def test_ivr_callback_coordinator_owns_event_transitions() -> None:
     bus = EventBus(handler_error_policy="raise")
     state_machine = Mock(state=OutboundCallState.IVR, call_sid="CA123")
@@ -291,7 +288,6 @@ async def test_ivr_callback_coordinator_owns_event_transitions() -> None:
     navigator.reset_for_call.assert_called_once_with()
 
 
-@pytest.mark.asyncio
 async def test_ivr_call_boundary_resets_navigation_without_dtmf_delivery() -> None:
     bus = EventBus(handler_error_policy="raise")
     contexts: list[dict[str, object]] = []
@@ -352,7 +348,6 @@ async def _agent_presses_one(_context: dict[str, object]) -> dict[str, str]:
     return {"action": "dtmf", "digits": "1"}
 
 
-@pytest.mark.asyncio
 async def test_ivr_callback_coordinator_names_a_non_awaitable_send_speech() -> None:
     bus = EventBus(handler_error_policy="raise")
     state_machine = Mock(state=OutboundCallState.IVR, call_sid="CA123")
@@ -487,7 +482,6 @@ def test_telnyx_auto_mode_leaves_delivery_unchanged() -> None:
     assert navigator._dtmf_delivery is shared
 
 
-@pytest.mark.asyncio
 async def test_in_band_mode_never_mutates_the_users_call_sid() -> None:
     bus = EventBus(handler_error_policy="raise")
     shared = DTMFDelivery(call_sid="")
@@ -504,7 +498,6 @@ async def test_in_band_mode_never_mutates_the_users_call_sid() -> None:
     assert shared.call_sid == ""
 
 
-@pytest.mark.asyncio
 async def test_rest_mode_still_receives_the_call_sid() -> None:
     bus = EventBus(handler_error_policy="raise")
     shared = DTMFDelivery(call_sid="")
@@ -522,7 +515,6 @@ async def test_rest_mode_still_receives_the_call_sid() -> None:
     assert shared.call_sid == "CA1"
 
 
-@pytest.mark.asyncio
 async def test_custom_sender_without_call_sid_is_not_mutated() -> None:
     bus = EventBus(handler_error_policy="raise")
     sender = _CustomSender()
@@ -573,7 +565,6 @@ class _ReadOnlySidSender(_CustomSender):
         return "CA-own"
 
 
-@pytest.mark.asyncio
 async def test_custom_sender_with_read_only_call_sid_still_resets_the_navigator() -> None:
     bus = EventBus(handler_error_policy="raise")
     sender = _ReadOnlySidSender()

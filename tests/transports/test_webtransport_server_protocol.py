@@ -76,7 +76,6 @@ class TestWebTransportServerWiring:
         assert server._auth_policy is not None
         assert server._session_config.auth_token is None
 
-    @pytest.mark.asyncio
     @pytest.mark.skipif(
         not _aioquic_available(),
         reason="aioquic not installed ([webtransport] extra)",
@@ -84,7 +83,6 @@ class TestWebTransportServerWiring:
     async def test_installed_aioquic_passes_backpressure_preflight(self) -> None:
         _preflight_aioquic_backpressure_api()
 
-    @pytest.mark.asyncio
     async def test_backpressure_preflight_rejects_missing_private_buffer(
         self,
         monkeypatch: pytest.MonkeyPatch,
@@ -125,7 +123,6 @@ class TestWebTransportServerWiring:
         ):
             _preflight_aioquic_backpressure_api()
 
-    @pytest.mark.asyncio
     async def test_start_preflights_before_binding(
         self,
         monkeypatch: pytest.MonkeyPatch,
@@ -157,7 +154,6 @@ class TestWebTransportServerWiring:
         assert server._server is None
         assert server._started is False
 
-    @pytest.mark.asyncio
     async def test_start_requires_cert(self) -> None:
         async def _noop(transport: WebTransportConnectionTransport) -> None:
             await transport.wait_closed()
@@ -166,7 +162,6 @@ class TestWebTransportServerWiring:
         with pytest.raises(ValueError, match="certfile and keyfile"):
             await server.start()
 
-    @pytest.mark.asyncio
     @pytest.mark.parametrize("auth_token", [None, "   "])
     async def test_start_refuses_public_bind_without_auth_before_tls_setup(
         self,
@@ -189,7 +184,6 @@ class TestWebTransportServerWiring:
         assert "0.0.0.0" in str(exc.value)
         assert "unsafe_allow_no_auth" in str(exc.value)
 
-    @pytest.mark.asyncio
     @pytest.mark.parametrize(
         "config",
         [
@@ -207,7 +201,6 @@ class TestWebTransportServerWiring:
         with pytest.raises(ValueError, match="certfile and keyfile"):
             await WebTransportServer(config, _noop).start()
 
-    @pytest.mark.asyncio
     async def test_stop_is_idempotent_before_start(self) -> None:
         async def _noop(transport: WebTransportConnectionTransport) -> None:
             await transport.wait_closed()
@@ -243,7 +236,6 @@ class TestWebTransportServerWiring:
             lambda *_args, **_kwargs: SimpleNamespace(serve=serve),
         )
 
-    @pytest.mark.asyncio
     async def test_start_authorizes_the_backend_capability(
         self,
         monkeypatch: pytest.MonkeyPatch,
@@ -276,7 +268,6 @@ class TestWebTransportServerWiring:
         assert server._server is None
         assert server._started is False
 
-    @pytest.mark.asyncio
     async def test_start_preserves_exact_backend_exception(
         self,
         monkeypatch: pytest.MonkeyPatch,
@@ -297,7 +288,6 @@ class TestWebTransportServerWiring:
         assert server._server is None
         assert server._started is False
 
-    @pytest.mark.asyncio
     async def test_concurrent_starts_bind_one_server(
         self,
         monkeypatch: pytest.MonkeyPatch,
@@ -335,7 +325,6 @@ class TestWebTransportServerWiring:
         bound.close.assert_called_once()
         bound.wait_closed.assert_awaited_once()
 
-    @pytest.mark.asyncio
     async def test_restart_reopens_session_admission(
         self,
         monkeypatch: pytest.MonkeyPatch,
@@ -367,7 +356,6 @@ class TestWebTransportServerWiring:
         second_bound.close.assert_called_once()
         second_bound.wait_closed.assert_awaited_once()
 
-    @pytest.mark.asyncio
     async def test_stop_during_start_waits_then_closes_published_server(
         self,
         monkeypatch: pytest.MonkeyPatch,
@@ -401,7 +389,6 @@ class TestWebTransportServerWiring:
         bound.close.assert_called_once()
         bound.wait_closed.assert_awaited_once()
 
-    @pytest.mark.asyncio
     async def test_stop_rejects_late_session_during_wait_closed(self) -> None:
         wait_closed_entered = asyncio.Event()
         release_wait_closed = asyncio.Event()
@@ -447,7 +434,6 @@ class TestWebTransportServerWiring:
         assert server._server is None
         assert server._handler_tasks == set()
 
-    @pytest.mark.asyncio
     async def test_server_cleanup_failures_are_best_effort_and_retryable(self) -> None:
         async def _noop(_transport: WebTransportConnectionTransport) -> None:
             return
@@ -480,7 +466,6 @@ class TestWebTransportServerWiring:
         assert server._server is None
         assert server._cleanup_error is None
 
-    @pytest.mark.asyncio
     async def test_server_stop_does_not_hide_attribute_error_from_wait_closed(self) -> None:
         async def _noop(_transport: WebTransportConnectionTransport) -> None:
             return
@@ -503,7 +488,6 @@ class TestWebTransportServerWiring:
         assert server._cleanup_error is wait_error
         assert server._server is bound
 
-    @pytest.mark.asyncio
     async def test_handler_disconnect_failure_is_retained_and_retried_by_stop(self) -> None:
         async def _noop(_transport: WebTransportConnectionTransport) -> None:
             return
@@ -537,7 +521,6 @@ class TestWebTransportServerWiring:
         assert server._pending_transport_cleanup == set()
         assert server._cleanup_error is None
 
-    @pytest.mark.asyncio
     async def test_handler_does_not_suppress_process_control_from_disconnect(self) -> None:
         async def _noop(_transport: WebTransportConnectionTransport) -> None:
             return
@@ -556,7 +539,6 @@ class TestWebTransportServerWiring:
         assert server._pending_transport_cleanup == set()
         assert server._cleanup_error is None
 
-    @pytest.mark.asyncio
     async def test_stop_retains_transport_cleanup_until_a_later_retry_succeeds(self) -> None:
         async def _noop(_transport: WebTransportConnectionTransport) -> None:
             return
@@ -586,7 +568,6 @@ class TestWebTransportServerWiring:
         assert server._pending_transport_cleanup == set()
         assert server._cleanup_error is None
 
-    @pytest.mark.asyncio
     async def test_cancelled_stop_blocks_restart_until_server_cleanup_retry(self) -> None:
         wait_entered = asyncio.Event()
 
@@ -622,7 +603,6 @@ class TestWebTransportServerWiring:
         assert server._server is None
         assert server._cleanup_error is None
 
-    @pytest.mark.asyncio
     async def test_stop_bounds_cancellation_resistant_handler_until_retry(self) -> None:
         handler_started = asyncio.Event()
         release_handler = asyncio.Event()
@@ -666,7 +646,6 @@ class TestWebTransportServerWiring:
         assert server._handler_tasks == set()
         assert server._cleanup_error is None
 
-    @pytest.mark.asyncio
     async def test_stop_bounds_cancellation_resistant_listener_until_retry(self) -> None:
         wait_entered = asyncio.Event()
         release_wait_closed = asyncio.Event()
@@ -725,7 +704,6 @@ class TestWebTransportServerWiring:
         assert bound.wait_closed.await_count == 1
         assert standalone.state is RuntimeScopeState.CLOSED
 
-    @pytest.mark.asyncio
     async def test_listener_close_uses_attached_server_scope(self) -> None:
         wait_entered = asyncio.Event()
         release_wait_closed = asyncio.Event()
@@ -759,7 +737,6 @@ class TestWebTransportServerWiring:
 
         assert not root.tasks("webtransport_listener_close")
 
-    @pytest.mark.asyncio
     async def test_attached_listener_timeout_detaches_waiter_from_root(self) -> None:
         wait_entered = asyncio.Event()
         release_wait_closed = asyncio.Event()
@@ -804,7 +781,6 @@ class TestWebTransportServerWiring:
         await server.stop()
         await root.close()
 
-    @pytest.mark.asyncio
     async def test_stop_safe_when_called_from_within_handler(self) -> None:
         """A handler that triggers ``server.stop()`` mustn't deadlock by
         gathering its own task (regression for review #3/#8).
@@ -829,7 +805,6 @@ class TestWebTransportServerWiring:
         await asyncio.wait_for(asyncio.create_task(handler_calls_stop()), timeout=1)
         await server.stop()
 
-    @pytest.mark.asyncio
     async def test_max_concurrent_sessions_force_closes_overflow(self) -> None:
         """The real dispatch path must accept up to the cap and **force-close**
         the over-cap connection (regression: ``disconnect()`` was a no-op
@@ -879,7 +854,6 @@ class TestWebTransportServerWiring:
         release_handlers.set()
         await asyncio.gather(*server._handler_tasks, return_exceptions=True)
 
-    @pytest.mark.asyncio
     async def test_dispatch_handler_uses_attached_server_scope(self) -> None:
         started = asyncio.Event()
         release = asyncio.Event()
@@ -921,7 +895,6 @@ class TestWebTransportServerWiring:
         assert not root.tasks("webtransport_handler")
         await server.stop()
 
-    @pytest.mark.asyncio
     async def test_completed_standalone_handler_closes_local_runtime_root(self) -> None:
         release = asyncio.Event()
         server = WebTransportServer(
@@ -947,7 +920,6 @@ class TestWebTransportServerWiring:
         await server.stop()
         assert standalone.state is RuntimeScopeState.CLOSED
 
-    @pytest.mark.asyncio
     async def test_standalone_handler_remains_visible_through_transport_cleanup(self) -> None:
         disconnect_started = asyncio.Event()
         release_disconnect = asyncio.Event()
@@ -982,7 +954,6 @@ class TestWebTransportServerWiring:
         assert not server._handler_tasks
         await server.stop()
 
-    @pytest.mark.asyncio
     async def test_can_accept_session_gate_reflects_cap(self) -> None:
         """``_can_accept_session`` is the pre-200 gate: the protocol consults
         it before sending the 200 so an over-cap CONNECT gets a clean 503
@@ -1041,7 +1012,6 @@ class _FakeAcceptedWebTransport:
         await self.closed.wait()
 
 
-@pytest.mark.asyncio
 async def test_the_webtransport_server_manages_session_lifecycle(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1097,7 +1067,6 @@ async def test_the_webtransport_server_manages_session_lifecycle(
             await asyncio.wait_for(task, timeout=1)
 
 
-@pytest.mark.asyncio
 async def test_webtransport_shutdown_surfaces_failed_session_report(
     caplog: pytest.LogCaptureFixture,
 ) -> None:

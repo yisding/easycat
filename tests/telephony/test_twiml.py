@@ -167,7 +167,6 @@ def test_twilio_app_settings_can_require_auth_and_validate_session_limit() -> No
             )
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize(
     "over",
     [CallEnded(call_sid="CA123"), CallFailed(call_sid="CA123", reason="busy")],

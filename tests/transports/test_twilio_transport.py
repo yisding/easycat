@@ -308,7 +308,6 @@ def test_twilio_transport_defaults_to_loopback() -> None:
     assert TwilioTransportConfig().host == "127.0.0.1"
 
 
-@pytest.mark.asyncio
 async def test_twilio_transport_rejects_unauthenticated_public_bind(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -326,7 +325,6 @@ async def test_twilio_transport_rejects_unauthenticated_public_bind(
     assert connected is False
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize(
     "config",
     [
@@ -444,7 +442,6 @@ class TestTwilioStreamTokenValidation:
         assert config.unsafe_allow_no_auth is True
         assert config.max_pending_bytes == TwilioTransportConfig().max_pending_bytes
 
-    @pytest.mark.asyncio
     async def test_server_transport_consumes_token_and_hides_parameter(self) -> None:
         store = StreamTokenStore()
         token = store.issue()
@@ -477,7 +474,6 @@ class TestTwilioStreamTokenValidation:
         assert replay.stream_sid is None
         assert replay.call_sid is None
 
-    @pytest.mark.asyncio
     async def test_connection_transport_rejects_missing_token(self) -> None:
         ws = _DummyTwilioWebSocket()
         transport = TwilioConnectionTransport(
@@ -491,7 +487,6 @@ class TestTwilioStreamTokenValidation:
         assert transport.call_sid is None
         assert ws.closed_with == (4003, "Missing or invalid stream token")
 
-    @pytest.mark.asyncio
     async def test_connection_transport_accepts_valid_token(self) -> None:
         store = StreamTokenStore()
         ws = _DummyTwilioWebSocket()
@@ -512,7 +507,6 @@ class TestTwilioStreamTokenValidation:
         assert transport.call_sid == "CALL1"
         assert ws.closed_with is None
 
-    @pytest.mark.asyncio
     async def test_connection_transport_rejects_start_without_stream_sid(self) -> None:
         ws = _DummyTwilioWebSocket()
         validation_called = False
@@ -548,7 +542,6 @@ class TestTwilioStreamTokenValidation:
         assert answered == []
         assert ws.closed_with == (4003, "Missing streamSid")
 
-    @pytest.mark.asyncio
     async def test_connection_transport_preflight_accepts_token_once(self) -> None:
         store = StreamTokenStore()
         token = store.issue()
@@ -576,7 +569,6 @@ class TestTwilioStreamTokenValidation:
         assert ws.closed_with is None
         await transport.disconnect()
 
-    @pytest.mark.asyncio
     async def test_connection_transport_preflight_rejects_start_without_stream_sid(
         self,
     ) -> None:
@@ -609,7 +601,6 @@ class TestTwilioStreamTokenValidation:
         assert transport.call_sid is None
         assert ws.closed_with == (4003, "Missing streamSid")
 
-    @pytest.mark.asyncio
     async def test_connection_transport_preflight_rejects_invalid_token(self) -> None:
         ws = _ScriptedTwilioWebSocket(_twilio_start_msg("STREAM1", "CALL1"))
         transport = TwilioConnectionTransport(
@@ -623,7 +614,6 @@ class TestTwilioStreamTokenValidation:
         assert transport.call_sid is None
         assert ws.closed_with == (4003, "Missing or invalid stream token")
 
-    @pytest.mark.asyncio
     async def test_connection_transport_preflight_times_out_and_closes(self) -> None:
         ws = _ScriptedTwilioWebSocket()
         transport = TwilioConnectionTransport(ws)
@@ -633,7 +623,6 @@ class TestTwilioStreamTokenValidation:
         assert ws.closed_with == (1008, "Timed out waiting for Twilio start")
         assert not transport.is_connected
 
-    @pytest.mark.asyncio
     @pytest.mark.parametrize("timeout_s", [float("nan"), float("inf")])
     async def test_connection_transport_preflight_rejects_nonfinite_timeout(
         self, timeout_s: float
@@ -643,7 +632,6 @@ class TestTwilioStreamTokenValidation:
         with pytest.raises(ValueError, match="timeout_s must be positive"):
             await transport.wait_for_start(timeout_s=timeout_s)
 
-    @pytest.mark.asyncio
     async def test_preflight_deadline_is_not_reset_by_malformed_trickle(self) -> None:
         ws = _MalformedTrickleWebSocket()
         transport = TwilioConnectionTransport(ws)
@@ -652,7 +640,6 @@ class TestTwilioStreamTokenValidation:
 
         assert ws.closed_with == (1008, "Timed out waiting for Twilio start")
 
-    @pytest.mark.asyncio
     async def test_deferred_start_handler_failure_rolls_back_connection(self) -> None:
         store = StreamTokenStore()
         ws = _ScriptedTwilioWebSocket(
@@ -682,7 +669,6 @@ class TestTwilioStreamTokenValidation:
         assert transport._receive_task is None
         assert ws.closed_with == ()
 
-    @pytest.mark.asyncio
     async def test_cancelled_deferred_start_closes_and_rolls_back(self) -> None:
         store = StreamTokenStore()
         ws = _ScriptedTwilioWebSocket(
@@ -717,7 +703,6 @@ class TestTwilioStreamTokenValidation:
         assert transport._receive_task is None
         assert ws.closed_with == ()
 
-    @pytest.mark.asyncio
     async def test_disconnect_preserves_caller_cancellation_while_reaping_receiver(
         self,
     ) -> None:
@@ -754,7 +739,6 @@ class TestTwilioStreamTokenValidation:
         assert transport._socket_close_pending is False
         assert transport._disconnect_cleanup_error is None
 
-    @pytest.mark.asyncio
     async def test_cancelled_socket_close_is_retained_for_disconnect_retry(self) -> None:
         close_started = asyncio.Event()
 
@@ -788,7 +772,6 @@ class TestTwilioStreamTokenValidation:
         assert transport._socket_close_pending is False
         assert transport._disconnect_cleanup_error is None
 
-    @pytest.mark.asyncio
     async def test_failed_socket_close_is_retained_for_disconnect_retry(self) -> None:
         class _FailOnceCloseWebSocket(_DummyTwilioWebSocket):
             def __init__(self) -> None:
@@ -818,7 +801,6 @@ class TestTwilioStreamTokenValidation:
         assert transport._socket_close_pending is False
         assert transport._disconnect_cleanup_error is None
 
-    @pytest.mark.asyncio
     async def test_connect_queued_behind_disconnect_cannot_republish_closed_socket(
         self,
     ) -> None:
@@ -854,7 +836,6 @@ class TestTwilioStreamTokenValidation:
         assert transport._socket_close_pending is False
         assert transport._disconnect_cleanup_error is None
 
-    @pytest.mark.asyncio
     async def test_concurrent_connect_waits_for_and_shares_tentative_start_failure(
         self,
     ) -> None:
@@ -896,7 +877,6 @@ class TestTwilioStreamTokenValidation:
         assert transport._receive_task is None
         assert ws.closed_with == ()
 
-    @pytest.mark.asyncio
     async def test_remote_eof_consumes_accepted_socket_until_disconnect_cleanup(
         self,
     ) -> None:
@@ -938,7 +918,6 @@ class TestTwilioStreamTokenValidation:
         assert transport._socket_close_pending is False
         assert ws.closed_with == ()
 
-    @pytest.mark.asyncio
     async def test_receive_task_uses_attached_transport_scope(self) -> None:
         ws = _ScriptedTwilioWebSocket()
         transport = TwilioConnectionTransport(ws)
@@ -966,7 +945,6 @@ class TestTwilioStreamTokenValidation:
         assert not root.tasks("twilio_receive")
         assert ws.closed_with == ()
 
-    @pytest.mark.asyncio
     async def test_disconnect_during_deferred_start_does_not_spawn_receiver(
         self,
     ) -> None:
@@ -1004,7 +982,6 @@ class TestTwilioStreamTokenValidation:
         assert not transport.is_connected
         assert transport._receive_task is None
 
-    @pytest.mark.asyncio
     async def test_context_validator_receives_start_fields_and_merges_claims(self) -> None:
         seen: list[StreamTokenContext] = []
 
@@ -1039,7 +1016,6 @@ class TestTwilioStreamTokenValidation:
             "attempt": "3",
         }
 
-    @pytest.mark.asyncio
     async def test_async_context_validator_is_awaited(self) -> None:
         async def validator(ctx: StreamTokenContext) -> bool:
             await asyncio.sleep(0)
@@ -1058,7 +1034,6 @@ class TestTwilioStreamTokenValidation:
         assert transport.stream_sid == "STREAM1"
         assert transport.call_sid == "CALL1"
 
-    @pytest.mark.asyncio
     async def test_rejects_conflicting_stream_sid_before_validation(self) -> None:
         ws = _DummyTwilioWebSocket()
         called = False
@@ -1087,7 +1062,6 @@ class TestTwilioStreamTokenValidation:
         assert transport.stream_sid is None
         assert ws.closed_with == (4003, "Conflicting streamSid")
 
-    @pytest.mark.asyncio
     async def test_validator_claims_cannot_restore_reserved_token(self) -> None:
         def validator(context: StreamTokenContext) -> dict[str, str]:
             return dict(context.parameters)
@@ -1103,7 +1077,6 @@ class TestTwilioStreamTokenValidation:
 
         assert STREAM_TOKEN_PARAMETER not in transport.call_identity.custom_fields
 
-    @pytest.mark.asyncio
     async def test_async_validator_timeout_rejects_stream(self) -> None:
         async def validator(_context: StreamTokenContext) -> bool:
             await asyncio.Event().wait()
@@ -1129,7 +1102,6 @@ class TestTwilioStreamTokenValidation:
         assert transport.stream_sid is None
         assert ws.closed_with == (4003, "Missing or invalid stream token")
 
-    @pytest.mark.asyncio
     async def test_sync_validator_timeout_rejects_without_blocking_event_loop(self) -> None:
         release = threading.Event()
 
@@ -1161,7 +1133,6 @@ class TestTwilioStreamTokenValidation:
         assert transport.stream_sid is None
         assert ws.closed_with == (4003, "Missing or invalid stream token")
 
-    @pytest.mark.asyncio
     async def test_raising_validator_rejects_stream(self) -> None:
         def validator(_context: StreamTokenContext) -> bool:
             raise RuntimeError("validator unavailable")
@@ -1185,7 +1156,6 @@ class TestTwilioStreamTokenValidation:
 
 
 class TestTwilioDtmfParsingInTransports:
-    @pytest.mark.asyncio
     async def test_server_transport_uses_shared_dtmf_parser(self) -> None:
         event_bus = EventBus()
         digits: list[str] = []
@@ -1209,7 +1179,6 @@ class TestTwilioDtmfParsingInTransports:
 
 
 class TestTwilioSharedBusSessionCorrelation:
-    @pytest.mark.asyncio
     async def test_builtin_events_stay_with_their_owning_session(self) -> None:
         event_bus = EventBus()
         left_events: list[Event] = []
@@ -1294,25 +1263,21 @@ class TestTwilioCallEventDirection:
             [event.direction for event in ended],
         )
 
-    @pytest.mark.asyncio
     async def test_outbound_start_frame_marks_both_events_outbound(self) -> None:
         answered, ended = await self._lifecycle_directions({"Direction": "outbound-api"})
         assert answered == ["outbound"]
         assert ended == ["outbound"]
 
-    @pytest.mark.asyncio
     async def test_inbound_start_frame_still_marks_both_events_inbound(self) -> None:
         answered, ended = await self._lifecycle_directions({"Direction": "inbound"})
         assert answered == ["inbound"]
         assert ended == ["inbound"]
 
-    @pytest.mark.asyncio
     async def test_start_frame_without_direction_defaults_to_inbound(self) -> None:
         answered, ended = await self._lifecycle_directions(None)
         assert answered == ["inbound"]
         assert ended == ["inbound"]
 
-    @pytest.mark.asyncio
     async def test_unknown_direction_leaves_both_events_unmarked(self) -> None:
         answered, ended = await self._lifecycle_directions({"Direction": "sip-refer"})
         assert answered == [None]
@@ -1320,7 +1285,6 @@ class TestTwilioCallEventDirection:
 
 
 class TestTwilioStreamGapDiagnostics:
-    @pytest.mark.asyncio
     async def test_server_transport_emits_sequence_and_timestamp_gap_diagnostics(
         self,
     ) -> None:
@@ -1357,7 +1321,6 @@ class TestTwilioStreamGapDiagnostics:
         assert "expected sequenceNumber 2, got 3" in degraded[0].detail
         assert "expected media timestamp 20ms, got 60ms" in degraded[1].detail
 
-    @pytest.mark.asyncio
     async def test_malformed_media_metadata_breaks_gap_tracking_continuity(
         self,
     ) -> None:
@@ -1396,7 +1359,6 @@ class TestTwilioStreamGapDiagnostics:
 
         assert degraded == []
 
-    @pytest.mark.asyncio
     async def test_boolean_media_metadata_breaks_gap_tracking_continuity(self) -> None:
         event_bus = EventBus()
         degraded: list[TransportDegraded] = []
@@ -1468,7 +1430,6 @@ class _BlockingTwilioWebSocket:
 
 
 class TestTwilioStreamLifecycleRaces:
-    @pytest.mark.asyncio
     async def test_server_transport_stale_finally_does_not_tear_down_replacement(
         self,
     ) -> None:
@@ -1516,7 +1477,6 @@ class TestTwilioStreamLifecycleRaces:
         new_ws.release.set()
         await asyncio.wait_for(new_task, timeout=1.0)
 
-    @pytest.mark.asyncio
     async def test_replacement_survives_a_reconnect_during_the_call_ended_emit(
         self,
     ) -> None:
@@ -1576,7 +1536,6 @@ class TestTwilioStreamLifecycleRaces:
         # there is nothing to await here.
         new_ws.release.set()
 
-    @pytest.mark.asyncio
     async def test_handle_stop_does_not_clear_a_replacement_claimed_mid_emit(
         self,
     ) -> None:
@@ -1632,7 +1591,6 @@ class TestTwilioStreamLifecycleRaces:
             await transport._handle_message(_twilio_media_msg(mulaw_data, "STREAM2"))
         assert transport._in_queue.get_nowait() is not None
 
-    @pytest.mark.asyncio
     async def test_send_error_does_not_clear_a_replacement_claimed_mid_emit(
         self,
     ) -> None:
@@ -1664,7 +1622,6 @@ class TestTwilioStreamLifecycleRaces:
         assert transport.stream_sid == "STREAM2"
         assert transport.has_client is True
 
-    @pytest.mark.asyncio
     async def test_server_transport_ignores_stale_stop_and_media_after_new_start(
         self,
     ) -> None:
@@ -1704,7 +1661,6 @@ class TestTwilioProtocolConsolidation:
         "raw",
         ["{", "[]", json.dumps({"event": []}), '{"event":' + "9" * 5000 + "}"],
     )
-    @pytest.mark.asyncio
     async def test_router_ignores_malformed_messages(self, raw: str) -> None:
         transport = TwilioTransport(event_bus=EventBus())
 
@@ -1713,7 +1669,6 @@ class TestTwilioProtocolConsolidation:
         assert transport.stream_sid is None
         assert transport.call_sid is None
 
-    @pytest.mark.asyncio
     async def test_router_ignores_mark_with_non_string_name(self) -> None:
         event_bus = EventBus()
         marks: list[str] = []
@@ -1733,7 +1688,6 @@ class TestTwilioProtocolConsolidation:
 
         assert marks == []
 
-    @pytest.mark.asyncio
     async def test_server_transport_logs_connected_and_unknown_events(
         self, caplog: pytest.LogCaptureFixture
     ) -> None:
@@ -1755,7 +1709,6 @@ class TestTwilioTransport(_UsesPytestTcpPortFactory):
         assert transport.audio_format == PCM16_MONO_16K
         assert transport.preferred_tts_output_format == PCM16_MONO_8K
 
-    @pytest.mark.asyncio
     async def test_connect_disconnect(self):
         port = self._unused_port()
         config = TwilioTransportConfig(host="127.0.0.1", port=port)
@@ -1766,7 +1719,6 @@ class TestTwilioTransport(_UsesPytestTcpPortFactory):
         await transport.disconnect()
         assert not transport.is_connected
 
-    @pytest.mark.asyncio
     async def test_receive_audio_from_twilio(self):
         """Twilio media messages produce PCM16 audio chunks."""
         port = self._unused_port()
@@ -1841,7 +1793,6 @@ class TestTwilioTransport(_UsesPytestTcpPortFactory):
         finally:
             await transport.disconnect()
 
-    @pytest.mark.asyncio
     async def test_media_frame_guard_filters_prestart_wrong_stream_and_outbound_tracks(
         self,
     ):
@@ -1876,7 +1827,6 @@ class TestTwilioTransport(_UsesPytestTcpPortFactory):
         assert chunk is not None
         assert chunk.format.sample_rate == 16000
 
-    @pytest.mark.asyncio
     async def test_send_audio_to_twilio(self):
         """Audio sent via send_audio is received by Twilio as a base64 media message."""
         port = self._unused_port()
@@ -1906,7 +1856,6 @@ class TestTwilioTransport(_UsesPytestTcpPortFactory):
 
         await transport.disconnect()
 
-    @pytest.mark.asyncio
     async def test_send_playback_mark_to_twilio(self):
         """Playback marks are sent as Twilio mark messages."""
         port = self._unused_port()
@@ -1930,7 +1879,6 @@ class TestTwilioTransport(_UsesPytestTcpPortFactory):
 
         await transport.disconnect()
 
-    @pytest.mark.asyncio
     async def test_send_playback_mark_without_stream_raises(self):
         """Playback marks without an active stream must not report success."""
         port = self._unused_port()
@@ -1943,7 +1891,6 @@ class TestTwilioTransport(_UsesPytestTcpPortFactory):
 
         await transport.disconnect()
 
-    @pytest.mark.asyncio
     async def test_dtmf_emitted_to_event_bus(self):
         """DTMF messages from Twilio are emitted as DTMF events."""
         port = self._unused_port()
@@ -1966,7 +1913,6 @@ class TestTwilioTransport(_UsesPytestTcpPortFactory):
         await transport.disconnect()
         assert digits_received == ["5", "#"]
 
-    @pytest.mark.asyncio
     async def test_mark_ack_emitted_to_event_bus(self):
         """Twilio mark messages are emitted as PlaybackMarkAck events."""
         port = self._unused_port()
@@ -1989,7 +1935,6 @@ class TestTwilioTransport(_UsesPytestTcpPortFactory):
         await transport.disconnect()
         assert marks_received == ["mark_1", "mark_2"]
 
-    @pytest.mark.asyncio
     async def test_control_events_ignore_wrong_stream_sid(self):
         """stop/mark/dtmf are scoped to the active Twilio streamSid."""
         event_bus = EventBus()
@@ -2018,7 +1963,6 @@ class TestTwilioTransport(_UsesPytestTcpPortFactory):
         assert transport.stream_sid is None
         assert transport.call_sid is None
 
-    @pytest.mark.asyncio
     async def test_stream_metadata(self):
         """stream_sid and call_sid are set from the start message."""
         port = self._unused_port()
@@ -2036,7 +1980,6 @@ class TestTwilioTransport(_UsesPytestTcpPortFactory):
 
         await transport.disconnect()
 
-    @pytest.mark.asyncio
     async def test_stop_message(self):
         """Twilio stop message ends the receive_audio iterator."""
         port = self._unused_port()
@@ -2062,7 +2005,6 @@ class TestTwilioTransport(_UsesPytestTcpPortFactory):
 
         await transport.disconnect()
 
-    @pytest.mark.asyncio
     async def test_wait_for_client_waits_for_new_twilio_connection_after_disconnect(
         self,
     ):
@@ -2105,7 +2047,6 @@ class TestTwilioSendAudioConnectionClosed:
         async def close(self):
             return None
 
-    @pytest.mark.asyncio
     async def test_server_variant_clears_state_on_connection_closed(self):
         config = TwilioTransportConfig(host="127.0.0.1", port=0)
         transport = TwilioTransport(config)
@@ -2123,7 +2064,6 @@ class TestTwilioSendAudioConnectionClosed:
         assert not transport.has_client
         assert not transport._client_connected.is_set()
 
-    @pytest.mark.asyncio
     async def test_server_variant_mark_raises_and_clears_state_on_connection_closed(
         self,
     ):
@@ -2141,7 +2081,6 @@ class TestTwilioSendAudioConnectionClosed:
         assert not transport.has_client
         assert not transport._client_connected.is_set()
 
-    @pytest.mark.asyncio
     async def test_connection_variant_clears_state_on_connection_closed(self):
         transport = TwilioConnectionTransport(self._ClosedWS())
         transport._stream_sid = "STREAM1"
@@ -2155,7 +2094,6 @@ class TestTwilioSendAudioConnectionClosed:
         assert not transport.is_connected
         assert not transport._client_connected.is_set()
 
-    @pytest.mark.asyncio
     async def test_connection_variant_mark_raises_and_clears_state_on_connection_closed(
         self,
     ):

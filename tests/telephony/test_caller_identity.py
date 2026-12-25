@@ -80,7 +80,6 @@ def _make_twilio_transport() -> TwilioTransport:
     return TwilioTransport(TwilioTransportConfig(), event_bus=EventBus())
 
 
-@pytest.mark.asyncio
 async def test_twilio_handle_start_parses_caller_identity() -> None:
     from easycat.events import CallAnswered
 
@@ -126,7 +125,6 @@ async def test_twilio_handle_start_parses_caller_identity() -> None:
     assert answered[0].call_sid == "CA1"
 
 
-@pytest.mark.asyncio
 async def test_twilio_handle_start_without_custom_parameters() -> None:
     transport = _make_twilio_transport()
     await transport._handle_start({"streamSid": "MZ1", "start": {"callSid": "CA1"}})
@@ -138,7 +136,6 @@ async def test_twilio_handle_start_without_custom_parameters() -> None:
     assert transport.call_identity.state is None
 
 
-@pytest.mark.asyncio
 async def test_twilio_handle_start_ignores_boolean_custom_parameters() -> None:
     transport = _make_twilio_transport()
 
@@ -164,7 +161,6 @@ async def test_twilio_handle_start_ignores_boolean_custom_parameters() -> None:
     assert transport.call_identity.custom_fields == {}
 
 
-@pytest.mark.asyncio
 async def test_twilio_handle_start_ignores_unsubstituted_template_parameters() -> None:
     transport = _make_twilio_transport()
     await transport._handle_start(
@@ -216,9 +212,6 @@ async def test_a_placed_call_identifies_the_line_unless_someone_called_in(
 
 
 # ── Session exposure policy ────────────────────────────────────────
-
-
-@pytest.mark.asyncio
 async def test_exposure_system_message_prepends_to_agent_context() -> None:
     bridge = _CaptureBridge()
     stage = AgentStage(bridge)
@@ -236,7 +229,6 @@ async def test_exposure_system_message_prepends_to_agent_context() -> None:
     assert "+15551234567" in first_context[0]["content"]
 
 
-@pytest.mark.asyncio
 async def test_exposure_system_message_does_not_pollute_history() -> None:
     """System prefixes are per-turn — they must not persist in the
     stage's shadow history across turns."""
@@ -491,9 +483,6 @@ def test_session_caller_id_message_handles_empty_identity() -> None:
 
 
 # ── Bridge wrapping keeps system prefix even when no shadow history ─
-
-
-@pytest.mark.asyncio
 async def test_agent_stage_forces_context_when_system_prefix_given() -> None:
     """AgentStage wrapped around a non-tracked bridge: even without
     shadow history, the system_prefix must reach the bridge through
@@ -512,7 +501,6 @@ async def test_agent_stage_forces_context_when_system_prefix_given() -> None:
     assert "+15550000000" in bridge.captured_contexts[0][0]["content"]
 
 
-@pytest.mark.asyncio
 async def test_agent_stage_system_prefix_preserves_agent_runner_bridge_history() -> None:
     bridge = _CaptureBridge()
     stage = AgentStage(AgentRunner(bridge))

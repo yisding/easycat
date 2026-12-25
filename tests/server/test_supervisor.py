@@ -101,7 +101,6 @@ async def _wait_for_sent_type(
     raise AssertionError(f"timed out waiting for {message_type!r}; sent={ws.sent!r}")
 
 
-@pytest.mark.asyncio
 async def test_session_audio_broadcaster_fans_out_caller_and_assistant_audio() -> None:
     session = _DummySession()
     broadcaster = SessionAudioBroadcaster(session)
@@ -143,7 +142,6 @@ async def test_session_audio_broadcaster_fans_out_caller_and_assistant_audio() -
     await broadcaster.drain_audit_events()
 
 
-@pytest.mark.asyncio
 async def test_session_broadcasters_share_attached_audit_event_scope() -> None:
     session = _ScopedDummySession()
     first = SessionAudioBroadcaster(session)
@@ -176,7 +174,6 @@ async def test_session_broadcasters_share_attached_audit_event_scope() -> None:
     second.close()
 
 
-@pytest.mark.asyncio
 async def test_audit_subscriber_can_drain_its_own_event_task() -> None:
     session = _DummySession()
     broadcaster = SessionAudioBroadcaster(session)
@@ -195,7 +192,6 @@ async def test_audit_subscriber_can_drain_its_own_event_task() -> None:
     broadcaster.close()
 
 
-@pytest.mark.asyncio
 async def test_session_audio_broadcaster_drops_slow_listener_frames_and_closes_cleanly() -> None:
     session = _DummySession()
     broadcaster = SessionAudioBroadcaster(session, max_listener_queue=1)
@@ -232,7 +228,6 @@ async def test_session_audio_broadcaster_drops_slow_listener_frames_and_closes_c
         queue.get_nowait()
 
 
-@pytest.mark.asyncio
 async def test_session_audio_broadcaster_applies_consent_and_redaction_hooks() -> None:
     session = _DummySession()
     redacted_chunk = _chunk(9)
@@ -263,7 +258,6 @@ async def test_session_audio_broadcaster_applies_consent_and_redaction_hooks() -
         queue.get_nowait()
 
 
-@pytest.mark.asyncio
 async def test_session_audio_broadcaster_can_suppress_frames_from_redaction_hook() -> None:
     session = _DummySession()
     broadcaster = SessionAudioBroadcaster(session, redaction_hook=lambda _frame: None)
@@ -276,7 +270,6 @@ async def test_session_audio_broadcaster_can_suppress_frames_from_redaction_hook
         queue.get_nowait()
 
 
-@pytest.mark.asyncio
 async def test_session_audio_broadcaster_suppresses_async_consent_hooks() -> None:
     session = _DummySession()
     hook_body_executed = False
@@ -297,7 +290,6 @@ async def test_session_audio_broadcaster_suppresses_async_consent_hooks() -> Non
         queue.get_nowait()
 
 
-@pytest.mark.asyncio
 async def test_session_audio_broadcaster_suppresses_async_redaction_hooks() -> None:
     session = _DummySession()
     hook_body_executed = False
@@ -318,7 +310,6 @@ async def test_session_audio_broadcaster_suppresses_async_redaction_hooks() -> N
         queue.get_nowait()
 
 
-@pytest.mark.asyncio
 async def test_session_audio_broadcaster_emits_listener_audit_events() -> None:
     session = _DummySession()
     attached: list[SupervisorListenerAttached] = []
@@ -364,7 +355,6 @@ def test_supervisor_message_authorization() -> None:
     assert not supervisor_message_authorized({"token": "secret"}, "café")
 
 
-@pytest.mark.asyncio
 async def test_serve_supervisor_websocket_rejects_non_ascii_token_cleanly() -> None:
     ws = _FakeSupervisorWebSocket(
         [json.dumps({"type": "subscribe", "session_id": "session-a", "token": "café"})]
@@ -378,7 +368,6 @@ async def test_serve_supervisor_websocket_rejects_non_ascii_token_cleanly() -> N
     assert ws.close_reason == "Unauthorized"
 
 
-@pytest.mark.asyncio
 async def test_supervisor_audio_frame_to_json() -> None:
     session = _DummySession()
     broadcaster = SessionAudioBroadcaster(session)
@@ -403,7 +392,6 @@ async def test_supervisor_audio_frame_to_json() -> None:
     assert base64.b64decode(payload["data"]) == caller.data
 
 
-@pytest.mark.asyncio
 async def test_serve_supervisor_websocket_subscribes_and_streams_audio() -> None:
     session = _DummySession("session-a")
     broadcaster = SessionAudioBroadcaster(session)
@@ -431,7 +419,6 @@ async def test_serve_supervisor_websocket_subscribes_and_streams_audio() -> None
     assert broadcaster.listener_count == 0
 
 
-@pytest.mark.asyncio
 async def test_supervisor_stream_workers_are_cancelled_with_session_scope() -> None:
     session = _ScopedDummySession("session-a")
     broadcaster = SessionAudioBroadcaster(session)
@@ -464,7 +451,6 @@ async def test_supervisor_stream_workers_are_cancelled_with_session_scope() -> N
     assert session._runtime_scope.empty
 
 
-@pytest.mark.asyncio
 async def test_graceful_session_stop_joins_supervisor_handler_and_workers() -> None:
     session = Session(_full_config())
     broadcaster = SessionAudioBroadcaster(session)
@@ -496,7 +482,6 @@ async def test_graceful_session_stop_joins_supervisor_handler_and_workers() -> N
     assert not session._runtime_scope.tasks("supervisor_stream_0")
 
 
-@pytest.mark.asyncio
 async def test_cancelling_supervisor_handler_joins_both_stream_workers() -> None:
     session = _ScopedDummySession("session-a")
     broadcaster = SessionAudioBroadcaster(session)
@@ -523,7 +508,6 @@ async def test_cancelling_supervisor_handler_joins_both_stream_workers() -> None
     assert session._runtime_scope.empty
 
 
-@pytest.mark.asyncio
 async def test_supervisor_inbound_worker_failure_propagates_after_sibling_cleanup() -> None:
     class _FailingSupervisorWebSocket(_FakeSupervisorWebSocket):
         async def __anext__(self) -> object:
@@ -548,7 +532,6 @@ async def test_supervisor_inbound_worker_failure_propagates_after_sibling_cleanu
     assert session._runtime_scope.empty
 
 
-@pytest.mark.asyncio
 async def test_serve_supervisor_websocket_rejects_unknown_session() -> None:
     ws = _FakeSupervisorWebSocket(
         [json.dumps({"type": "subscribe", "session_id": "missing", "token": "secret"})]
@@ -562,7 +545,6 @@ async def test_serve_supervisor_websocket_rejects_unknown_session() -> None:
     assert ws.close_reason == "Unknown session"
 
 
-@pytest.mark.asyncio
 async def test_serve_supervisor_websocket_fails_closed_without_token() -> None:
     ws = _FakeSupervisorWebSocket([json.dumps({"type": "subscribe", "session_id": "session-a"})])
 
@@ -581,7 +563,6 @@ def test_supervisor_message_authorized_rejects_blank_expected_token(blank_token:
     assert not supervisor_message_authorized({"token": blank_token}, blank_token)
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize("blank_token", ["", "   "])
 async def test_serve_supervisor_websocket_rejects_blank_expected_token(
     blank_token: str,
@@ -607,7 +588,6 @@ async def test_serve_supervisor_websocket_rejects_blank_expected_token(
     assert broadcaster.listener_count == 0
 
 
-@pytest.mark.asyncio
 async def test_serve_supervisor_websocket_rejects_bad_token() -> None:
     session = _DummySession("session-a")
     broadcaster = SessionAudioBroadcaster(session)
@@ -628,7 +608,6 @@ async def test_serve_supervisor_websocket_rejects_bad_token() -> None:
     assert broadcaster.listener_count == 0
 
 
-@pytest.mark.asyncio
 async def test_hello_auth_required_matches_enforced_token() -> None:
     # A token is configured, so supervisor_message_authorized() enforces it regardless of
     # allow_unauthenticated. The hello must say so, because the browser client uses
@@ -643,7 +622,6 @@ async def test_hello_auth_required_matches_enforced_token() -> None:
     assert hello["auth_required"] is True
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("expected_token", "allow_unauthenticated", "subscribe", "auth_required", "close_code"),
     [
@@ -685,7 +663,6 @@ async def test_hello_auth_required_agrees_with_subscribe_authorization(
     assert ws.close_code == close_code
 
 
-@pytest.mark.asyncio
 async def test_serve_supervisor_websocket_without_token_closes_before_hello() -> None:
     ws = _FakeSupervisorWebSocket([json.dumps({"type": "subscribe", "session_id": "session-a"})])
 
@@ -695,7 +672,6 @@ async def test_serve_supervisor_websocket_without_token_closes_before_hello() ->
     assert ws.close_code == 4401
 
 
-@pytest.mark.asyncio
 async def test_subscribe_timeout_error_reports_configured_timeout() -> None:
     ws = _FakeSupervisorWebSocket()
 
@@ -724,7 +700,6 @@ class _ClosedBeforeSubscribeWebSocket(_FakeSupervisorWebSocket):
         raise self._exc
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize(
     "exc",
     [
@@ -757,7 +732,6 @@ async def test_supervisor_disconnect_before_subscribe_returns_quietly(
     assert all(r.levelno == logging.INFO and r.exc_info is None for r in records)
 
 
-@pytest.mark.asyncio
 async def test_non_disconnect_error_before_subscribe_still_propagates() -> None:
     class _BrokenRecvWebSocket(_FakeSupervisorWebSocket):
         async def recv(self) -> object:

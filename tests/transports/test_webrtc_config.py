@@ -42,14 +42,12 @@ class TestWebRTCTransportConfig:
         with pytest.raises(ValueError, match="audio_format"):
             WebRTCTransportConfig(audio_format=audio_format)
 
-    @pytest.mark.asyncio
     async def test_non_loopback_bind_requires_auth_token(self):
         transport = WebRTCTransport(WebRTCTransportConfig(host="0.0.0.0"))
 
         with pytest.raises(ValueError, match="auth_token"):
             await transport.connect()
 
-    @pytest.mark.asyncio
     async def test_non_loopback_bind_rejects_blank_auth_token(self):
         transport = WebRTCTransport(WebRTCTransportConfig(host="0.0.0.0", auth_token="   "))
 

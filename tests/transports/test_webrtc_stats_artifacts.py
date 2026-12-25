@@ -15,7 +15,6 @@ from ._webrtc_fakes import _FakeSameOriginJsonRequest, _signaling_handlers
 
 
 class TestWebRTCStatsArtifact:
-    @pytest.mark.asyncio
     async def test_stats_endpoint_persists_sanitized_snapshots(self, tmp_path):
         stats_path = tmp_path / "webrtc-stats.jsonl"
         handlers = _signaling_handlers(stats_path=str(stats_path))
@@ -55,7 +54,6 @@ class TestWebRTCStatsArtifact:
         assert "candidate-secret" not in line
         assert "192.168.1.20" not in line
 
-    @pytest.mark.asyncio
     async def test_stats_endpoint_enforces_record_limit_via_in_memory_counter(
         self, tmp_path, monkeypatch
     ):
@@ -90,7 +88,6 @@ class TestWebRTCStatsArtifact:
         lines = stats_path.read_text(encoding="utf-8").splitlines()
         assert len(lines) == 2
 
-    @pytest.mark.asyncio
     async def test_stats_endpoint_quota_check_is_atomic_under_concurrency(self, tmp_path):
         stats_path = tmp_path / "webrtc-stats.jsonl"
         handlers = _signaling_handlers(stats_path=str(stats_path), stats_max_records=2)
@@ -114,7 +111,6 @@ class TestWebRTCStatsArtifact:
         lines = stats_path.read_text(encoding="utf-8").splitlines()
         assert len(lines) == 2
 
-    @pytest.mark.asyncio
     async def test_stats_endpoint_record_cap_resets_after_external_rotation(self, tmp_path):
         stats_path = tmp_path / "webrtc-stats.jsonl"
         handlers = _signaling_handlers(stats_path=str(stats_path), stats_max_records=1)
@@ -133,7 +129,6 @@ class TestWebRTCStatsArtifact:
         assert (await _post()).status == 200
         assert len(stats_path.read_text(encoding="utf-8").splitlines()) == 1
 
-    @pytest.mark.asyncio
     async def test_stats_endpoint_rejects_non_object_payload(self, tmp_path):
         stats_path = tmp_path / "webrtc-stats.jsonl"
         handlers = _signaling_handlers(stats_path=str(stats_path))
@@ -143,7 +138,6 @@ class TestWebRTCStatsArtifact:
         assert response.status == 400
         assert not stats_path.exists()
 
-    @pytest.mark.asyncio
     async def test_stats_endpoint_drops_nonfinite_numbers(self, tmp_path):
         stats_path = tmp_path / "webrtc-stats.jsonl"
         handlers = _signaling_handlers(stats_path=str(stats_path))

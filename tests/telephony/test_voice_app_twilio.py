@@ -260,7 +260,6 @@ def test_http_startup_failure_cleans_runner_when_media_close_fails(
     assert web.runner_cleaned is True
 
 
-@pytest.mark.asyncio
 async def test_cancelled_http_cleanup_still_waits_for_media_listener() -> None:
     web = FakeAiohttpWeb()
     cleanup_started = asyncio.Event()

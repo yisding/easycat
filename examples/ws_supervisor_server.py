@@ -79,11 +79,10 @@ async def main() -> None:
         await serve_supervisor_websocket(ws, broadcasters, expected_token=supervisor_token)
 
     threading.Thread(target=serve_pages, daemon=True).start()
+    limit = MAX_WEBSOCKET_MESSAGE_BYTES
     async with (
-        websockets.serve(
-            handle_caller, HOST, CALLER_WS_PORT, max_size=MAX_WEBSOCKET_MESSAGE_BYTES
-        ),
-        websockets.serve(handle_supervisor, HOST, SUPERVISOR_WS_PORT),
+        websockets.serve(handle_caller, HOST, CALLER_WS_PORT, max_size=limit),
+        websockets.serve(handle_supervisor, HOST, SUPERVISOR_WS_PORT, max_size=limit),
     ):
         print(f"Caller UI:     http://localhost:{HTTP_PORT}/ws_browser_client.html")
         print(f"Supervisor UI: http://localhost:{HTTP_PORT}/ws_supervisor_client.html")

@@ -19,6 +19,7 @@ from easycat.events import (
     EventBus,
     VoicemailDetected,
 )
+from easycat.telephony.call_state import OutboundCallState, OutboundCallStateMachine
 from easycat.telephony.outbound import (
     OutboundCallManager,
     OutboundCallManagerState,
@@ -209,7 +210,6 @@ class TestParseCallStatusCallback:
 
 
 class TestEmitCallStatus:
-    @pytest.mark.asyncio
     async def test_emits_to_bus(self) -> None:
         bus = EventBus()
         received: list[CallRinging] = []
@@ -219,7 +219,6 @@ class TestEmitCallStatus:
         assert len(received) == 1
         assert received[0].call_sid == "CA1"
 
-    @pytest.mark.asyncio
     async def test_skips_unparseable(self) -> None:
         bus = EventBus()
         received: list[object] = []
@@ -228,7 +227,6 @@ class TestEmitCallStatus:
         assert result is None
         assert len(received) == 0
 
-    @pytest.mark.asyncio
     async def test_emits_amd_voicemail_detected(self) -> None:
         bus = EventBus()
         received: list[VoicemailDetected] = []
@@ -297,7 +295,6 @@ class TestOutboundCallManagerPlaceCall:
     def _make_manager(self, bus: EventBus) -> OutboundCallManager:
         return _make_bare_manager(bus, _started=True)
 
-    @pytest.mark.asyncio
     async def test_place_call_emits_initiated(self) -> None:
         bus = EventBus()
         received: list[CallInitiated] = []
@@ -316,7 +313,6 @@ class TestOutboundCallManagerPlaceCall:
         assert manager.state == OutboundCallManagerState.ACTIVE
         assert manager.active_call_sid == "CA999"
 
-    @pytest.mark.asyncio
     async def test_initiated_dispatch_failure_completes_activated_provider_call(self) -> None:
         bus = EventBus(handler_error_policy="raise")
         failed: list[CallFailed] = []
@@ -343,7 +339,6 @@ class TestOutboundCallManagerPlaceCall:
         assert manager._pending_cleanup_call_sids == set()
         assert manager._reconciling_call_sids == set()
 
-    @pytest.mark.asyncio
     async def test_cancelled_initiated_dispatch_completes_activated_provider_call(self) -> None:
         bus = EventBus()
         dispatch_started = asyncio.Event()
@@ -376,7 +371,6 @@ class TestOutboundCallManagerPlaceCall:
         assert manager._pending_cleanup_call_sids == set()
         assert manager._reconciling_call_sids == set()
 
-    @pytest.mark.asyncio
     async def test_terminal_callback_during_cancelled_initiated_dispatch_wins_over_hangup_error(
         self,
     ) -> None:
@@ -414,7 +408,6 @@ class TestOutboundCallManagerPlaceCall:
         assert manager._reconciling_call_sids == set()
         assert manager._terminal_reconciliation_call_sids == set()
 
-    @pytest.mark.asyncio
     async def test_place_call_configures_amd(self) -> None:
         bus = EventBus()
         manager = self._make_manager(bus)
@@ -426,7 +419,6 @@ class TestOutboundCallManagerPlaceCall:
         assert kwargs["machine_detection"] == "DetectMessageEnd"
         assert kwargs["async_amd"] == "true"
 
-    @pytest.mark.asyncio
     async def test_place_call_configures_transcription(self) -> None:
         bus = EventBus()
         manager = self._make_manager(bus)
@@ -438,7 +430,6 @@ class TestOutboundCallManagerPlaceCall:
         assert kwargs["transcription"] is True
         assert kwargs["transcription_track"] == "inbound_track"
 
-    @pytest.mark.asyncio
     async def test_place_call_uses_from_number(self) -> None:
         bus = EventBus()
         manager = self._make_manager(bus)
@@ -449,7 +440,6 @@ class TestOutboundCallManagerPlaceCall:
         kwargs = manager._client.calls.create.call_args.kwargs
         assert kwargs["from_"] == "+15559876543"
 
-    @pytest.mark.asyncio
     async def test_place_call_returns_call_sid(self) -> None:
         bus = EventBus()
         manager = self._make_manager(bus)
@@ -459,7 +449,6 @@ class TestOutboundCallManagerPlaceCall:
         result = await manager.place_call("+15551234567")
         assert result == "CA999"
 
-    @pytest.mark.asyncio
     async def test_place_call_failure_emits_call_failed(self) -> None:
         bus = EventBus()
         received: list[CallFailed] = []
@@ -473,7 +462,6 @@ class TestOutboundCallManagerPlaceCall:
         assert "network error" in received[0].reason
         assert received[0].session_id == "session-1"
 
-    @pytest.mark.asyncio
     async def test_place_call_blocks_dnc_numbers(self) -> None:
         from easycat.telephony.compliance import DNCList
 
@@ -486,7 +474,6 @@ class TestOutboundCallManagerPlaceCall:
             await manager.place_call("+15551234567")
         manager._client.calls.create.assert_not_called()
 
-    @pytest.mark.asyncio
     async def test_place_call_honors_compliance_check(self) -> None:
         bus = EventBus()
         manager = self._make_manager(bus)
@@ -495,7 +482,6 @@ class TestOutboundCallManagerPlaceCall:
             await manager.place_call("+15551234567")
         manager._client.calls.create.assert_not_called()
 
-    @pytest.mark.asyncio
     async def test_place_call_requires_start(self) -> None:
         bus = EventBus()
         manager = self._make_manager(bus)
@@ -504,7 +490,6 @@ class TestOutboundCallManagerPlaceCall:
             await manager.place_call("+15551234567")
         manager._client.calls.create.assert_not_called()
 
-    @pytest.mark.asyncio
     async def test_place_call_requires_idle(self) -> None:
         bus = EventBus()
         manager = self._make_manager(bus)
@@ -514,7 +499,6 @@ class TestOutboundCallManagerPlaceCall:
             await manager.place_call("+15551234567")
         manager._client.calls.create.assert_not_called()
 
-    @pytest.mark.asyncio
     async def test_concurrent_place_call_originates_only_one_call(self) -> None:
         bus = EventBus()
         manager = self._make_manager(bus)
@@ -551,7 +535,6 @@ class TestOutboundCallManagerPlaceCall:
         assert manager.active_call_sid == "CA1"
         assert manager._owned_call_sids == {"CA1"}
 
-    @pytest.mark.asyncio
     async def test_reentrant_place_call_handler_does_not_deadlock(self) -> None:
         bus = EventBus()
         manager = self._make_manager(bus)
@@ -579,7 +562,6 @@ class TestOutboundCallManagerPlaceCall:
         assert manager.active_call_sid == "CA1"
         assert manager._owned_call_sids == {"CA1"}
 
-    @pytest.mark.asyncio
     async def test_cancelled_place_call_completes_created_sid_before_reraising(self) -> None:
         bus = EventBus()
         manager = self._make_manager(bus)
@@ -633,7 +615,6 @@ class TestOutboundCallManagerPlaceCall:
         assert await manager.place_call("+15552222222") == "CA2"
         assert [event.call_sid for event in initiated] == ["CA2"]
 
-    @pytest.mark.asyncio
     async def test_stop_during_create_completes_stale_call_without_reactivation(self) -> None:
         bus = EventBus()
         manager = self._make_manager(bus)
@@ -669,7 +650,6 @@ class TestOutboundCallManagerPlaceCall:
         assert manager.active_call_sid is None
         assert manager._owned_call_sids == set()
 
-    @pytest.mark.asyncio
     async def test_stop_during_initiated_dispatch_completes_stale_call(self) -> None:
         bus = EventBus()
         dispatch_started = asyncio.Event()
@@ -705,7 +685,6 @@ class TestOutboundCallManagerPlaceCall:
         assert manager._pending_cleanup_call_sids == set()
         assert manager._reconciling_call_sids == set()
 
-    @pytest.mark.asyncio
     async def test_cancelled_stop_during_create_cleans_up_then_preserves_cancellation(
         self,
     ) -> None:
@@ -738,7 +717,6 @@ class TestOutboundCallManagerPlaceCall:
         assert manager.state is OutboundCallManagerState.IDLE
         assert manager._owned_call_sids == set()
 
-    @pytest.mark.asyncio
     async def test_stop_then_restart_does_not_adopt_old_placement(self) -> None:
         bus = EventBus()
         manager = self._make_manager(bus)
@@ -772,7 +750,6 @@ class TestOutboundCallManagerPlaceCall:
         assert manager.active_call_sid is None
         assert manager._owned_call_sids == set()
 
-    @pytest.mark.asyncio
     async def test_stale_call_cleanup_failure_retains_ownership_for_retry(self) -> None:
         bus = EventBus()
         manager = self._make_manager(bus)
@@ -819,7 +796,6 @@ class TestOutboundCallManagerPlaceCall:
         call_resource.update.assert_called_with(status="completed")
         assert manager._pending_cleanup_call_sids == set()
 
-    @pytest.mark.asyncio
     async def test_cancelled_owned_hangup_waits_for_provider_success_then_clears(self) -> None:
         bus = EventBus()
         manager = self._make_manager(bus)
@@ -850,7 +826,6 @@ class TestOutboundCallManagerPlaceCall:
         call_resource.update.assert_called_once_with(status="completed")
         assert manager._pending_cleanup_call_sids == set()
 
-    @pytest.mark.asyncio
     async def test_terminal_callback_during_failed_reconciliation_is_authoritative(
         self,
     ) -> None:
@@ -907,12 +882,42 @@ class TestOutboundCallManagerPlaceCall:
 
 
 class TestOutboundCallManagerStatusTracking:
+    async def test_max_call_duration_terminates_call(self) -> None:
+        bus = EventBus()
+        manager = _make_bare_manager(
+            bus,
+            _owned_call_sids={"CA1"},
+        )
+        manager._client = MagicMock()
+        call_resource = MagicMock()
+        manager._client.calls.return_value = call_resource
+        sm = OutboundCallStateMachine(
+            bus,
+            classification_timeout_s=60,
+            max_call_duration_s=0.05,
+        )
+        sm.start()
+        manager.start()
+        sm.set_max_duration_hangup(manager.hangup_call)
+        try:
+            await bus.emit(CallAnswered(call_sid="CA1"))
+            await bus.emit(VoicemailDetected(result="human"))
+            assert sm.state == OutboundCallState.HUMAN
+            await asyncio.sleep(0.3)
+            assert sm.state == OutboundCallState.ENDED
+            manager._client.calls.assert_called_once_with("CA1")
+            call_resource.update.assert_called_once_with(status="completed")
+            assert manager.state == OutboundCallManagerState.IDLE
+            assert manager.active_call_sid is None
+        finally:
+            manager.stop()
+            sm.stop()
+
     def _make_manager(self, bus: EventBus) -> OutboundCallManager:
         manager = _make_bare_manager(bus)
         manager._client = MagicMock()
         return manager
 
-    @pytest.mark.asyncio
     async def test_status_events_track_active_call(self) -> None:
         bus = EventBus()
         manager = self._make_manager(bus)
@@ -929,7 +934,6 @@ class TestOutboundCallManagerStatusTracking:
         assert manager.active_call_sid is None
         manager._client.calls.assert_not_called()
 
-    @pytest.mark.asyncio
     async def test_inbound_status_events_are_not_owned_or_hung_up(self) -> None:
         bus = EventBus()
         manager = self._make_manager(bus)
@@ -943,7 +947,6 @@ class TestOutboundCallManagerStatusTracking:
         assert manager.state == OutboundCallManagerState.IDLE
         assert manager.active_call_sid is None
 
-    @pytest.mark.asyncio
     async def test_failed_event_clears_active_call(self) -> None:
         bus = EventBus()
         manager = self._make_manager(bus)
@@ -954,7 +957,6 @@ class TestOutboundCallManagerStatusTracking:
         assert manager.state == OutboundCallManagerState.IDLE
         assert manager.active_call_sid is None
 
-    @pytest.mark.asyncio
     async def test_ignores_terminal_event_for_different_call(self) -> None:
         bus = EventBus()
         manager = self._make_manager(bus)
@@ -965,7 +967,6 @@ class TestOutboundCallManagerStatusTracking:
         assert manager.state == OutboundCallManagerState.ACTIVE
         assert manager.active_call_sid == "CA1"
 
-    @pytest.mark.asyncio
     async def test_stop_unsubscribes_from_status_events(self) -> None:
         bus = EventBus()
         manager = self._make_manager(bus)
@@ -986,7 +987,6 @@ class TestOutboundCallManagerStatusTracking:
         manager.stop()
         manager._client.calls.assert_not_called()
 
-    @pytest.mark.asyncio
     async def test_hangup_call_uses_twilio_rest_async_api(self) -> None:
         bus = EventBus()
         manager = self._make_manager(bus)

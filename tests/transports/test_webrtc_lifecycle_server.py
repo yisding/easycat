@@ -43,7 +43,6 @@ from .conftest import make_chunk
 
 
 class TestWebRTCIngressQueueOwnership:
-    @pytest.mark.asyncio
     async def test_repeated_offer_keeps_active_receive_audio_on_same_queue(self, monkeypatch):
         _install_fake_webrtc_modules(monkeypatch)
         transport = WebRTCTransport()
@@ -70,7 +69,6 @@ class TestWebRTCIngressQueueOwnership:
         assert received is new_chunk
         await audio_iter.aclose()
 
-    @pytest.mark.asyncio
     async def test_repeated_offer_drains_stale_audio_without_replacing_queue(self, monkeypatch):
         _install_fake_webrtc_modules(monkeypatch)
         transport = WebRTCTransport()
@@ -157,7 +155,6 @@ class TestWebRTCIngressQueueOwnership:
         await pc._handlers["connectionstatechange"]()
         assert record_disconnect.call_count == 2
 
-    @pytest.mark.asyncio
     async def test_disconnect_does_not_hold_offer_lock_during_http_cleanup(self):
         transport = WebRTCTransport()
         transport._prepare_external_signaling(_FakeWeb)
@@ -185,7 +182,6 @@ class TestWebRTCIngressQueueOwnership:
         assert offer_task is not None
         assert offer_task.done()
 
-    @pytest.mark.asyncio
     async def test_disconnect_cancels_active_offer_before_waiting_for_offer_lock(
         self,
         monkeypatch: pytest.MonkeyPatch,
@@ -221,7 +217,6 @@ class TestWebRTCIngressQueueOwnership:
         assert not transport._offer_lock.locked()
         assert transport._connected is False
 
-    @pytest.mark.asyncio
     async def test_disconnect_bounds_uncooperative_offer_and_allows_retry(
         self,
         monkeypatch: pytest.MonkeyPatch,
@@ -268,7 +263,6 @@ class TestWebRTCIngressQueueOwnership:
         runner.cleanup.assert_awaited_once()
         assert transport._disconnect_cleanup_error is None
 
-    @pytest.mark.asyncio
     async def test_disconnect_discards_candidate_when_sdp_await_consumes_cancellation(
         self,
         monkeypatch: pytest.MonkeyPatch,
@@ -305,7 +299,6 @@ class TestWebRTCIngressQueueOwnership:
         assert transport._pc is None
         assert transport._pending_peer_cleanup is None
 
-    @pytest.mark.asyncio
     async def test_disconnect_discards_candidate_when_retirement_consumes_cancellation(
         self,
         monkeypatch: pytest.MonkeyPatch,
@@ -339,7 +332,6 @@ class TestWebRTCIngressQueueOwnership:
         assert transport._pc is None
         assert transport._peer_epoch.capture().value is None
 
-    @pytest.mark.asyncio
     async def test_disconnect_from_active_offer_fails_instead_of_self_deadlocking(
         self,
         monkeypatch: pytest.MonkeyPatch,
@@ -360,7 +352,6 @@ class TestWebRTCIngressQueueOwnership:
         assert transport._active_offer_task is None
         assert not transport._offer_lock.locked()
 
-    @pytest.mark.asyncio
     async def test_cancelled_disconnect_reaps_active_offer_and_remains_retryable(
         self,
         monkeypatch: pytest.MonkeyPatch,
@@ -398,7 +389,6 @@ class TestWebRTCIngressQueueOwnership:
 
         assert transport._disconnect_cleanup_error is None
 
-    @pytest.mark.asyncio
     async def test_disconnect_cleanup_failures_are_best_effort_and_retryable(self):
         transport = WebRTCTransport()
         transport._prepare_external_signaling(_FakeWeb)
@@ -441,7 +431,6 @@ class TestWebRTCIngressQueueOwnership:
         assert transport._runner is None
         assert transport._disconnect_cleanup_error is None
 
-    @pytest.mark.asyncio
     async def test_cancelled_connect_rolls_back_partial_signaling_stack(
         self,
         monkeypatch: pytest.MonkeyPatch,
@@ -487,7 +476,6 @@ class TestWebRTCIngressQueueOwnership:
         assert transport._runner is None
         assert transport._disconnect_cleanup_error is None
 
-    @pytest.mark.asyncio
     async def test_connect_authorizes_the_backend_capability(
         self,
         monkeypatch: pytest.MonkeyPatch,
@@ -522,7 +510,6 @@ class TestWebRTCIngressQueueOwnership:
         assert transport._runner is None
         assert transport._connected is False
 
-    @pytest.mark.asyncio
     async def test_connect_public_without_token_uses_shared_guard(
         self,
         monkeypatch: pytest.MonkeyPatch,
@@ -540,7 +527,6 @@ class TestWebRTCIngressQueueOwnership:
         assert "non-loopback" in str(exc_info.value)
         require_backend.assert_not_called()
 
-    @pytest.mark.asyncio
     async def test_connect_preserves_exact_backend_exception_and_partial_site(
         self,
         monkeypatch: pytest.MonkeyPatch,
@@ -563,7 +549,6 @@ class TestWebRTCIngressQueueOwnership:
         assert transport._runner is None
         assert transport._connected is False
 
-    @pytest.mark.asyncio
     @pytest.mark.parametrize("cancel_count", [1, 2])
     async def test_connect_rollback_preserves_new_caller_cancellation(
         self,
@@ -613,7 +598,6 @@ class TestWebRTCIngressQueueOwnership:
         runner.cleanup.assert_awaited_once()
         assert transport._runner is None
 
-    @pytest.mark.asyncio
     async def test_concurrent_connects_publish_one_signaling_stack(
         self,
         monkeypatch: pytest.MonkeyPatch,
@@ -662,7 +646,6 @@ class TestWebRTCIngressQueueOwnership:
         site.start.assert_awaited_once()
         await transport.disconnect()
 
-    @pytest.mark.asyncio
     async def test_cancelled_disconnect_blocks_reconnect_until_cleanup_retry(
         self,
     ) -> None:
@@ -699,7 +682,6 @@ class TestWebRTCIngressQueueOwnership:
         assert transport._runner is None
         assert transport._disconnect_cleanup_error is None
 
-    @pytest.mark.asyncio
     async def test_disconnect_preserves_caller_cancellation_while_reaping_consumer(
         self,
     ) -> None:
@@ -734,7 +716,6 @@ class TestWebRTCIngressQueueOwnership:
 
         assert transport._disconnect_cleanup_error is None
 
-    @pytest.mark.asyncio
     async def test_failed_replacement_offer_keeps_existing_peer_and_receiver(self, monkeypatch):
         _install_fake_webrtc_modules(monkeypatch)
         transport = WebRTCTransport()
@@ -772,7 +753,6 @@ class TestWebRTCIngressQueueOwnership:
         assert received is new_chunk
         await audio_iter.aclose()
 
-    @pytest.mark.asyncio
     async def test_failed_offer_retains_peer_when_close_fails_and_disconnect_retries(
         self,
         monkeypatch: pytest.MonkeyPatch,
@@ -815,7 +795,6 @@ class TestWebRTCIngressQueueOwnership:
         assert transport._pending_peer_cleanup is None
         assert transport._disconnect_cleanup_error is None
 
-    @pytest.mark.asyncio
     async def test_cancelled_offer_closes_unpublished_candidate_peer(
         self,
         monkeypatch: pytest.MonkeyPatch,
@@ -850,7 +829,6 @@ class TestWebRTCIngressQueueOwnership:
         assert transport._peer_epoch.generation == 0
         assert transport._peer_epoch.capture().value is None
 
-    @pytest.mark.asyncio
     async def test_unpublished_peer_close_settles_before_repeated_cancellation(self) -> None:
         transport = WebRTCTransport()
         close_entered = asyncio.Event()
@@ -874,7 +852,6 @@ class TestWebRTCIngressQueueOwnership:
         pc.close.assert_awaited_once()
         assert transport._pending_peer_cleanup is None
 
-    @pytest.mark.asyncio
     async def test_cancelled_replacement_retirement_closes_candidate_and_is_retryable(
         self,
         monkeypatch: pytest.MonkeyPatch,
@@ -913,7 +890,6 @@ class TestWebRTCIngressQueueOwnership:
         await transport.disconnect()
         assert transport._disconnect_cleanup_error is None
 
-    @pytest.mark.asyncio
     async def test_failed_replacement_retirement_closes_candidate_and_blocks_offers(
         self,
         monkeypatch: pytest.MonkeyPatch,
@@ -952,7 +928,6 @@ class TestWebRTCIngressQueueOwnership:
         assert close_calls == 2
         assert transport._disconnect_cleanup_error is None
 
-    @pytest.mark.asyncio
     async def test_track_event_during_set_remote_description_starts_consumer(self, monkeypatch):
         # aiortc fires the synchronous ``track`` event during
         # setRemoteDescription, before the offer handler commits the new peer
@@ -1002,7 +977,6 @@ class TestWebRTCIngressQueueOwnership:
         await transport.disconnect()
         assert not root.tasks("webrtc_receive")
 
-    @pytest.mark.asyncio
     async def test_inbound_consume_ignores_pyav_plane_padding(self):
         transport = WebRTCTransport()
         target_format = transport._config.audio_format
@@ -1048,7 +1022,6 @@ class TestWebRTCIngressQueueOwnership:
         assert len(chunks[0].data) == int(target_format.bytes_per_second * 0.02)
         assert chunks[0].duration_ms == 20
 
-    @pytest.mark.asyncio
     async def test_replacing_connected_peer_clears_wait_for_client(self, monkeypatch):
         _install_fake_webrtc_modules(monkeypatch)
         transport = WebRTCTransport()
@@ -1081,7 +1054,6 @@ class TestWebRTCIngressQueueOwnership:
 
 
 class TestWebRTCOutboundNormalization:
-    @pytest.mark.asyncio
     async def test_send_audio_downmixes_stereo_before_webrtc_enqueue(self) -> None:
         transport = WebRTCTransport()
         transport._pc = object()  # type: ignore[assignment]
@@ -1097,7 +1069,6 @@ class TestWebRTCOutboundNormalization:
         assert struct.unpack("<960h", queued.transport_data) == (2_000,) * 960
         assert queued.original_chunk is chunk
 
-    @pytest.mark.asyncio
     async def test_send_audio_resamples_mono_before_webrtc_enqueue(self) -> None:
         transport = WebRTCTransport()
         transport._pc = object()  # type: ignore[assignment]
@@ -1114,7 +1085,6 @@ class TestWebRTCOutboundNormalization:
         assert len(queued.transport_data) == 960 * 2
         assert queued.original_chunk is chunk
 
-    @pytest.mark.asyncio
     async def test_send_audio_rejects_non_pcm16_input(self) -> None:
         transport = WebRTCTransport()
         transport._pc = object()  # type: ignore[assignment]
@@ -1127,7 +1097,6 @@ class TestWebRTCOutboundNormalization:
         with pytest.raises(ValueError, match="chunk.format must be PCM16"):
             await transport.send_audio(chunk)
 
-    @pytest.mark.asyncio
     async def test_send_audio_rejects_partial_stereo_frames(self) -> None:
         transport = WebRTCTransport()
         transport._pc = object()  # type: ignore[assignment]
@@ -1146,7 +1115,6 @@ class TestWebRTCOutboundNormalization:
 @pytest.mark.integration_socket
 @pytest.mark.skipif(not _HAS_WEBRTC_DEPS, reason="aiortc/aiohttp not installed")
 class TestWebRTCTransportLifecycle(_UsesPytestTcpPortFactory):
-    @pytest.mark.asyncio
     async def test_connect_disconnect(self):
         port = self._unused_port()
         config = WebRTCTransportConfig(host="127.0.0.1", port=port)
@@ -1158,7 +1126,6 @@ class TestWebRTCTransportLifecycle(_UsesPytestTcpPortFactory):
         await transport.disconnect()
         assert not transport.is_connected
 
-    @pytest.mark.asyncio
     async def test_default_host_serves_health_on_loopback(self):
         import aiohttp
 
@@ -1176,13 +1143,11 @@ class TestWebRTCTransportLifecycle(_UsesPytestTcpPortFactory):
         finally:
             await transport.disconnect()
 
-    @pytest.mark.asyncio
     async def test_disconnect_idempotent(self):
         transport = WebRTCTransport()
         await transport.disconnect()
         assert not transport.is_connected
 
-    @pytest.mark.asyncio
     async def test_connect_idempotent(self):
         port = self._unused_port()
         config = WebRTCTransportConfig(host="127.0.0.1", port=port)
@@ -1194,7 +1159,6 @@ class TestWebRTCTransportLifecycle(_UsesPytestTcpPortFactory):
 
         await transport.disconnect()
 
-    @pytest.mark.asyncio
     async def test_root_redirects_to_bundled_client_when_present(self, tmp_path):
         import aiohttp
 
@@ -1213,7 +1177,6 @@ class TestWebRTCTransportLifecycle(_UsesPytestTcpPortFactory):
 
         await transport.disconnect()
 
-    @pytest.mark.asyncio
     async def test_root_returns_endpoint_hint_without_static_client(self):
         import aiohttp
 
@@ -1233,7 +1196,6 @@ class TestWebRTCTransportLifecycle(_UsesPytestTcpPortFactory):
 
         await transport.disconnect()
 
-    @pytest.mark.asyncio
     async def test_failed_connect_does_not_leave_stale_bundled_client_state(
         self,
         tmp_path,
@@ -1275,7 +1237,6 @@ class TestWebRTCTransportLifecycle(_UsesPytestTcpPortFactory):
 
         await transport.disconnect()
 
-    @pytest.mark.asyncio
     async def test_offer_without_valid_sdp_returns_error(self):
         import aiohttp
 
@@ -1308,7 +1269,6 @@ class TestWebRTCTransportLifecycle(_UsesPytestTcpPortFactory):
 
         await transport.disconnect()
 
-    @pytest.mark.asyncio
     async def test_config_endpoint_omits_hidden_turn_urls_by_default(self):
         import aiohttp
 
@@ -1335,7 +1295,6 @@ class TestWebRTCTransportLifecycle(_UsesPytestTcpPortFactory):
 
         await transport.disconnect()
 
-    @pytest.mark.asyncio
     async def test_config_endpoint_can_expose_turn_credentials(self):
         import aiohttp
 
@@ -1370,7 +1329,6 @@ class TestWebRTCTransportLifecycle(_UsesPytestTcpPortFactory):
 
         await transport.disconnect()
 
-    @pytest.mark.asyncio
     async def test_offer_uses_full_ice_credentials_for_server_peer(self, monkeypatch):
         _install_fake_webrtc_modules(monkeypatch)
         servers = [
@@ -1395,7 +1353,6 @@ class TestWebRTCTransportLifecycle(_UsesPytestTcpPortFactory):
         }
         assert pc.config.iceServers[1].kwargs == {"urls": ["turn:anonymous.example.com:3478"]}
 
-    @pytest.mark.asyncio
     async def test_cors_preflight_allows_same_origin(self):
         import aiohttp
 
@@ -1421,7 +1378,6 @@ class TestWebRTCTransportLifecycle(_UsesPytestTcpPortFactory):
 
         await transport.disconnect()
 
-    @pytest.mark.asyncio
     async def test_receive_audio_ends_on_disconnect(self):
         port = self._unused_port()
         config = WebRTCTransportConfig(host="127.0.0.1", port=port)
@@ -1440,7 +1396,6 @@ class TestWebRTCTransportLifecycle(_UsesPytestTcpPortFactory):
         await asyncio.wait_for(task, timeout=2.0)
         # Should have exited cleanly.
 
-    @pytest.mark.asyncio
     async def test_send_audio_no_peer(self):
         """send_audio reports False when no peer is connected."""
         port = self._unused_port()
@@ -1454,7 +1409,6 @@ class TestWebRTCTransportLifecycle(_UsesPytestTcpPortFactory):
 
         await transport.disconnect()
 
-    @pytest.mark.asyncio
     async def test_send_audio_reports_drop_after_peer_disconnect(self):
         """After the peer connection drops, send_audio must return False so
         the session stops emitting AudioOut for audio no one will hear."""
@@ -1478,7 +1432,6 @@ class TestWebRTCTransportLifecycle(_UsesPytestTcpPortFactory):
 class TestConsumeAudioSentinel:
     """Verify that _consume_audio enqueues a sentinel when the track ends."""
 
-    @pytest.mark.asyncio
     async def test_track_recv_raises_stops_receive_audio(self):
         """When track.recv() raises, _consume_audio's finally block enqueues
         a sentinel so that receive_audio() terminates instead of blocking."""
@@ -1501,7 +1454,6 @@ class TestConsumeAudioSentinel:
 
         assert chunks == []
 
-    @pytest.mark.asyncio
     async def test_sentinel_delivered_when_queue_is_full(self):
         """Even when the inbound queue is full, the sentinel must be delivered
         so that receive_audio() does not block forever."""
@@ -1582,7 +1534,6 @@ def _fake_serve_web(
     return web, runner, site
 
 
-@pytest.mark.asyncio
 async def test_the_browser_server_cleans_runner_on_start_failure(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1601,7 +1552,6 @@ async def test_the_browser_server_cleans_runner_on_start_failure(
     runner.cleanup.assert_awaited_once()
 
 
-@pytest.mark.asyncio
 async def test_the_browser_server_authorizes_the_backend_capability(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1624,7 +1574,6 @@ async def test_the_browser_server_authorizes_the_backend_capability(
     runner.cleanup.assert_awaited_once()
 
 
-@pytest.mark.asyncio
 async def test_the_browser_server_bounds_shutdown(
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
@@ -1675,7 +1624,6 @@ async def test_the_browser_server_bounds_shutdown(
     assert "abandoning final sweep" in caplog.text
 
 
-@pytest.mark.asyncio
 async def test_standalone_sweep_scope_survives_timeout_until_task_settles() -> None:
     import gc
 
@@ -1733,7 +1681,6 @@ async def test_standalone_sweep_scope_survives_timeout_until_task_settles() -> N
     assert scope not in routes_module._STANDALONE_SWEEP_SCOPES
 
 
-@pytest.mark.asyncio
 async def test_the_browser_server_drains_after_listener_stop_failure(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1764,7 +1711,6 @@ async def test_the_browser_server_drains_after_listener_stop_failure(
     runner.cleanup.assert_awaited_once()
 
 
-@pytest.mark.asyncio
 async def test_standalone_shutdown_surfaces_failed_session_report_and_retains_ledger(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
@@ -1825,7 +1771,6 @@ async def test_standalone_shutdown_surfaces_failed_session_report_and_retains_le
     assert sweep_task_names == ["easycat-standalone-webrtc-session-sweep"]
 
 
-@pytest.mark.asyncio
 async def test_standalone_shutdown_preserves_drain_cancellation_after_listener_error() -> None:
     from easycat.server.browser import _shutdown_standalone_webrtc
 
@@ -1863,13 +1808,11 @@ async def test_standalone_shutdown_preserves_drain_cancellation_after_listener_e
 @pytest.mark.integration_socket
 @pytest.mark.skipif(not _HAS_AIOHTTP, reason="aiohttp not installed")
 class TestWebRTCConfigServer(_UsesPytestTcpPortFactory):
-    @pytest.mark.asyncio
     async def test_non_loopback_without_token_is_rejected(self) -> None:
         """Binding beyond loopback without a token raises before any I/O setup."""
         with pytest.raises(ValueError, match="without a token"):
             await _serve(_no_session, host="0.0.0.0", serve_token=None)
 
-    @pytest.mark.asyncio
     async def test_unsafe_allow_no_auth_passes_the_guard(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -1883,7 +1826,6 @@ class TestWebRTCConfigServer(_UsesPytestTcpPortFactory):
         with pytest.raises(RuntimeError, match="reached require_module"):
             await _serve(_no_session, host="0.0.0.0", serve_token=None, unsafe_allow_no_auth=True)
 
-    @pytest.mark.asyncio
     async def test_the_browser_server_creates_session_per_offer(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -1931,7 +1873,6 @@ class TestWebRTCConfigServer(_UsesPytestTcpPortFactory):
             await asyncio.wait_for(task, timeout=2)
         assert all(session.stopped.is_set() for session in sessions)
 
-    @pytest.mark.asyncio
     async def test_the_browser_server_enforces_session_cap(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -1983,7 +1924,6 @@ class TestWebRTCConfigServer(_UsesPytestTcpPortFactory):
             stop_event.set()
             await asyncio.wait_for(task, timeout=2)
 
-    @pytest.mark.asyncio
     async def test_the_browser_server_rejects_bad_offer_before_session_start(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -2021,7 +1961,6 @@ class TestWebRTCConfigServer(_UsesPytestTcpPortFactory):
             stop_event.set()
             await asyncio.wait_for(task, timeout=2)
 
-    @pytest.mark.asyncio
     async def test_the_browser_server_health_reports_capacity(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -2061,7 +2000,6 @@ class TestWebRTCConfigServer(_UsesPytestTcpPortFactory):
             stop_event.set()
             await asyncio.wait_for(task, timeout=2)
 
-    @pytest.mark.asyncio
     async def test_the_browser_server_allows_config_cors_preflight(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -2105,7 +2043,6 @@ class TestWebRTCConfigServer(_UsesPytestTcpPortFactory):
             stop_event.set()
             await asyncio.wait_for(task, timeout=2)
 
-    @pytest.mark.asyncio
     async def test_the_browser_server_non_loopback_requires_token(self) -> None:
         # The serve helper now routes through the shared structured bind guard
         # (closing the asymmetry: it previously raised unconditionally with no
@@ -2117,7 +2054,6 @@ class TestWebRTCConfigServer(_UsesPytestTcpPortFactory):
         assert "0.0.0.0" in message
         assert "unsafe_allow_no_auth" in message
 
-    @pytest.mark.asyncio
     async def test_the_browser_server_non_loopback_unsafe_escape_hatch(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -2143,7 +2079,6 @@ class TestWebRTCDegradedEvents:
     """SDP negotiation failure and inbound-track crash must surface a
     ``TransportDegraded`` so they land in the journal, not just the log."""
 
-    @pytest.mark.asyncio
     async def test_negotiation_failure_emits_non_fatal_and_coalesces(self, monkeypatch):
         _install_fake_webrtc_modules(monkeypatch)
 
@@ -2172,7 +2107,6 @@ class TestWebRTCDegradedEvents:
         assert received[0].fatal is False
         assert transport._degraded_suppressed.get((_DEGRADED_NEGOTIATION_FAILED, False), 0) == 2
 
-    @pytest.mark.asyncio
     async def test_inbound_consume_error_emits_degraded(self, monkeypatch):
         _install_fake_webrtc_modules(monkeypatch)
         transport = WebRTCTransport()
@@ -2193,7 +2127,6 @@ class TestWebRTCDegradedEvents:
         assert evt.provider == "webrtc"
         assert evt.fatal is False
 
-    @pytest.mark.asyncio
     async def test_outbound_queue_full_emits_degraded(self):
         """A dropped outbound TTS frame must surface a ``TransportDegraded`` so
         backpressure is visible in the journal, not just a logger.debug line."""

@@ -29,13 +29,11 @@ from easycat.telephony.voicemail import STTAMDFusionClassifier
 
 
 class TestOutboundCallStateMachine:
-    @pytest.mark.asyncio
     async def test_initial_state(self) -> None:
         bus = EventBus()
         sm = OutboundCallStateMachine(bus)
         assert sm.state == OutboundCallState.INITIATING
 
-    @pytest.mark.asyncio
     async def test_initiated_to_ringing(self) -> None:
         bus = EventBus()
         sm = OutboundCallStateMachine(bus)
@@ -46,7 +44,6 @@ class TestOutboundCallStateMachine:
         finally:
             sm.stop()
 
-    @pytest.mark.asyncio
     async def test_ringing_to_answered(self) -> None:
         bus = EventBus()
         sm = OutboundCallStateMachine(bus, classification_timeout_s=60)
@@ -58,7 +55,6 @@ class TestOutboundCallStateMachine:
         finally:
             sm.stop()
 
-    @pytest.mark.asyncio
     async def test_duplicate_initiated_status_does_not_reset_active_call(self) -> None:
         bus = EventBus()
         sm = OutboundCallStateMachine(bus, classification_timeout_s=60)
@@ -75,7 +71,6 @@ class TestOutboundCallStateMachine:
         finally:
             sm.stop()
 
-    @pytest.mark.asyncio
     async def test_stale_failure_does_not_end_active_call(self) -> None:
         bus = EventBus()
         sm = OutboundCallStateMachine(bus, classification_timeout_s=60)
@@ -91,7 +86,6 @@ class TestOutboundCallStateMachine:
         finally:
             sm.stop()
 
-    @pytest.mark.asyncio
     async def test_stale_voicemail_classification_is_ignored(self) -> None:
         bus = EventBus()
         sm = OutboundCallStateMachine(bus, classification_timeout_s=60)
@@ -108,7 +102,6 @@ class TestOutboundCallStateMachine:
         finally:
             sm.stop()
 
-    @pytest.mark.asyncio
     async def test_stale_amd_does_not_fuse_into_active_call(self) -> None:
         bus = EventBus()
         classifier = STTAMDFusionClassifier(bus, stt_timeout_s=0.01)
@@ -134,7 +127,6 @@ class TestOutboundCallStateMachine:
             classifier.stop()
             sm.stop()
 
-    @pytest.mark.asyncio
     async def test_stale_screening_event_is_ignored(self) -> None:
         bus = EventBus()
         sm = OutboundCallStateMachine(bus, classification_timeout_s=60)
@@ -151,7 +143,6 @@ class TestOutboundCallStateMachine:
         finally:
             sm.stop()
 
-    @pytest.mark.asyncio
     async def test_stale_screening_timeout_is_ignored(self) -> None:
         bus = EventBus()
         sm = OutboundCallStateMachine(bus, classification_timeout_s=60)
@@ -169,7 +160,6 @@ class TestOutboundCallStateMachine:
         finally:
             sm.stop()
 
-    @pytest.mark.asyncio
     async def test_ringing_to_failed(self) -> None:
         bus = EventBus()
         sm = OutboundCallStateMachine(bus)
@@ -181,7 +171,6 @@ class TestOutboundCallStateMachine:
         finally:
             sm.stop()
 
-    @pytest.mark.asyncio
     async def test_initiating_direct_to_answered(self) -> None:
         """Some carriers skip ring-back signaling."""
         bus = EventBus()
@@ -193,7 +182,6 @@ class TestOutboundCallStateMachine:
         finally:
             sm.stop()
 
-    @pytest.mark.asyncio
     async def test_classify_human_from_amd(self) -> None:
         bus = EventBus()
         sm = OutboundCallStateMachine(bus, classification_timeout_s=60)
@@ -205,7 +193,6 @@ class TestOutboundCallStateMachine:
         finally:
             sm.stop()
 
-    @pytest.mark.asyncio
     async def test_classify_voicemail_from_amd(self) -> None:
         bus = EventBus()
         sm = OutboundCallStateMachine(bus, classification_timeout_s=60)
@@ -217,7 +204,6 @@ class TestOutboundCallStateMachine:
         finally:
             sm.stop()
 
-    @pytest.mark.asyncio
     async def test_classify_screening(self) -> None:
         bus = EventBus()
         sm = OutboundCallStateMachine(bus, classification_timeout_s=60)
@@ -229,7 +215,6 @@ class TestOutboundCallStateMachine:
         finally:
             sm.stop()
 
-    @pytest.mark.asyncio
     async def test_screening_to_human(self) -> None:
         bus = EventBus()
         sm = OutboundCallStateMachine(bus, classification_timeout_s=60)
@@ -243,7 +228,6 @@ class TestOutboundCallStateMachine:
         finally:
             sm.stop()
 
-    @pytest.mark.asyncio
     async def test_classifying_to_human_via_stt(self) -> None:
         """Conversational STTFinal during CLASSIFYING transitions to HUMAN."""
         bus = EventBus()
@@ -257,7 +241,6 @@ class TestOutboundCallStateMachine:
         finally:
             sm.stop()
 
-    @pytest.mark.asyncio
     async def test_classifying_greeting_with_keypad_cue_inside_a_word_is_not_ivr(self) -> None:
         """A business name such as "Xpress 1" must not read as "press 1"."""
         bus = EventBus()
@@ -273,7 +256,6 @@ class TestOutboundCallStateMachine:
         finally:
             sm.stop()
 
-    @pytest.mark.asyncio
     async def test_classifying_stays_on_long_non_conversational_stt(self) -> None:
         """Long non-conversational text during CLASSIFYING does not transition."""
         bus = EventBus()
@@ -289,7 +271,6 @@ class TestOutboundCallStateMachine:
         finally:
             sm.stop()
 
-    @pytest.mark.asyncio
     async def test_fused_classifying_does_not_promote_short_stt_to_human(self) -> None:
         """Fusion-enabled classification waits for AMD/fusion instead of short STT."""
         bus = EventBus()
@@ -319,7 +300,6 @@ class TestOutboundCallStateMachine:
         finally:
             sm.stop()
 
-    @pytest.mark.asyncio
     async def test_screening_to_voicemail(self) -> None:
         bus = EventBus()
         sm = OutboundCallStateMachine(bus, classification_timeout_s=60)
@@ -333,7 +313,6 @@ class TestOutboundCallStateMachine:
         finally:
             sm.stop()
 
-    @pytest.mark.asyncio
     async def test_screening_to_declined(self) -> None:
         bus = EventBus()
         sm = OutboundCallStateMachine(bus, classification_timeout_s=60)
@@ -346,7 +325,6 @@ class TestOutboundCallStateMachine:
         finally:
             sm.stop()
 
-    @pytest.mark.asyncio
     async def test_classify_timeout_to_unknown(self) -> None:
         bus = EventBus()
         sm = OutboundCallStateMachine(bus, classification_timeout_s=0.05)
@@ -359,7 +337,6 @@ class TestOutboundCallStateMachine:
         finally:
             sm.stop()
 
-    @pytest.mark.asyncio
     async def test_call_ended_from_any_state(self) -> None:
         for pre_state in (
             OutboundCallState.INITIATING,
@@ -378,7 +355,6 @@ class TestOutboundCallStateMachine:
             finally:
                 sm.stop()
 
-    @pytest.mark.asyncio
     async def test_state_change_emits_event(self) -> None:
         bus = EventBus()
         changes: list[CallStateChanged] = []
@@ -394,7 +370,6 @@ class TestOutboundCallStateMachine:
         finally:
             sm.stop()
 
-    @pytest.mark.asyncio
     async def test_state_observer_failure_preserves_committed_answer_invariants(self) -> None:
         bus = EventBus(handler_error_policy="raise")
         sm = OutboundCallStateMachine(
@@ -427,7 +402,6 @@ class TestOutboundCallStateMachine:
             subscription.unsubscribe()
             sm.stop()
 
-    @pytest.mark.asyncio
     async def test_reentrant_state_observer_does_not_apply_stale_gate_transition(self) -> None:
         bus = EventBus(handler_error_policy="raise")
         sm = OutboundCallStateMachine(
@@ -466,7 +440,6 @@ class TestOutboundCallStateMachine:
             subscription.unsubscribe()
             sm.stop()
 
-    @pytest.mark.asyncio
     async def test_child_task_state_observer_must_transition_directly(self) -> None:
         bus = EventBus(handler_error_policy="raise")
         sm = OutboundCallStateMachine(bus)
@@ -483,7 +456,6 @@ class TestOutboundCallStateMachine:
         finally:
             subscription.unsubscribe()
 
-    @pytest.mark.asyncio
     async def test_fire_and_forget_observer_transition_cannot_race_settlement(self) -> None:
         bus = EventBus(handler_error_policy="raise")
         sm = OutboundCallStateMachine(bus)
@@ -505,7 +477,6 @@ class TestOutboundCallStateMachine:
         finally:
             subscription.unsubscribe()
 
-    @pytest.mark.asyncio
     async def test_observer_spawned_task_may_transition_after_settlement(self) -> None:
         """A stale inherited transition context must not reject later transitions."""
         bus = EventBus(handler_error_policy="raise")
@@ -536,7 +507,6 @@ class TestOutboundCallStateMachine:
             release.set()
             subscription.unsubscribe()
 
-    @pytest.mark.asyncio
     async def test_unrelated_concurrent_transition_waits_for_active_observer(self) -> None:
         bus = EventBus(handler_error_policy="raise")
         sm = OutboundCallStateMachine(bus)
@@ -584,7 +554,6 @@ class TestOutboundCallStateMachine:
         sm.stop()
         assert sm._started is False
 
-    @pytest.mark.asyncio
     async def test_max_call_duration_enforced(self) -> None:
         bus = EventBus()
         sm = OutboundCallStateMachine(bus, classification_timeout_s=60, max_call_duration_s=0.05)
@@ -598,7 +567,6 @@ class TestOutboundCallStateMachine:
         finally:
             sm.stop()
 
-    @pytest.mark.asyncio
     async def test_max_duration_callback_failure_still_ends_and_emits(self) -> None:
         bus = EventBus()
         ended: list[CallEnded] = []
@@ -630,7 +598,6 @@ class TestOutboundCallStateMachine:
         finally:
             sm.stop()
 
-    @pytest.mark.asyncio
     async def test_max_duration_hangup_precedes_terminal_transition_handlers(self) -> None:
         bus = EventBus()
         hangup_started = asyncio.Event()
@@ -661,7 +628,6 @@ class TestOutboundCallStateMachine:
             release_terminal_handler.set()
             sm.stop()
 
-    @pytest.mark.asyncio
     async def test_max_call_duration_timer_cancelled_on_call_end(self) -> None:
         bus = EventBus()
         sm = OutboundCallStateMachine(bus, classification_timeout_s=60, max_call_duration_s=60)
@@ -673,7 +639,6 @@ class TestOutboundCallStateMachine:
         finally:
             sm.stop()
 
-    @pytest.mark.asyncio
     async def test_stop_cancels_every_owned_timer(self) -> None:
         bus = EventBus()
         sm = OutboundCallStateMachine(
@@ -695,7 +660,6 @@ class TestOutboundCallStateMachine:
         finally:
             sm.stop()
 
-    @pytest.mark.asyncio
     async def test_sip_607_608_maps_to_ended(self) -> None:
         bus = EventBus()
         sm = OutboundCallStateMachine(bus)
@@ -708,7 +672,6 @@ class TestOutboundCallStateMachine:
 
 
 class TestCallStateMachineTimeBounds:
-    @pytest.mark.asyncio
     async def test_timeout_cancels_on_classification(self) -> None:
         bus = EventBus()
         sm = OutboundCallStateMachine(bus, classification_timeout_s=0.1)

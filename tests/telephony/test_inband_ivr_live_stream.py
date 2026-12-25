@@ -1,15 +1,9 @@
-"""End-to-end integration tests for outbound calling features.
-
-Tests full call flows combining state machine, screening, voicemail, IVR,
-and DTMF — verifying that all helpers work together without interference.
-"""
+"""The bot presses keys for a phone menu, as tones in the audio of a live Twilio stream."""
 
 from __future__ import annotations
 
 import asyncio
 import base64
-import math
-import struct
 from typing import Any
 from unittest.mock import MagicMock
 
@@ -17,85 +11,13 @@ import pytest
 
 from easycat.events import (
     AudioIn,
-    CallAnswered,
     CallEnded,
     EventBus,
     STTFinal,
-    VoicemailDetected,
-)
-from easycat.telephony.call_state import (
-    CallStateChanged,
-    OutboundCallState,
-    OutboundCallStateMachine,
 )
 from easycat.telephony.ivr import IVRAction, IVRActionType, IVRNavigator
-from easycat.telephony.outbound import OutboundCallManagerState
 from tests.telephony._dtmf_decoder import decode_dtmf
 from tests.telephony._twilio_socket import CALL_START, TwilioSocket
-from tests.telephony.test_outbound import _make_bare_manager
-
-
-def _generate_tone(frequency: float, duration_s: float, sample_rate: int = 16000) -> bytes:
-    num_samples = int(sample_rate * duration_s)
-    samples = [
-        int(16000 * math.sin(2 * math.pi * frequency * i / sample_rate))
-        for i in range(num_samples)
-    ]
-    return struct.pack(f"<{len(samples)}h", *samples)
-
-
-# ── Full Flows ────────────────────────────────────────────────────
-
-
-# ── Screening Edge Cases ──────────────────────────────────────────
-
-
-# ── Webhook Timing Edge Cases ─────────────────────────────────────
-
-
-# ── Voicemail Edge Cases ──────────────────────────────────────────
-
-
-# ── Bot-to-Bot Detection ─────────────────────────────────────────
-
-
-class TestBotToBotDetection:
-    @pytest.mark.asyncio
-    async def test_max_call_duration_terminates_call(self) -> None:
-        bus = EventBus()
-        changes: list[CallStateChanged] = []
-        bus.subscribe(CallStateChanged, changes.append)
-        manager = _make_bare_manager(
-            bus,
-            _owned_call_sids={"CA1"},
-        )
-        manager._client = MagicMock()
-        call_resource = MagicMock()
-        manager._client.calls.return_value = call_resource
-        sm = OutboundCallStateMachine(
-            bus,
-            classification_timeout_s=60,
-            max_call_duration_s=0.05,
-        )
-        sm.start()
-        manager.start()
-        sm.set_max_duration_hangup(manager.hangup_call)
-        try:
-            await bus.emit(CallAnswered(call_sid="CA1"))
-            await bus.emit(VoicemailDetected(result="human"))
-            assert sm.state == OutboundCallState.HUMAN
-            await asyncio.sleep(0.3)
-            assert sm.state == OutboundCallState.ENDED
-            manager._client.calls.assert_called_once_with("CA1")
-            call_resource.update.assert_called_once_with(status="completed")
-            assert manager.state == OutboundCallManagerState.IDLE
-            assert manager.active_call_sid is None
-        finally:
-            manager.stop()
-            sm.stop()
-
-
-# ── In-band IVR on a live Twilio stream (regression for PR #1347) ─────────
 
 
 def _inbound_media(sequence: int) -> dict[str, Any]:
@@ -152,7 +74,6 @@ class TestInBandIVROnTwilioStream:
             OutboundCallConfig(
                 from_number="+15550000002",
                 ivr_agent_callback=agent,
-                # A stock REST delivery, as PR #1347-era apps configure it.
                 ivr_dtmf_delivery=DTMFDelivery(twilio_client=rest_client, call_sid="CA1"),
             ),
             manager_cls=OutboundCallManager,

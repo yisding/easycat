@@ -320,7 +320,6 @@ class TestTelephonyConfigExtension:
 
 
 class TestOutboundPipelineWiring:
-    @pytest.mark.asyncio
     async def test_stop_cancels_hold_audio_and_unsubscribes_screening(self) -> None:
         from easycat.telephony.wiring import _OutboundPipelineWiring
 
@@ -360,7 +359,6 @@ class TestOutboundPipelineWiring:
         await asyncio.sleep(0)
         assert wiring._hold_audio_task is None
 
-    @pytest.mark.asyncio
     async def test_new_hold_audio_replaces_owned_synthesis(self) -> None:
         from easycat.telephony.wiring import _OutboundPipelineWiring
 
@@ -397,7 +395,6 @@ class TestOutboundPipelineWiring:
         finally:
             wiring.stop()
 
-    @pytest.mark.asyncio
     async def test_flush_gated_audio_propagates_caller_cancellation(self) -> None:
         """A discarded classification timeout must not replay opener audio.
 
@@ -584,7 +581,6 @@ class TestIVRDTMFModeConfig:
 
 
 class TestInBandIVRWiring:
-    @pytest.mark.asyncio
     async def test_wire_outbound_pipeline_binds_a_session_media_output(self) -> None:
         from easycat.telephony.wiring import wire_outbound_pipeline
 
@@ -625,7 +621,6 @@ class TestInBandIVRWiring:
         assert await delivery.send_dtmf("42") is True
         assert session.tones == ["42"]
 
-    @pytest.mark.asyncio
     @pytest.mark.parametrize("mode", ["auto", "in_band"])
     async def test_shared_in_band_template_gets_one_sender_per_session(self, mode: str) -> None:
         """Two sessions built from one config never share an in-band sender."""

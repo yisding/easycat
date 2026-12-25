@@ -46,7 +46,6 @@ class TestWebTransportDegradedEvents:
     """Each drop/poison/abort path must surface a ``TransportDegraded`` so
     it lands in the journal (not just the debug log)."""
 
-    @pytest.mark.asyncio
     async def test_inbound_queue_full_emits_degraded(self) -> None:
         rec = _DegradedRecorder()
         session, _h3, _in_q, _out_q = _make_session(in_max=1, emit_degraded=rec)
@@ -99,7 +98,6 @@ class TestWebTransportDegradedEvents:
         session.handle_stream_data(stream_id=4, data=_audio_frame(b"", rate=3), ended=False)
         assert rec.reasons == [_DEGRADED_INVALID_SAMPLE_RATE]
 
-    @pytest.mark.asyncio
     async def test_barge_in_reset_failure_emits_degraded(self) -> None:
         rec = _DegradedRecorder()
         session, _h3, _in_q, _out_q = _make_session(emit_degraded=rec)
@@ -113,7 +111,6 @@ class TestWebTransportDegradedEvents:
         assert rec.reasons == [_DEGRADED_BARGE_IN_RESET_FAILED]
         assert rec.calls[0][2] is False  # client may still hear TTS, but not fatal
 
-    @pytest.mark.asyncio
     async def test_outbound_writer_crash_emits_fatal(self) -> None:
         rec = _DegradedRecorder()
         session, _h3, _in_q, out_q = _make_session(emit_degraded=rec)
@@ -129,7 +126,6 @@ class TestWebTransportDegradedEvents:
         crash = next(c for c in rec.calls if c[0] == _DEGRADED_OUTBOUND_WRITER_CRASHED)
         assert crash[2] is True
 
-    @pytest.mark.asyncio
     async def test_connection_transport_emits_on_event_bus(self) -> None:
         """End-to-end through the real seam: a dropped TTS frame is published
         on the session ``EventBus`` (scheduled, not awaited) where
@@ -155,7 +151,6 @@ class TestWebTransportDegradedEvents:
         assert received[0].provider == "webtransport"
         assert received[0].fatal is False
 
-    @pytest.mark.asyncio
     async def test_single_client_transport_reports_for_its_session(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:

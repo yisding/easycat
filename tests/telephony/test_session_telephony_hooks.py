@@ -94,7 +94,6 @@ def test_transport_kind_telephony() -> None:
     assert session.transport.transport_kind == "telephony"
 
 
-@pytest.mark.asyncio
 async def test_helpers_subscribe_before_transport_emits_deferred_answered() -> None:
     bus = EventBus()
     helper = _AnsweredHelper(bus)
@@ -113,7 +112,6 @@ async def test_helpers_subscribe_before_transport_emits_deferred_answered() -> N
         await session.stop(force=True)
 
 
-@pytest.mark.asyncio
 async def test_session_stop_cancels_outbound_hold_audio_helper() -> None:
     from easycat.telephony.wiring import (
         TelephonyHelpers,
@@ -177,9 +175,6 @@ def test_transport_kind_noop_default() -> None:
 
 
 # ── Greeting on CallAnswered ───────────────────────────────────────
-
-
-@pytest.mark.asyncio
 async def test_greeting_plays_once_on_call_answered() -> None:
     session = _text_session(greeting="Hello, thanks for calling.")
     session.synthesize_bypass = AsyncMock()  # type: ignore[method-assign]
@@ -193,7 +188,6 @@ async def test_greeting_plays_once_on_call_answered() -> None:
     session.synthesize_bypass.assert_awaited_once_with("Hello, thanks for calling.")
 
 
-@pytest.mark.asyncio
 async def test_greeting_does_not_block_call_answered_dispatch() -> None:
     session = _text_session(greeting="Hello, thanks for calling.")
     started = asyncio.Event()
@@ -222,7 +216,6 @@ async def test_greeting_does_not_block_call_answered_dispatch() -> None:
     assert session._greeting.spoken is True
 
 
-@pytest.mark.asyncio
 async def test_greeting_marks_spoken_only_after_success() -> None:
     session = _text_session(greeting="Hello, thanks for calling.")
     session.synthesize_bypass = AsyncMock(side_effect=[RuntimeError("tts failed"), None])  # type: ignore[method-assign]
@@ -242,7 +235,6 @@ async def test_greeting_marks_spoken_only_after_success() -> None:
     assert session.synthesize_bypass.await_count == 2
 
 
-@pytest.mark.asyncio
 async def test_greeting_not_spoken_when_disabled() -> None:
     session = _text_session()  # no greeting
     session.synthesize_bypass = AsyncMock()  # type: ignore[method-assign]
@@ -252,7 +244,6 @@ async def test_greeting_not_spoken_when_disabled() -> None:
     session.synthesize_bypass.assert_not_called()
 
 
-@pytest.mark.asyncio
 async def test_agent_screening_prompt_does_not_include_untrusted_transcript() -> None:
     from collections.abc import AsyncIterator
 
@@ -337,9 +328,6 @@ async def test_agent_screening_prompt_does_not_include_untrusted_transcript() ->
 
 
 # ── Inbound CallEnded on stop ─────────────────────────────────────
-
-
-@pytest.mark.asyncio
 async def test_twilio_connection_start_and_stop_emit_lifecycle_events() -> None:
     bus = EventBus()
     transport = TwilioConnectionTransport(_DummyWebSocket(), event_bus=bus)
@@ -370,7 +358,6 @@ async def test_twilio_connection_start_and_stop_emit_lifecycle_events() -> None:
     assert ended[0].duration_s is not None and ended[0].duration_s >= 0
 
 
-@pytest.mark.asyncio
 async def test_twilio_connection_close_without_stop_emits_call_ended() -> None:
     bus = EventBus()
     ws = _ClosingWebSocket(
@@ -395,7 +382,6 @@ async def test_twilio_connection_close_without_stop_emits_call_ended() -> None:
     assert ended[0].number == "+15551234567"
 
 
-@pytest.mark.asyncio
 async def test_twilio_connection_stop_then_close_emits_call_ended_once() -> None:
     bus = EventBus()
     ws = _ClosingWebSocket(

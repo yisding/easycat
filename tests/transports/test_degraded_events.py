@@ -63,7 +63,6 @@ class _MixinHarness(AudioQueueMixin):
 
 
 class TestSharedEmitSeam:
-    @pytest.mark.asyncio
     async def test_attached_runtime_scope_finishes_transport_events(self) -> None:
         h = _MixinHarness(max_pending=1)
         root = RuntimeScope.create_root(
@@ -99,7 +98,6 @@ class TestSharedEmitSeam:
 
         assert not h._emit_tasks
 
-    @pytest.mark.asyncio
     async def test_standalone_drain_releases_local_runtime_root(self) -> None:
         h = _MixinHarness(max_pending=1)
         bus, received = _bus_with_collector()
@@ -113,7 +111,6 @@ class TestSharedEmitSeam:
         assert h._emit_scope is None
         assert h._event_tasks.owns_root is False
 
-    @pytest.mark.asyncio
     async def test_enqueue_chunk_full_emits_inbound_queue_full(self) -> None:
         h = _MixinHarness(max_pending=1)
         bus, received = _bus_with_collector()
@@ -126,7 +123,6 @@ class TestSharedEmitSeam:
         assert received[0].fatal is False
         assert "Harness" in received[0].detail
 
-    @pytest.mark.asyncio
     async def test_enqueue_chunk_byte_limit_drops_before_count_limit(self) -> None:
         h = _MixinHarness(max_pending=10, max_pending_bytes=5)
         bus, received = _bus_with_collector()
@@ -148,7 +144,6 @@ class TestSharedEmitSeam:
         assert h._in_queue.qsize() == 1
         assert h._in_queue.pending_bytes == 2
 
-    @pytest.mark.asyncio
     async def test_single_chunk_larger_than_byte_limit_is_dropped(self) -> None:
         h = _MixinHarness(max_pending=10, max_pending_bytes=5)
         bus, received = _bus_with_collector()
@@ -180,7 +175,6 @@ class TestSharedEmitSeam:
         with pytest.raises(ValueError, match="must be an integer >= 1"):
             _MixinHarness(max_pending, max_pending_bytes)
 
-    @pytest.mark.asyncio
     async def test_no_bus_is_silent_noop(self) -> None:
         h = _MixinHarness(max_pending=1)
         h._enqueue_chunk(make_chunk(), context="Harness")
@@ -197,7 +191,6 @@ class TestSharedEmitSeam:
         assert received == []
         assert not h._emit_tasks
 
-    @pytest.mark.asyncio
     async def test_degraded_events_are_coalesced_per_reason(self) -> None:
         h = _MixinHarness(max_pending=1)
         bus, received = _bus_with_collector()
@@ -222,7 +215,6 @@ class TestSharedEmitSeam:
         ]
         assert "suppressed 1 similar events" in received[-1].detail
 
-    @pytest.mark.asyncio
     async def test_degraded_detail_is_truncated_before_emit(self) -> None:
         h = _MixinHarness(max_pending=1)
         bus, received = _bus_with_collector()
@@ -235,7 +227,6 @@ class TestSharedEmitSeam:
         assert len(received[0].detail) < _DEGRADED_MAX_DETAIL_CHARS + 50
         assert "truncated 25 chars" in received[0].detail
 
-    @pytest.mark.asyncio
     async def test_suppression_count_survives_attacker_padded_detail(self) -> None:
         # A long, attacker-controlled detail must not evict the suppression
         # summary: truncate the detail first, then append the bounded count so
@@ -268,7 +259,6 @@ class TestSharedEmitSeam:
         assert "suppressed 2 similar events" in emitted
         assert "truncated" in emitted
 
-    @pytest.mark.asyncio
     async def test_emit_subscriber_can_drain_its_own_diagnostic_task(self) -> None:
         """A diagnostic callback may synchronously initiate local teardown."""
         h = _MixinHarness(max_pending=1)
@@ -351,7 +341,6 @@ class _ClosedServer:
 
 
 class TestWebSocketDegradedEvents:
-    @pytest.mark.asyncio
     async def test_extra_client_rejected_emits(self) -> None:
         transport = WebSocketTransport(WebSocketTransportConfig(port=0))
         bus, received = _bus_with_collector()
@@ -365,7 +354,6 @@ class TestWebSocketDegradedEvents:
         assert received[0].provider == "websocket"
         assert received[0].fatal is False
 
-    @pytest.mark.asyncio
     async def test_control_decode_failed_emits(self) -> None:
         transport = WebSocketTransport(WebSocketTransportConfig(port=0))
         bus, received = _bus_with_collector()
@@ -375,7 +363,6 @@ class TestWebSocketDegradedEvents:
         assert [e.reason for e in received] == [_DEGRADED_CONTROL_DECODE_FAILED]
         assert received[0].provider == "websocket"
 
-    @pytest.mark.asyncio
     async def test_invalid_sample_rate_emits(self) -> None:
         transport = WebSocketTransport(WebSocketTransportConfig(port=0))
         bus, received = _bus_with_collector()
@@ -385,7 +372,6 @@ class TestWebSocketDegradedEvents:
         assert [e.reason for e in received] == [_DEGRADED_INVALID_SAMPLE_RATE]
         assert "-1" in received[0].detail
 
-    @pytest.mark.asyncio
     async def test_emit_subscriber_can_disconnect_server_transport(self) -> None:
         """The diagnostic cleanup child must not await its initiating emitter."""
         transport = WebSocketTransport(WebSocketTransportConfig(port=0))
@@ -407,7 +393,6 @@ class TestWebSocketDegradedEvents:
         assert transport._emit_tasks == set()
         assert transport._disconnect_cleanup_pending is False
 
-    @pytest.mark.asyncio
     async def test_concurrent_emitters_can_both_disconnect_server_transport(self) -> None:
         transport = WebSocketTransport(WebSocketTransportConfig(port=0))
         bus = EventBus()
@@ -439,7 +424,6 @@ class TestWebSocketDegradedEvents:
         assert transport._emit_tasks == set()
         assert transport._disconnect_cleanup_pending is False
 
-    @pytest.mark.asyncio
     async def test_stale_connection_cleanup_does_not_clear_new_client(self) -> None:
         old_ws = _RaceServerWS()
         new_ws = _RaceServerWS()
@@ -467,7 +451,6 @@ class TestWebSocketDegradedEvents:
         transport.release_new_receive.set()
         await asyncio.wait_for(new_task, timeout=1.0)
 
-    @pytest.mark.asyncio
     async def test_replacement_client_resets_negotiated_format(self) -> None:
         # Same disconnect race as above, but the old client first negotiates a
         # non-default sample rate. When ``send_audio`` wins the race and clears
@@ -509,7 +492,6 @@ class TestWebSocketDegradedEvents:
         transport.release_new_receive.set()
         await asyncio.wait_for(new_task, timeout=1.0)
 
-    @pytest.mark.asyncio
     async def test_connection_transport_inbound_queue_full_emits(self) -> None:
         # The server-owns-accept-loop variant inherits the same seam.
         transport = WebSocketConnectionTransport(
