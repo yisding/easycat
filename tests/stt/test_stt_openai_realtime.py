@@ -262,9 +262,11 @@ async def test_the_partials_grow_until_the_final(completed: str, final: str) -> 
     stt = _stt(socket := RealtimeSocket(answers=False))
     await stt.start_stream()
     await stt.send_audio(_FIRST)
+    ending = asyncio.create_task(stt.end_stream())
+    await until(lambda: socket.commits == 1)
     for message in (socket.partial("hello wor"), socket.partial("ld"), socket.final(completed)):
         socket.push(message)
-    await stt.end_stream()
+    await asyncio.wait_for(ending, timeout=0.5)
 
     assert await _events(stt) == [
         (STTEventType.PARTIAL, "hello wor"),
@@ -367,6 +369,22 @@ async def test_a_new_connection_ends_the_wait_with_the_partial() -> None:
     assert (await _events(stt))[-1] == (STTEventType.FINAL, "before the drop")
     assert new.commits == 0
     assert stt.pending_commit_bytes() == 0
+    await stt.aclose()
+
+
+async def test_a_new_connection_has_none_of_the_audio_so_there_is_nothing_to_commit() -> None:
+    dropped, new = RealtimeSocket(), RealtimeSocket()
+    stt = _stt(dropped, new)
+    await stt.start_stream()
+    await stt.send_audio(_FIRST)
+    assert stt.pending_commit_bytes() > 0
+
+    dropped.drop()
+    await until(lambda: bool(new.sent))
+
+    assert stt.pending_commit_bytes() == 0
+    await stt.end_stream()
+    assert [message["type"] for message in new.sent] == ["session.update"]
     await stt.aclose()
 
 
