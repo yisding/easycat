@@ -3,16 +3,11 @@
 from __future__ import annotations
 
 import inspect
-from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
-    from easycat.app import VoiceApp
+    from easycat.app import PerSession, VoiceApp
     from easycat.session import Session
-
-#: What ``per_session=`` takes: ``(app, transport)``, returning a changed app or a session
-#: built with ``app.session(transport)``. It may be ``async``.
-PerSession = Callable[[Any, Any], Any]
 
 
 async def open_session(app: VoiceApp, per_session: PerSession | None, transport: Any) -> Session:

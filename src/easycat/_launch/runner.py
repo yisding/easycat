@@ -13,12 +13,12 @@ from easycat._internal.env import is_truthy
 from easycat._internal.signals import scoped_shutdown_signal_handlers
 from easycat._launch import places, terminal
 from easycat.errors import EasyConfigError
-from easycat.server._open_session import PerSession, open_session
+from easycat.server._open_session import open_session
 from easycat.server.config import ServerConfig
 from easycat.session.turn_manager import TurnMode
 
 if TYPE_CHECKING:
-    from easycat.app import AppCheck, VoiceApp
+    from easycat.app import AppCheck, PerSession, VoiceApp
     from easycat.session import Session
     from easycat.transports.local import LocalTransportConfig
 

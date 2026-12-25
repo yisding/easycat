@@ -28,8 +28,7 @@ from easycat._internal.provider_instances import (
     VAD_INSTANCE_METHODS,
     is_provider_instance,
 )
-from easycat.agents import AgentBridge
-from easycat.agents.factory import auto_adapt_agent
+from easycat.agents.factory import auto_adapt_agent, why_not_an_agent
 from easycat.agents.runner import AgentRunner, AgentRunnerConfig, inject_agent_runtime
 from easycat.audio.echo_cancellation import create_echo_canceller
 from easycat.audio.noise_reduction import create_noise_reducer
@@ -51,7 +50,7 @@ from easycat.session._emergency_export import install_emergency_export
 from easycat.session._resolve import Resolved
 from easycat.session._session import Session
 from easycat.session._silent import NoopAgent
-from easycat.session._types import Agent, SessionParts
+from easycat.session._types import SessionParts
 from easycat.session.debug import DebugConfig
 from easycat.session.turn_manager import TurnTakingConfig
 from easycat.smart_turn import create_smart_turn
@@ -389,27 +388,13 @@ def _agent(bot: Resolved) -> Any:
             remote_agent_api_key=bot.remote_agent_api_key,
             session_actions=bot.session_actions,
         )
-        if bot.wrap_agent:
-            _check_agent_shape(agent)
+        if bot.wrap_agent and (reason := why_not_an_agent(agent)):
+            raise EasyConfigError(reason)
     elif bot.where == "text":
         agent = NoopAgent()
     if agent is None or not bot.wrap_agent or isinstance(agent, AgentRunner):
         return agent
     return AgentRunner(agent, bot.agent_runner or AgentRunnerConfig())
-
-
-def _check_agent_shape(agent: Any) -> None:
-    """Refuse an agent that would only fail at the first turn.
-
-    ``isinstance`` with a protocol checks that ``run`` exists, not that it is async.
-    """
-    if isinstance(agent, AgentBridge):
-        return
-    if not isinstance(agent, Agent) or not inspect.iscoroutinefunction(agent.run):
-        raise EasyConfigError(
-            "agent must expose `async run(text) -> str` or be a recognized "
-            "framework agent (see auto_adapt_agent's supported list)."
-        )
 
 
 # ── Telephony ────────────────────────────────────────────────────────

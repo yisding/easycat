@@ -19,6 +19,7 @@ from typing import Any, NoReturn
 import websockets
 from websockets.asyncio.client import ClientConnection
 
+from easycat._internal.logging import WEBSOCKET_CLIENT_LOGGER
 from easycat._internal.numeric import is_finite_number
 from easycat._internal.task_scope import BackgroundTaskScope
 
@@ -83,6 +84,12 @@ def _validate_positive_number(name: str, value: object) -> None:
         raise ValueError(f"{name} must be a finite number > 0")
     if value <= 0:
         raise ValueError(f"{name} must be a finite number > 0")
+
+
+def _connect(url: str, *, additional_headers: Any) -> websockets.connect:
+    return websockets.connect(
+        url, additional_headers=additional_headers, logger=WEBSOCKET_CLIENT_LOGGER
+    )
 
 
 async def connect_until_stopped(  # noqa: C901 - race cleanup preserves exception precedence
@@ -308,7 +315,7 @@ class ReconnectingWebSocket:
                 raise ConnectionError("WebSocket closed during reconnect")
             try:
                 await self._emit_reconnect_attempt(attempt + 1)
-                connect_fn = self._connect_fn or websockets.connect
+                connect_fn = self._connect_fn or _connect
                 candidate = await self._connect_attempt_or_close(
                     connect_fn(
                         self._url,
@@ -370,7 +377,11 @@ class ReconnectingWebSocket:
             self._reconnect_exhaustion_reason,
         )
         self._ws = candidate
-        logger.debug("WebSocket connected to %s (attempt %d)", self._url, attempt + 1)
+        logger.debug(
+            "WebSocket connected to %s (attempt %d)",
+            self._url.partition("?")[0],  # The rest may hold a token.
+            attempt + 1,
+        )
         # A dropped connection normally clears this already, but manual
         # reconnect callers can arrive with a stale set event. Do not let that
         # publish the replacement while its protocol-primer callback runs.

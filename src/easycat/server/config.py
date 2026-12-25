@@ -50,12 +50,19 @@ class ServerConfig(ABC):
     force_shutdown_timeout_s: float = SERVER_FORCE_SHUTDOWN_TIMEOUT_S
 
     def __post_init__(self) -> None:
-        if self.max_sessions < 1:
-            raise self._invalid("max_sessions", "at least 1")
+        self._require_whole_number("port", 0, 65535)
+        self._require_whole_number("max_sessions", 1)
         for name in ("drain_timeout_s", "force_shutdown_timeout_s"):
             seconds = getattr(self, name, 0)
             if not is_finite_number(seconds) or seconds < 0:
                 raise self._invalid(name, "a finite number of seconds, 0 or more")
+
+    def _require_whole_number(self, name: str, lowest: int, highest: int | None = None) -> None:
+        value = getattr(self, name)
+        is_whole = isinstance(value, int) and not isinstance(value, bool)
+        if not is_whole or value < lowest or (highest is not None and value > highest):
+            limits = f"from {lowest} to {highest}" if highest else f"of at least {lowest}"
+            raise self._invalid(name, f"a whole number {limits}")
 
     def _invalid(self, name: str, requirement: str) -> EasyConfigError:
         value = getattr(self, name)

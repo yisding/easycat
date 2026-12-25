@@ -9,8 +9,7 @@ from easycat.server.config import ServerConfig
 from easycat.session._resolve import Problem, describe, resolve
 
 if TYPE_CHECKING:
-    from easycat.app import VoiceApp
-    from easycat.server._open_session import PerSession
+    from easycat.app import PerSession, VoiceApp
 
 #: What ``per_session`` can put right for each caller.
 _LEFT_TO_PER_SESSION = ("missing-agent", "not-shareable")

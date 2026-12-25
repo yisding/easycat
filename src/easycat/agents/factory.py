@@ -6,6 +6,7 @@ import inspect
 import sys
 from collections.abc import Callable
 from dataclasses import dataclass
+from functools import partial
 from typing import Any
 
 from easycat.agents.base import AgentBridge, BridgeInputError
@@ -17,12 +18,11 @@ class _AgentDetector:
     bridge_factory: Callable[[Any], AgentBridge]
 
 
-@dataclass(frozen=True, slots=True)
-class _AdaptedAgent:
-    value: Any
-
-
-_AgentAdapter = Callable[[Any, str | None], _AdaptedAgent | None]
+#: Makes the bridge for an agent that was recognized.
+_MakeBridge = Callable[[], AgentBridge]
+#: Recognizes the agents of one framework, given the agent and the ``model`` setting.
+#: It raises :class:`BridgeInputError` for an agent of the framework that cannot be used.
+_AgentAdapter = Callable[[Any, str | None], _MakeBridge | None]
 
 
 # Custom detectors run after the AgentRunner/bridge guards and before the
@@ -85,15 +85,9 @@ def auto_adapt_agent(agent: Any, *, model: str | None = None) -> Any:
 
     Unknown agent types are returned unchanged.
     """
-    url_match = _adapt_url(agent, model)
-    if url_match is not None:
-        return url_match.value
-
-    # 1. AgentRunner wrapping a framework object — adapt the inner agent.
-    # This must run before the generic AgentBridge passthrough
-    # because AgentRunner itself satisfies AgentBridge; otherwise
-    # AgentRunner(raw_framework_agent) would bypass adaptation and fail
-    # on the first turn when AgentRunner tries to call inner.run().
+    # An AgentRunner is a bridge itself, so this comes before the search for a bridge.
+    # Otherwise ``AgentRunner(raw_framework_agent)`` would fail on the first turn, when
+    # the runner calls ``run()`` of the framework's agent.
     from easycat.agents.runner import AgentRunner
 
     if isinstance(agent, AgentRunner):
@@ -103,35 +97,65 @@ def auto_adapt_agent(agent: Any, *, model: str | None = None) -> Any:
             agent._is_bridge = isinstance(adapted_inner, AgentBridge)
         return agent
 
-    # 2. Already a bridge -- pass through.
-    if isinstance(agent, AgentBridge):
-        return agent
+    make_bridge = _find_bridge(agent, model)
+    return agent if make_bridge is None else make_bridge()
 
+
+def why_not_an_agent(agent: Any) -> str | None:
+    """Say why ``agent`` cannot answer in a conversation, or return ``None`` if it can.
+
+    It makes no bridge and runs nothing, so that a bot can be checked before it starts.
+    """
+    if isinstance(agent, AgentBridge):
+        return None
+    try:
+        if _find_bridge(agent, None) is not None:
+            return None
+    except BridgeInputError as error:
+        return str(error)
+    run = getattr(agent, "run", None)
+    if inspect.iscoroutinefunction(run):
+        return None
+    name = type(agent).__name__
+    if callable(run):
+        return f"{name}.run must be async. Write it as `async def run(self, text)`."
+    return (
+        f"{name} is not an agent. Pass an agent of the OpenAI Agents SDK, PydanticAI, "
+        "LangChain, LangGraph or LlamaIndex, a bridge from easycat.agents, or an object "
+        "with `async def run(self, text)`."
+    )
+
+
+def _find_bridge(agent: Any, model: str | None) -> _MakeBridge | None:
+    """Find what makes the bridge for ``agent``: ``None`` if it is one or needs none."""
+    if isinstance(agent, AgentBridge):
+        return None
     # Custom detectors retain precedence over every built-in framework.
+    for adapter in (_adapt_url, _adapt_registered, *_BUILTIN_AGENT_ADAPTERS):
+        make_bridge = adapter(agent, model)
+        if make_bridge is not None:
+            return make_bridge
+    return None
+
+
+def _adapt_registered(agent: Any, _model: str | None) -> _MakeBridge | None:
     for detector in _AGENT_DETECTORS:
         if detector.predicate(agent):
-            bridge = detector.bridge_factory(agent)
-            if not isinstance(bridge, AgentBridge):
-                raise BridgeInputError(
-                    "registered agent detector bridge_factory must return "
-                    "an AgentBridge; got " + type(bridge).__name__
-                )
-            return bridge
-
-    for adapter in _BUILTIN_AGENT_ADAPTERS:
-        match = adapter(agent, model)
-        if match is not None:
-            return match.value
-
-    # Plain ``async run(text)`` agents are returned unchanged.  The
-    # factory (create_session / create_text_session) decides whether to
-    # wrap them in :class:`AgentRunner` and with what
-    # :class:`AgentRunnerConfig`; ``AgentStage`` provides a default-config
-    # safety wrap for callers that construct ``Session`` directly.
-    return agent
+            return partial(_registered_bridge, detector, agent)
+    return None
 
 
-def _adapt_url(agent: Any, model: str | None) -> _AdaptedAgent | None:
+def _registered_bridge(detector: _AgentDetector, agent: Any) -> AgentBridge:
+    bridge = detector.bridge_factory(agent)
+    if not isinstance(bridge, AgentBridge):
+        raise BridgeInputError(
+            "registered agent detector bridge_factory must return "
+            "an AgentBridge; got " + type(bridge).__name__
+        )
+    return bridge
+
+
+def _adapt_url(agent: Any, model: str | None) -> _MakeBridge | None:
     if not isinstance(agent, str):
         return None
 
@@ -148,17 +172,15 @@ def _adapt_url(agent: Any, model: str | None) -> _AdaptedAgent | None:
         )
     from easycat.agents.responses_api import RemoteResponsesAPIBridge
 
-    return _AdaptedAgent(RemoteResponsesAPIBridge(base_url=agent, model=model))
+    return partial(RemoteResponsesAPIBridge, base_url=agent, model=model)
 
 
-def _adapt_llama_workflow(agent: Any, _model: str | None) -> _AdaptedAgent | None:
-    from easycat.agents.llama_agents import is_llama_workflow_instance
-
-    if not is_llama_workflow_instance(agent):
+def _adapt_llama_workflow(agent: Any, _model: str | None) -> _MakeBridge | None:
+    if not _is_llama_workflow(agent):
         return None
     from easycat.agents.llama_agents import LlamaAgentsBridge
 
-    return _AdaptedAgent(LlamaAgentsBridge(workflow=agent))
+    return partial(LlamaAgentsBridge, workflow=agent)
 
 
 # GenericWorkflowBridge picks deep mode when ``on_user_turn`` declares
@@ -168,7 +190,7 @@ def _adapt_llama_workflow(agent: Any, _model: str | None) -> _AdaptedAgent | Non
 _DEEP_MODE_WORKFLOW_KWARGS = frozenset({"recorder", "cancel_token"})
 
 
-def _adapt_generic_workflow(agent: Any, _model: str | None) -> _AdaptedAgent | None:
+def _adapt_generic_workflow(agent: Any, _model: str | None) -> _MakeBridge | None:
     on_user_turn = getattr(agent, "on_user_turn", None)
     if not callable(on_user_turn) or isinstance(agent, type):
         return None
@@ -181,7 +203,7 @@ def _adapt_generic_workflow(agent: Any, _model: str | None) -> _AdaptedAgent | N
         on_user_turn, streaming=has_streaming_entry_point(agent)
     ):
         return None
-    return _AdaptedAgent(GenericWorkflowBridge(workflow=agent))
+    return partial(GenericWorkflowBridge, workflow=agent)
 
 
 def _workflow_signature_is_supported(
@@ -238,7 +260,7 @@ def _workflow_signature_is_supported(
     return len(positional) == 1
 
 
-def _reject_pydantic_graph(agent: Any, _model: str | None) -> _AdaptedAgent | None:
+def _reject_pydantic_graph(agent: Any, _model: str | None) -> _MakeBridge | None:
     # Told by name, because importing ``Graph`` makes pydantic-graph print a warning.
     names = {(cls.__module__.partition(".")[0], cls.__name__) for cls in type(agent).__mro__}
     if ("pydantic_graph", "Graph") not in names:
@@ -249,23 +271,23 @@ def _reject_pydantic_graph(agent: Any, _model: str | None) -> _AdaptedAgent | No
     )
 
 
-def _adapt_pydantic_agent(agent: Any, _model: str | None) -> _AdaptedAgent | None:
+def _adapt_pydantic_agent(agent: Any, _model: str | None) -> _MakeBridge | None:
     if not _is_loaded_instance(agent, "pydantic_ai", "Agent"):
         return None
     from easycat.agents.pydantic_ai import PydanticAIBridge
 
-    return _AdaptedAgent(PydanticAIBridge(agent=agent))
+    return partial(PydanticAIBridge, agent=agent)
 
 
-def _adapt_openai_agent(agent: Any, _model: str | None) -> _AdaptedAgent | None:
+def _adapt_openai_agent(agent: Any, _model: str | None) -> _MakeBridge | None:
     if not _is_loaded_instance(agent, "agents", "Agent"):
         return None
     from easycat.agents.openai_agents import OpenAIAgentsBridge
 
-    return _AdaptedAgent(OpenAIAgentsBridge(agent=agent))
+    return partial(OpenAIAgentsBridge, agent=agent)
 
 
-def _adapt_langgraph(agent: Any, _model: str | None) -> _AdaptedAgent | None:
+def _adapt_langgraph(agent: Any, _model: str | None) -> _MakeBridge | None:
     compiled_graph = _unwrap_compiled_state_graph(agent)
     if compiled_graph is None:
         return None
@@ -278,21 +300,20 @@ def _adapt_langgraph(agent: Any, _model: str | None) -> _AdaptedAgent | None:
         )
     from easycat.agents.langgraph import LangGraphBridge
 
-    return _AdaptedAgent(LangGraphBridge(graph=compiled_graph))
+    return partial(LangGraphBridge, graph=compiled_graph)
 
 
-def _adapt_langchain(agent: Any, _model: str | None) -> _AdaptedAgent | None:
+def _adapt_langchain(agent: Any, _model: str | None) -> _MakeBridge | None:
     if not _is_loaded_instance(agent, "langchain_core.runnables", "Runnable"):
         return None
     from easycat.agents.langchain import LangChainBridge
 
     # Bare language models need a message sequence rather than the default
     # ``{"input": ..., "history": ...}`` mapping accepted by compositions.
-    messages_input = _is_language_model(agent)
-    return _AdaptedAgent(LangChainBridge(runnable=agent, messages_input=messages_input))
+    return lambda: LangChainBridge(runnable=agent, messages_input=_is_language_model(agent))
 
 
-def _reject_realtime_agent(agent: Any, _model: str | None) -> _AdaptedAgent | None:
+def _reject_realtime_agent(agent: Any, _model: str | None) -> _MakeBridge | None:
     cls_name = type(agent).__name__
     if "Realtime" in cls_name or hasattr(agent, f"create_{'realtime'}_session"):
         raise BridgeInputError(
@@ -402,18 +423,27 @@ def is_reusable_agent_spec(agent: Any) -> bool:
     # A compiled LangGraph graph is a ``Runnable`` too.
     if _is_loaded_instance(agent, "langchain_core.runnables", "Runnable"):
         return not _runnable_pins_conversation(agent)
-    from easycat.agents.llama_agents import is_llama_workflow_instance
+    return _is_llama_workflow(agent)
 
-    return is_llama_workflow_instance(agent)
+
+def _is_llama_workflow(agent: Any) -> bool:
+    modules = ("workflows", "llama_agents.workflows", "llama_index.core.workflow")
+    return any(_is_loaded_instance(agent, module, "Workflow") for module in modules)
 
 
 def _is_loaded_instance(agent: Any, module_name: str, class_name: str) -> bool:
-    """Check for a framework's class without importing the framework.
+    """Check for a framework's class without importing the framework."""
+    framework_class = _loaded_class(module_name, class_name)
+    return framework_class is not None and isinstance(agent, framework_class)
 
-    Its module is loaded already when ``agent`` is an instance of one of its classes.
+
+def _loaded_class(module_name: str, class_name: str) -> type[Any] | None:
+    """Return a framework's class, if its module is loaded.
+
+    It is when there is an instance of the class.
     """
-    framework_class = getattr(sys.modules.get(module_name), class_name, None)
-    return isinstance(framework_class, type) and isinstance(agent, framework_class)
+    found = getattr(sys.modules.get(module_name), class_name, None)
+    return found if isinstance(found, type) else None
 
 
 def _unwrap_compiled_state_graph(agent: Any) -> Any | None:
@@ -474,7 +504,7 @@ def _unwrap_compiled_state_graph(agent: Any) -> Any | None:
     between such a binding and the graph makes pure-proxy execution
     impossible (the retry neither proxies the state API nor retries the
     streaming path).  Returns ``None`` (caller falls back to the plain
-    Runnable branch) when ``langgraph`` is unavailable.
+    Runnable branch) when ``langgraph`` is not loaded.
     """
     runtime_types = _langgraph_runtime_types()
     if runtime_types is None:
@@ -496,15 +526,15 @@ def _unwrap_compiled_state_graph(agent: Any) -> Any | None:
 def _langgraph_runtime_types() -> (
     tuple[type[Any], tuple[type[Any], ...], tuple[type[Any], ...]] | None
 ):
-    try:
-        from langgraph.graph.state import CompiledStateGraph
-    except ImportError:
+    # A graph, and what LangChain wraps it in, can only exist once these are loaded.
+    graph_type = _loaded_class("langgraph.graph.state", "CompiledStateGraph")
+    if graph_type is None:
         return None
-    try:
-        from langchain_core.runnables.base import RunnableBinding, RunnableBindingBase
-    except ImportError:
-        return CompiledStateGraph, (), ()
-    return CompiledStateGraph, (RunnableBinding,), (RunnableBindingBase,)
+    binding = _loaded_class("langchain_core.runnables.base", "RunnableBinding")
+    binding_base = _loaded_class("langchain_core.runnables.base", "RunnableBindingBase")
+    if binding is None or binding_base is None:
+        return graph_type, (), ()
+    return graph_type, (binding,), (binding_base,)
 
 
 def _walk_compiled_graph_chain(

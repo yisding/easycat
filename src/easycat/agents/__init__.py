@@ -15,68 +15,56 @@ Agents SDK.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
-from easycat.agents._interruption import journal_interruption
-from easycat.agents.base import (
-    INTERRUPTION_NOTE,
-    AgentBridge,
-    AgentBridgeEvent,
-    AgentRecorder,
-    AgentTurnInput,
-    FrameworkStateSnapshot,
-)
-from easycat.agents.factory import (
-    auto_adapt_agent,
-    clear_agent_detectors,
-    is_reusable_agent_spec,
-    register_agent_detector,
-)
-from easycat.agents.langchain import LangChainBridge
-from easycat.agents.langgraph import LangGraphBridge
-from easycat.agents.llama_agents import LlamaAgentsBridge
-from easycat.agents.pydantic_ai import PydanticAIBridge
-from easycat.agents.responses_api import RemoteResponsesAPIBridge
-from easycat.agents.runner import AgentRunner, AgentRunnerConfig
-from easycat.agents.template import BridgeTemplate
-from easycat.agents.workflow import GenericWorkflowBridge
+from easycat._internal.lazy_exports import lazy_exports
 
 if TYPE_CHECKING:
-    from easycat.agents.openai_agents import OpenAIAgentsBridge
-
-__all__ = [  # noqa: RUF022 public extension surface order is documented
-    "AgentBridgeEvent",
-    "AgentRecorder",
-    "AgentRunner",
-    "AgentRunnerConfig",
-    "AgentTurnInput",
-    "BridgeTemplate",
-    "AgentBridge",
-    "FrameworkStateSnapshot",
-    "GenericWorkflowBridge",
-    "INTERRUPTION_NOTE",
-    "LangChainBridge",
-    "LangGraphBridge",
-    "LlamaAgentsBridge",
-    "OpenAIAgentsBridge",
-    "PydanticAIBridge",
-    "RemoteResponsesAPIBridge",
-    "auto_adapt_agent",
-    "clear_agent_detectors",
-    "is_reusable_agent_spec",
-    "journal_interruption",
-    "register_agent_detector",
-]
-
-
-def __getattr__(name: str) -> Any:
-    if name != "OpenAIAgentsBridge":
-        raise AttributeError(f"module 'easycat.agents' has no attribute {name!r}")
-    from easycat.agents.openai_agents import OpenAIAgentsBridge
-
-    globals()[name] = OpenAIAgentsBridge
-    return OpenAIAgentsBridge
-
-
-def __dir__() -> list[str]:
-    return sorted({*globals(), *__all__})
+    from easycat.agents._interruption import journal_interruption as journal_interruption
+    from easycat.agents.base import INTERRUPTION_NOTE as INTERRUPTION_NOTE
+    from easycat.agents.base import AgentBridge as AgentBridge
+    from easycat.agents.base import AgentBridgeEvent as AgentBridgeEvent
+    from easycat.agents.base import AgentRecorder as AgentRecorder
+    from easycat.agents.base import AgentTurnInput as AgentTurnInput
+    from easycat.agents.base import FrameworkStateSnapshot as FrameworkStateSnapshot
+    from easycat.agents.factory import auto_adapt_agent as auto_adapt_agent
+    from easycat.agents.factory import clear_agent_detectors as clear_agent_detectors
+    from easycat.agents.factory import is_reusable_agent_spec as is_reusable_agent_spec
+    from easycat.agents.factory import register_agent_detector as register_agent_detector
+    from easycat.agents.langchain import LangChainBridge as LangChainBridge
+    from easycat.agents.langgraph import LangGraphBridge as LangGraphBridge
+    from easycat.agents.llama_agents import LlamaAgentsBridge as LlamaAgentsBridge
+    from easycat.agents.openai_agents import OpenAIAgentsBridge as OpenAIAgentsBridge
+    from easycat.agents.pydantic_ai import PydanticAIBridge as PydanticAIBridge
+    from easycat.agents.responses_api import RemoteResponsesAPIBridge as RemoteResponsesAPIBridge
+    from easycat.agents.runner import AgentRunner as AgentRunner
+    from easycat.agents.runner import AgentRunnerConfig as AgentRunnerConfig
+    from easycat.agents.template import BridgeTemplate as BridgeTemplate
+    from easycat.agents.workflow import GenericWorkflowBridge as GenericWorkflowBridge
+else:
+    __getattr__, __dir__, __all__ = lazy_exports(
+        __name__,
+        {
+            "AgentBridgeEvent": "easycat.agents.base",
+            "AgentRecorder": "easycat.agents.base",
+            "AgentRunner": "easycat.agents.runner",
+            "AgentRunnerConfig": "easycat.agents.runner",
+            "AgentTurnInput": "easycat.agents.base",
+            "BridgeTemplate": "easycat.agents.template",
+            "AgentBridge": "easycat.agents.base",
+            "FrameworkStateSnapshot": "easycat.agents.base",
+            "GenericWorkflowBridge": "easycat.agents.workflow",
+            "INTERRUPTION_NOTE": "easycat.agents.base",
+            "LangChainBridge": "easycat.agents.langchain",
+            "LangGraphBridge": "easycat.agents.langgraph",
+            "LlamaAgentsBridge": "easycat.agents.llama_agents",
+            "OpenAIAgentsBridge": "easycat.agents.openai_agents",
+            "PydanticAIBridge": "easycat.agents.pydantic_ai",
+            "RemoteResponsesAPIBridge": "easycat.agents.responses_api",
+            "auto_adapt_agent": "easycat.agents.factory",
+            "clear_agent_detectors": "easycat.agents.factory",
+            "is_reusable_agent_spec": "easycat.agents.factory",
+            "journal_interruption": "easycat.agents._interruption",
+            "register_agent_detector": "easycat.agents.factory",
+        },
+    )

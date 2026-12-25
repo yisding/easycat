@@ -21,6 +21,7 @@ from websockets.asyncio.server import Server, ServerConnection
 from easycat._internal import telemetry
 from easycat._internal.event_tasks import RuntimeEventTaskScope, RuntimeTaskScope
 from easycat._internal.extras import get_package_version
+from easycat._internal.logging import WEBSOCKET_SERVER_LOGGER
 from easycat._internal.task_scope import RuntimeScope
 from easycat.audio.format import AudioChunk, AudioFormat
 from easycat.events import EventBus, TransportDegraded
@@ -609,6 +610,7 @@ class ServerTransportBase(AudioQueueMixin):
                 self._port,
                 compression=None,
                 max_size=MAX_WEBSOCKET_MESSAGE_BYTES,
+                logger=WEBSOCKET_SERVER_LOGGER,
             )
             self._connected = True
             logger.info(

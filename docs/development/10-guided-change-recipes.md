@@ -413,9 +413,11 @@ For a top-level addition:
 
 1. justify it: the top level has the app, the session, and the settings types that
    a `VoiceApp` field takes, and everything else stays in its module;
-2. add it to `_EXPORTS` in [`__init__.py`](../../src/easycat/__init__.py);
+2. add it to the table of [`__init__.py`](../../src/easycat/__init__.py), which the
+   interpreter reads;
 3. keep the target module import-light;
-4. update the `TYPE_CHECKING` imports in the same file;
+4. add `from module import Name as Name` to the `TYPE_CHECKING` imports in the same
+   file, which editors read;
 5. update [`docs/public-api.md`](../public-api.md);
 6. update the snapshot/lazy import assertions in
    [`tests/test_public_api.py`](../../tests/test_public_api.py); and

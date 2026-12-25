@@ -27,7 +27,7 @@ from easycat._internal.env import is_truthy
 from easycat._internal.extras import is_installed
 from easycat._internal.net import is_loopback_host, normalize_auth_token
 from easycat._internal.provider_catalog import ProviderCatalog
-from easycat.agents.factory import is_reusable_agent_spec
+from easycat.agents.factory import is_reusable_agent_spec, why_not_an_agent
 from easycat.agents.runner import AgentRunnerConfig
 from easycat.audio.echo_cancellation import _CATALOG as ECHO_CANCELLERS
 from easycat.audio.echo_cancellation import EchoCancellationConfig
@@ -225,7 +225,7 @@ def resolve(
     resolved = Resolved(
         where=where,
         agent=bot.agent,
-        agent_runner=bot.agent_runner,
+        agent_runner=_agent_runner(bot.agent_runner),
         mcp_servers=_mcp_servers(bot.mcp_servers),
         timeouts=_timeouts(bot.timeouts),
         on_agent_failure=_on_agent_failure(bot.on_agent_failure),
@@ -233,7 +233,7 @@ def resolve(
         output_processors=tuple(bot.output_processors),
         session_actions=_session_actions(bot.session_actions),
         action_executors=tuple(bot.action_executors),
-        greeting=bot.greeting,
+        greeting=_greeting(bot.greeting),
         greet_on_start=_greet_on_start(bot.telephony, where),
         telephony=_telephony(bot.telephony),
         debug=_debug(bot.debug, env),
@@ -248,7 +248,8 @@ def resolve(
     problems += _unsafe_bind(where)
     problems += _pre_roll_too_short(resolved)
     if shared:
-        problems += [_not_shareable(bot, setting) for setting in unshareable_settings(bot)]
+        wrong = {problem.setting for problem in problems if problem.kind == "settings"}
+        problems += [_not_shareable(bot, s) for s in unshareable_settings(bot) if s not in wrong]
     return replace(resolved, problems=tuple(problems))
 
 
@@ -297,7 +298,7 @@ def _with_key(
     known = isinstance(given, (str, *_OTHER_VALUES[setting])) or is_factory(given)
     if not (known or catalog.can_create(given)):
         raise EasyConfigError(
-            f"{setting} cannot be a {type(given).__name__}. Pass the name of a provider, "
+            f"{setting} cannot be of type {type(given).__name__}. Pass the name of a provider, "
             "its config, or the provider itself."
         )
     try:
@@ -473,6 +474,18 @@ def _timeouts(given: Any) -> TimeoutConfig:
     return timeouts
 
 
+def _agent_runner(given: Any) -> AgentRunnerConfig | None:
+    if given is not None and not isinstance(given, AgentRunnerConfig):
+        raise EasyConfigError("agent_runner must be an AgentRunnerConfig or None.")
+    return given
+
+
+def _greeting(given: Any) -> str | None:
+    if given is not None and not isinstance(given, str):
+        raise EasyConfigError("greeting must be text or None.")
+    return given
+
+
 def _on_agent_failure(given: Any) -> Any:
     if given is not None and not isinstance(given, str) and not callable(given):
         raise EasyConfigError("on_agent_failure must be text, a callable, or None")
@@ -544,6 +557,8 @@ def _unusable_agent(agent: Any, *, shared: bool) -> Iterator[Problem]:
             f"agent={agent!r} is text, not an agent. For a remote agent, pass "
             "easycat.agents.RemoteResponsesAPIBridge(base_url=..., model=...).",
         )
+    elif not is_factory(agent) and (reason := why_not_an_agent(agent)):
+        yield _wrong_value("agent", reason)
 
 
 #: The settings that take a factory: a class or a function that makes the part.
@@ -684,12 +699,7 @@ def unshareable_settings(bot: VoiceApp) -> list[str]:
     So is an agent of a known framework, because EasyCat keeps its history outside it.
     """
     settings = []
-    if not (
-        bot.agent is None
-        or isinstance(bot.agent, str)
-        or is_factory(bot.agent)
-        or is_reusable_agent_spec(bot.agent)
-    ):
+    if not (bot.agent is None or is_factory(bot.agent) or is_reusable_agent_spec(bot.agent)):
         settings.append("agent")
     if bot.session_actions is not None and not is_factory(bot.session_actions):
         settings.append("session_actions")

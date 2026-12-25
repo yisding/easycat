@@ -21,7 +21,7 @@ serve any number of callers at the same time. Each of them gets a
 from __future__ import annotations
 
 import dataclasses
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import KW_ONLY, dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
@@ -29,7 +29,15 @@ from typing import TYPE_CHECKING, Any, Literal
 from easycat.agents.runner import AgentRunnerConfig
 from easycat.audio.echo_cancellation import EchoCancellationConfig
 from easycat.audio.noise_reduction import NoiseReducerConfig
-from easycat.providers import EchoCanceller, NoiseReducer, Transport
+from easycat.providers import (
+    EchoCanceller,
+    NoiseReducer,
+    ProviderConfig,
+    STTProvider,
+    Transport,
+    TTSProvider,
+    VADProvider,
+)
 from easycat.session._resolve import Problem, problem_lines, raise_problems
 from easycat.session.actions import SessionActionExecutor, SessionActions
 from easycat.session.debug import DebugConfig
@@ -51,6 +59,10 @@ __all__ = ["AppCheck", "VoiceApp"]
 
 Word = Literal["local", "text", "browser", "websocket", "webtransport", "twilio", "telnyx"]
 
+#: Changes the bot for one caller, or makes their session, given the app and the
+#: caller's transport. It may be ``async``.
+PerSession = Callable[["VoiceApp", Any], "VoiceApp | Session | Awaitable[VoiceApp | Session]"]
+
 
 @dataclass(frozen=True, eq=False)
 class VoiceApp:
@@ -70,10 +82,10 @@ class VoiceApp:
 
     # ── Hearing and speaking ─────────────────────────────────────────
 
-    stt: Any = "openai-realtime"
-    tts: Any = "openai"
+    stt: str | ProviderConfig | STTProvider | Callable[[], Any] = "openai-realtime"
+    tts: str | ProviderConfig | TTSProvider | Callable[[], Any] = "openai"
     #: Notices when the caller speaks, to end their turn and to let them interrupt.
-    vad: Any = field(default_factory=VADConfig)
+    vad: str | ProviderConfig | VADProvider | Callable[[], Any] = field(default_factory=VADConfig)
     noise_reduction: bool | str | NoiseReducerConfig | NoiseReducer | Callable[[], Any] = False
     #: ``None`` cancels echo where the microphone can hear the bot: on a laptop and in a
     #: browser, and not on a phone.
@@ -128,7 +140,7 @@ class VoiceApp:
         self,
         where: Word | LocalTransportConfig | ServerConfig = "local",
         *,
-        per_session: Callable[[VoiceApp, Any], Any] | None = None,
+        per_session: PerSession | None = None,
         feedback: Literal["auto", "on", "off"] = "auto",
         dev: bool | None = None,
         **options: Any,
@@ -168,7 +180,7 @@ class VoiceApp:
         self,
         where: Word | LocalTransportConfig | ServerConfig = "local",
         *,
-        per_session: Callable[[VoiceApp, Any], Any] | None = None,
+        per_session: PerSession | None = None,
         stop: asyncio.Event | None = None,
         feedback: Literal["auto", "on", "off"] = "auto",
         dev: bool | None = None,
@@ -215,7 +227,7 @@ class VoiceApp:
         self,
         where: Word | LocalTransportConfig | ServerConfig = "local",
         *,
-        per_session: Callable[[VoiceApp, Any], Any] | None = None,
+        per_session: PerSession | None = None,
         **options: Any,
     ) -> AppCheck:
         """Find out what is missing to run there, without opening anything.

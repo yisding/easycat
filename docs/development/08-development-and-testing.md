@@ -60,7 +60,7 @@ Useful searches:
 rg "class TurnManager|def on_vad_event" src/easycat tests
 rg "STT_FINAL_RECORD_NAME|stt_final" src/easycat tests docs
 rg "register_stt_provider|ProviderSpec" src/easycat tests
-rg "PUBLIC_API_SNAPSHOT|LAZY_EXPORTS" src/easycat tests docs
+rg "PUBLIC_API_SNAPSHOT|lazy_exports" src/easycat tests docs
 ```
 
 Do not begin with a global replacement. Read the owner, then its immediate
@@ -261,7 +261,7 @@ Top-level exports are one table in
 
 ```mermaid
 flowchart LR
-    REG["_EXPORTS"]
+    REG["table in easycat/__init__.py"]
     INIT["easycat.__getattr__ / __all__"]
     DOC["public API allowlist docs"]
     TEST["snapshot + lazy-import tests"]

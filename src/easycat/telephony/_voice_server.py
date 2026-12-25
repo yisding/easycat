@@ -20,11 +20,12 @@ import websockets
 from easycat._internal.auth import BearerTokenAuth
 from easycat._internal.concurrency import RuntimeSupervisor
 from easycat._internal.extras import is_installed
+from easycat._internal.logging import WEBSOCKET_SERVER_LOGGER
 from easycat._internal.net import is_loopback_host
 from easycat._internal.numeric import is_finite_number
 from easycat._internal.teardown_budgets import SERVER_DRAIN_TIMEOUT_S
 from easycat.errors import EASYCAT_E202, EasyConfigError
-from easycat.server._open_session import PerSession, open_session
+from easycat.server._open_session import open_session
 from easycat.server.config import ServerConfig, where_problem
 from easycat.server.health import OperationalEndpoints
 from easycat.server.session_manager import SessionManager
@@ -35,7 +36,7 @@ from easycat.transports.limits import MAX_WEBSOCKET_MESSAGE_BYTES
 if TYPE_CHECKING:
     from websockets.asyncio.server import ServerConnection
 
-    from easycat.app import VoiceApp
+    from easycat.app import PerSession, VoiceApp
     from easycat.session import Session
     from easycat.transports._telephony_lifecycle import TelephonyConnectionTransportBase
 
@@ -76,6 +77,9 @@ class PhoneServerConfig(ServerConfig):
 
     def __post_init__(self) -> None:
         super().__post_init__()
+        self._require_whole_number("media_port", 0, 65535)
+        if self.media_port == self.port != 0:
+            raise self._invalid("media_port", f"another port than port={self.port}")
         if not is_finite_number(self.start_timeout_s) or self.start_timeout_s <= 0:
             raise self._invalid("start_timeout_s", "a positive number of seconds")
 
@@ -206,6 +210,7 @@ async def serve_calls(
         process_request=process_request,
         compression=None,
         max_size=MAX_WEBSOCKET_MESSAGE_BYTES,
+        logger=WEBSOCKET_SERVER_LOGGER,
     )
     # The helper closes the already-bound media listener if its own setup fails
     # (e.g. port in use) so the port is not leaked before the steady-state

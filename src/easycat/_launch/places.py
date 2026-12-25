@@ -64,11 +64,12 @@ SERVERS = (
 )
 
 WORDS = ("local", TEXT, *(server.word for server in SERVERS))
+SETTINGS: tuple[type, ...] = (LocalTransportConfig, *(server.config for server in SERVERS))
 
 
 def find_place(where: Any, options: dict[str, Any]) -> Any:
     """Return the settings that ``where`` and its options stand for, or ``"text"``."""
-    if isinstance(where, (ServerConfig, LocalTransportConfig)):
+    if isinstance(where, SETTINGS):
         if options:
             raise EasyConfigError(
                 f"Put {_listed(options)} into the {type(where).__name__} you pass, "

@@ -99,13 +99,25 @@ def test_the_token_stays_out_of_the_repr(config: Callable[..., Any]) -> None:
 
 @pytest.mark.parametrize("config", EVERY_SERVER)
 @pytest.mark.parametrize(
-    ("name", "value"), [("max_sessions", 0), ("force_shutdown_timeout_s", float("nan"))]
+    ("name", "value"),
+    [
+        ("port", "8080"),
+        ("port", 70_000),
+        ("max_sessions", 0),
+        ("max_sessions", True),
+        ("force_shutdown_timeout_s", float("nan")),
+    ],
 )
 def test_a_wrong_value_is_refused_where_it_is_written(
-    config: Callable[..., Any], name: str, value: float
+    config: Callable[..., Any], name: str, value: Any
 ) -> None:
     with pytest.raises(EasyConfigError, match=rf"{name} must be"):
         config(**{name: value})
+
+
+def test_a_phone_server_listens_on_two_ports() -> None:
+    with pytest.raises(EasyConfigError, match="media_port must be another port than port=8000"):
+        TwilioServerConfig(media_port=8000)
 
 
 @pytest.mark.parametrize("config", EVERY_SERVER)

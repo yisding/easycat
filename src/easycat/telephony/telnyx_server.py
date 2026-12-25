@@ -15,7 +15,6 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, ClassVar
 
 from easycat._internal.extras import require_module
-from easycat.server._open_session import PerSession
 from easycat.session._resolve import Problem, raise_problems
 from easycat.telephony._voice_server import PhoneServerConfig, serve_calls
 from easycat.telephony.stream_tokens import STREAM_TOKEN_PARAMETER, StreamTokenStore
@@ -26,7 +25,7 @@ from easycat.telephony.telnyx_webhooks import (
 from easycat.transports.telnyx import TelnyxTransportConfig
 
 if TYPE_CHECKING:
-    from easycat.app import VoiceApp
+    from easycat.app import PerSession, VoiceApp
 
 logger = logging.getLogger(__name__)
 

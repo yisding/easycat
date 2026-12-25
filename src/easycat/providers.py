@@ -18,7 +18,7 @@ import inspect
 import logging
 from collections.abc import AsyncIterator
 from functools import lru_cache
-from typing import TYPE_CHECKING, Any, Protocol, cast, runtime_checkable
+from typing import TYPE_CHECKING, Any, ClassVar, Protocol, cast, runtime_checkable
 
 from easycat._internal.task_scope import RuntimeScope
 from easycat.audio.format import AudioChunk
@@ -29,6 +29,13 @@ if TYPE_CHECKING:
     from easycat.tts.input import TTSInput
 
 logger = logging.getLogger(__name__)
+
+
+class ProviderConfig(Protocol):
+    """The settings of a provider, such as ``DeepgramSTTConfig``: any dataclass."""
+
+    __dataclass_fields__: ClassVar[dict[str, Any]]
+
 
 # ── STT Provider ───────────────────────────────────────────────────
 

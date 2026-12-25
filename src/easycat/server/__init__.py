@@ -18,99 +18,70 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from easycat._internal.auth import (
-    AuthPolicy,
-    AuthResult,
-    BearerTokenAuth,
-    authorized_bind,
-    bearer_auth_from_env,
-    enforce_bind_guard,
-)
-from easycat._internal.concurrency import RuntimeSupervisor
-from easycat.server.capacity import CapacityGate
+from easycat._internal.lazy_exports import lazy_exports
 
 if TYPE_CHECKING:
+    from easycat._internal.auth import AuthPolicy as AuthPolicy
+    from easycat._internal.auth import AuthResult as AuthResult
+    from easycat._internal.auth import BearerTokenAuth as BearerTokenAuth
+    from easycat._internal.auth import authorized_bind as authorized_bind
+    from easycat._internal.auth import bearer_auth_from_env as bearer_auth_from_env
+    from easycat._internal.auth import enforce_bind_guard as enforce_bind_guard
+    from easycat._internal.concurrency import RuntimeSupervisor as RuntimeSupervisor
+    from easycat.config.servers import run_webrtc_config_server as run_webrtc_config_server
+    from easycat.config.servers import run_websocket_config_server as run_websocket_config_server
     from easycat.config.servers import (
-        run_webrtc_config_server,
-        run_websocket_config_server,
-        run_webtransport_config_server,
-        serve_webrtc_config_sessions,
-        serve_websocket_config_sessions,
-        serve_webtransport_config_sessions,
+        run_webtransport_config_server as run_webtransport_config_server,
     )
-    from easycat.server.browser import WebRTCRoutes
-    from easycat.server.config import (
-        BrowserServerConfig,
-        WebSocketServerConfig,
-        WebTransportServerConfig,
+    from easycat.config.servers import serve_webrtc_config_sessions as serve_webrtc_config_sessions
+    from easycat.config.servers import (
+        serve_websocket_config_sessions as serve_websocket_config_sessions,
     )
-    from easycat.server.session_manager import SessionManager
-    from easycat.server.supervisor import SessionAudioBroadcaster
+    from easycat.config.servers import (
+        serve_webtransport_config_sessions as serve_webtransport_config_sessions,
+    )
+    from easycat.server.browser import WebRTCRoutes as WebRTCRoutes
+    from easycat.server.capacity import CapacityGate as CapacityGate
+    from easycat.server.config import BrowserServerConfig as BrowserServerConfig
+    from easycat.server.config import WebSocketServerConfig as WebSocketServerConfig
+    from easycat.server.config import WebTransportServerConfig as WebTransportServerConfig
+    from easycat.server.session_manager import SessionManager as SessionManager
+    from easycat.server.supervisor import SessionAudioBroadcaster as SessionAudioBroadcaster
+    from easycat.server.websocket_runtime import WebSocketSessionRuntime as WebSocketSessionRuntime
+    from easycat.server.websocket_runtime import cancel_handler_tasks as cancel_handler_tasks
     from easycat.server.websocket_runtime import (
-        WebSocketSessionRuntime,
-        cancel_handler_tasks,
-        close_websocket_connections,
+        close_websocket_connections as close_websocket_connections,
     )
-    from easycat.telephony.telnyx_server import TelnyxServerConfig
-    from easycat.telephony.twilio_server import TwilioServerConfig
-
-__all__ = [
-    "AuthPolicy",
-    "AuthResult",
-    "BearerTokenAuth",
-    "BrowserServerConfig",
-    "CapacityGate",
-    "RuntimeSupervisor",
-    "SessionAudioBroadcaster",
-    "SessionManager",
-    "TelnyxServerConfig",
-    "TwilioServerConfig",
-    "WebRTCRoutes",
-    "WebSocketServerConfig",
-    "WebSocketSessionRuntime",
-    "WebTransportServerConfig",
-    "authorized_bind",
-    "bearer_auth_from_env",
-    "cancel_handler_tasks",
-    "close_websocket_connections",
-    "enforce_bind_guard",
-    "run_webrtc_config_server",
-    "run_websocket_config_server",
-    "run_webtransport_config_server",
-    "serve_webrtc_config_sessions",
-    "serve_websocket_config_sessions",
-    "serve_webtransport_config_sessions",
-]
-
-_LAZY_ATTRS = {
-    "BrowserServerConfig": "easycat.server.config",
-    "SessionAudioBroadcaster": "easycat.server.supervisor",
-    "SessionManager": "easycat.server.session_manager",
-    "TelnyxServerConfig": "easycat.telephony.telnyx_server",
-    "TwilioServerConfig": "easycat.telephony.twilio_server",
-    "WebRTCRoutes": "easycat.server.browser",
-    "WebSocketServerConfig": "easycat.server.config",
-    "WebSocketSessionRuntime": "easycat.server.websocket_runtime",
-    "WebTransportServerConfig": "easycat.server.config",
-    "cancel_handler_tasks": "easycat.server.websocket_runtime",
-    "close_websocket_connections": "easycat.server.websocket_runtime",
-    "run_webrtc_config_server": "easycat.config.servers",
-    "run_websocket_config_server": "easycat.config.servers",
-    "run_webtransport_config_server": "easycat.config.servers",
-    "serve_webrtc_config_sessions": "easycat.config.servers",
-    "serve_websocket_config_sessions": "easycat.config.servers",
-    "serve_webtransport_config_sessions": "easycat.config.servers",
-}
-
-
-def __getattr__(name: str) -> object:
-    """Import a server module the first time one of its names is used."""
-    try:
-        module_name = _LAZY_ATTRS[name]
-    except KeyError:
-        raise AttributeError(f"module {__name__!r} has no attribute {name!r}") from None
-    from importlib import import_module
-
-    value = getattr(import_module(module_name), name)
-    globals()[name] = value
-    return value
+    from easycat.telephony.telnyx_server import TelnyxServerConfig as TelnyxServerConfig
+    from easycat.telephony.twilio_server import TwilioServerConfig as TwilioServerConfig
+else:
+    __getattr__, __dir__, __all__ = lazy_exports(
+        __name__,
+        {
+            "AuthPolicy": "easycat._internal.auth",
+            "AuthResult": "easycat._internal.auth",
+            "BearerTokenAuth": "easycat._internal.auth",
+            "BrowserServerConfig": "easycat.server.config",
+            "CapacityGate": "easycat.server.capacity",
+            "RuntimeSupervisor": "easycat._internal.concurrency",
+            "SessionAudioBroadcaster": "easycat.server.supervisor",
+            "SessionManager": "easycat.server.session_manager",
+            "TelnyxServerConfig": "easycat.telephony.telnyx_server",
+            "TwilioServerConfig": "easycat.telephony.twilio_server",
+            "WebRTCRoutes": "easycat.server.browser",
+            "WebSocketServerConfig": "easycat.server.config",
+            "WebSocketSessionRuntime": "easycat.server.websocket_runtime",
+            "WebTransportServerConfig": "easycat.server.config",
+            "authorized_bind": "easycat._internal.auth",
+            "bearer_auth_from_env": "easycat._internal.auth",
+            "cancel_handler_tasks": "easycat.server.websocket_runtime",
+            "close_websocket_connections": "easycat.server.websocket_runtime",
+            "enforce_bind_guard": "easycat._internal.auth",
+            "run_webrtc_config_server": "easycat.config.servers",
+            "run_websocket_config_server": "easycat.config.servers",
+            "run_webtransport_config_server": "easycat.config.servers",
+            "serve_webrtc_config_sessions": "easycat.config.servers",
+            "serve_websocket_config_sessions": "easycat.config.servers",
+            "serve_webtransport_config_sessions": "easycat.config.servers",
+        },
+    )

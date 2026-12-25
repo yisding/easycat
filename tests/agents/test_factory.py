@@ -163,7 +163,7 @@ def test_auto_adapt_agent_consults_builtin_adapters_in_order(
 
     def match(agent, model):
         calls.append(f"match:{model}")
-        return agent_factory._AdaptedAgent(adapted)
+        return lambda: adapted
 
     def should_not_run(agent, model):
         calls.append("late")
