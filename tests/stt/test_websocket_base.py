@@ -355,6 +355,21 @@ async def test_a_lost_connection_is_an_error_and_a_regular_end_is_not(
     assert probe._event_queue.get_nowait() is None, "events() ends in both cases"
 
 
+async def test_a_receive_loop_that_ends_late_does_not_end_the_next_stream() -> None:
+    probe = _Probe()
+    probe._ws = socket = _Socket()  # type: ignore[assignment]
+    receiving = asyncio.create_task(probe._receive_loop())
+    await asyncio.sleep(0)
+    its_stream, next_stream = probe._event_queue, asyncio.Queue()
+    probe._event_queue = next_stream
+
+    await socket.close()
+    await receiving
+
+    assert its_stream.get_nowait() is None
+    assert next_stream.empty()
+
+
 async def test_a_bad_message_is_an_error_and_the_next_ones_still_count() -> None:
     bus, events = _bus()
     probe = _Probe()

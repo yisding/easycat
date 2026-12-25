@@ -198,6 +198,20 @@ async def test_the_event_bus_hears_of_a_connection() -> None:
     assert (attempt.provider, attempt.attempt, success.provider) == ("mine", 1, "mine")
 
 
+async def test_the_log_does_not_show_the_parameters_of_the_url(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    caplog.set_level("DEBUG", logger="easycat")
+    ws = ReconnectingWebSocket(
+        "wss://server.test/listen?token=hunter2", connect_fn=_connector(FakeConnection())
+    )
+
+    await ws.connect()
+
+    assert "wss://server.test/listen" in caplog.text
+    assert "hunter2" not in caplog.text
+
+
 async def test_it_does_not_connect_twice() -> None:
     connection = FakeConnection()
     ws = await _connected(connection)
@@ -346,6 +360,20 @@ async def test_a_server_that_closes_normally_counts_as_a_drop() -> None:
     assert ws.died_abnormally
     assert ws.reconnect_attempts_exhausted == 0
     assert ws.reconnect_exhaustion_reason == "successful reconnect cycle budget"
+
+
+async def test_a_close_that_was_asked_for_ends_the_messages_of_that_connection_only() -> None:
+    dropped = AsyncMock()
+    first, second = FakeConnection(close_code=1000), FakeConnection(close_code=1000)
+    ws = await _connected(first, second, on_reconnect=AsyncMock(), on_disconnect=dropped)
+
+    ws.expect_peer_close()
+    assert await _read(ws) == []
+    dropped.assert_not_awaited()
+
+    await ws.connect()
+    assert await _read(ws) == []
+    dropped.assert_awaited_once()
 
 
 @pytest.mark.parametrize(
@@ -594,6 +622,17 @@ async def test_a_handler_that_refuses_the_connection_closes_it() -> None:
 
     connect.assert_awaited_once()
     connection.close.assert_awaited_once()
+    assert not ws.is_connected
+
+
+async def test_connect_fails_when_the_reconnect_hook_closes() -> None:
+    connection = FakeConnection()
+    ws = _make(_connector(_DOWN, connection), max_retries=3, on_reconnect=lambda: ws.close())
+
+    with pytest.raises(ConnectionError, match="closed during reconnect"):
+        await ws.connect()
+
+    assert connection.close.await_count
     assert not ws.is_connected
 
 
