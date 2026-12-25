@@ -13,7 +13,7 @@ from pathlib import Path
 
 from latency_budget import split_the_wait
 
-from easycat.debug.testing import load_bundle
+from easycat.testing import load_bundle
 
 BUNDLE = Path(__file__).parent / "bundles" / "turn_04_real_interrupt.bundle"
 WAITING, FIRST_WORD, FIRST_SOUND = (

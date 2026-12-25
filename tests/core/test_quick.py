@@ -1,11 +1,4 @@
-"""Tests for ``easycat.recipes``.
-
-These lock in that the teaching helpers resolve API keys from the factory
-provider catalogs (a single source of truth) rather than a hand-maintained
-copy that can drift — in particular that ``cartesia`` resolves
-``CARTESIA_API_KEY`` and unknown providers raise instead of silently
-defaulting to ``OPENAI_API_KEY``.
-"""
+"""Tests for ``easycat.recipes``."""
 
 from __future__ import annotations
 
@@ -16,40 +9,10 @@ from pathlib import Path
 import pytest
 
 from easycat import recipes
-from easycat.audio_format import PCM16_MONO_24K, AudioChunk
-from easycat.errors import EasyCatError
+from easycat.audio.format import PCM16_MONO_24K, AudioChunk
 from easycat.events import STTEvent, STTEventType, TTSEvent, TTSEventType
-from easycat.recipes import _resolve_api_key, speak, transcribe_file
-from easycat.stt.factory import _CATALOG as _STT_CATALOG
-from easycat.tts.factory import _CATALOG as _TTS_CATALOG
+from easycat.recipes import speak, transcribe_file
 from easycat.tts.input import TTSInput
-
-
-class TestResolveApiKey:
-    def test_explicit_key_short_circuits(self):
-        assert _resolve_api_key("cartesia", "explicit-key", catalog=_TTS_CATALOG) == "explicit-key"
-
-    def test_cartesia_resolves_cartesia_env_var(self, monkeypatch):
-        monkeypatch.delenv("OPENAI_API_KEY", raising=False)
-        monkeypatch.setenv("CARTESIA_API_KEY", "ct-key")
-        assert _resolve_api_key("cartesia", None, catalog=_TTS_CATALOG) == "ct-key"
-        assert _resolve_api_key("cartesia", None, catalog=_STT_CATALOG) == "ct-key"
-
-    def test_missing_key_names_the_correct_env_var(self, monkeypatch):
-        monkeypatch.delenv("CARTESIA_API_KEY", raising=False)
-        monkeypatch.delenv("OPENAI_API_KEY", raising=False)
-        with pytest.raises(RuntimeError, match="CARTESIA_API_KEY"):
-            _resolve_api_key("cartesia", None, catalog=_TTS_CATALOG)
-
-    def test_unknown_provider_raises_instead_of_defaulting_to_openai(self, monkeypatch):
-        monkeypatch.setenv("OPENAI_API_KEY", "oa-key")
-        with pytest.raises(EasyCatError):
-            _resolve_api_key("not-a-provider", None, catalog=_TTS_CATALOG)
-
-    def test_deepgram_resolves_deepgram_env_var(self, monkeypatch):
-        monkeypatch.delenv("OPENAI_API_KEY", raising=False)
-        monkeypatch.setenv("DEEPGRAM_API_KEY", "dg-key")
-        assert _resolve_api_key("deepgram", None, catalog=_STT_CATALOG) == "dg-key"
 
 
 def _write_wav(path: Path, *, sample_width: int = 2) -> None:
@@ -72,6 +35,9 @@ class _FakeSTT:
     async def send_audio(self, chunk: AudioChunk) -> None:
         self.chunks.append(chunk)
 
+    async def commit_segment(self) -> bool:
+        return True
+
     async def end_stream(self) -> None:
         self.ended = True
 
@@ -88,9 +54,9 @@ class TestTranscribeResourceOwnership:
         wav_path = tmp_path / "audio.wav"
         _write_wav(wav_path)
         fake = _FakeSTT()
-        monkeypatch.setattr(recipes, "create_stt_provider", lambda _config: fake)
+        monkeypatch.setattr(recipes, "create_stt", lambda _spec: fake)
 
-        transcript = await transcribe_file(wav_path, api_key="placeholder")
+        transcript = await transcribe_file(wav_path)
 
         assert transcript == "hello"
         assert fake.ended is True
@@ -114,10 +80,10 @@ class TestTranscribeResourceOwnership:
         wav_path = tmp_path / "audio.wav"
         _write_wav(wav_path, sample_width=1)
         fake = _FakeSTT()
-        monkeypatch.setattr(recipes, "create_stt_provider", lambda _config: fake)
+        monkeypatch.setattr(recipes, "create_stt", lambda _spec: fake)
 
         with pytest.raises(ValueError, match="16-bit PCM"):
-            await transcribe_file(wav_path, api_key="placeholder")
+            await transcribe_file(wav_path)
 
         assert fake.closed is True
 
@@ -133,6 +99,12 @@ class _FakeTTS:
             type=TTSEventType.AUDIO,
             audio=AudioChunk(data=b"\x00\x00", format=PCM16_MONO_24K),
         )
+
+    async def stop(self) -> None:
+        pass
+
+    async def cancel(self) -> None:
+        pass
 
     async def close(self) -> None:
         self.closed = True
@@ -155,7 +127,7 @@ class TestSpeakResourceOwnership:
         # httpx client and must close it so callers do not leak connections.
         monkeypatch.setenv("OPENAI_API_KEY", "oa-key")
         fake = _FakeTTS()
-        monkeypatch.setattr(recipes, "create_tts_provider", lambda _config: fake)
+        monkeypatch.setattr(recipes, "create_tts", lambda _spec: fake)
         transport = _FakeTransport()
 
         result = await speak(transport, "hello")
@@ -208,7 +180,7 @@ class TestSpeakResourceOwnership:
     async def test_helper_constructed_tts_closed_even_on_error(self, monkeypatch):
         monkeypatch.setenv("OPENAI_API_KEY", "oa-key")
         fake = _FakeTTS()
-        monkeypatch.setattr(recipes, "create_tts_provider", lambda _config: fake)
+        monkeypatch.setattr(recipes, "create_tts", lambda _spec: fake)
 
         class _BoomTransport:
             async def send_audio(self, _audio: AudioChunk) -> bool:

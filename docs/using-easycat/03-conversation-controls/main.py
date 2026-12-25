@@ -24,24 +24,15 @@ from __future__ import annotations
 
 import argparse
 import asyncio
-import os
 import time
 from dataclasses import replace
 from typing import Any, Literal, cast
 
-from easycat import (
-    EasyConfig,
-    EventBus,
-    TurnEnded,
-    TurnManagerConfig,
-    VADStartSpeaking,
-    VADStopSpeaking,
-    VoiceApp,
-    require_env,
-)
-from easycat.smart_turn import SmartTurnResult
-from easycat.stubs import silent_pcm16_chunk
-from easycat.turn_manager import TurnManager
+from easycat import TurnTakingConfig, VoiceApp
+from easycat.events import EventBus, TurnEnded, VADStartSpeaking, VADStopSpeaking
+from easycat.session.turn_manager import TurnManager
+from easycat.smart_turn import SmartTurnConfig, SmartTurnResult
+from easycat.testing.scripted import silent_pcm16_chunk
 
 Profile = Literal["balanced", "vad-only", "fast", "clean", "raw"]
 PROFILES: tuple[Profile, ...] = ("balanced", "vad-only", "fast", "clean", "raw")
@@ -53,13 +44,13 @@ def parse_command() -> Profile | Literal["timeline"]:
     return cast('Profile | Literal["timeline"]', parser.parse_args().profile)
 
 
-def profile_config(profile: Profile) -> tuple[dict[str, Any], TurnManagerConfig]:
+def profile_config(profile: Profile) -> tuple[dict[str, Any], TurnTakingConfig]:
     if profile == "balanced":
-        return {}, TurnManagerConfig()
+        return {}, TurnTakingConfig()
     if profile == "vad-only":
         return (
-            {"smart_turn": False, "enable_echo_cancellation": True},
-            TurnManagerConfig(
+            {"smart_turn": False, "echo_cancellation": True},
+            TurnTakingConfig(
                 end_of_turn_silence_ms=700,
                 punctuated_end_of_turn_silence_ms=250,
             ),
@@ -67,35 +58,33 @@ def profile_config(profile: Profile) -> tuple[dict[str, Any], TurnManagerConfig]
     if profile == "fast":
         return (
             {
-                "smart_turn": True,
-                "smart_turn_sensitivity": 0.7,
-                "enable_echo_cancellation": True,
+                "smart_turn": SmartTurnConfig(threshold=0.3),
+                "echo_cancellation": True,
             },
             # No punctuated_end_of_turn_silence_ms here: once smart turn has judged
             # a pause, punctuation in the transcript no longer shortens the wait.
-            TurnManagerConfig(end_of_turn_silence_ms=400),
+            TurnTakingConfig(end_of_turn_silence_ms=400),
         )
     if profile == "clean":
         return (
             {
-                "smart_turn": True,
-                "smart_turn_sensitivity": 0.6,
-                "enable_noise_reduction": True,
-                "enable_echo_cancellation": True,
+                "smart_turn": SmartTurnConfig(threshold=0.4),
+                "noise_reduction": True,
+                "echo_cancellation": True,
             },
-            TurnManagerConfig(),
+            TurnTakingConfig(),
         )
     return (
         {
             "smart_turn": False,
-            "enable_noise_reduction": False,
-            "enable_echo_cancellation": False,
+            "noise_reduction": False,
+            "echo_cancellation": False,
         },
-        TurnManagerConfig(end_of_turn_silence_ms=700),
+        TurnTakingConfig(end_of_turn_silence_ms=700),
     )
 
 
-def build_config(profile: Profile) -> EasyConfig:
+def build_app(profile: Profile) -> VoiceApp:
     try:
         from agents import Agent  # type: ignore[import-untyped]
     except ImportError as exc:
@@ -104,10 +93,9 @@ def build_config(profile: Profile) -> EasyConfig:
             "`uv sync --extra quickstart --group dev`."
         ) from exc
 
-    require_env("OPENAI_API_KEY")
     audio_options, turn_taking = profile_config(profile)
-    return EasyConfig.mic(
-        agent=Agent(
+    return VoiceApp(
+        Agent(
             name="feature-guide",
             instructions="Answer in one or two friendly sentences.",
         ),
@@ -130,12 +118,12 @@ class FixedSmartTurn:
 async def time_one_pause(profile: Profile, score: float, final_text: str) -> int:
     """Return milliseconds from VAD's "speech stopped" to the end of the turn."""
     audio_options, turn_taking = profile_config(profile)
-    config: Any = EasyConfig.mic(agent=None, **audio_options)
-    if config.smart_turn.enabled:
+    smart_turn = audio_options.get("smart_turn", SmartTurnConfig())  # on by default
+    if smart_turn:
         turn_taking = replace(
             turn_taking,
             endpoint_detector=FixedSmartTurn(score),
-            endpoint_threshold=config.smart_turn.threshold,
+            endpoint_threshold=smart_turn.threshold,
         )
 
     turn_ended = asyncio.Event()
@@ -159,8 +147,6 @@ async def time_one_pause(profile: Profile, score: float, final_text: str) -> int
 
 async def print_timeline() -> None:
     """Put the same four pauses through every profile's real TurnManager."""
-    # Building a config makes no network call, so a placeholder key is enough.
-    os.environ.setdefault("OPENAI_API_KEY", "not-used-by-timeline")
     cases = {
         "finished (0.9)": (0.9, ""),
         "unsure (0.45)": (0.45, ""),
@@ -182,8 +168,7 @@ def main() -> None:
     if command == "timeline":
         asyncio.run(print_timeline())
         return
-    config = build_config(command)
-    VoiceApp(config=config).run("local")
+    build_app(command).run("local")
 
 
 if __name__ == "__main__":

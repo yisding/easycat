@@ -9,8 +9,8 @@ from pathlib import Path
 import pytest
 
 import easycat.transports.webrtc as webrtc_mod
-from easycat.transports._webrtc_stats import append_webrtc_stats_record
 from easycat.transports.webrtc import WebRTCTransport, WebRTCTransportConfig
+from easycat.transports.webrtc_stats import append_webrtc_stats_record
 
 from ._webrtc_fakes import _FakeJsonRequest, _FakeWeb
 
@@ -202,8 +202,8 @@ class TestWebRTCStatsArtifact:
         html_path = Path(webrtc_mod.__file__).with_name("static") / "webrtc_client.html"
         html = html_path.read_text(encoding="utf-8")
 
-        # M7: the client paths are templated through a ``?webrtc=`` base so the
-        # SAME page serves both the flat helper and the namespaced VoiceServer.
+        # The client prefixes its requests with the ``?webrtc=`` base, so the page
+        # also works behind a proxy that serves this app under a path.
         assert 'fetch(baseUrl + WEBRTC_BASE + "/stats"' in html
         assert 'safeWebRTCBase(new URLSearchParams(location.search).get("webrtc") || "")' in html
         for label in (

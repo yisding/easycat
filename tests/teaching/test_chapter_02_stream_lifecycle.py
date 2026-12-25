@@ -13,9 +13,9 @@ from pathlib import Path
 
 import pytest
 
-from easycat.audio_format import PCM16_MONO_24K, AudioChunk
+from easycat.audio.format import PCM16_MONO_24K, AudioChunk
 from easycat.events import STTEvent, STTEventType
-from easycat.runtime import InMemoryRingBuffer
+from easycat.journal import InMemoryRingBuffer
 
 pytest.importorskip("numpy")
 
@@ -179,14 +179,3 @@ async def test_streaming_cleans_up_in_order_whichever_step_fails(fail_at: str | 
     assert error == expected_error
     assert log == expected_log
     assert asyncio.all_tasks() == tasks_before
-
-
-def test_streaming_source_uses_distinct_task_and_resource_scopes() -> None:
-    source = (CHAPTER / "streaming.py").read_text(encoding="utf-8")
-
-    assert "async with AsyncExitStack() as resources" in source
-    assert "async with asyncio.TaskGroup() as streams" in source
-    assert "resources.push_async_callback(transport.disconnect)" in source
-    assert "resources.push_async_callback(close_if_supported, stt)" in source
-    assert "resources.push_async_callback(stt.end_stream)" in source
-    assert "asyncio.gather(feed_audio(), consume_events())" not in source

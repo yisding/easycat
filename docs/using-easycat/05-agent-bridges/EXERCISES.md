@@ -82,5 +82,5 @@ class Planner:
   framework objects can be shared. Constructed bridges and your own class need a new one
   for each caller.
 - Exercise 5: it will believe that it mentioned Friday's payment. It needs
-  `apply_interruption(self, delivered_text, mode)` that sets `self.said[-1]` to
+  `apply_interruption(self, delivered_text)` that sets `self.said[-1]` to
   `delivered_text`.

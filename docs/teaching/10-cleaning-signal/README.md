@@ -381,11 +381,11 @@ has little left to do, and what it gets no longer resembles the reference.
 
 | In this chapter | In EasyCat | What it is for |
 |---|---|---|
-| `cancel_echo`, 14 lines | `LiveKitAEC` in `echo_cancellation.py`, the WebRTC canceller | It searches for the delay, copes with double-talk, and suppresses what is left. |
-| `clean_audio_pipeline` | `session/_audio_router.py` feeds the reference, then `stages/audio.py` runs AEC and NR, then comes the VAD | The same order as here. |
+| `cancel_echo`, 14 lines | `LiveKitAEC` in `audio/echo_cancellation.py`, the WebRTC canceller | It searches for the delay, copes with double-talk, and suppresses what is left. |
+| `clean_audio_pipeline` | `session/_audio_router.py` feeds the reference, then `session/_stages/audio.py` runs AEC and NR, then comes the VAD | The same order as here. |
 | `drain_aec_reference_frames()` | The same method. Transports without it get the sent audio as reference, plus a `TransportDegraded` event with the reason `aec_reference_degraded` | The early-reference mistake is at least reported. |
 | `fallback_policy="error"` | The default is a warning | See below. |
-| `--nr on` | Krisp if it is installed, then RNNoise, else nothing | Off unless you ask for it. |
+| `--nr on` | RNNoise if it is installed, else nothing | Off unless you ask for it. |
 
 EasyCat's own canceller is on by default in two cases: with `LocalTransport`, and with the
 `EasyConfig.browser()` preset, where it runs after the browser's. With WebSockets, WebTransport,
@@ -482,23 +482,16 @@ Compared with chapter 9's `estimate.py`:
  import asyncio
  import collections
  import os
-@@ -34,6 +37,7 @@
- from easycat import CancelToken, LocalTransportConfig
- from easycat.audio_format import PCM16_MONO_24K, AudioChunk
- from easycat.debug.export import export_debug_bundle
-+from easycat.echo_cancellation import EchoCancellationConfig, create_echo_canceller
+@@ -32,6 +35,8 @@
+ from openai import AsyncOpenAI
+
+ from easycat.audio import PCM16_MONO_24K, AudioChunk
++from easycat.audio.echo_cancellation import EchoCancellationConfig, create_echo_canceller
++from easycat.audio.noise_reduction import NoiseReducerConfig, create_noise_reducer
+ from easycat.bundles import export_debug_bundle
+ from easycat.cancel import CancelToken
  from easycat.events import (
-     EventBus,
-     STTEventType,
-@@ -41,6 +45,7 @@
-     VADStartSpeaking,
-     VADStopSpeaking,
- )
-+from easycat.noise_reduction import NoiseReducerConfig, create_noise_reducer
- from easycat.runtime import InMemoryRingBuffer, JournalRecordKind
- from easycat.runtime.capabilities import close_if_supported
- from easycat.session import split_at_sentence_boundaries
-@@ -60,7 +65,7 @@
+@@ -61,7 +66,7 @@
  END_SILENCE_MS = 500  # quiet the VAD needs before it says "stopped"
  PREROLL_FRAMES = 23  # 23 x 20 ms = 460 ms of audio kept from *before* VAD fires
  RUNS_DIR = Path(__file__).parent / "runs"
@@ -507,7 +500,7 @@ Compared with chapter 9's `estimate.py`:
 
  MAX_QUEUED_MS = 2_000  # stop sending while this much audio is waiting to play
  PLAYOUT_POLL_S = 0.02
-@@ -124,22 +129,60 @@
+@@ -125,22 +130,60 @@
          return " ".join(part for part in heard if part)
 
 
@@ -569,7 +562,7 @@ Compared with chapter 9's `estimate.py`:
 
      async def frames(self, audio_iter):
          async for chunk in audio_iter:
-@@ -147,11 +190,13 @@
+@@ -148,11 +191,13 @@
              for ev in vad_events:
                  if isinstance(ev, VADStartSpeaking):
                      self._speaking = True
@@ -583,7 +576,7 @@ Compared with chapter 9's `estimate.py`:
                      # VAD speaks up only after the wait, so the user's last
                      # sound was that long ago.
                      yield "speech_ended", time.monotonic() - self._silence_wait_ms / 1000
-@@ -161,9 +206,9 @@
+@@ -162,9 +207,9 @@
                  self._preroll.append(chunk)
 
 
@@ -595,7 +588,7 @@ Compared with chapter 9's `estimate.py`:
          await queue.put((tag, chunk))
 
 
-@@ -424,13 +469,30 @@
+@@ -425,13 +470,30 @@
      print(f"\nWrote bundle → {path}")
 
 
@@ -628,8 +621,8 @@ Compared with chapter 9's `estimate.py`:
 +    transport = transport_type(LocalTransportConfig(audio_format=PCM16_MONO_24K))
 
      def stt_factory():
-         return create_stt_provider(
-@@ -446,9 +508,24 @@
+         return create_stt("deepgram", sample_rate=24000, event_bus=EventBus())
+@@ -441,31 +503,48 @@
              resources.push_async_callback(transport.disconnect)
              await transport.connect()
 
@@ -655,8 +648,7 @@ Compared with chapter 9's `estimate.py`:
 
              client = AsyncOpenAI()
              resources.push_async_callback(close_if_supported, client)
-@@ -457,22 +534,24 @@
-             )
+             tts = create_tts("openai")
              resources.push_async_callback(close_if_supported, tts)
 
 -            print("Stops when you speak, and remembers what you heard. Ctrl-C to stop.\n")

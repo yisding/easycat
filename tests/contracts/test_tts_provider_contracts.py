@@ -8,22 +8,20 @@ from typing import Any
 import httpx
 import pytest
 
-from easycat.audio_format import PCM16_MONO_24K, AudioChunk
+from easycat.audio.format import PCM16_MONO_24K, AudioChunk
 from easycat.events import TTSEvent, TTSEventType
 from easycat.testing import TTSProviderContractSuite
-from easycat.tts.cartesia_tts import CartesiaTTS, CartesiaTTSConfig
-from easycat.tts.deepgram_tts import DeepgramTTS, DeepgramTTSConfig
-from easycat.tts.elevenlabs_tts import (
-    ElevenLabsStreamMode,
-    ElevenLabsTTS,
-    ElevenLabsTTSConfig,
-)
+from easycat.tts.cartesia import CartesiaTTS, CartesiaTTSConfig
+from easycat.tts.deepgram import DeepgramTTS, DeepgramTTSConfig
+from easycat.tts.elevenlabs import ElevenLabsTTS, ElevenLabsTTSConfig
 from easycat.tts.factory import _CATALOG as _TTS_CATALOG
 from easycat.tts.input import TTSInput, coerce_tts_input
-from easycat.tts.openai_tts import OpenAITTS, OpenAITTSConfig
-from tests.contracts.provider_surface_matrix import PROVIDER_SURFACE_CONTRACTS
+from easycat.tts.openai import OpenAITTS, OpenAITTSConfig
+from tests.tts._harness import ScriptedContextSocket
 
 pytestmark = [pytest.mark.contract, pytest.mark.surface_tts, pytest.mark.provider("matrix")]
+
+_SILENCE_B64 = base64.b64encode(b"\0" * 960).decode("ascii")
 
 
 class _ContractTTS:
@@ -116,17 +114,16 @@ class _OfflineDeepgramTTS(DeepgramTTS):
 
 
 class _OfflineCartesiaTTS(CartesiaTTS):
-    def _create_ws(self) -> Any:
-        return _ScriptedTTSWebSocket(
-            [
-                json.dumps(
-                    {
-                        "type": "chunk",
-                        "data": base64.b64encode(b"\0" * 960).decode("ascii"),
-                        "done": True,
-                    }
-                )
-            ]
+    def _build_multi_ws(self, on_reconnect: Any) -> Any:
+        chunk = {"type": "chunk", "data": _SILENCE_B64, "done": True}
+        return ScriptedContextSocket([json.dumps(chunk)]).attach(on_reconnect)
+
+
+class _OfflineElevenLabsTTS(ElevenLabsTTS):
+    def _build_multi_ws(self, on_reconnect: Any) -> Any:
+        chunk = {"audio": _SILENCE_B64, "isFinal": True}
+        return ScriptedContextSocket([json.dumps(chunk)], context_key="contextId").attach(
+            on_reconnect
         )
 
 
@@ -138,22 +135,15 @@ async def _openai_tts() -> OpenAITTS:
 
 
 async def _deepgram_tts() -> DeepgramTTS:
-    return _OfflineDeepgramTTS(DeepgramTTSConfig(api_key="contract-key", persistent_ws=False))
+    return _OfflineDeepgramTTS(DeepgramTTSConfig(api_key="contract-key"))
 
 
 async def _elevenlabs_tts() -> ElevenLabsTTS:
-    provider = ElevenLabsTTS(
-        ElevenLabsTTSConfig(
-            api_key="contract-key",
-            stream_mode=ElevenLabsStreamMode.HTTP,
-        )
-    )
-    provider._client = _offline_http_client()
-    return provider
+    return _OfflineElevenLabsTTS(ElevenLabsTTSConfig(api_key="contract-key"))
 
 
 async def _cartesia_tts() -> CartesiaTTS:
-    return _OfflineCartesiaTTS(CartesiaTTSConfig(api_key="contract-key", persistent_ws=False))
+    return _OfflineCartesiaTTS(CartesiaTTSConfig(api_key="contract-key"))
 
 
 _BUILT_IN_TTS_FACTORIES_BY_NAME = {
@@ -165,15 +155,6 @@ _BUILT_IN_TTS_FACTORIES_BY_NAME = {
 _BUILT_IN_TTS_FACTORIES = tuple(
     pytest.param(factory, id=name) for name, factory in _BUILT_IN_TTS_FACTORIES_BY_NAME.items()
 )
-
-
-def test_tts_provider_contract_matrix_has_rows() -> None:
-    rows = [row for row in PROVIDER_SURFACE_CONTRACTS if row.surface == "tts"]
-
-    assert rows
-    assert all(
-        row.contract_path == "tests/contracts/test_tts_provider_contracts.py" for row in rows
-    )
 
 
 def test_real_tts_contract_factories_cover_catalog() -> None:

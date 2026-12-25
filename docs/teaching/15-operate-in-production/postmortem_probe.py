@@ -18,8 +18,8 @@ import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from easycat import create_text_session
-from easycat.debug.bundle import RunBundle
+from easycat.bundles import RunBundle
+from easycat.config import create_text_session
 
 
 async def probe() -> dict[str, object]:
@@ -32,7 +32,6 @@ async def probe() -> dict[str, object]:
                 agent=None,
                 session_id="ch15-postmortem-probe",
                 debug="full",
-                journal_backend="sqlite",
             )
             view = session.journal
             assert view is not None

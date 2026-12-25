@@ -30,7 +30,9 @@ except ImportError as exc:
         "uv sync --extra quickstart --extra langgraph --group dev; uv pip install langchain-openai"
     ) from exc
 
-from easycat import EasyConfig, SessionActions, run
+from easycat import SessionActions
+from easycat.config import EasyConfig
+from easycat.helpers import run
 
 actions = SessionActions()
 

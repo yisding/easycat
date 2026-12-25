@@ -7,9 +7,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from easycat.events import DTMF, CallAnswered, CallEnded, EventBus
+from easycat.events import DTMF, CallAnswered, CallEnded, CallFailed, EventBus
 from easycat.telephony import (
-    TwilioCallSessionIndex,
+    CallSessionIndex,
     TwilioWebhookSignatureError,
     bearer_token_matches,
     compute_twilio_webhook_signature,
@@ -30,7 +30,6 @@ from easycat.telephony.twiml import (
     parse_gather_webhook,
     sanitize_dtmf_digits,
     twiml_dial_number,
-    twiml_dial_send_digits,
     twiml_gather,
     twiml_hangup,
     twiml_play_digits,
@@ -98,9 +97,8 @@ def test_twilio_app_settings_from_env_reads_standard_vars() -> None:
             "TWILIO_VOICE_FROM": "+15551234567",
             "TWILIO_TWIML_URL": "https://voice.example.com/twiml",
             "TWILIO_STATUS_CALLBACK_URL": "https://voice.example.com/status",
-            "TWILIO_CALL_API_TOKEN": "call-token",
+            "EASYCAT_SERVE_TOKEN": "call-token",
             "TWILIO_SMS_FROM": "+15557654321",
-            "TWILIO_STREAM_TOKEN_SECRET": "stream-secret",
             "TWILIO_DRAIN_TIMEOUT_S": "45",
             "TWILIO_FORCE_SHUTDOWN_TIMEOUT_S": "7.5",
             "TWILIO_PUBLIC_TWIML_URL": "https://voice.example.com/prefix/twiml",
@@ -110,7 +108,6 @@ def test_twilio_app_settings_from_env_reads_standard_vars() -> None:
 
     assert settings.stream_url == "wss://voice.example.com/stream"
     assert settings.account_sid == "AC123"
-    assert settings.stream_token_secret_or_auth_token == "stream-secret"
     assert settings.outbound_calling_enabled is True
     assert settings.twilio_actions_enabled is True
     assert settings.call_api_token == "call-token"
@@ -172,15 +169,22 @@ def test_twilio_app_settings_can_require_auth_and_validate_session_limit() -> No
 
 
 @pytest.mark.asyncio
-async def test_twilio_call_session_index_tracks_and_unsubscribes() -> None:
+@pytest.mark.parametrize(
+    "over",
+    [CallEnded(call_sid="CA123"), CallFailed(call_sid="CA123", reason="busy")],
+    ids=lambda event: type(event).__name__,
+)
+async def test_twilio_call_session_index_tracks_and_unsubscribes(
+    over: CallEnded | CallFailed,
+) -> None:
     bus = EventBus()
     session = SimpleNamespace(event_bus=bus)
-    index = TwilioCallSessionIndex()
+    index = CallSessionIndex()
     cleanup = index.track(session)
 
     await bus.emit(CallAnswered(call_sid="CA123"))
     assert index.get("CA123") is session
-    await bus.emit(CallEnded(call_sid="CA123"))
+    await bus.emit(over)
     assert index.get("CA123") is None
 
     cleanup()
@@ -201,7 +205,7 @@ def test_bearer_token_matches_fails_closed_on_an_unconfigured_token() -> None:
     """An empty expected token must reject everything (gh 1105).
 
     ``TwilioAppSettings.call_api_token`` is ``""`` when
-    ``TWILIO_CALL_API_TOKEN`` is unset, and a bare ``Authorization: Bearer``
+    ``EASYCAT_SERVE_TOKEN`` is unset, and a bare ``Authorization: Bearer``
     header compared equal to it — so an unconfigured deployment authenticated
     any such request. The sibling ``validate_twilio_webhook_signature`` already
     fails closed on an empty auth token.
@@ -220,15 +224,13 @@ def test_twilio_app_settings_treats_whitespace_env_values_as_missing() -> None:
             "TWILIO_AUTH_TOKEN": "   ",
             "TWILIO_VOICE_FROM": "   ",
             "TWILIO_TWIML_URL": "   ",
-            "TWILIO_CALL_API_TOKEN": "   ",
+            "EASYCAT_SERVE_TOKEN": "   ",
             "TWILIO_SMS_FROM": "   ",
-            "TWILIO_STREAM_TOKEN_SECRET": "   ",
         }
     )
 
     assert settings.account_sid == ""
     assert settings.auth_token == ""
-    assert settings.stream_token_secret_or_auth_token is None
     assert settings.call_api_token == ""
     assert settings.sms_from == ""
     assert settings.outbound_calling_enabled is False
@@ -489,28 +491,6 @@ class TestTwimlPlayDigits:
         assert "&" not in result
 
 
-class TestTwimlDialSendDigits:
-    """Tests for twiml_dial_send_digits."""
-
-    def test_basic_dial(self) -> None:
-        result = twiml_dial_send_digits("+15551234567", "1234#")
-        assert '<Number sendDigits="1234#">+15551234567</Number>' in result
-        assert "<Dial>" in result
-        assert "</Dial>" in result
-
-    def test_with_wait_pauses(self) -> None:
-        result = twiml_dial_send_digits("+15551234567", "wwww1928#")
-        assert 'sendDigits="wwww1928#"' in result
-
-    def test_with_caller_id(self) -> None:
-        result = twiml_dial_send_digits("+15551234567", "123", caller_id="+15559876543")
-        assert 'callerId="+15559876543"' in result
-
-    def test_without_caller_id(self) -> None:
-        result = twiml_dial_send_digits("+15551234567", "123")
-        assert "callerId" not in result
-
-
 class TestTwimlGather:
     """Tests for twiml_gather."""
 
@@ -644,10 +624,6 @@ class TestDtmfOutputSanitization:
         # Only DTMF digits survive; no injected element text leaks through.
         assert "<Say>" not in result
         assert '<Play digits="12"/>' in result
-
-    def test_dial_send_digits_strips_injection(self) -> None:
-        result = twiml_dial_send_digits("+15551234567", "12abc34")
-        assert 'sendDigits="1234"' in result
 
     def test_dial_number_strips_injection(self) -> None:
         result = twiml_dial_number(

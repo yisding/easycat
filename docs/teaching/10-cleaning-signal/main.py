@@ -34,10 +34,11 @@ from pathlib import Path
 
 from openai import AsyncOpenAI
 
-from easycat import CancelToken, LocalTransportConfig
-from easycat.audio_format import PCM16_MONO_24K, AudioChunk
-from easycat.debug.export import export_debug_bundle
-from easycat.echo_cancellation import EchoCancellationConfig, create_echo_canceller
+from easycat.audio import PCM16_MONO_24K, AudioChunk
+from easycat.audio.echo_cancellation import EchoCancellationConfig, create_echo_canceller
+from easycat.audio.noise_reduction import NoiseReducerConfig, create_noise_reducer
+from easycat.bundles import export_debug_bundle
+from easycat.cancel import CancelToken
 from easycat.events import (
     EventBus,
     STTEventType,
@@ -45,14 +46,14 @@ from easycat.events import (
     VADStartSpeaking,
     VADStopSpeaking,
 )
-from easycat.noise_reduction import NoiseReducerConfig, create_noise_reducer
-from easycat.runtime import InMemoryRingBuffer, JournalRecordKind
-from easycat.runtime.capabilities import close_if_supported
+from easycat.journal import InMemoryRingBuffer, JournalRecordKind
+from easycat.providers import close_if_supported
 from easycat.session import split_at_sentence_boundaries
-from easycat.strip_markdown import strip_markdown
-from easycat.stt.factory import STTProviderConfig, create_stt_provider
+from easycat.stt.factory import create_stt
+from easycat.text.markdown import strip_markdown
+from easycat.transports import LocalTransportConfig
 from easycat.transports.local import LocalTransport
-from easycat.tts.factory import TTSProviderConfig, create_tts_provider
+from easycat.tts.factory import create_tts
 from easycat.tts.input import TTSInput
 from easycat.vad import VADConfig
 from easycat.vad.factory import create_vad
@@ -495,13 +496,7 @@ async def main(aec_flag: str, nr_flag: str, transport_type=LocalTransport) -> No
     transport = transport_type(LocalTransportConfig(audio_format=PCM16_MONO_24K))
 
     def stt_factory():
-        return create_stt_provider(
-            STTProviderConfig(
-                provider="deepgram",
-                api_key=os.environ["DEEPGRAM_API_KEY"],
-                params={"sample_rate": 24000, "event_bus": EventBus()},
-            )
-        )
+        return create_stt("deepgram", sample_rate=24000, event_bus=EventBus())
 
     try:
         async with AsyncExitStack() as resources:
@@ -529,9 +524,7 @@ async def main(aec_flag: str, nr_flag: str, transport_type=LocalTransport) -> No
 
             client = AsyncOpenAI()
             resources.push_async_callback(close_if_supported, client)
-            tts = create_tts_provider(
-                TTSProviderConfig(provider="openai", api_key=os.environ["OPENAI_API_KEY"])
-            )
+            tts = create_tts("openai")
             resources.push_async_callback(close_if_supported, tts)
 
             print("Loudspeaker, no headphones. Start at low volume. Ctrl-C to stop.\n")

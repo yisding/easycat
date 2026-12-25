@@ -99,7 +99,7 @@ def cli_command(fn_or_name: F | str, /) -> F | Callable[[F], F]:
     ``json_output`` kwarg).
 
     Use the bare ``@cli_command`` form when the function name is already
-    the command's JSON envelope name (``plan``, ``doctor``, ...).  Pass
+    the command's JSON envelope name (``init``, ``doctor``, ...).  Pass
     the envelope name explicitly, ``@cli_command("journal_follow")``,
     when they differ, so an escaped error carries the same ``command``
     value as the command's own success and error envelopes.

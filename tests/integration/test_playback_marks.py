@@ -6,9 +6,11 @@ import asyncio
 
 import pytest
 
-from easycat import Session, SessionConfig, create_session
+from easycat import Session
+from easycat.config import create_session
 from easycat.events import AgentFinal, PlaybackMarkAck
-from easycat.turn_manager import TurnManagerConfig
+from easycat.session._types import SessionParts
+from easycat.session.turn_manager import TurnTakingConfig
 
 from .harness import (
     EventCollector,
@@ -24,7 +26,7 @@ from .harness import (
 
 pytestmark = pytest.mark.integration_local
 
-FAST_TURN = TurnManagerConfig(end_of_turn_silence_ms=1)
+FAST_TURN = TurnTakingConfig(end_of_turn_silence_ms=1)
 
 
 # ── Test agents ──────────────────────────────────────────────────────
@@ -75,7 +77,7 @@ async def test_playback_transport_full_turn(monkeypatch: pytest.MonkeyPatch) -> 
 async def test_replay_gated_audio_enqueues_chunks() -> None:
     """replay_gated_audio should enqueue buffered TTS chunks to the transport.
 
-    Constructs a Session directly via SessionConfig with an audio gate that
+    Constructs a Session directly via SessionParts with an audio gate that
     initially buffers, then replays the gated audio.
     """
     from easycat.events import TTSAudio
@@ -91,14 +93,14 @@ async def test_replay_gated_audio_enqueues_chunks() -> None:
         return not gate_open
 
     session = Session(
-        SessionConfig(
+        SessionParts(
             stt=stt,
             tts=tts,
             vad=vad,
             noise_reducer=IdentityNoiseReducer(),
             transport=transport,
             agent=UpperAgent(),
-            turn_manager_config=FAST_TURN,
+            turn_taking=FAST_TURN,
             audio_gate=audio_gate,
         )
     )
@@ -176,7 +178,7 @@ async def test_playback_mark_ack_event_received(monkeypatch: pytest.MonkeyPatch)
         assert session._turn is not None, "Expected an active turn"
 
         # Simulate a mark being tracked in the turn context's internal state.
-        turn = session.current_turn
+        turn = session._turn
         assert turn is not None
         turn.playback_mark_to_bytes["test_mark"] = 1000
 

@@ -6,7 +6,7 @@ speech detector, a tee that mirrors VAD events to a debug sink, or a
 deterministic stub that fires speech start/stop on schedule for tests.
 
 Here we wrap whichever VAD ``create_vad`` selects (Silero → FunASR →
-TEN → Krisp) with ``LoggingVAD``, then pass it as
+TEN) with ``LoggingVAD``, then pass it as
 ``EasyConfig.mic(vad=...)``.
 
 Setup:
@@ -23,9 +23,11 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator
 
-from easycat import EasyConfig, require_env, run
-from easycat.audio_format import AudioChunk
+from easycat import require_env
+from easycat.audio import AudioChunk
+from easycat.config import EasyConfig
 from easycat.events import Event
+from easycat.helpers import run
 from easycat.providers import VADProvider
 from easycat.vad import VADConfig, create_vad
 
@@ -56,9 +58,6 @@ class LoggingVAD:
             min_silence_duration_ms=min_silence_duration_ms,
             sensitivity=sensitivity,
         )
-
-    def version_info(self) -> dict[str, str]:
-        return {**self._inner.version_info(), "wrapper": "logging"}
 
 
 def main() -> None:

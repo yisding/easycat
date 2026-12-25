@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import ast
-import importlib
 from collections.abc import Callable
 from dataclasses import fields, is_dataclass
 from functools import cache
@@ -12,7 +11,11 @@ from typing import Any
 
 import pytest
 
-from easycat._public_api import LAZY_EXPORTS, PUBLIC_CONFIG_EXPORTS
+import easycat
+import easycat.server
+from easycat._internal.auth import BearerTokenAuth
+from easycat.app import VoiceApp
+from easycat.audio.noise_reduction import NoiseReducerConfig
 from easycat.config import (
     EasyConfig,
     OutboundCallConfig,
@@ -20,25 +23,29 @@ from easycat.config import (
     TextSessionConfig,
     VoicemailDetectionConfig,
 )
-from easycat.noise_reduction import NoiseReducerConfig
-from easycat.runtime.safe_defaults import _is_secret_name
-from easycat.server.auth import BearerTokenAuth
-from easycat.session._types import SessionConfig
+from easycat.journal.sanitize import _is_secret_name
+from easycat.server import (
+    BrowserServerConfig,
+    TelnyxServerConfig,
+    TwilioServerConfig,
+    WebSocketServerConfig,
+    WebTransportServerConfig,
+)
+from easycat.session.debug import DebugConfig
+from easycat.session.turn_manager import TurnTakingConfig
 from easycat.smart_turn import SmartTurnConfig
+from easycat.stt.deepgram import DeepgramSTTConfig
 from easycat.stt.factory import _CATALOG as _STT_CATALOG
-from easycat.stt.factory import STTProviderConfig
-from easycat.telephony.server import TwilioVoiceServerConfig
 from easycat.telephony.session_actions import TelnyxSessionActionConfig, TwilioSessionActionConfig
 from easycat.telephony.telnyx_app import TelnyxAppSettings
-from easycat.telephony.telnyx_server import TelnyxVoiceServerConfig
 from easycat.telephony.twilio_app import TwilioAppSettings
-from easycat.transports._webrtc_config import ICEServer, WebRTCTransportConfig
+from easycat.timeouts import TimeoutConfig
 from easycat.transports.local import LocalTransportConfig
+from easycat.transports.webrtc_config import ICEServer, WebRTCTransportConfig
 from easycat.transports.websocket import WebSocketSessionServerConfig, WebSocketTransportConfig
 from easycat.transports.webtransport import WebTransportTransportConfig
 from easycat.tts.factory import _CATALOG as _TTS_CATALOG
-from easycat.tts.factory import TTSProviderConfig
-from easycat.turn_manager import TurnManagerConfig
+from easycat.tts.openai import OpenAITTSConfig
 from easycat.vad import VADConfig
 
 _SENTINEL = "easycat-repr-secret-sentinel"
@@ -54,43 +61,58 @@ _PROVIDER_CONFIGS = tuple(
 _SECRET_FIELD_INVENTORY = frozenset(
     {
         "config/easy.py:EasyConfig.openai_api_key",
-        "config/_telephony_config.py:OutboundCallConfig.telnyx_api_key",
-        "config/_telephony_config.py:OutboundCallConfig.twilio_auth_token",
+        "telephony/config.py:OutboundCallConfig.telnyx_api_key",
+        "telephony/config.py:OutboundCallConfig.twilio_auth_token",
         "config/easy.py:_AgentSessionConfig.remote_agent_api_key",
-        "server/auth.py:BearerTokenAuth.token",
-        "stt/cartesia_provider.py:CartesiaSTTConfig.api_key",
-        "stt/deepgram_provider.py:DeepgramSTTConfig.api_key",
-        "stt/elevenlabs_provider.py:ElevenLabsSTTConfig.api_key",
-        "stt/factory.py:STTProviderConfig.api_key",
-        "stt/openai_provider.py:OpenAISTTConfig.api_key",
-        "stt/openai_realtime_provider.py:OpenAIRealtimeSTTConfig.api_key",
-        "telephony/server.py:TwilioVoiceServerConfig.stream_token_secret",
-        "telephony/server.py:TwilioVoiceServerConfig.twilio_auth_token",
+        "session/_resolve.py:Resolved.remote_agent_api_key",
+        "_internal/auth.py:BearerTokenAuth.token",
+        "stt/cartesia.py:CartesiaSTTConfig.api_key",
+        "stt/deepgram.py:DeepgramSTTConfig.api_key",
+        "stt/elevenlabs.py:ElevenLabsSTTConfig.api_key",
+        "stt/openai.py:OpenAISTTConfig.api_key",
+        "stt/openai_realtime.py:OpenAIRealtimeSTTConfig.api_key",
+        "server/config.py:ServerConfig.serve_token",
+        "telephony/twilio_server.py:TwilioServerConfig.twilio_auth_token",
         "telephony/session_actions.py:TelnyxSessionActionConfig.api_key",
         "telephony/session_actions.py:TwilioSessionActionConfig.auth_token",
         "telephony/telnyx_app.py:TelnyxAppSettings.api_key",
-        "telephony/telnyx_app.py:TelnyxAppSettings.stream_token_secret",
-        "telephony/telnyx_server.py:TelnyxVoiceServerConfig.stream_token_secret",
-        "telephony/telnyx_server.py:TelnyxVoiceServerConfig.telnyx_api_key",
+        "telephony/telnyx_server.py:TelnyxServerConfig.telnyx_api_key",
         "telephony/twilio_app.py:TwilioAppSettings.auth_token",
         "telephony/twilio_app.py:TwilioAppSettings.call_api_token",
-        "telephony/twilio_app.py:TwilioAppSettings.stream_token_secret",
-        "transports/_webrtc_config.py:ICEServer.credential",
-        "transports/_webrtc_config.py:WebRTCTransportConfig.auth_token",
+        "transports/webrtc_config.py:ICEServer.credential",
+        "transports/webrtc_config.py:WebRTCTransportConfig.auth_token",
         "transports/websocket.py:WebSocketSessionServerConfig.auth_token",
-        "transports/_webtransport_config.py:WebTransportTransportConfig.auth_token",
-        "tts/cartesia_tts.py:CartesiaTTSConfig.api_key",
-        "tts/deepgram_tts.py:DeepgramTTSConfig.api_key",
-        "tts/elevenlabs_tts.py:ElevenLabsTTSConfig.api_key",
-        "tts/factory.py:TTSProviderConfig.api_key",
-        "tts/openai_tts.py:OpenAITTSConfig.api_key",
+        "transports/webtransport_config.py:WebTransportTransportConfig.auth_token",
+        "tts/cartesia.py:CartesiaTTSConfig.api_key",
+        "tts/deepgram.py:DeepgramTTSConfig.api_key",
+        "tts/elevenlabs.py:ElevenLabsTTSConfig.api_key",
+        "tts/openai.py:OpenAITTSConfig.api_key",
     }
 )
 
 
 def _public_config_factories() -> dict[str, Callable[[], Any]]:
-    """Runtime sentinels for the explicitly classified top-level config surface."""
+    """Every config that a user meets first, with a secret wherever it takes one."""
     return {
+        "BrowserServerConfig": lambda: BrowserServerConfig(serve_token=_SENTINEL),
+        "DebugConfig": DebugConfig,
+        "TelnyxServerConfig": lambda: TelnyxServerConfig(
+            serve_token=_SENTINEL, telnyx_api_key=_SENTINEL
+        ),
+        "TimeoutConfig": TimeoutConfig,
+        "TwilioServerConfig": lambda: TwilioServerConfig(
+            serve_token=_SENTINEL, twilio_auth_token=_SENTINEL
+        ),
+        "VoiceApp": lambda: VoiceApp(
+            None,
+            stt=DeepgramSTTConfig(api_key=_SENTINEL),
+            tts=OpenAITTSConfig(api_key=_SENTINEL),
+            telephony=TelephonyConfig(
+                twilio_actions=TwilioSessionActionConfig(auth_token=_SENTINEL)
+            ),
+        ),
+        "WebSocketServerConfig": lambda: WebSocketServerConfig(serve_token=_SENTINEL),
+        "WebTransportServerConfig": lambda: WebTransportServerConfig(serve_token=_SENTINEL),
         "EasyConfig": lambda: EasyConfig(
             openai_api_key=_SENTINEL,
             remote_agent_api_key=_SENTINEL,
@@ -105,16 +127,7 @@ def _public_config_factories() -> dict[str, Callable[[], Any]]:
             from_number="+15555550100",
             twilio_auth_token=_SENTINEL,
         ),
-        "STTProviderConfig": lambda: STTProviderConfig(
-            provider="openai",
-            api_key=_SENTINEL,
-        ),
-        "SessionConfig": lambda: SessionConfig(runtime_mode="text_session"),
         "SmartTurnConfig": SmartTurnConfig,
-        "TTSProviderConfig": lambda: TTSProviderConfig(
-            provider="openai",
-            api_key=_SENTINEL,
-        ),
         "TelephonyConfig": lambda: TelephonyConfig(
             outbound=OutboundCallConfig(
                 from_number="+15555550100",
@@ -124,7 +137,7 @@ def _public_config_factories() -> dict[str, Callable[[], Any]]:
                 auth_token=_SENTINEL,
             ),
         ),
-        "TurnManagerConfig": TurnManagerConfig,
+        "TurnTakingConfig": TurnTakingConfig,
         "TwilioSessionActionConfig": lambda: TwilioSessionActionConfig(
             auth_token=_SENTINEL,
         ),
@@ -153,7 +166,8 @@ def _is_dataclass_decorator(node: ast.expr) -> bool:
 def _is_config_dataclass(node: ast.ClassDef) -> bool:
     config_name = node.name.lstrip("_")
     return any(_is_dataclass_decorator(item) for item in node.decorator_list) and (
-        config_name.endswith(("Config", "Settings", "Auth")) or config_name == "ICEServer"
+        config_name.endswith(("Config", "Settings", "Auth"))
+        or config_name in {"ICEServer", "VoiceApp", "Resolved"}
     )
 
 
@@ -207,19 +221,14 @@ def _source_secret_fields() -> dict[str, bool]:
     return _source_dataclass_inventory()[1]
 
 
-def test_public_config_registry_matches_top_level_exports() -> None:
-    factories = _public_config_factories()
-    source_config_names, _secret_fields = _source_dataclass_inventory()
-    exported_config_dataclasses = set(LAZY_EXPORTS).intersection(source_config_names)
+def test_every_exported_config_has_a_sentinel() -> None:
+    config_names, _secret_fields = _source_dataclass_inventory()
+    exported = {*easycat.__all__, *easycat.server.__all__} & config_names
 
-    assert set(PUBLIC_CONFIG_EXPORTS) == exported_config_dataclasses
-    assert set(factories) == set(PUBLIC_CONFIG_EXPORTS)
-
-    for name, factory in factories.items():
-        module_name, attribute_name = LAZY_EXPORTS[name]
-        config_cls = getattr(importlib.import_module(module_name), attribute_name)
-        assert is_dataclass(config_cls), name
-        assert type(factory()) is config_cls, name
+    assert exported - set(_public_config_factories()) == {"BearerTokenAuth"}  # It has its own row.
+    for name, factory in _public_config_factories().items():
+        assert is_dataclass(factory()), name
+        assert type(factory()).__name__ == name
 
 
 @pytest.mark.parametrize(
@@ -282,16 +291,6 @@ def test_registered_provider_config_repr_omits_api_key(
             lambda: TextSessionConfig(remote_agent_api_key=_SENTINEL),
         ),
         (
-            STTProviderConfig,
-            ("api_key",),
-            lambda: STTProviderConfig(provider="openai", api_key=_SENTINEL),
-        ),
-        (
-            TTSProviderConfig,
-            ("api_key",),
-            lambda: TTSProviderConfig(provider="openai", api_key=_SENTINEL),
-        ),
-        (
             BearerTokenAuth,
             ("token",),
             lambda: BearerTokenAuth(token=_SENTINEL),
@@ -327,38 +326,34 @@ def test_registered_provider_config_repr_omits_api_key(
         ),
         (
             TelnyxAppSettings,
-            ("api_key", "stream_token_secret"),
+            ("api_key",),
             lambda: TelnyxAppSettings(
                 stream_url="wss://example.test/media",
                 api_key=_SENTINEL,
-                stream_token_secret=_SENTINEL,
             ),
         ),
         (
-            TelnyxVoiceServerConfig,
-            ("stream_token_secret", "telnyx_api_key"),
-            lambda: TelnyxVoiceServerConfig(
+            TelnyxServerConfig,
+            ("telnyx_api_key",),
+            lambda: TelnyxServerConfig(
                 stream_url="wss://example.test/media",
-                stream_token_secret=_SENTINEL,
                 telnyx_api_key=_SENTINEL,
             ),
         ),
         (
-            TwilioVoiceServerConfig,
-            ("stream_token_secret", "twilio_auth_token"),
-            lambda: TwilioVoiceServerConfig(
-                stream_token_secret=_SENTINEL,
+            TwilioServerConfig,
+            ("twilio_auth_token",),
+            lambda: TwilioServerConfig(
                 twilio_auth_token=_SENTINEL,
             ),
         ),
         (
             TwilioAppSettings,
-            ("auth_token", "call_api_token", "stream_token_secret"),
+            ("auth_token", "call_api_token"),
             lambda: TwilioAppSettings(
                 stream_url="wss://example.test/media",
                 auth_token=_SENTINEL,
                 call_api_token=_SENTINEL,
-                stream_token_secret=_SENTINEL,
             ),
         ),
     ],
@@ -374,20 +369,3 @@ def test_credential_config_repr_omits_secret_fields(
         assert _is_secret_name(field_name)
         assert fields_by_name[field_name].repr is False
     assert _SENTINEL not in repr(factory())
-
-
-@pytest.mark.parametrize("config_cls", [STTProviderConfig, TTSProviderConfig])
-def test_named_provider_config_repr_redacts_nested_param_credentials(config_cls: type) -> None:
-    config = config_cls(
-        provider="custom",
-        params={
-            "api_key": _SENTINEL,
-            "nested": {"authorization": _SENTINEL},
-            "model": "safe-model",
-        },
-    )
-
-    rendered = repr(config)
-    assert _SENTINEL not in rendered
-    assert "safe-model" in rendered
-    assert rendered.count("***") == 2

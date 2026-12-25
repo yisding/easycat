@@ -10,10 +10,11 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from easycat._turn_context import TurnContext
-from easycat.audio_format import PCM16_MONO_16K, AudioChunk
+from easycat.audio.format import PCM16_MONO_16K, AudioChunk
+from easycat.audio.noise_reduction import PassthroughNoiseReducer
 from easycat.cancel import CancelToken
 from easycat.events import (
+    Interruption,
     SessionActionCompleted,
     SessionActionFailed,
     SessionActionRequested,
@@ -21,10 +22,10 @@ from easycat.events import (
     TTSEvent,
     TTSEventType,
 )
-from easycat.noise_reduction import PassthroughNoiseReducer
-from easycat.runtime import InMemoryRingBuffer
+from easycat.journal import InMemoryRingBuffer
 from easycat.session._session import Session
-from easycat.session._types import CallIdentity, SessionConfig
+from easycat.session._turn_context import TurnContext
+from easycat.session._types import SessionParts
 from easycat.session.actions import (
     MAX_DTMF_DIGITS,
     MAX_DTMF_INTER_DIGIT_DELAY_MS,
@@ -40,9 +41,10 @@ from easycat.session.actions import (
     TransferCallAction,
     TransferPlan,
 )
+from easycat.session.turn_manager import TurnTakingConfig
+from easycat.telephony.call_identity import CallIdentity
 from easycat.telephony.compliance import DNCList
 from easycat.tts.input import TTSInput
-from easycat.turn_manager import TurnManagerConfig
 
 
 def _make_chunk(n_bytes: int = 320) -> AudioChunk:
@@ -107,7 +109,7 @@ class FakeTTS:
         pass
 
 
-def _config(**overrides: Any) -> SessionConfig:
+def _config(**overrides: Any) -> SessionParts:
     defaults: dict[str, Any] = {
         "transport": FakeTransport(),
         "vad": FakeVAD(),
@@ -116,10 +118,10 @@ def _config(**overrides: Any) -> SessionConfig:
         "tts": FakeTTS(),
         "noise_reducer": PassthroughNoiseReducer(),
         "enable_noise_reduction": False,
-        "turn_manager_config": TurnManagerConfig(end_of_turn_silence_ms=1),
+        "turn_taking": TurnTakingConfig(end_of_turn_silence_ms=1),
     }
     defaults.update(overrides)
-    return SessionConfig(**defaults)
+    return SessionParts(**defaults)
 
 
 class RecordingExecutor(SessionActionExecutor):
@@ -566,18 +568,13 @@ def _executor_names(session: Session) -> list[str]:
 
 
 @pytest.mark.asyncio
-async def test_registered_action_executors_dispatch_in_registration_order() -> None:
-    """The first-registered executor wins, as ``register_action_executor`` documents.
-
-    Registration used to insert each executor at index 0, so the most recently
-    registered executor handled the action instead of the first one.
-    """
+async def test_action_executors_dispatch_in_the_order_given() -> None:
+    """The first executor that supports an action handles it."""
     actions = SessionActions()
     handled_by: list[str] = []
-    session = Session(_config(session_actions=actions))
     first = _NamedExecutor("first", handled_by)
-    session.register_action_executor(first)
-    session.register_action_executor(_NamedExecutor("second", handled_by))
+    second = _NamedExecutor("second", handled_by)
+    session = Session(_config(session_actions=actions, action_executors=[first, second]))
 
     assert _executor_names(session) == ["first", "second", "CoreSessionActionExecutor"]
     actions.request("ping")
@@ -589,39 +586,15 @@ async def test_registered_action_executors_dispatch_in_registration_order() -> N
 
 
 @pytest.mark.asyncio
-async def test_config_action_executors_take_precedence_over_registered_ones() -> None:
-    """Config-supplied executors come first, then runtime registrations, then core."""
-    actions = SessionActions()
-    handled_by: list[str] = []
-    config_executor = _NamedExecutor("config", handled_by)
-    session = Session(_config(session_actions=actions, action_executors=[config_executor]))
-    session.register_action_executor(_NamedExecutor("first", handled_by))
-    session.register_action_executor(_NamedExecutor("second", handled_by))
-
-    assert _executor_names(session) == [
-        "config",
-        "first",
-        "second",
-        "CoreSessionActionExecutor",
-    ]
-    actions.request("ping")
-    assert session._find_action_executor(CustomAction(name="ping")) is config_executor
-
-    await session._drain_session_actions()
-
-    assert handled_by == ["config"]
-
-
-@pytest.mark.asyncio
 async def test_core_action_executor_only_handles_unclaimed_actions() -> None:
-    """A registered executor that claims a core action wins over the built-in fallback."""
+    """An executor that claims a core action wins over the built-in fallback."""
     handled_by: list[str] = []
     session = Session(_config())
     core_executor = session._find_action_executor(AddToDNCAction(number="+15551234567"))
     assert type(core_executor).__name__ == "CoreSessionActionExecutor"
 
     override = _NamedExecutor("override", handled_by)
-    session.register_action_executor(override)
+    session = Session(_config(action_executors=[override]))
 
     assert session._find_action_executor(AddToDNCAction(number="+15551234567")) is override
     assert type(session._action_executors[-1]).__name__ == "CoreSessionActionExecutor"
@@ -716,8 +689,8 @@ async def test_fence_clears_a_stranded_no_interrupt_guard() -> None:
     """A stranded guard must not suppress barge-in for the rest of the call.
 
     While an orphaned ``no_interrupt=True`` action sat in the queue,
-    ``CancelOrchestrator.for_barge_in`` returned ``False`` on *every* barge-in,
-    and nothing cleared it unless some later turn finalized (gh 1099).
+    ``Session._begin_barge_in`` returned ``False`` on *every* barge-in, and
+    nothing cleared it unless some later turn finalized (gh 1099).
     """
     actions = SessionActions()
     actions.end_call(reason="goodbye", no_interrupt=True)
@@ -728,6 +701,25 @@ async def test_fence_clears_a_stranded_no_interrupt_guard() -> None:
 
     assert actions.no_interrupt is False
     assert actions.has_pending is False
+
+
+@pytest.mark.asyncio
+async def test_barge_in_leaves_a_no_interrupt_announcement_playing() -> None:
+    actions = SessionActions()
+    session = Session(_config(session_actions=actions, action_executors=[RecordingExecutor()]))
+    interruptions: list[Interruption] = []
+    session.event_bus.subscribe(Interruption, interruptions.append)
+    session._turn = turn = TurnContext("t-goodbye", CancelToken())
+
+    actions.end_call(reason="caller_request")
+    assert await session._begin_barge_in() is False
+    assert turn.cancel_token.is_cancelled is False
+
+    actions.drain()
+    assert await session._begin_barge_in() is True
+    assert turn.cancel_token.is_cancelled is True
+    await session._runtime_scope.drain("barge_in_cleanup")
+    assert [event.turn_id for event in interruptions] == ["t-goodbye"]
 
 
 @pytest.mark.asyncio

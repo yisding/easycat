@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from easycat.debug.testing import load_bundle
+from easycat.testing.turns import load_bundle
 
 ROOT = Path(__file__).resolve().parents[2]
 CHAPTER = ROOT / "docs" / "teaching" / "02-transcribe"

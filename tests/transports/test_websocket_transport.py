@@ -11,10 +11,11 @@ from pathlib import Path
 import pytest
 import websockets
 
-from easycat.audio_format import AudioChunk
+from easycat._internal.logging import WEBSOCKET_SERVER_LOGGER
+from easycat._internal.task_scope import RuntimeScope, RuntimeSupervisor
+from easycat.audio.format import AudioChunk
 from easycat.events import EventBus
-from easycat.runtime.scope import RuntimeScope, RuntimeSupervisor
-from easycat.transports._limits import MAX_WEBSOCKET_MESSAGE_BYTES
+from easycat.transports.limits import MAX_WEBSOCKET_MESSAGE_BYTES
 from easycat.transports.websocket import (
     WebSocketConnectionTransport,
     WebSocketTransport,
@@ -41,7 +42,7 @@ class _BlockingReadyWebSocket:
         self.send_started.set()
         await asyncio.Event().wait()
 
-    async def close(self) -> None:
+    async def close(self, code: int = 1000) -> None:
         self.closed = True
 
 
@@ -52,7 +53,7 @@ class _FailingReadyWebSocket:
     async def send(self, _message: str | bytes) -> None:
         raise RuntimeError("ready send failed")
 
-    async def close(self) -> None:
+    async def close(self, code: int = 1000) -> None:
         self.closed = True
 
 
@@ -60,7 +61,7 @@ class _FailOnceClosingWebSocket:
     def __init__(self) -> None:
         self.close_calls = 0
 
-    async def close(self) -> None:
+    async def close(self, code: int = 1000) -> None:
         self.close_calls += 1
         if self.close_calls == 1:
             raise RuntimeError("socket close failed")
@@ -70,7 +71,7 @@ class _CancelOnceClosingWebSocket:
     def __init__(self) -> None:
         self.close_calls = 0
 
-    async def close(self) -> None:
+    async def close(self, code: int = 1000) -> None:
         self.close_calls += 1
         if self.close_calls == 1:
             raise asyncio.CancelledError
@@ -81,7 +82,7 @@ class _BlockingFirstCloseWebSocket:
         self.close_calls = 0
         self.close_started = asyncio.Event()
 
-    async def close(self) -> None:
+    async def close(self, code: int = 1000) -> None:
         self.close_calls += 1
         if self.close_calls == 1:
             self.close_started.set()
@@ -92,7 +93,7 @@ class _TrackingCloseWebSocket:
     def __init__(self) -> None:
         self.close_calls = 0
 
-    async def close(self) -> None:
+    async def close(self, code: int = 1000) -> None:
         self.close_calls += 1
 
 
@@ -242,7 +243,7 @@ async def test_connection_receive_loop_attaches_to_transport_scope():
         async def send(self, _message: str | bytes) -> None:
             return None
 
-        async def close(self) -> None:
+        async def close(self, code: int = 1000) -> None:
             self.close_calls += 1
 
         def __aiter__(self):
@@ -345,7 +346,7 @@ async def test_connection_transport_concurrent_connects_share_ready_failure():
             await self.release_send.wait()
             raise RuntimeError("ready send failed")
 
-        async def close(self) -> None:
+        async def close(self, code: int = 1000) -> None:
             self.closed = True
 
     ws = _DeferredFailingReadyWebSocket()
@@ -380,7 +381,7 @@ async def test_connection_transport_concurrent_disconnects_share_close_failure()
             self.close_started = asyncio.Event()
             self.release_close = asyncio.Event()
 
-        async def close(self) -> None:
+        async def close(self, code: int = 1000) -> None:
             self.close_calls += 1
             if self.close_calls == 1:
                 self.close_started.set()
@@ -426,7 +427,7 @@ async def test_connection_transport_disconnect_follower_cancellation_is_shielded
             self.close_started = asyncio.Event()
             self.release_close = asyncio.Event()
 
-        async def close(self) -> None:
+        async def close(self, code: int = 1000) -> None:
             self.close_calls += 1
             self.close_started.set()
             await self.release_close.wait()
@@ -462,7 +463,7 @@ async def test_connection_transport_disconnect_emit_observer_does_not_join_itsel
             self.close_started = asyncio.Event()
             self.release_close = asyncio.Event()
 
-        async def close(self) -> None:
+        async def close(self, code: int = 1000) -> None:
             self.close_calls += 1
             self.close_started.set()
             await self.release_close.wait()
@@ -580,7 +581,7 @@ async def test_server_websocket_transports_disable_compression(monkeypatch: pyte
         calls.append(kwargs)
         return FakeServer()
 
-    monkeypatch.setattr("easycat.transports._base.websockets.serve", fake_serve)
+    monkeypatch.setattr("easycat.transports.base.websockets.serve", fake_serve)
 
     transport = WebSocketTransport(WebSocketTransportConfig())
     await transport.connect()
@@ -589,6 +590,7 @@ async def test_server_websocket_transports_disable_compression(monkeypatch: pyte
             {
                 "compression": None,
                 "max_size": MAX_WEBSOCKET_MESSAGE_BYTES,
+                "logger": WEBSOCKET_SERVER_LOGGER,
             }
         ]
     finally:
@@ -621,7 +623,7 @@ async def test_concurrent_server_connects_publish_one_listener(
             await release_first_serve.wait()
         return server
 
-    monkeypatch.setattr("easycat.transports._base.websockets.serve", fake_serve)
+    monkeypatch.setattr("easycat.transports.base.websockets.serve", fake_serve)
     transport = WebSocketTransport(WebSocketTransportConfig())
 
     first = asyncio.create_task(transport.connect())
@@ -967,7 +969,7 @@ async def test_disconnect_queued_behind_connect_closes_late_browser_forwarder(
         await release_serve.wait()
         return FakeServer()
 
-    monkeypatch.setattr("easycat.transports._base.websockets.serve", fake_serve)
+    monkeypatch.setattr("easycat.transports.base.websockets.serve", fake_serve)
     transport = WebSocketTransport(WebSocketTransportConfig())
     transport.set_event_bus(EventBus())
 
@@ -1163,6 +1165,9 @@ class TestWebSocketTransport(_UsesPytestTcpPortFactory):
             )
             assert transport._audio_format.sample_rate == 16000
 
+        transport._handle_control_message(json.dumps({"type": "config"}))
+        assert transport._audio_format.sample_rate == 16000
+
         transport._handle_control_message(json.dumps({"type": "config", "sample_rate": 44100}))
         assert transport._audio_format.sample_rate == 44100
 
@@ -1227,10 +1232,9 @@ class TestWebSocketTransport(_UsesPytestTcpPortFactory):
 
             # Second client should be rejected.
             async with websockets.connect(f"ws://127.0.0.1:{port}") as ws2:
-                try:
+                with pytest.raises(websockets.exceptions.ConnectionClosed) as closed:
                     await asyncio.wait_for(ws2.recv(), timeout=1.0)
-                except websockets.exceptions.ConnectionClosed:
-                    pass  # Expected — server closes with 4000.
+                assert closed.value.rcvd is not None and closed.value.rcvd.code == 4000
 
         await transport.disconnect()
 

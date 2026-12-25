@@ -327,7 +327,7 @@ text. That repairs two of chapter 3's failures, the repetition and the lost firs
 
 ## How EasyCat does it
 
-`MiniTurnDetector` has two states. EasyCat's `TurnManager`, in `turn_manager.py`, has five, and each
+`MiniTurnDetector` has two states. EasyCat's `TurnManager`, in `session/turn_manager.py`, has five, and each
 extra one is there for something the small one cannot do:
 
 | `TurnManager` state | Meaning | What goes wrong without it |
@@ -345,9 +345,9 @@ stops listening:
 
 | Toy | EasyCat | Where |
 |---|---|---|
-| one 500 ms wait | 50 ms in the VAD, then 500 ms, or 200 ms after a final ending in `.`, `!` or `?` | `VADConfig`, `TurnManagerConfig` |
-| 460 ms of pre-roll | 450 ms (`pre_roll_ms`) | `TurnManagerConfig` |
-| a new STT connection for every turn | one Deepgram connection kept open for the whole call | `stt/deepgram_provider.py` |
+| one 500 ms wait | 50 ms in the VAD, then 500 ms, or 200 ms after a final ending in `.`, `!` or `?` | `VADConfig`, `TurnTakingConfig` |
+| 460 ms of pre-roll | 450 ms (`pre_roll_ms`) | `TurnTakingConfig` |
+| a new STT connection for every turn | one Deepgram connection kept open for the whole call | `stt/deepgram.py` |
 | the bot is deaf while it speaks | the VAD runs all the time | `session/_audio_router.py` |
 
 You can also see a limit in that table. To leave `USER_PAUSED`, EasyCat has to be sure that you are
@@ -429,7 +429,7 @@ tuned.
      uv run easycat doctor
      uv run easycat doctor --env-file .env         # if keys live in .env
      uv run easycat doctor --env-file .env --json  # for parseable checks
-@@ -20,7 +22,9 @@
+@@ -20,206 +22,93 @@
 
  from __future__ import annotations
 
@@ -439,19 +439,19 @@ tuned.
  import os
  import time
  import types
-@@ -28,198 +32,83 @@
+ from contextlib import AsyncExitStack
  from pathlib import Path
 
- from easycat import LocalTransportConfig
--from easycat.audio_format import PCM16_MONO_24K
-+from easycat.audio_format import PCM16_MONO_24K, AudioChunk
- from easycat.debug.export import export_debug_bundle
+-from easycat.audio import PCM16_MONO_24K
++from easycat.audio import PCM16_MONO_24K, AudioChunk
+ from easycat.bundles import export_debug_bundle
 -from easycat.events import Error, EventBus, STTEvent, STTEventType
 +from easycat.events import EventBus, STTEventType, VADStartSpeaking, VADStopSpeaking
+ from easycat.journal import InMemoryRingBuffer, JournalRecordKind
+ from easycat.providers import close_if_supported
  from easycat.recipes import speak
- from easycat.runtime import InMemoryRingBuffer, JournalRecordKind
- from easycat.runtime.capabilities import close_if_supported
- from easycat.stt.factory import STTProviderConfig, create_stt_provider
+ from easycat.stt.factory import create_stt
+ from easycat.transports import LocalTransportConfig
  from easycat.transports.local import LocalTransport
 -
 -SILENCE_TIMEOUT_S = 0.5  # no new text for this long means "you have finished"
@@ -813,7 +813,7 @@ tuned.
 
 
  def write_bundle(journal: InMemoryRingBuffer, session_id: str) -> None:
-@@ -288,35 +201,60 @@
+@@ -288,27 +201,52 @@
 
 
  async def main() -> None:
@@ -831,9 +831,7 @@ tuned.
 +    )
 +    args = parser.parse_args()
 +
-     oai_key = os.getenv("OPENAI_API_KEY")
-     dg_key = os.getenv("DEEPGRAM_API_KEY")
-     if not oai_key or not dg_key:
+     if not os.getenv("OPENAI_API_KEY") or not os.getenv("DEEPGRAM_API_KEY"):
 -        raise SystemExit("Set OPENAI_API_KEY (for TTS) and DEEPGRAM_API_KEY (for STT).")
 +        raise SystemExit("Set OPENAI_API_KEY (TTS) and DEEPGRAM_API_KEY (STT).")
 +
@@ -851,22 +849,11 @@ tuned.
 -    provider_errors: list[BaseException] = []
 -    event_bus = EventBus()
 -    event_bus.subscribe(Error, lambda event: provider_errors.append(event.exception))
--    stt = create_stt_provider(
--        STTProviderConfig(
--            provider="deepgram",
--            api_key=dg_key,
--            params={"sample_rate": 24000, "event_bus": event_bus},
-+    def stt_factory():
-+        return create_stt_provider(
-+            STTProviderConfig(
-+                provider="deepgram",
-+                api_key=dg_key,
-+                params={"sample_rate": 24000, "event_bus": EventBus()},
-+            )
-         )
--    )
+-    stt = create_stt("deepgram", sample_rate=24000, event_bus=event_bus)
 -
 -    print("Wear headphones. Nothing here cancels echo yet, so on speakers the bot hears itself.")
++    def stt_factory():
++        return create_stt("deepgram", sample_rate=24000, event_bus=EventBus())
 +
      try:
 -        await run_parrot(stt, transport, journal, provider_errors)

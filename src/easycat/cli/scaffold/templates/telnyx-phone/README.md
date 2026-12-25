@@ -51,15 +51,13 @@ Security model: Telnyx signs every webhook delivery with Ed25519 over
 `{timestamp}|{raw_body}` (headers `telnyx-signature-ed25519` +
 `telnyx-timestamp`, five-minute replay window), so `/telnyx` rejects any
 delivery whose signature does not verify against `TELNYX_PUBLIC_KEY`. The media
-WebSocket handshake is NOT signed — there is no Twilio-signature equivalent —
-so its only credential is the one-time stream token this app embeds in the
+WebSocket is protected by the one-time stream token that this app embeds in the
 answer command's `stream_url`. The transport consumes that token during the
 `start` frame and binds it to the call's `call_control_id`; replayed or
 forged sockets are rejected before an EasyCat session is built. The built-in
 token store is in-memory and fits a single app process; for multiple workers
 or replicas, route webhook and WebSocket traffic to the same process or replace
-the validator with shared storage. `TELNYX_STREAM_TOKEN_SECRET` optionally pins
-the signing key for the local store.
+the validator with shared storage.
 
 For local testing, expose both listeners behind a tunnel such as ngrok and set
 `TELNYX_STREAM_URL` to the public `wss://` forwarding URL of the media
@@ -126,20 +124,11 @@ uv run pytest
   turns, or replayable debug bundles beyond `run(...)`, follow the
   from-EasyConfig-to-Session guide:
   <https://github.com/yisding/easycat/blob/main/docs/from-easyconfig-to-session.md>.
-- **Explore docs and routes:** run `uv run easycat docs` to find learning,
-  maintenance, validation, and operations routes. Use
-  `uv run easycat docs --audience app-builders` to narrow the map to
-  app-building routes; add `--json`
-  (`uv run easycat docs --audience app-builders --json`,
-  `uv run easycat docs --json`) when automation needs the route map with
-  command hints and audience labels.
+- **Read the docs:** <https://yisding.github.io/easycat/>.
   If this is not the right starter, run `uv run easycat init --list-templates`; use
   `uv run easycat init --list-templates --json` when automation needs the
   template catalog. Replace uppercase or angle-bracket placeholders such as
   `PATH` or `<session_id>` before running those hints.
   Coding agent? Use this generated project's `AGENTS.md` for local coding
-  rules; use EasyCat's
-  [llms.txt](https://github.com/yisding/easycat/blob/main/llms.txt) for
-  machine-readable docs route discovery or run
-  `uv run easycat explain json-schema` for the JSON envelope and field
-  contract.
+  rules, and `uv run easycat explain json-schema` for the JSON envelope and
+  field contract.

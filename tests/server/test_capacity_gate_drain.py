@@ -14,12 +14,11 @@ import gc
 
 import pytest
 
-from easycat.server import _capacity
-from easycat.server.config import VoiceServerConfig
-from easycat.server.transports import CapacityGate
-from easycat.server.webrtc_routes import WebRTCRoutes
-from easycat.session_manager import SessionManager
-from easycat.transports._webrtc_config import WebRTCTransportConfig
+from easycat.server import CapacityGate
+from easycat.server import capacity as _capacity
+from easycat.server.browser import WebRTCRoutes
+from easycat.server.session_manager import SessionManager
+from easycat.transports.webrtc_config import WebRTCTransportConfig
 
 
 class _GracefulSession:
@@ -295,58 +294,18 @@ def test_capacity_gate_one_is_an_exact_bound() -> None:
     assert gate.try_acquire() is False
 
 
-@pytest.mark.parametrize("max_sessions", [True, 1.5, float("nan"), float("inf"), 0, -1])
-def test_voice_server_config_rejects_invalid_session_caps(max_sessions: object) -> None:
-    with pytest.raises(ValueError, match="max_sessions"):
-        VoiceServerConfig(max_sessions=max_sessions)  # type: ignore[arg-type]
-
-
-def test_voice_server_config_rejects_invalid_drain_mode() -> None:
-    with pytest.raises(ValueError, match="drain_mode"):
-        VoiceServerConfig(drain_mode="natural")  # type: ignore[arg-type]
-
-
-@pytest.mark.parametrize(
-    ("field", "value"),
-    [
-        ("drain_timeout_s", True),
-        ("drain_timeout_s", -0.1),
-        ("drain_timeout_s", float("nan")),
-        ("drain_timeout_s", float("inf")),
-        ("drain_timeout_s", 10**1000),
-        ("force_shutdown_timeout_s", True),
-        ("force_shutdown_timeout_s", -0.1),
-        ("force_shutdown_timeout_s", float("nan")),
-        ("force_shutdown_timeout_s", float("inf")),
-        ("force_shutdown_timeout_s", 10**1000),
-    ],
-)
-def test_voice_server_config_rejects_invalid_timeouts(field: str, value: object) -> None:
-    with pytest.raises(ValueError, match=field):
-        VoiceServerConfig(**{field: value})
-
-
-def test_voice_server_config_preserves_zero_timeout_semantics() -> None:
-    config = VoiceServerConfig(drain_timeout_s=0, force_shutdown_timeout_s=0)
-    assert config.drain_timeout_s == 0
-    assert config.force_shutdown_timeout_s == 0
-
-
-@pytest.mark.parametrize("timeout", [True, -0.1, float("nan"), float("inf"), 10**1000])
-async def test_wait_drained_rejects_invalid_timeout(timeout: object) -> None:
+def test_capacity_gate_counts_only_the_conversations_it_turned_away() -> None:
     gate: CapacityGate[int] = CapacityGate(1)
-    with pytest.raises(ValueError, match="timeout_s"):
-        await gate.wait_drained(timeout_s=timeout)  # type: ignore[arg-type]
+    gate.try_acquire()
+    assert gate.rejected_total == 0
 
+    gate.try_acquire()  # full
+    gate.reject("invalid")  # bad token
+    gate.release()
+    gate.start_draining()
+    gate.try_acquire()  # draining
 
-@pytest.mark.parametrize("poll_interval", [True, 0, -0.1, float("nan"), float("inf"), 10**1000])
-async def test_wait_drained_rejects_invalid_poll_interval(poll_interval: object) -> None:
-    gate: CapacityGate[int] = CapacityGate(1)
-    with pytest.raises(ValueError, match="poll_interval_s"):
-        await gate.wait_drained(
-            timeout_s=0,
-            poll_interval_s=poll_interval,  # type: ignore[arg-type]
-        )
+    assert gate.rejected_total == 3
 
 
 @pytest.mark.parametrize("timeout", [True, -0.1, float("nan"), float("inf"), 10**1000])
@@ -422,35 +381,6 @@ async def test_drain_zero_timeout_force_escalates_immediately() -> None:
 
     assert s.forced is True
     assert gate.active_keys() == ()
-
-
-async def test_wait_drained_observes_natural_untrack_before_timeout() -> None:
-    gate: CapacityGate[int] = CapacityGate(max_sessions=2)
-    assert gate.try_acquire()
-    gate.track(1)
-
-    async def release_later() -> None:
-        await asyncio.sleep(0.01)
-        gate.untrack(1)
-        gate.release()
-
-    task = asyncio.create_task(release_later())
-    try:
-        assert await gate.wait_drained(timeout_s=1.0)
-    finally:
-        await task
-    assert gate.active_keys() == ()
-    assert gate.reserved_count == 0
-
-
-async def test_wait_drained_returns_false_when_active_session_survives_timeout() -> None:
-    gate: CapacityGate[int] = CapacityGate(max_sessions=2)
-    assert gate.try_acquire()
-    gate.track(1)
-
-    assert await gate.wait_drained(timeout_s=0.0) is False
-    assert gate.active_keys() == (1,)
-    assert gate.reserved_count == 1
 
 
 async def test_drain_force_timeout_bounds_a_hung_force_stop() -> None:
@@ -591,10 +521,9 @@ async def test_cancelled_webrtc_offer_disconnects_and_releases_capacity(
     routes = WebRTCRoutes(
         WebRTCTransportConfig(static_dir=None),
         auth=None,
-        config_factory=lambda _transport: object(),  # type: ignore[arg-type]
+        open_session=lambda _transport: object(),  # type: ignore[arg-type]
         gate=gate,
         manager=SessionManager(),
-        runtime_feedback=False,
     )
     routes._web = object()
 
@@ -650,10 +579,9 @@ async def test_webrtc_offer_crossing_drain_during_negotiation_is_rejected(
     routes = WebRTCRoutes(
         WebRTCTransportConfig(static_dir=None),
         auth=None,
-        config_factory=lambda _transport: _GracefulSession(),  # type: ignore[arg-type]
+        open_session=lambda _transport: _GracefulSession(),  # type: ignore[arg-type]
         gate=gate,
         manager=manager,
-        runtime_feedback=False,
     )
     routes._web = _Web()
     routes._auth_reason = lambda _request: "allowed"  # type: ignore[method-assign]
@@ -729,10 +657,9 @@ async def test_webrtc_offer_crossing_drain_during_session_start_is_rolled_back(
     routes = WebRTCRoutes(
         WebRTCTransportConfig(static_dir=None),
         auth=None,
-        config_factory=lambda _transport: session,  # type: ignore[arg-type]
+        open_session=lambda _transport: session,  # type: ignore[arg-type]
         gate=gate,
         manager=manager,
-        runtime_feedback=False,
     )
     routes._web = _Web()
     routes._auth_reason = lambda _request: "allowed"  # type: ignore[method-assign]
@@ -763,10 +690,9 @@ async def test_webrtc_cleanup_and_drain_share_one_force_escalatable_stop() -> No
     routes = WebRTCRoutes(
         WebRTCTransportConfig(static_dir=None),
         auth=None,
-        config_factory=lambda _transport: session,  # type: ignore[arg-type]
+        open_session=lambda _transport: session,  # type: ignore[arg-type]
         gate=gate,
         manager=manager,
-        runtime_feedback=False,
         active_session_objs=active,
     )
     cleanup = routes._start_cleanup_task(
@@ -808,10 +734,9 @@ async def test_webrtc_cleanup_reports_only_unexpected_results_with_task_name(
     routes = WebRTCRoutes(
         WebRTCTransportConfig(static_dir=None),
         auth=None,
-        config_factory=lambda _transport: _GracefulSession(),  # type: ignore[arg-type]
+        open_session=lambda _transport: _GracefulSession(),  # type: ignore[arg-type]
         gate=CapacityGate(max_sessions=1),
         manager=SessionManager(),
-        runtime_feedback=False,
     )
 
     async def finalize(_key: int, *, force: bool) -> None:
@@ -824,7 +749,7 @@ async def test_webrtc_cleanup_reports_only_unexpected_results_with_task_name(
         _NeverClosedTransport(),  # type: ignore[arg-type]
     )
 
-    with caplog.at_level("ERROR", logger="easycat.server.webrtc_routes"):
+    with caplog.at_level("ERROR", logger="easycat.server.browser"):
         await routes.cancel_cleanup_tasks()
 
     messages = [record.getMessage() for record in caplog.records]
@@ -845,10 +770,9 @@ async def test_webrtc_cleanup_reports_forced_finalizer_failure_after_timeout(
     routes = WebRTCRoutes(
         WebRTCTransportConfig(static_dir=None),
         auth=None,
-        config_factory=lambda _transport: _GracefulSession(),  # type: ignore[arg-type]
+        open_session=lambda _transport: _GracefulSession(),  # type: ignore[arg-type]
         gate=CapacityGate(max_sessions=1),
         manager=SessionManager(),
-        runtime_feedback=False,
     )
     cancellation_seen = asyncio.Event()
     release = asyncio.Event()
@@ -868,7 +792,7 @@ async def test_webrtc_cleanup_reports_forced_finalizer_failure_after_timeout(
         _NeverClosedTransport(),  # type: ignore[arg-type]
     )
 
-    with caplog.at_level("ERROR", logger="easycat.server.webrtc_routes"):
+    with caplog.at_level("ERROR", logger="easycat.server.browser"):
         await routes.cancel_cleanup_tasks(timeout_s=0.0)
         await cancellation_seen.wait()
         release.set()

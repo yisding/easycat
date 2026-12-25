@@ -4,21 +4,21 @@ from __future__ import annotations
 
 import pytest
 
-from easycat._turn_context import TURN_AUDIO_LOG_MAXLEN, TurnContext
 from easycat.cancel import CancelToken
+from easycat.session._turn_context import TURN_AUDIO_LOG_MAXLEN, TurnContext
 from easycat.session.interruption import (
     TtsChunk,
     _all_tts_audio_delivered,
     _audio_bytes_acknowledged,
     _audio_bytes_likely_heard,
     _audio_bytes_likely_heard_hybrid,
+    _cleanup_estimation_text,
     _estimate_text_spoken,
+    _text_for_estimation_timeline,
     estimate_and_notify_interruption,
 )
-from easycat.session.text import (
-    _cleanup_estimation_text,
+from easycat.text.sentences import (
     _split_first_phrase,
-    _text_for_estimation_timeline,
     split_at_sentence_boundaries,
     split_first_clause,
 )
@@ -34,7 +34,7 @@ def test_streaming_trigger_chars_superset_of_segmenter_terminators():
     superset of the segmenter's terminal punctuation (it additionally
     carries ``\\n``/``\\r``)."""
     from easycat.session._streaming import _STREAMING_SENTENCE_TRIGGER_CHARS
-    from easycat.session.text import _SENTENCE_SEGMENTER
+    from easycat.text.sentences import _SENTENCE_SEGMENTER
 
     # The attribute name below is defined by the sentencesplit library.
     terminators = set(_SENTENCE_SEGMENTER.language_module.Punctuations)  # codespell:ignore
@@ -947,7 +947,7 @@ def test_audio_send_log_eviction_preserves_cumulative_heard_bytes(monkeypatch):
         now += 0.001
         return current
 
-    monkeypatch.setattr("easycat._turn_context.time.monotonic", monotonic)
+    monkeypatch.setattr("easycat.session._turn_context.time.monotonic", monotonic)
     turn = TurnContext("long-turn", CancelToken())
     for _ in range(TURN_AUDIO_LOG_MAXLEN + 1):
         turn.record_audio_sent(1, 1.0)
@@ -1008,10 +1008,10 @@ def test_long_turn_evicted_send_log_does_not_notify_when_fully_delivered(monkeyp
         def __init__(self) -> None:
             self.interruptions: list[str] = []
 
-        def apply_interruption(self, delivered_text, cancellation_mode, **kwargs):
+        def apply_interruption(self, delivered_text: str, **kwargs):
             self.interruptions.append(delivered_text)
 
-    monkeypatch.setattr("easycat._turn_context.time.monotonic", monotonic)
+    monkeypatch.setattr("easycat.session._turn_context.time.monotonic", monotonic)
     turn = TurnContext("long-turn", CancelToken())
     for _ in range(TURN_AUDIO_LOG_MAXLEN + 1):
         turn.record_audio_sent(1, 1.0)
@@ -1205,7 +1205,7 @@ async def test_held_host_colon_is_rechecked_on_the_next_delta(
     ],
 )
 def test_markdown_open_state_keeps_code_span_boundaries(text: str, is_open: bool) -> None:
-    from easycat.session.text import markdown_open_state
+    from easycat.text.open_markdown import markdown_open_state
 
     assert markdown_open_state(text)[0] is is_open
 

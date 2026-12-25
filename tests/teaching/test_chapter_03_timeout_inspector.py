@@ -8,8 +8,8 @@ import sys
 from pathlib import Path
 from types import SimpleNamespace
 
-from easycat.debug.export import export_debug_bundle
-from easycat.runtime import InMemoryRingBuffer, JournalRecordKind
+from easycat.bundles.export import export_debug_bundle
+from easycat.journal import InMemoryRingBuffer, JournalRecordKind
 from tests.teaching import _script_runner as script_runner
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -116,20 +116,6 @@ def test_timeout_inspector_uses_latest_stt_event_and_reports_overshoot(tmp_path:
             },
         }
     ]
-
-
-def test_timeout_lesson_rejects_exact_deadline_claim() -> None:
-    readme = (CHAPTER / "README.md").read_text(encoding="utf-8")
-    exercises = (CHAPTER / "EXERCISES.md").read_text(encoding="utf-8")
-
-    assert "inspect_timeout.py" in readme
-    assert "inspect_timeout.py" in exercises
-    assert "last-partial timestamp plus 500 ms" not in readme
-    assert "It should be exactly" not in exercises
-    assert "latest `stt.partial` or `stt.final`" in exercises
-    assert "post_fire_ingress_gap_ms" in exercises
-    assert "post_fire_consumer_gap_ms" in exercises
-    assert "consumer_backlog_ms" in exercises
 
 
 def test_timeout_inspector_handles_absent_and_legacy_next_partial_ingress() -> None:

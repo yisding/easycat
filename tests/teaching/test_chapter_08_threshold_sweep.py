@@ -10,8 +10,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from easycat.debug.export import export_debug_bundle
-from easycat.runtime import InMemoryRingBuffer, JournalRecordKind
+from easycat.bundles.export import export_debug_bundle
+from easycat.journal import InMemoryRingBuffer, JournalRecordKind
 from tests.teaching import _script_runner as script_runner
 
 ROOT = Path(__file__).resolve().parents[2]

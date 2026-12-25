@@ -27,22 +27,24 @@ flowchart TB
 
 The progression is a ladder, not a set of competing APIs:
 
-- [`VoiceApp`](../../src/easycat/voice_app.py) chooses a product mode
-  (`local`, `browser`, `websocket`, `twilio`, or `telnyx`) and owns the
+- [`VoiceApp`](../../src/easycat/app.py) chooses a product mode
+  (`local`, `text`, `browser`, `websocket`, `webtransport`, `twilio`, or `telnyx`) and owns the
   synchronous versus asynchronous serving entrance.
 - [`EasyConfig`](../../src/easycat/config/easy.py) accepts provider names,
   typed provider configs, and a small number of prebuilt objects.
-- [`create_session`](../../src/easycat/config/_factory.py) resolves those
-  descriptors into live providers and a low-level `SessionConfig`.
+- [`create_session`](../../src/easycat/config/easy.py) hands that description to
+  [`resolve`](../../src/easycat/session/_resolve.py), which makes every choice left
+  open, and the result to [`build`](../../src/easycat/session/_build.py), which
+  constructs the providers and the session.
 - [`Session`](../../src/easycat/session/_session.py) owns exactly one
   conversation and delegates focused concerns to collaborators.
-- [`stages`](../../src/easycat/stages) wrap live boundaries with uniform
-  recording, snapshots, error metadata, and replay behavior.
+- [`stages`](../../src/easycat/session/_stages) wrap live boundaries with uniform
+  recording, snapshots, and error metadata.
 - [`providers.py`](../../src/easycat/providers.py) defines structural
   interfaces. Implementations live in the provider subpackages.
 
 Do not bypass a rung merely because the lower layer is importable. A change to
-`VoiceApp` is product-surface work; a change to `SessionConfig` is low-level
+`VoiceApp` is product-surface work; a change to `SessionParts` is private
 runtime work. They have different compatibility obligations.
 
 ## 1.2 Feature Map
@@ -51,20 +53,20 @@ The table below is an ownership map, not a marketing list.
 
 | Capability | Primary implementation | Neighboring contracts |
 | --- | --- | --- |
-| Product modes and dev mode | [`voice_app.py`](../../src/easycat/voice_app.py) | [`tests/test_voice_app.py`](../../tests/test_voice_app.py) |
+| Product modes and dev mode | [`app.py`](../../src/easycat/app.py) | [`tests/test_app.py`](../../tests/test_app.py) |
 | Friendly configuration and presets | [`config/easy.py`](../../src/easycat/config/easy.py) | [EasyConfig reference](../reference/easyconfig.md) |
-| Session construction | [`config/_factory.py`](../../src/easycat/config/_factory.py) | [`session/_types.py`](../../src/easycat/session/_types.py) |
-| Audio ingress/egress | [`session/_audio_router.py`](../../src/easycat/session/_audio_router.py) | [`audio_format.py`](../../src/easycat/audio_format.py) |
-| Turn detection and smart endpointing | [`turn_manager.py`](../../src/easycat/turn_manager.py), [`smart_turn/`](../../src/easycat/smart_turn/) | [`tests/turns/`](../../tests/turns) |
-| Agent and workflow support | [`integrations/agents/`](../../src/easycat/integrations/agents) | [`tests/integrations/agents/`](../../tests/integrations/agents) |
+| Choosing the parts of a session | [`session/_resolve.py`](../../src/easycat/session/_resolve.py) | [`tests/session/test_resolve.py`](../../tests/session/test_resolve.py) |
+| Session construction | [`session/_build.py`](../../src/easycat/session/_build.py) | [`session/_types.py`](../../src/easycat/session/_types.py) |
+| Audio ingress/egress | [`session/_audio_router.py`](../../src/easycat/session/_audio_router.py) | [`audio/format.py`](../../src/easycat/audio/format.py) |
+| Turn detection and smart endpointing | [`session/turn_manager.py`](../../src/easycat/session/turn_manager.py), [`smart_turn/`](../../src/easycat/smart_turn/) | [`tests/session/test_turn_manager.py`](../../tests/session/test_turn_manager.py) |
+| Agent and workflow support | [`agents/`](../../src/easycat/agents) | [`tests/agents/`](../../tests/agents) |
 | Streaming speech output | [`session/_streaming.py`](../../src/easycat/session/_streaming.py), [`session/_tts_scheduler.py`](../../src/easycat/session/_tts_scheduler.py) | [`tts/input.py`](../../src/easycat/tts/input.py) |
 | Tools and session actions | [`session/actions.py`](../../src/easycat/session/actions.py) | [`events.py`](../../src/easycat/events.py) |
-| Debug journals and replay | [`runtime/`](../../src/easycat/runtime), [`debug/`](../../src/easycat/debug) | [journal record reference](../reference/journal-records.md) |
+| Debug journals and replay | [`journal/`](../../src/easycat/journal), [`bundles/`](../../src/easycat/bundles) | [journal record reference](../reference/journal-records.md) |
 | Browser debugger | [`debugger/`](../../src/easycat/debugger) | [observability guide](../observability.md) |
-| Provider discovery | [`_provider_catalog.py`](../../src/easycat/_provider_catalog.py) | [`stt/factory.py`](../../src/easycat/stt/factory.py), [`tts/factory.py`](../../src/easycat/tts/factory.py) |
-| WebSocket/WebRTC production process | [`server/`](../../src/easycat/server) | [`session_manager.py`](../../src/easycat/session_manager.py) |
-| Twilio and call policy | [`telephony/`](../../src/easycat/telephony), [`transports/twilio_media.py`](../../src/easycat/transports/twilio_media.py), [`transports/_telephony_protocol.py`](../../src/easycat/transports/_telephony_protocol.py) | [telephony feature chapter](../using-easycat/10-telephony/) |
-| Validation and reports | [`validation/`](../../src/easycat/validation) | [validation workflow](../validation.md) |
+| Provider discovery | [`_internal/provider_catalog.py`](../../src/easycat/_internal/provider_catalog.py) | [`stt/factory.py`](../../src/easycat/stt/factory.py), [`tts/factory.py`](../../src/easycat/tts/factory.py) |
+| WebSocket/WebRTC production process | [`server/`](../../src/easycat/server) | [`server/session_manager.py`](../../src/easycat/server/session_manager.py) |
+| Twilio and call policy | [`telephony/`](../../src/easycat/telephony), [`transports/twilio.py`](../../src/easycat/transports/twilio.py), [`transports/_telephony_protocol.py`](../../src/easycat/transports/_telephony_protocol.py) | [telephony feature chapter](../using-easycat/10-telephony/) |
 
 If a capability appears in several rows, ask which object owns its state. For
 example, Twilio media bytes belong to a transport, one call's policy belongs
@@ -73,44 +75,41 @@ server.
 
 ## 1.3 Package Dependency Direction
 
-The desired direction is downward:
+Imports point down. A package may import from the rows below its own, and never
+from a row above it:
 
 ```mermaid
 flowchart TD
-    PRODUCT["VoiceApp / server / helpers"]
-    CONFIG["config factories"]
-    SESSION["session orchestration"]
-    STAGES["stages"]
-    LEAVES["root leaf types\nAudioChunk / CancelToken / TurnContext"]
-    CONTRACTS["providers protocols"]
-    IMPLEMENTATIONS["provider + transport implementations"]
-    RUNTIME["runtime journal primitives"]
+    CLI["cli · testing"]
+    SERVER["server"]
+    SESSION["session · debugger"]
+    BUNDLES["bundles"]
+    PARTS["agents · smart_turn · stt · text · transports · tts · vad"]
+    JOURNAL["journal"]
+    AUDIO["audio"]
+    INTERNAL["_internal"]
 
-    PRODUCT --> CONFIG
-    CONFIG --> SESSION
-    SESSION --> STAGES
-    SESSION --> CONTRACTS
-    STAGES --> CONTRACTS
-    SESSION --> LEAVES
-    STAGES --> LEAVES
-    IMPLEMENTATIONS --> CONTRACTS
-    STAGES --> RUNTIME
-    SESSION --> RUNTIME
+    CLI --> SERVER --> SESSION --> BUNDLES --> PARTS --> JOURNAL --> AUDIO --> INTERNAL
 ```
 
-[`_turn_context.py`](../../src/easycat/_turn_context.py) is at the package root
-for a reason: both `session/` and the lower `stages/` layer need the type.
-Putting it under `session/` would make stages import upward and create a cycle.
-The same “small leaf shared downward” pattern appears in
-[`cancel.py`](../../src/easycat/cancel.py),
-[`audio_format.py`](../../src/easycat/audio_format.py),
-[`_net.py`](../../src/easycat/_net.py), and
-[`_env.py`](../../src/easycat/_env.py).
+`uv run lint-imports` checks this order. It also checks that `stt/`, `tts/` and
+`vad/` do not import each other. The contracts are in
+[`pyproject.toml`](../../pyproject.toml).
+
+Two packages are in no row. `config/` names every other package, because
+`EasyConfig` can describe any of them. `telephony/` is on both sides of
+`transports/`: its voice servers use the transports, and the Twilio and Telnyx
+transports use its call identity, stream tokens and DTMF parser.
+
+A type that two rows share belongs in the lower one, or in a small module at the
+package root. [`cancel.py`](../../src/easycat/cancel.py),
+[`events.py`](../../src/easycat/events.py) and
+[`providers.py`](../../src/easycat/providers.py) are such modules. When an import
+would point up, move the shared thing down instead of importing it lazily.
 
 Import weight is also architecture. [`easycat/__init__.py`](../../src/easycat/__init__.py)
-uses PEP 562 lazy exports backed by
-[`_public_api.py`](../../src/easycat/_public_api.py), so `import easycat` does
-not eagerly import optional SDKs, audio models, aiohttp, or telephony runtime
+loads each top-level name when it is first used (PEP 562), so `import easycat`
+does not eagerly import optional SDKs, audio models, aiohttp, or telephony runtime
 code. Optional dependencies should be checked at the feature boundary, not at
 package import.
 
@@ -120,7 +119,7 @@ EasyCat keeps state at four lifetimes:
 
 | Lifetime | Examples | Owner |
 | --- | --- | --- |
-| Process | admission capacity, dev session registry, server metrics | `VoiceServer`, debugger registry |
+| Process | admission capacity, dev session registry, server metrics | the server module and its `CapacityGate`, debugger registry |
 | Session | providers, agent bridge, journal, event bus, helpers | `Session` |
 | Turn | cancellation token, transcript segments, playback accounting | `TurnContext` |
 | Frame/event | `AudioChunk`, `STTEvent`, `TTSEvent`, public `Event` | immutable or short-lived values |
@@ -155,39 +154,40 @@ specific code:
 - Data: [`session/_audio_router.py`](../../src/easycat/session/_audio_router.py),
   [`session/_streaming.py`](../../src/easycat/session/_streaming.py), and the
   provider protocols.
-- Control: [`turn_manager.py`](../../src/easycat/turn_manager.py),
-  [`session/_cancel_orchestrator.py`](../../src/easycat/session/_cancel_orchestrator.py),
+- Control: [`session/turn_manager.py`](../../src/easycat/session/turn_manager.py),
   [`session/_turn_runner.py`](../../src/easycat/session/_turn_runner.py), and
-  [`runtime/scope.py`](../../src/easycat/runtime/scope.py).
+  [`_internal/task_scope.py`](../../src/easycat/_internal/task_scope.py).
 - Evidence: [`events.py`](../../src/easycat/events.py),
   [`session/_journal_sink.py`](../../src/easycat/session/_journal_sink.py),
-  stage wrappers, and [`_observability.py`](../../src/easycat/_observability.py).
+  stage wrappers, and [`_internal/telemetry.py`](../../src/easycat/_internal/telemetry.py).
 
-A `ControlSignal` in [`stages/base.py`](../../src/easycat/stages/base.py) is an
-especially important example. Stages observe and journal the signal, but they
-do not own actual cancellation. The orchestrator cancels tasks and providers.
-This keeps the evidence trail visible without distributing teardown authority
-through every stage.
+An interruption is an especially important example. `Session` cancels the turn's
+`CancelToken` and the provider work behind it, then emits one `Interruption`
+event, which the journal sink records. The record is evidence that the cutoff
+happened. Nothing is cancelled by writing or reading it.
 
 ## 1.6 Read the Code in This Order
 
-1. [`_public_api.py`](../../src/easycat/_public_api.py) — see what EasyCat
-   intentionally promises.
-2. [`config/easy.py`](../../src/easycat/config/easy.py) — see the friendly
-   inputs.
-3. [`config/_factory.py`](../../src/easycat/config/_factory.py) — see those
-   inputs become concrete collaborators.
-4. [`session/_session.py`](../../src/easycat/session/_session.py) — scan fields
+1. [`app.py`](../../src/easycat/app.py) — see what a user can choose, and what
+   they can do with the result.
+2. [`_launch/runner.py`](../../src/easycat/_launch/runner.py) — see what
+   `app.run(...)` does with it.
+3. [`session/_resolve.py`](../../src/easycat/session/_resolve.py) — see every choice
+   made, one function each.
+4. [`session/_build.py`](../../src/easycat/session/_build.py) — see those choices
+   become concrete collaborators.
+5. [`session/_session.py`](../../src/easycat/session/_session.py) — scan fields
    and public verbs, not every helper.
-5. [`session/_builder.py`](../../src/easycat/session/_builder.py) — see the
+6. [`session/_components.py`](../../src/easycat/session/_components.py) — see the
    collaborator graph in one place.
-6. [`providers.py`](../../src/easycat/providers.py) and
-   [`stages/base.py`](../../src/easycat/stages/base.py) — distinguish the two
-   extension boundaries.
+7. [`providers.py`](../../src/easycat/providers.py) and
+   [`session/_stages/provider_stage.py`](../../src/easycat/session/_stages/provider_stage.py) —
+   tell what a provider must do from what a stage records about it.
 
 Then read [`tests/test_public_api.py`](../../tests/test_public_api.py) and
-[`tests/install/test_agent_guides.py`](../../tests/install/test_agent_guides.py)
-to see how the repository prevents those maps from silently drifting.
+[`tests/docs/test_reference_sync.py`](../../tests/docs/test_reference_sync.py)
+to see how the repository keeps the public exports and their reference pages
+from silently drifting.
 
 ## 1.7 Common First Misreadings
 
@@ -198,8 +198,8 @@ to see how the repository prevents those maps from silently drifting.
   `TTSAudio` are EasyCat session events.
 - A transport returning `True` means it accepted a chunk at its contract
   boundary. It does not universally prove that a human heard it.
-- `EasyConfig` fields can be descriptors; `SessionConfig` fields are live
-  instances.
+- `EasyConfig` fields can be descriptors; `Session.from_providers(...)` takes
+  live instances.
 - Everything importable from a submodule is not automatically stable public
   API.
 
@@ -210,7 +210,7 @@ Before continuing, answer:
 1. Which layer should construct a provider from the string
    `"deepgram/nova-2"`?
 2. Which object owns a single turn's playback acknowledgements?
-3. Why does `TurnContext` not live under `session/`?
+3. A provider in `stt/` needs a helper from `session/`. What do you change?
 4. Where would you add a stable top-level import, and which test would change?
 5. Which plane should record that an interrupt signal passed through the TTS
    stage, and which plane actually stops TTS?

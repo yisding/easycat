@@ -3,9 +3,9 @@
 > **Status: historical record.** Archived 2026-08-04 from
 > `plan/roadmap/essential-debug-first-runtime.md`. Current source of truth:
 > [../../docs/architecture.md](../../docs/architecture.md) for the
-> architecture, [../roadmap/current-code-status.md](../roadmap/current-code-status.md)
+> architecture, [current-code-status.md](current-code-status.md)
 > for source-tree status, and
-> [../roadmap/2026-08-02-bug-resistant-refactor-plan.md](../roadmap/2026-08-02-bug-resistant-refactor-plan.md)
+> [2026-08-02-bug-resistant-refactor-plan.md](2026-08-02-bug-resistant-refactor-plan.md)
 > for the active work. Two blocks were promoted out before archiving and are
 > maintained elsewhere: the "Chained Only: Why Voice-to-Voice Is Out of Scope"
 > reasoning now lives in `docs/architecture.md`, and the non-negotiable

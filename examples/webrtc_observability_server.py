@@ -8,7 +8,7 @@ the journal so the same UI works on a recorded ``RunBundle`` after the
 session ends.
 
 Setup: export OPENAI_API_KEY=...
-       uv sync --extra openai --extra openai-agents --extra webrtc --extra debugger --group dev
+       uv sync --extra openai --extra openai-agents --extra browser --extra debugger --group dev
        uv run easycat doctor
        uv run easycat doctor --env-file .env  # if keys live in .env
        uv run easycat doctor --env-file .env --json  # for parseable checks
@@ -22,7 +22,7 @@ Open:
        http://localhost:8080/webrtc_client.html          (just the bot)
        http://localhost:8090                             (just the debugger)
 
-When ``WEBRTC_SIGNALING_TOKEN`` is set, use the ``#token=`` URLs printed at
+When ``EASYCAT_SERVE_TOKEN`` is set, use the ``#token=`` URLs printed at
 startup and replace the placeholder with the URL-encoded token value.
 """
 
@@ -36,11 +36,11 @@ try:
 except ImportError as exc:
     raise SystemExit(
         "openai-agents is required. For an app, run: "
-        "uv add 'easycat[openai,openai-agents,webrtc,debugger]'. In this repo, run: "
-        "uv sync --extra openai --extra openai-agents --extra webrtc --extra debugger --group dev"
+        "uv add 'easycat[openai,openai-agents,browser,debugger]'. In this repo, run: "
+        "uv sync --extra openai --extra openai-agents --extra browser --extra debugger --group dev"
     ) from exc
 
-from easycat import EasyConfig, create_session
+from easycat.config import EasyConfig, create_session
 from easycat.debugger import serve_session
 from easycat.helpers import run_session
 from easycat.transports import webrtc_transport_config_from_env

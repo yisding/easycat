@@ -18,12 +18,12 @@ from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
 
-from easycat._bounded_queue import BoundedAudioQueue
-from easycat._tts_synthesizer import TTSSynthesizer
-from easycat.audio_format import PCM16_MONO_16K, AudioChunk
+from easycat.audio.format import PCM16_MONO_16K, AudioChunk
+from easycat.audio.queue import BoundedAudioQueue
 from easycat.events import BotStartedSpeaking, EventBus, TTSEvent, TTSEventType
+from easycat.session._tts_synthesizer import TTSSynthesizer
+from easycat.session.turn_manager import TurnManager
 from easycat.tts.input import TTSInput
-from easycat.turn_manager import TurnManager
 
 
 class _DelayedTTS:

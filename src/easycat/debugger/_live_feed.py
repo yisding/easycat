@@ -7,7 +7,7 @@ import contextlib
 import logging
 from typing import Any
 
-from easycat._json import decode_json_object
+from easycat._internal.json import decode_json_object
 from easycat.debugger._dev_routes import _DevDebuggerState
 from easycat.debugger._route_group import RouteGroup
 from easycat.debugger._sources import DebuggerSource

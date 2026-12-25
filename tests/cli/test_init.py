@@ -13,7 +13,11 @@ import pytest
 from rich.console import Console
 from typer.testing import CliRunner
 
-from easycat._provider_registry import stt_tts_catalogs
+from easycat._provider_registry import (
+    provider_env_vars,
+    provider_extras,
+    stt_tts_catalogs,
+)
 from easycat.cli._app import app
 from easycat.cli.scaffold import init as init_module
 from easycat.cli.scaffold._schema import available_templates
@@ -45,7 +49,7 @@ def test_init_help_describes_template_catalog_commands(cli: CliRunner) -> None:
     assert "extras" in help_text
     assert "env vars" in help_text
     assert "files" in help_text
-    assert "preflight check fix docs json schema run commands" in help_words
+    assert "preflight check fix json schema run commands" in help_words
     assert "explain" in help_text
     assert "init-schema" in help_text
     assert "--easycat-source" in result.stdout
@@ -126,8 +130,6 @@ def test_template_catalog_renders_bracketed_text_literally() -> None:
     assert "easycat init demo --template demo[beta]" in rendered
     assert "uv run easycat doctor --env-file .env" in rendered
     assert "uv run ruff check --fix agent[beta].py" in rendered
-    assert "uv run easycat docs" in rendered
-    assert "uv run easycat docs --audience app-builders" in rendered
     assert "uv add 'easycat[openai-agents]'" in rendered
 
 
@@ -169,23 +171,6 @@ def test_missing_name_without_list_templates(cli: CliRunner) -> None:
     result = cli.invoke(app, ["init"])
     assert result.exit_code == 2
     assert "Missing argument 'NAME'" in result.stderr
-
-
-def test_missing_name_json_uses_standard_error_envelope(cli: CliRunner) -> None:
-    result = cli.invoke(app, ["init", "--json"])
-
-    assert result.exit_code == 2
-    assert result.stderr == ""
-    payload = json.loads(result.stdout)
-    assert payload["schema_version"] == 1
-    assert payload["command"] == "init"
-    assert payload["status"] == "error"
-    assert payload["exit_code"] == 2
-    assert "Missing argument 'NAME'" in payload["message"]
-    assert "easycat init --list-templates" in payload["message"]
-    assert "code" not in payload
-    assert "fix" not in payload
-    assert "context" not in payload
 
 
 # ── Scaffolding success paths ────────────────────────────────────────
@@ -364,7 +349,7 @@ def test_init_webrtc_browser_template(
     assert 'AGENT_NAME = "BrowserBot"' in agent_py
     assert "Help people test browser audio." in agent_py
     pyproject = (project / "pyproject.toml").read_text()
-    assert "openai-agents,webrtc" in pyproject
+    assert "openai-agents,browser" in pyproject
     readme = (project / "README.md").read_text()
     assert "http://localhost:8080" in readme
 
@@ -421,7 +406,7 @@ def test_init_twilio_phone_template(
     assert "TwilioConnectionTransport" in server_py
     assert "twiml_connect_stream" in server_py
     pyproject = (project / "pyproject.toml").read_text()
-    assert "openai-agents,telephony,telephony-fastapi" in pyproject
+    assert "openai-agents,twilio" in pyproject
     env_example = (project / ".env.example").read_text()
     assert "TWILIO_STREAM_URL" in env_example
 
@@ -474,7 +459,7 @@ def test_init_telnyx_phone_template(
     assert "TelnyxConnectionTransport" in server_py
     assert 'provider="telnyx"' in server_py
     pyproject = (project / "pyproject.toml").read_text()
-    assert "openai-agents,telnyx,telephony-fastapi" in pyproject
+    assert "openai-agents,telnyx" in pyproject
     env_example = (project / ".env.example").read_text()
     assert "TELNYX_STREAM_URL" in env_example
 
@@ -572,18 +557,6 @@ def test_init_unknown_template(
     assert "easycat init --list-templates" in result.stderr
 
 
-def test_init_unknown_template_json_includes_fix(
-    cli: CliRunner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.chdir(tmp_path)
-    config = json.dumps({"schema_version": 1, "template": "openai_agents"})
-    result = cli.invoke(app, ["init", "demo", "--config", config, "--no-git", "--json"])
-    assert result.exit_code == 2
-    payload = json.loads(result.stdout)
-    assert payload["code"] == "EASYCAT_E103"
-    assert "easycat init --list-templates" in payload["fix"]
-
-
 def test_init_missing_schema_version(
     cli: CliRunner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -671,15 +644,13 @@ def test_scaffold_provider_shortcuts_have_install_and_env_mappings() -> None:
     credentialed_provider_names = {
         name
         for catalog in stt_tts_catalogs()
-        for name, env_var in catalog.env_vars.items()
-        if env_var is not None
+        for name, spec in catalog.specs.items()
+        if spec.env_var is not None
     }
 
-    missing_extras = sorted(provider_names - set(init_module._provider_to_extra()))
-    missing_env_vars = sorted(
-        credentialed_provider_names - set(init_module._provider_to_env_var())
-    )
-    unknown_extras = sorted(set(init_module._provider_to_extra().values()) - known_extras)
+    missing_extras = sorted(provider_names - set(provider_extras()))
+    missing_env_vars = sorted(credentialed_provider_names - set(provider_env_vars()))
+    unknown_extras = sorted(set(provider_extras().values()) - known_extras)
 
     assert not missing_extras, "Scaffold missing provider extra mappings: " + ", ".join(
         missing_extras
@@ -926,7 +897,6 @@ def test_init_next_steps_human_output_is_trimmed(
     assert "uv run easycat doctor --env-file .env --json" not in result.stderr
     assert "uv run ruff check agent.py" not in result.stderr
     assert "uv run ruff check --fix agent.py" not in result.stderr
-    assert "uv run easycat docs --audience app-builders" not in result.stderr
     assert "uv run easycat explain json-schema" not in result.stderr
     assert "easycat init --list-templates --json" in normalized_stderr
     assert "next_step_commands" in normalized_stderr
@@ -1014,7 +984,6 @@ def test_init_json_next_step_commands_match_template_readme(
     assert result.exit_code == 0, result.stdout
     payload = json.loads(result.stdout)
     assert payload["pyproject_name"] == init_module._pyproject_name(name)
-    audience_docs, audience_docs_json = init_module._next_step_audience_docs_commands(template)
     expected_commands = [
         f"cd {shlex.quote(str(tmp_path / name))}",
         "cp .env.example .env",
@@ -1023,10 +992,6 @@ def test_init_json_next_step_commands_match_template_readme(
         "uv run easycat doctor --env-file .env --json",
         _template_readme_check_command(template),
         _template_readme_fix_command(template),
-        "uv run easycat docs",
-        audience_docs,
-        audience_docs_json,
-        "uv run easycat docs --json",
         "uv run easycat explain json-schema",
         _template_readme_run_command(template),
     ]

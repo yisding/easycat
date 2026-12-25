@@ -13,12 +13,7 @@ while preserving its key.
 Applications can append namespaced records with `Session.record(...)`. Those
 application-defined names are outside this built-in vocabulary.
 
-For the maintained app-builder route list and terminal journal summary, run:
-
-```bash
-uv run easycat docs --audience app-builders
-uv run easycat explain journal
-```
+Run `uv run easycat explain journal` for a terminal summary.
 
 ## Record Envelope
 
@@ -116,8 +111,6 @@ remain top-level envelope fields, not `data` keys.
 |---|---|---|---|
 | `assistant_interruption_notified` | `EVENT` | `source: str`, `mode: str`, `text_spoken: str`, `notified: bool` | - |
 | `audio_queue_drop` | `EVENT` | `queue: str`, `kind: str`, `queue_len: int`, `total_drops: int` | - |
-| `control_signal` | `CONTROL` | `stage: str`, `observed_stage: str`, `signal_kind: str`, `signal_id: str`, `direction: str`, `cause: str or null` | - |
-| `control_signal_cause` | `CONTROL` | `signal_id: str`, `cause: str` | - |
 | `dtmf_tones_completed` | `EVENT` | `mark_name: str or null`, `outcome: str` | `outcome` is `played`, `timeout`, `disconnected`, or `estimated`; never carries the digits. |
 | `dtmf_tones_sent` | `EVENT` | `tone_count: int`, `duration_ms: int`, `mark_name: str or null`, `transport_kind: str`, `fence: bool` | `tone_count` excludes `w`/`W` pauses; session-scoped (no turn); never carries the digits. |
 | `pipeline_heartbeat` | `EVENT` | `interval_ms: int`, `loop_lag_ms: number`, `outbound_queue_len: int`, `outbound_queue_drops: int` | - |
@@ -136,7 +129,7 @@ Every bridge record includes `run_id: str` in `data`.
 
 | Name | Kind | Required `data` keys | Optional or variant `data` keys |
 |---|---|---|---|
-| `cancellation_boundary` | `FRAMEWORK_TRANSITION` | `run_id: str`, `cancellation_mode: str`, `boundary_reason: str or null`, `caused_by_signal_id: str or null` | - |
+| `cancellation_boundary` | `FRAMEWORK_TRANSITION` | `run_id: str`, `cancellation_mode: str`, `boundary_reason: str or null` | - |
 | `framework_error` | `FRAMEWORK_TRANSITION` | `run_id: str`; top-level `error` is present | - |
 | `framework_handoff` | `FRAMEWORK_TRANSITION` | `run_id: str`, `from_unit: str or null`, `to_unit: str`, `handoff_reason: str or null` | - |
 | `interruption_apply_failed` | `FRAMEWORK_TRANSITION` | `run_id: str`, `mutation_kind: str`, `pre_state_ref: str or null`, `post_state_ref: str or null` | Top-level `error` can be present. |
@@ -171,9 +164,9 @@ is read-only. With journaling disabled, a valid call is a no-op.
 
 ## Contract Guard
 
-`easycat.runtime.record_contracts` defines the built-in names, allowed kinds,
+`easycat.journal.record_contracts` defines the built-in names, allowed kinds,
 and required keys enforced at write time.
-`tests/runtime/test_journal_record_contract.py` independently extracts producer
+`tests/journal/test_journal_record_contract.py` independently extracts producer
 names from the full source tree and compares the runtime registry with every
 catalog cell on this page. Adding or changing a built-in record therefore
 requires an intentional runtime contract and documentation update.

@@ -14,7 +14,7 @@ import base64
 
 import pytest
 
-from easycat.runtime import JournalRecordKind
+from easycat.journal import JournalRecordKind
 from tests.e2e._audio import (
     scale_pcm16,
     sine_pcm16,
@@ -29,7 +29,7 @@ pytestmark = [pytest.mark.asyncio, pytest.mark.integration_socket]
 
 
 async def _make_scripted_server(monkeypatch, ws_server_factory, *, transcripts):
-    from easycat import create_session
+    from easycat.config import create_session
     from easycat.transports.websocket import WebSocketConnectionTransport
     from tests.integration.harness import (
         RecordingTTS,
@@ -131,7 +131,7 @@ async def test_sample_rate_mismatch_resamples(
 ) -> None:
     """Client announces 44.1 kHz; pipeline at 16 kHz must accept via
     transport-side resampling."""
-    from easycat._audio_utils import resample
+    from easycat.audio.convert import resample
     from tests.e2e._clients import WSVoiceClient
 
     handle, _ = await _make_scripted_server(monkeypatch, ws_server_factory, transcripts=["hello"])
@@ -184,8 +184,7 @@ async def test_mid_utterance_disconnect_cleans_up(
 
     session = handle.session
     assert session is not None
-    # The session should be flagged as stopped, not wedged.
-    assert not session.is_running or session.journal is not None
+    assert not session.is_running
 
 
 # ---------------------------------------------------------------------------
@@ -246,8 +245,8 @@ async def test_twilio_outbound_track_and_wrong_stream_sid_are_ignored(
 ) -> None:
     """TwilioConnectionTransport must drop outbound_track frames and
     mismatched streamSids without affecting STT input."""
-    from easycat import create_session
-    from easycat.transports.twilio_media import TwilioConnectionTransport
+    from easycat.config import create_session
+    from easycat.transports.twilio import TwilioConnectionTransport
     from tests.e2e._clients import TwilioVoiceClient
     from tests.integration.harness import (
         RecordingTTS,
@@ -331,7 +330,7 @@ async def test_stt_provider_failure_is_structured_in_journal(
 ) -> None:
     """When STT raises, the error is recorded with ErrorInfo, session
     doesn't wedge, and subsequent turns work."""
-    from easycat import create_session
+    from easycat.config import create_session
     from easycat.transports.websocket import WebSocketConnectionTransport
     from tests.e2e._clients import WSVoiceClient
     from tests.integration.harness import (

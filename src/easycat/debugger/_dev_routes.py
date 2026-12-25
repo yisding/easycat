@@ -6,7 +6,7 @@ import logging
 from pathlib import Path
 from typing import Any
 
-from easycat.debug._turn_timeline import summarise_turns
+from easycat.bundles.turn_timeline import summarise_turns
 from easycat.debugger._route_group import RouteGroup
 from easycat.debugger._sources import (
     DebuggerSource,
@@ -38,7 +38,6 @@ def _empty_dev_source() -> DebuggerSource:
             "supports_export": False,
             "supports_annotate": False,
             "active_session": None,
-            "replay_entry_points": [],
         },
         _bundle_fn=None,
         _replay_fn=None,

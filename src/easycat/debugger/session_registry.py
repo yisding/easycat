@@ -1,6 +1,6 @@
 """Process-local registry of live sessions for the dev debugger.
 
-The dev debugger (``EASYCAT_DEV`` / ``VoiceApp(dev=True)``) launches ONE
+The dev debugger (``EASYCAT_DEV`` / ``app.run(dev=True)``) launches ONE
 loopback debugger UI per process and lets a developer switch between every live
 session that process is running (browser/websocket/twilio fan out many
 concurrent sessions). This registry is the bridge: each session registers itself

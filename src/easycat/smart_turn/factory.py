@@ -6,39 +6,34 @@ import logging
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from easycat._numeric import require_finite_positive_float, require_probability
-from easycat.smart_turn._base import SmartTurnProvider
-from easycat.smart_turn._onnx import SmartTurnONNX
+from easycat._internal.numeric import require_finite_positive_float, require_probability
+from easycat.smart_turn.base import SmartTurnProvider
+from easycat.smart_turn.onnx import SmartTurnONNX
 
-_BUNDLED_MODEL = str(
-    Path(__file__).resolve().parent.parent / "models" / "smart-turn-v3.2-cpu.onnx"
-)
+_BUNDLED_MODEL = str(Path(__file__).resolve().parent / "models" / "smart-turn-v3.2-cpu.onnx")
 
 logger = logging.getLogger(__name__)
 
 
 @dataclass
 class SmartTurnConfig:
-    """Configuration for smart-turn endpoint detection.
+    """How a small model tells from the voice whether a pause ends the caller's turn.
 
-    Set enabled=True to activate smart-turn.  The bundled 8 MB quantized
-    ONNX model is used by default; override *model_path* to use a custom one.
-    When disabled (default), TurnManager uses its existing silence timeout.
+    Pass it as ``VoiceApp(smart_turn=...)`` when ``True`` is not enough, for example to
+    make the bot more eager with a lower ``threshold``. The model is bundled, and
+    ``model_path`` names another one. With ``enabled=False`` only silence ends a turn.
     """
 
-    enabled: bool = False
+    enabled: bool = True
     model_path: str = field(default_factory=lambda: _BUNDLED_MODEL)
     # Decision threshold for the provider's prediction.  A turn is classified
     # "complete" only when the model's probability is *strictly greater* than
     # this value, so probability == threshold (e.g. exactly 0.5 by default)
     # stays "incomplete".
     #
-    # Precedence: when you build a session via ``EasyConfig``/``create_session``
-    # and leave ``TurnManagerConfig.endpoint_threshold`` unset (``None``), this
-    # value is propagated to the manager so it stays the single source of truth.
-    # If you also set ``turn_taking.endpoint_threshold`` to a *different* value,
-    # the manager-level threshold wins and this one is ignored (a warning is
-    # logged) — set only one of the two to avoid surprises.
+    # ``TurnTakingConfig.endpoint_threshold`` is the same setting for the turn
+    # manager. Leave it unset (``None``) and it follows this one. When both are set
+    # and differ, that one wins and a warning is logged.
     threshold: float = 0.5
     # Maximum time spent waiting to start or finish one endpoint detection.
     # Timeouts fall back to the normal silence timer.

@@ -21,18 +21,12 @@ import argparse
 import asyncio
 from collections.abc import Sequence
 
-from easycat import (
-    EasyConfig,
-    PauseProcessor,
-    Session,
-    SessionActions,
-    VoiceApp,
-    default_pronunciation_processors,
-    require_env,
-)
+from easycat import Session, SessionActions, VoiceApp, require_env
+from easycat.agents import OpenAIAgentsBridge
+from easycat.events import ToolCallResult, ToolCallStarted
 from easycat.helpers import run_session
-from easycat.integrations.agents import OpenAIAgentsBridge
-from easycat.llm_output_processing import LLMOutputProcessor
+from easycat.text import PauseProcessor, default_pronunciation_processors
+from easycat.text.processors import LLMOutputProcessor
 from easycat.tts.input import TTSInput
 
 CONTACT_RESULT = "Siobhan Nguyen's phone number is +1 (555) 123-4567."
@@ -127,16 +121,14 @@ def build_live_session(tool_delay: float = 0.0) -> Session:
         ),
         context=actions,
     )
-    config = EasyConfig.mic(
-        agent=bridge,
+    app = VoiceApp(
+        bridge,
         session_actions=actions,
         output_processors=build_output_processors(),
     )
-    session = VoiceApp(config=config).session("local")
-    session.on(
-        tool_started=lambda tool_name, call_id: print(f"[tool started] {tool_name} ({call_id})"),
-        tool_result=lambda call_id, result: print(f"[tool result] {call_id}: {result}"),
-    )
+    session = app.session("local")
+    session.on(ToolCallStarted, lambda e: print(f"[tool started] {e.tool_name} ({e.call_id})"))
+    session.on(ToolCallResult, lambda e: print(f"[tool result] {e.call_id}: {e.result}"))
     return session
 
 

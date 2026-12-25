@@ -34,7 +34,7 @@ delivery boundary. Optional capabilities add:
 
 Transport implementations live under
 [`transports/`](../../src/easycat/transports). The public out-of-tree base
-surface in [`transports/_base.py`](../../src/easycat/transports/_base.py)
+surface in [`transports/base.py`](../../src/easycat/transports/base.py)
 provides `AudioQueueMixin` and `ServerTransportBase`; it is re-exported from
 `easycat.transports`, not top-level `easycat`.
 
@@ -67,51 +67,57 @@ the new transport and build fresh session-scoped collaborators.
 
 ## 7.3 VoiceApp Product Modes
 
-[`VoiceApp`](../../src/easycat/voice_app.py) is the product-level facade:
+[`VoiceApp`](../../src/easycat/app.py) is the product-level facade:
 
-| Mode | Shape | Construction rule |
+| Where | One session for | Settings |
 | --- | --- | --- |
-| `local` (`mic`) | single session | static config or high-level fields |
-| `browser` | per-WebRTC connection | per-transport config factory for live objects |
-| `websocket` (`ws`) | per-WebSocket connection | per-transport config factory |
-| `twilio` (`phone`) | per-call connection + TwiML listener | per-transport config factory |
-| `telnyx` | per-call connection + Call Control webhook listener | per-transport config factory |
+| `local` | the person at the microphone | `LocalTransportConfig` |
+| `text` | the person at the keyboard, without audio | none |
+| `browser` | each WebRTC connection | `BrowserServerConfig` |
+| `websocket` | each WebSocket connection | `WebSocketServerConfig` |
+| `webtransport` | each HTTP/3 CONNECT | `WebTransportServerConfig` |
+| `twilio` | each call, with a TwiML webhook beside the media listener | `TwilioServerConfig` |
+| `telnyx` | each call, with a Call Control webhook beside the media listener | `TelnyxServerConfig` |
 
-Construction styles are mutually exclusive:
+The app is a description and holds nothing live. What one caller needs for itself comes
+from a factory:
 
-1. high-level allow-listed fields;
-2. a static `EasyConfig` for local mode; or
-3. a `config_factory(transport)` for per-connection modes.
+1. a class or a function in place of a part, such as `VoiceApp(make_agent)`; or
+2. `per_session(app, transport)`, which returns the app or the session for one caller.
 
 ```mermaid
 flowchart TD
     APP["VoiceApp"]
-    MODE{"mode"}
-    LOCAL["build one local Session"]
-    MULTI["start serving helper"]
+    WHERE{"where"}
+    LOCAL["one Session on this machine"]
+    SERVER["server for that place"]
     CONN["new connection transport"]
-    FACTORY["config_factory(transport)"]
-    SESSION["fresh Session"]
+    PER["per_session(app, transport)"]
+    SESSION["app.session(transport)"]
 
-    APP --> MODE
-    MODE -->|local| LOCAL
-    MODE -->|browser/ws/twilio/telnyx| MULTI
-    MULTI --> CONN --> FACTORY --> SESSION
+    APP --> WHERE
+    WHERE -->|local, text| LOCAL
+    WHERE -->|browser, websocket, webtransport, twilio, telnyx| SERVER
+    SERVER --> CONN --> PER --> SESSION
 ```
+
+`_launch/places.py` maps each word to its settings and its server, `_launch/check.py`
+looks for what is missing, and `_launch/runner.py` runs the bot until it is over.
 
 `VoiceApp.run()` is synchronous and owns the event loop. `serve()` is
 asynchronous and composes into an existing loop. Do not call `run()` from
 inside a server or async test.
 
-The shareability guard in `voice_app.py` accepts declarative specs and
-registered provider config dataclasses for multi-session reuse, but rejects
-built stateful instances. The cases are covered in
-[`tests/test_voice_app.py`](../../tests/test_voice_app.py) and
-[`tests/integrations/agents/test_factory_reusable_spec.py`](../../tests/integrations/agents/test_factory_reusable_spec.py).
+The shareability guard, `unshareable_settings()` in
+[`session/_resolve.py`](../../src/easycat/session/_resolve.py), accepts
+declarative specs and registered provider config dataclasses for multi-session
+reuse, but rejects built stateful instances. The cases are covered in
+[`tests/test_app.py`](../../tests/test_app.py) and
+[`tests/agents/test_factory_reusable_spec.py`](../../tests/agents/test_factory_reusable_spec.py).
 
 ## 7.4 SessionManager
 
-[`SessionManager`](../../src/easycat/session_manager.py) is a registry and
+[`SessionManager`](../../src/easycat/server/session_manager.py) is a registry and
 lifecycle owner for sessions keyed by connection identity:
 
 ```mermaid
@@ -133,6 +139,11 @@ sequenceDiagram
     end
 ```
 
+`run(session)` is the whole diagram in one call: it registers the session under its
+`session_id`, starts it, waits for `Session.wait_ended()`, and removes it. The
+servers in this repository call `add` and `remove` themselves, because each of
+them has a drain rule of its own.
+
 The manager relies on idempotent `Session.stop()`. It retains a key until stop
 completes successfully and owns one stop task per key, so a cancelled waiter
 does not lose the actual teardown. Those keyed operations also share a named
@@ -144,103 +155,62 @@ process policy. It also documents that `connection()` bodies must not overlap
 uncoordinated `remove/stop_all` calls for the same key; otherwise application
 code could continue using an already stopped session.
 
-## 7.5 VoiceServer Process Ownership
+## 7.5 Server Process Ownership
 
-[`VoiceServer`](../../src/easycat/server/voice_server.py) adds production
-process concerns:
+Each server owns one listener, or two for a phone server, and its own startup
+rollback and shutdown order. What all of them need lives once in
+[`server/`](../../src/easycat/server/):
 
-- HTTP health/readiness/metrics/manifest/plan routes;
-- raw WebSocket and mounted WebRTC ingress;
-- one shared authentication policy;
-- one shared capacity/draining gate;
-- active connection/session tracking;
-- startup rollback; and
-- graceful shutdown with force escalation.
+| Module | Owns |
+| --- | --- |
+| [`capacity.py`](../../src/easycat/server/capacity.py) | `CapacityGate`: the session cap, the draining flag, and graceful-then-forced session stops |
+| [`auth.py`](../../src/easycat/_internal/auth.py) | the bearer-token policy and the guard against a public bind without a token |
+| [`health.py`](../../src/easycat/server/health.py) | `/health/live`, `/health/ready`, and `/metrics` |
+| [`metrics.py`](../../src/easycat/server/metrics.py) | the OpenTelemetry names and labels of the server layer |
+| [`websocket_runtime.py`](../../src/easycat/server/websocket_runtime.py) | connection handling and drain for the WebSocket and phone servers |
 
 ```mermaid
 flowchart TD
-    CLIENTS["WS + WebRTC clients"]
+    CLIENTS["caller"]
     AUTH["AuthPolicy"]
     GATE["CapacityGate\ncapacity + draining"]
-    ROUTE["per-transport handler"]
-    FACTORY["session_factory(transport)"]
+    ROUTE["connection handler"]
+    FACTORY["session factory(transport)"]
     MANAGER["SessionManager"]
     ACTIVE["active session map"]
+    PROBES["OperationalEndpoints\n/health/ready, /metrics"]
 
     CLIENTS --> AUTH --> GATE --> ROUTE --> FACTORY --> MANAGER
     MANAGER --> ACTIVE
+    GATE --> PROBES
 ```
 
-### Manifest-driven serving
+`CapacityGate` sees every accepted and rejected conversation, so it also counts
+them. The endpoints only read it, which is why a server needs one line to get
+them: `add_to(app)` for aiohttp, or `answer_handshake(request)` in the
+`process_request` hook of `websockets`. WebTransport has no plain HTTP listener
+and therefore no such endpoints.
 
-`VoiceServer.from_app(...)` is the programmatic entrance. There is a second,
-declarative one: [`project/`](../../src/easycat/project/) parses `easycat.toml`
-into a `ProjectManifest`, and `easycat serve --manifest` builds a `VoiceServer`
-from a named voice profile without any application Python.
-
-`ProjectManifest` exposes exactly three things downstream callers need, and each
-one encodes a rule:
-
-- `to_easyconfig(profile)` — converts one profile to the `EasyConfig` the serve
-  helpers build per-connection sessions from, resolving the
-  `python:module:function` agent reference and the transport shortcut.
-- `resolve_auth()` — resolves the `[server] auth` reference (`bearer-env:NAME`)
-  to a `BearerTokenAuth` by reading the environment **at call time**, so a token
-  never lives on the manifest object.
-- `to_redacted_dict()` — the JSON-safe dump used by logs, `--json`, and the
-  `/manifest` route; every value goes through `redact_value` and the auth field
-  shows the `bearer-env:NAME` reference, never a resolved token.
-
-[`project/loader.py`](../../src/easycat/project/loader.py) owns discovery and
-validation, and its contract is to **validate without importing heavy provider
-or runtime SDKs** — so `EasyConfig`, `create_session`, and `BearerTokenAuth` are
-imported lazily inside the methods that need them. A manifest can therefore be
-checked in CI, or by `easycat plan` (§5.5), without an installed provider stack.
-
-WebSocket and WebRTC share the same gate and active-session map. A WebRTC-only
-load therefore counts against the same server capacity and drain behavior as
-WebSocket clients. `CapacityGate` also owns graceful stop workers, its
-cancellation-shielded drain finisher, and per-session force escalations in one
-named task scope. Cancelling the caller or reaching the hard force deadline
-therefore leaves any cancellation-resistant teardown attached directly to the
-gate until it settles.
+`CapacityGate` owns graceful stop workers, its cancellation-shielded drain
+finisher, and per-session force escalations in one named task scope. Cancelling
+the caller or reaching the hard force deadline therefore leaves any
+cancellation-resistant teardown attached directly to the gate until it settles.
 Best-effort drain awaits run inline unless they need a hard timeout. Timed
 drain awaits must receive a task or future that its caller already owns; the
 helper never turns a bare cleanup coroutine into detached work.
 
-The aiohttp health/signaling application and raw WebSocket listener are
-distinct listener resources but one process lifecycle. `VoiceServer.run()` is
-the only loop owner; `serve()` is the composable async operation. Forced
-raw-WebSocket connection closes run in a named task cohort; completed failures
-are reported with the connection-close task identity, while the hard deadline
-keeps cancellation-resistant closes owned after the stop path advances.
-Listener-created WebSocket handler tasks are adopted into their own cohort so
-expected stop cancellation stays quiet and cleanup failures retain the handler
-task identity. The raw-WebSocket runtime's final manager sweep also starts in a
-named cleanup scope, so a Session that resists the shared force deadline stays
-attached to that runtime after `drain()` returns. Its surviving connection
-closes use a separate named scope with the same property; invalid connection
-objects and asynchronous close failures retain the existing best-effort policy.
-HTTP site, runner, and raw-WebSocket listener-wait cleanup stages use a third
-named cohort plus a stage-keyed retry ledger, preventing a later `stop()` from
-racing a second cleanup call against an operation that survived the prior hard
-deadline. The raw-WebSocket waiter still receives the historical cooperative
-cancellation request at timeout; a waiter that resists it remains the one task
-joined by the retry.
-The final `SessionManager.stop_all(force=True)` sweep is named and scope-owned
-as well, so a cancellation-resistant Session remains attached to the server's
-cleanup owner after the hard deadline records an incomplete stop.
-Every remaining server hard deadline now waits on a future that one of these
-scopes or ledgers already owns. The shared wait primitive never creates a task
-or retains work in a module-global set; it only requests cancellation at the
-deadline and leaves the surviving task with its lifecycle owner.
+`serve_*` is the composable async operation; the matching `run_*` is the only loop
+owner. The raw-WebSocket runtime's final manager sweep starts in a named cleanup
+scope, so a Session that resists the shared force deadline stays attached to that
+runtime after `drain()` returns. Its surviving connection closes use a separate
+named scope with the same property. Every server hard deadline waits on a future
+that one of these scopes already owns: the shared wait primitive only requests
+cancellation at the deadline and leaves the surviving task with its lifecycle
+owner.
 
-Read [`server/_capacity.py`](../../src/easycat/server/_capacity.py) for
-`CapacityGate`,
-[`server/_websocket_runtime.py`](../../src/easycat/server/_websocket_runtime.py)
-for raw-WebSocket runtime ownership, and
-[`tests/server/test_voice_server_lifecycle.py`](../../tests/server/test_voice_server_lifecycle.py)
-for lifecycle behavior.
+[`tests/server/`](../../tests/server/) runs each server kind on loopback:
+`test_operational_endpoints.py` covers the endpoints and `SIGTERM`,
+`test_shutdown_draining.py` what a connected caller experiences.
 
 ## 7.6 Authenticate Before Allocation
 
@@ -260,7 +230,7 @@ flowchart LR
     REQUEST --> PARSE --> AUTH --> CAP --> TRANSPORT --> CONFIG --> SESSION
 ```
 
-The unified policy lives in [`server/auth.py`](../../src/easycat/server/auth.py).
+The unified policy lives in [`_internal/auth.py`](../../src/easycat/_internal/auth.py).
 Non-loopback binds are rejected without authentication unless an explicit
 unsafe override is provided. Browser query tokens are a separate opt-in
 because browsers cannot set arbitrary WebSocket handshake headers; enabling
@@ -282,7 +252,7 @@ WebRTC has two layers:
 
 - [`transports/webrtc.py`](../../src/easycat/transports/webrtc.py) owns
   per-peer connection, tracks, audio, and negotiation state.
-- [`server/webrtc_routes.py`](../../src/easycat/server/webrtc_routes.py) owns
+- [`server/browser.py`](../../src/easycat/server/browser.py) owns
   stateless/per-server route handling, admission, and per-offer transport
   construction. Each accepted offer also installs one named runtime cleanup
   task that waits for peer closure and releases its Session and capacity slot.
@@ -294,8 +264,8 @@ The hard deadline may return before cancellation-resistant Session teardown,
 but the sweep remains strongly owned until it settles.
 
 Shared config/stats/health/CORS/root behavior lives once in
-[`server/_webrtc_handlers.py`](../../src/easycat/server/_webrtc_handlers.py).
-Both standalone transport serving and `VoiceServer` routes delegate there,
+[`transports/webrtc_signaling.py`](../../src/easycat/transports/webrtc_signaling.py).
+Both the single-peer transport and the multi-session server delegate there,
 preventing two copies of security and signaling policy.
 
 ```mermaid
@@ -304,7 +274,7 @@ flowchart TD
     ROUTES["WebRTCRoutes\nshared auth/gate"]
     HANDLERS["WebRTCSignalingHandlers\nstateless endpoints"]
     PEER["new WebRTCTransport\nper offer"]
-    CONFIG["config_factory(peer)"]
+    CONFIG["per_session(app, peer)"]
     SESSION["Session"]
 
     OFFER --> ROUTES
@@ -354,7 +324,7 @@ and `examples/webtransport_server.py` plus
 
 ## 7.8 Twilio, Telnyx, and Telephony
 
-[`telephony/server.py`](../../src/easycat/telephony/server.py) runs two
+[`telephony/twilio_server.py`](../../src/easycat/telephony/twilio_server.py) runs two
 coordinated listeners:
 
 ```mermaid
@@ -459,7 +429,7 @@ documents the operator surface. Lifecycle tests live under
 
 ## 7.10 Supervisors and Passive Audio
 
-[`SessionAudioBroadcaster`](../../src/easycat/supervisor.py) supports passive
+[`SessionAudioBroadcaster`](../../src/easycat/server/supervisor.py) supports passive
 listeners without turning the transport into a multi-consumer queue. Listener
 queues are bounded; attach/detach and dropped-frame counts are visible as
 events.

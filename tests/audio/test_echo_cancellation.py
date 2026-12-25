@@ -5,14 +5,14 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from easycat.audio_format import PCM16_MONO_16K, PCM16_MONO_48K, AudioChunk, AudioFormat
-from easycat.echo_cancellation import (
+from easycat.audio.echo_cancellation import (
     EchoCancellationConfig,
     LiveKitAEC,
     PassthroughAEC,
     _frame_samples_for_rate,
     create_echo_canceller,
 )
+from easycat.audio.format import PCM16_MONO_16K, PCM16_MONO_48K, AudioChunk, AudioFormat
 
 
 def test_frame_samples_common_rates():
@@ -36,7 +36,7 @@ def test_livekit_aec_fails_without_library():
     """LiveKitAEC should raise ImportError if livekit is missing."""
     with (
         patch(
-            "easycat.echo_cancellation.require_module",
+            "easycat.audio.echo_cancellation.require_module",
             side_effect=ImportError("livekit unavailable"),
         ),
         pytest.raises(ImportError, match="livekit"),
@@ -65,7 +65,7 @@ async def test_livekit_aec_process_mocked():
     mock_rtc.AudioProcessingModule.return_value = mock_apm
     mock_rtc.AudioFrame.side_effect = _fake_audio_frame
 
-    with patch("easycat.echo_cancellation.require_module", return_value=mock_rtc):
+    with patch("easycat.audio.echo_cancellation.require_module", return_value=mock_rtc):
         aec = LiveKitAEC()
 
     # 20ms at 16kHz = 320 samples = 640 bytes
@@ -99,7 +99,7 @@ async def test_livekit_aec_process_buffers_subframe_remainder():
     mock_rtc.AudioProcessingModule.return_value = mock_apm
     mock_rtc.AudioFrame.side_effect = _fake_audio_frame
 
-    with patch("easycat.echo_cancellation.require_module", return_value=mock_rtc):
+    with patch("easycat.audio.echo_cancellation.require_module", return_value=mock_rtc):
         aec = LiveKitAEC()
 
     # 15ms at 16kHz = 240 samples = 480 bytes; frame = 10ms = 160 samples = 320 bytes.
@@ -132,7 +132,7 @@ def _passthrough_aec() -> tuple[LiveKitAEC, MagicMock]:
     mock_apm = MagicMock()
     mock_rtc.AudioProcessingModule.return_value = mock_apm
     mock_rtc.AudioFrame.side_effect = _fake_audio_frame
-    with patch("easycat.echo_cancellation.require_module", return_value=mock_rtc):
+    with patch("easycat.audio.echo_cancellation.require_module", return_value=mock_rtc):
         aec = LiveKitAEC()
     return aec, mock_apm
 
@@ -173,7 +173,7 @@ def test_livekit_aec_feed_reference_mocked():
     mock_rtc.AudioProcessingModule.return_value = mock_apm
     mock_rtc.AudioFrame.side_effect = _fake_audio_frame
 
-    with patch("easycat.echo_cancellation.require_module", return_value=mock_rtc):
+    with patch("easycat.audio.echo_cancellation.require_module", return_value=mock_rtc):
         aec = LiveKitAEC()
 
     # 10ms at 16kHz = 160 samples = 320 bytes (exactly 1 frame)
@@ -193,7 +193,7 @@ def test_livekit_aec_feed_reference_multiple_frames():
     mock_rtc.AudioProcessingModule.return_value = mock_apm
     mock_rtc.AudioFrame.side_effect = _fake_audio_frame
 
-    with patch("easycat.echo_cancellation.require_module", return_value=mock_rtc):
+    with patch("easycat.audio.echo_cancellation.require_module", return_value=mock_rtc):
         aec = LiveKitAEC()
 
     # 30ms at 48kHz = 1440 samples = 2880 bytes -> 3 frames of 480 samples
@@ -214,7 +214,7 @@ async def test_livekit_aec_rejects_mismatched_near_far_rates():
     mock_rtc.AudioProcessingModule.return_value = mock_apm
     mock_rtc.AudioFrame.side_effect = _fake_audio_frame
 
-    with patch("easycat.echo_cancellation.require_module", return_value=mock_rtc):
+    with patch("easycat.audio.echo_cancellation.require_module", return_value=mock_rtc):
         aec = LiveKitAEC()
 
     near = AudioChunk(data=b"\x00\x00" * 160, format=PCM16_MONO_16K)
@@ -262,7 +262,7 @@ def test_factory_default_returns_passthrough():
 def test_factory_enabled_without_livekit_falls_back():
     """Factory with enabled=True but no livekit falls back to passthrough."""
     with patch(
-        "easycat.echo_cancellation.require_module",
+        "easycat.audio.echo_cancellation.require_module",
         side_effect=ImportError("livekit unavailable"),
     ):
         result = create_echo_canceller(EchoCancellationConfig(enabled=True))
@@ -273,7 +273,7 @@ def test_factory_enabled_without_livekit_strict_fails():
     """Strict fallback policy should fail when enabled AEC cannot be loaded."""
     with (
         patch(
-            "easycat.echo_cancellation.require_module",
+            "easycat.audio.echo_cancellation.require_module",
             side_effect=ImportError("livekit unavailable"),
         ),
         pytest.raises(RuntimeError, match="LiveKit AEC is unavailable"),
@@ -292,6 +292,6 @@ def test_factory_enabled_with_livekit():
     mock_rtc = MagicMock()
     mock_rtc.AudioProcessingModule.return_value = MagicMock()
 
-    with patch("easycat.echo_cancellation.require_module", return_value=mock_rtc):
+    with patch("easycat.audio.echo_cancellation.require_module", return_value=mock_rtc):
         result = create_echo_canceller(EchoCancellationConfig(enabled=True))
         assert isinstance(result, LiveKitAEC)

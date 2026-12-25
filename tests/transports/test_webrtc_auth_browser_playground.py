@@ -217,18 +217,20 @@ class TestWebRTCAuthToken:
 
     def test_query_token_rejected_by_default_but_accepted_when_opted_in(self):
         rejecting = WebRTCTransport(WebRTCTransportConfig(auth_token="sekrit"))
-        assert rejecting._request_authorized(_FakeQueryTokenStatsRequest({}, "sekrit")) is False
+        assert (
+            rejecting._signaling().authorized(_FakeQueryTokenStatsRequest({}, "sekrit")) is False
+        )
 
         accepting = WebRTCTransport(
             WebRTCTransportConfig(auth_token="sekrit", allow_query_token=True)
         )
-        assert accepting._request_authorized(_FakeQueryTokenStatsRequest({}, "sekrit")) is True
+        assert accepting._signaling().authorized(_FakeQueryTokenStatsRequest({}, "sekrit")) is True
         # A wrong query token is still rejected even when opted in.
-        assert accepting._request_authorized(_FakeQueryTokenStatsRequest({}, "wrong")) is False
+        assert accepting._signaling().authorized(_FakeQueryTokenStatsRequest({}, "wrong")) is False
 
     def test_no_token_means_open_access(self):
         transport = WebRTCTransport()
-        assert transport._request_authorized(_FakeOfferRequest()) is True
+        assert transport._signaling().authorized(_FakeOfferRequest()) is True
 
     @pytest.mark.asyncio
     async def test_root_redirect_drops_token_query_for_bundled_client(self):
@@ -307,32 +309,6 @@ class TestWebRTCServedPlaygroundPage(_UsesPytestTcpPortFactory):
         assert 'id="latency"' in html
         assert 'id="interruption"' in html
         assert 'id="debuggerLink"' in html
-
-    @pytest.mark.asyncio
-    async def test_config_cors_preflight_allows_same_origin(self):
-        import aiohttp
-
-        port = self._unused_port()
-        origin = f"http://127.0.0.1:{port}"
-        transport = WebRTCTransport(WebRTCTransportConfig(host="127.0.0.1", port=port))
-
-        await transport.connect()
-        try:
-            async with (
-                aiohttp.ClientSession() as session,
-                session.options(
-                    f"{origin}/config",
-                    headers={
-                        "Origin": origin,
-                        "Access-Control-Request-Method": "GET",
-                    },
-                ) as resp,
-            ):
-                assert resp.status == 200
-                assert resp.headers["Access-Control-Allow-Origin"] == origin
-                assert "GET" in resp.headers["Access-Control-Allow-Methods"]
-        finally:
-            await transport.disconnect()
 
     @pytest.mark.asyncio
     async def test_connect_wires_browser_event_forwarder_to_session_bus(self):

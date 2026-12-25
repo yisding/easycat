@@ -3,15 +3,15 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from unittest.mock import AsyncMock
 
 import pytest
 
-from easycat._turn_context import TurnContext
+from easycat.agents.base import AgentBridgeEvent
 from easycat.cancel import CancelToken
 from easycat.events import AgentDelta
-from easycat.integrations.agents.base import AgentBridgeEvent
+from easycat.session._turn_context import TurnContext
 from easycat.tts.input import TTSInput
 
 
@@ -470,6 +470,90 @@ async def test_consume_agent_stream_sentinel_waits_when_the_consumer_is_alive():
     assert await asyncio.wait_for(tts_queue.get(), timeout=1.0) is None
 
 
+class _StreamThatClosesSlowly:
+    """An empty agent stream whose ``aclose()`` never returns by itself."""
+
+    def __aiter__(self) -> _StreamThatClosesSlowly:
+        return self
+
+    async def __anext__(self) -> AgentBridgeEvent:
+        raise StopAsyncIteration
+
+    async def aclose(self) -> None:
+        await asyncio.Event().wait()
+
+
+async def _finished_reply() -> AsyncIterator[AgentBridgeEvent]:
+    yield AgentBridgeEvent(kind="done", text="")
+
+
+async def _reply_with_unsent_text() -> AsyncIterator[AgentBridgeEvent]:
+    yield AgentBridgeEvent(kind="text_delta", text="Hello")
+
+
+def _start_producer_on_a_full_queue(
+    stream_factory: Callable[[], AsyncIterator[AgentBridgeEvent]],
+) -> tuple[asyncio.Task[object], asyncio.Queue[TTSInput | None]]:
+    from easycat.session._streaming import consume_agent_stream
+
+    turn = TurnContext(turn_id="t1", cancel_token=CancelToken())
+    tts_queue: asyncio.Queue[TTSInput | None] = asyncio.Queue(maxsize=1)
+    tts_queue.put_nowait(TTSInput(text="already here"))
+    producer = asyncio.create_task(
+        consume_agent_stream(
+            stream_factory,
+            cancel_token=turn.cancel_token,
+            tts_queue=tts_queue,
+            emit=AsyncMock(),
+            prepare_tts_payload=lambda text, **_: TTSInput(text=text),
+            strip_md=False,
+            turn=turn,
+            consumer_gone=lambda: False,
+        )
+    )
+    return producer, tts_queue
+
+
+@pytest.mark.parametrize(
+    "stream_factory",
+    [_finished_reply, _reply_with_unsent_text, _StreamThatClosesSlowly],
+    ids=["waiting to send the sentinel", "sending the last text", "closing the stream"],
+)
+async def test_consume_agent_stream_cancel_while_finishing_still_stops_the_consumer(
+    stream_factory: Callable[[], AsyncIterator[AgentBridgeEvent]],
+) -> None:
+    """The agent timeout can cancel the producer at any point of its cleanup.
+
+    It cancels only the producer. The TTS consumer is still reading, and waits
+    forever if the stop sentinel is lost with the cancelled step.
+    """
+    producer, tts_queue = _start_producer_on_a_full_queue(stream_factory)
+    await asyncio.sleep(0.02)
+    assert not producer.done()
+
+    producer.cancel()
+
+    first = await asyncio.wait_for(tts_queue.get(), timeout=1.0)
+    assert first is not None and first.text == "already here"
+    assert await asyncio.wait_for(tts_queue.get(), timeout=1.0) is None
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(producer, timeout=1.0)
+
+
+async def test_consume_agent_stream_second_cancel_does_not_wait_for_the_consumer() -> None:
+    """Tearing down the turn must not wait until the current sentence is spoken."""
+    producer, _tts_queue = _start_producer_on_a_full_queue(_finished_reply)
+    await asyncio.sleep(0.02)
+    producer.cancel()
+    await asyncio.sleep(0.02)
+    assert not producer.done()
+
+    producer.cancel()
+
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(producer, timeout=1.0)
+
+
 async def _run_streaming_payloads(deltas: list[str], *, strip_md: bool) -> list[tuple[str, bool]]:
     """Drive *deltas* through the consumer and return (text, is_final) payloads."""
     from easycat.session._streaming import consume_agent_stream
@@ -714,7 +798,7 @@ async def test_markdown_holds_double_backtick_span_split_across_deltas():
     the closer) for TTS to speak.  The single backtick inside the span is
     code content and survives; the delimiter runs never reach TTS.
     """
-    from easycat.strip_markdown import strip_markdown
+    from easycat.text.markdown import strip_markdown
 
     deltas = ["Use ``obj.", "`method()`` now."]
     built = await _run_streaming_payloads(deltas, strip_md=True)
@@ -884,7 +968,7 @@ _SPLIT_SWEEP_TEXTS = [
 @pytest.mark.parametrize("text", _SPLIT_SWEEP_TEXTS)
 async def test_markdown_streaming_matches_one_shot_strip_at_every_split(text: str) -> None:
     """Wherever the stream splits the text, the spoken text is ``strip_markdown`` of it."""
-    from easycat.strip_markdown import strip_markdown
+    from easycat.text.markdown import strip_markdown
 
     expected = strip_markdown(text, normalize_code_spans=True)
     mismatches = []
@@ -971,7 +1055,7 @@ async def test_markdown_buffer_stays_bounded_on_long_turns(separator: str) -> No
     which made long single-paragraph turns quadratic.
     """
     from easycat.session._streaming import _SentenceStreamBuffer
-    from easycat.strip_markdown import strip_markdown
+    from easycat.text.markdown import strip_markdown
 
     text = "".join(
         f"Sentence {i} has a [link](https://x/_a_/{i}) and **bold {i}** text.{separator}"
@@ -1108,7 +1192,7 @@ async def test_markdown_buffer_stays_bounded_on_non_letter_sentences(kind: str) 
     stripped it again, making streaming quadratic.
     """
     from easycat.session._streaming import _SentenceStreamBuffer
-    from easycat.strip_markdown import strip_markdown
+    from easycat.text.markdown import strip_markdown
 
     sentence = _NON_LETTER_SENTENCES[kind]
     # A line that merely starts with ``#`` (not ``#`` then a blank) is no

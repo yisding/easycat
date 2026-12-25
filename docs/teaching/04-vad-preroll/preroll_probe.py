@@ -16,7 +16,7 @@ import json
 from main import PREROLL_FRAMES, MiniTurnDetector
 
 from easycat.events import VADStartSpeaking
-from easycat.vad._base import _VADBase
+from easycat.vad.base import _VADBase
 
 FRAME_MS = 20
 SOFT_FRAMES = 4

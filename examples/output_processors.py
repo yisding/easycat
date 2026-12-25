@@ -23,7 +23,9 @@ except ImportError as exc:
         "uv add 'easycat[quickstart]'. In this repo, run: uv sync --extra quickstart --group dev"
     ) from exc
 
-from easycat import EasyConfig, PauseProcessor, PhoneticReplacementProcessor, run
+from easycat.config import EasyConfig
+from easycat.helpers import run
+from easycat.text import PauseProcessor, PhoneticReplacementProcessor
 
 # default_pronunciation_processors(name_pronunciations=..., phone_ellipsis_count=1)
 # bundles the two below into one call.

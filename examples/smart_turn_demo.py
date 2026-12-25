@@ -20,7 +20,9 @@ except ImportError as exc:
         "uv add 'easycat[quickstart]'. In this repo, run: uv sync --extra quickstart --group dev"
     ) from exc
 
-from easycat import EasyConfig, SmartTurnConfig, run
+from easycat import SmartTurnConfig
+from easycat.config import EasyConfig
+from easycat.helpers import run
 
 run(
     EasyConfig.mic(

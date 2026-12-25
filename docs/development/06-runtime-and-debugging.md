@@ -12,10 +12,10 @@ The layers have different guarantees:
 
 | Layer | Code | Best question | Durability/privacy |
 | --- | --- | --- | --- |
-| stdlib logs | [`_logging.py`](../../src/easycat/_logging.py) and module loggers | “What should a human notice now?” | lossy; app-controlled |
+| stdlib logs | [`_internal/logging.py`](../../src/easycat/_internal/logging.py) and module loggers | “What should a human notice now?” | lossy; app-controlled |
 | EventBus | [`events.py`](../../src/easycat/events.py) | “What should application code react to?” | live, in-process |
-| execution journal | [`runtime/`](../../src/easycat/runtime) | “What exactly happened in this session?” | structured; light or durable; PII-bearing |
-| OpenTelemetry facade | [`_observability.py`](../../src/easycat/_observability.py) | “How is the fleet behaving?” | low-cardinality, PII-scrubbed |
+| execution journal | [`journal/`](../../src/easycat/journal) | “What exactly happened in this session?” | structured; light or durable; PII-bearing |
+| OpenTelemetry facade | [`_internal/telemetry.py`](../../src/easycat/_internal/telemetry.py) | “How is the fleet behaving?” | low-cardinality, PII-scrubbed |
 
 ```mermaid
 flowchart TD
@@ -39,11 +39,10 @@ low-cardinality telemetry. The detailed policy lives in
 ## 6.2 EventBus Is Live Control
 
 [`EventBus.emit`](../../src/easycat/events.py) invokes matching handlers
-inline and awaits asynchronous handlers. Dispatch order is: `subscribe_all`
-handlers first, then handlers for the exact event type, then handlers for each
-parent class up to `Event`; subscription order is preserved only within each
-of those buckets. The default error
-policy logs/counts a handler failure and continues; strict tests can select
+inline and awaits asynchronous handlers. Dispatch order is: handlers
+for the exact event type first, then handlers for each parent class up to
+`Event`; subscription order is preserved only within each of those buckets. The default error
+policy logs a handler failure and continues; strict tests can select
 `handler_error_policy="raise"`.
 
 Inline dispatch means a slow handler can affect a latency-critical emitter.
@@ -58,7 +57,7 @@ surfaces are not redundant.
 
 ## 6.3 Journal Record Model
 
-[`JournalRecord`](../../src/easycat/runtime/records.py) carries:
+[`JournalRecord`](../../src/easycat/journal/records.py) carries:
 
 - a monotonically assigned `sequence`;
 - session id and optional turn id;
@@ -103,21 +102,21 @@ classDiagram
 ```
 
 The `ExecutionJournal` protocol in
-[`runtime/journal.py`](../../src/easycat/runtime/journal.py) is append-only and
+[`journal/base.py`](../../src/easycat/journal/base.py) is append-only and
 must not raise from `append`; backend failures enter degraded mode. Readers
 use a read-only `JournalView`. Stable record names shared by producers and
-consumers live in [`runtime/records.py`](../../src/easycat/runtime/records.py)
+consumers live in [`journal/records.py`](../../src/easycat/journal/records.py)
 and schema rules in
-[`runtime/record_contracts.py`](../../src/easycat/runtime/record_contracts.py).
+[`journal/record_contracts.py`](../../src/easycat/journal/record_contracts.py).
 
-Adding a field after release requires a default so older bundles remain
-loadable. Renaming a record or changing meaning is a persisted-schema change,
+A new field needs a default, so bundles already written in the current format
+stay loadable. Renaming a record or changing meaning is a persisted-schema change,
 not a private refactor.
 
 ## 6.4 Artifacts and Atomic References
 
 Large audio/framework payloads live in an
-[`ArtifactStore`](../../src/easycat/runtime/artifacts.py). The SHA-256 content
+[`ArtifactStore`](../../src/easycat/journal/artifacts.py). The SHA-256 content
 digest is the ref stored on a record:
 
 ```mermaid
@@ -142,39 +141,34 @@ I/O does not run directly on the audio loop.
 
 ## 6.5 Debug Modes
 
-[`create_journal`](../../src/easycat/runtime/journal_factory.py) turns the
-`debug` setting into a precise evidence contract:
+[`session/_build.py`](../../src/easycat/session/_build.py) turns the level of a
+[`DebugConfig`](../../src/easycat/session/debug.py), which `EasyConfig` calls `debug`,
+into a precise evidence contract:
 
 | Mode | Journal | Stage detail/artifacts | Intended use |
 | --- | --- | --- | --- |
 | `off` | none | none | lowest overhead, no forensic record |
 | `light` | bounded in-memory ring | turn/control/error history; no per-frame capture | default development/operational context |
-| `full` | selected persistent backend | replay-complete configured detail | production incidents and deep debugging |
+| `full` | SQLite file | replay-complete configured detail | production incidents and deep debugging |
 
 ```mermaid
 flowchart TD
     MODE{"debug"}
     OFF["no journal"]
     LIGHT["InMemoryRingBuffer\nbounded capacity"]
-    FULL{"persistent backend"}
-    SQLITE["SQLite WAL"]
-    LITE["SQLite + Litestream"]
-    LIBSQL["libSQL\nor documented fallback"]
+    FULL["SqliteJournal\none WAL file per session"]
 
     MODE -->|off| OFF
     MODE -->|light| LIGHT
     MODE -->|full| FULL
-    FULL --> SQLITE
-    FULL --> LITE
-    FULL --> LIBSQL
 ```
 
 Light-mode eviction is observable through dropped-record counts and synthetic
 follow gaps. Full-mode durability, clean-close, recovery, and retention are
 specified in
-[`src/easycat/runtime/DURABILITY.md`](../../src/easycat/runtime/DURABILITY.md).
+[`src/easycat/journal/DURABILITY.md`](../../src/easycat/journal/DURABILITY.md).
 
-Debug level, storage backend, capacity, retention, redaction, and audio
+Debug level, capacity, retention, redaction, and audio
 capture consent are orthogonal. Increasing debug detail does not override
 capture consent.
 
@@ -211,8 +205,8 @@ ingress and survives buffering. Capturing an AEC reference is a further
 explicit, decimated diagnostic opt-in because per-frame writes would add
 pressure and sensitive audio.
 
-Redaction rules and reports live in
-[`validation/redaction.py`](../../src/easycat/validation/redaction.py). Contract
+Redaction rules live in
+[`redaction.py`](../../src/easycat/redaction.py). Contract
 tests guard cassettes and provider metadata against credentials.
 
 ## 6.7 Task and State Evidence
@@ -248,7 +242,7 @@ the scope keeps it until the owner inspects or pops it.
 
 ## 6.8 Bundles
 
-[`export_debug_bundle`](../../src/easycat/debug/export.py) snapshots a session
+[`export_debug_bundle`](../../src/easycat/bundles/export.py) snapshots a session
 into:
 
 ```mermaid
@@ -267,10 +261,10 @@ flowchart TD
     BLOBS --> ZIP
 ```
 
-[`RunBundle`](../../src/easycat/debug/bundle.py) validates archive paths,
+[`RunBundle`](../../src/easycat/bundles/bundle.py) validates archive paths,
 artifact hashes, limits, format versions, and manifests. It can load exported
 archives or recover a raw SQLite journal plus artifacts. A bundle can filter
-by stage/turn/sequence and create a per-stage replay cassette.
+by stage, turn, or sequence range.
 
 Export reads a stable record/artifact snapshot or surfaces a gap. It must not
 silently claim that a racing partial snapshot is complete. Writes use an
@@ -288,11 +282,11 @@ failure type, a 1-5 score, a note. The journal behind a served bundle is opened
 into the journal anyway would make the record lie about what the session
 observed.
 
-[`debug/annotations.py`](../../src/easycat/debug/annotations.py) therefore keeps
+[`bundles/annotations.py`](../../src/easycat/bundles/annotations.py) therefore keeps
 verdicts in a JSON **sidecar** at `<bundle>.annotations.json`, a flat
 `{turn_id: record}` map so both the debugger SPA and `easycat bundles show` can
 hydrate a per-turn verdict in O(1). Writes are read-modify-write under a file
-lock with an atomic temp-file rename, mirroring `debug/export.py`, so a crash
+lock with an atomic temp-file rename, mirroring `bundles/export.py`, so a crash
 mid-write cannot corrupt an existing sidecar. The module also owns the
 failure-type taxonomy (`FAILURE_TYPES`); the SPA hard-codes the same strings and
 a parity test keeps the two in lockstep.
@@ -302,39 +296,26 @@ human decides after the fact belongs beside the bundle, never inside it.
 
 ## 6.9 Replay
 
-[`runtime/replay.py`](../../src/easycat/runtime/replay.py) defines one replay
-spec and three fidelity levels:
+[`bundles/replay.py`](../../src/easycat/bundles/replay.py) reads a recording
+back. It never runs a stage, a provider, a model, or a tool, so it says what
+happened and not what the current code would do.
 
-| Fidelity | Behavior |
+| Call | Returns |
 | --- | --- |
-| `ARTIFACT` | use captured stage outputs for deterministic reconstruction |
-| `SIMULATED` | execute simulated boundaries according to replay support |
-| `LIVE` | re-drive selected live providers from captured inputs |
+| `RunBundle.replay()` | one `ReplayFrame` per record, in recorded order, with the artifact bytes the record refers to |
+| `RunBundle.replay_audio()` | the audio the TTS provider produced, including speech an interruption cut off before it played |
+| `RunBundle.replay_stt_audio()` | the audio the session sent to STT |
 
-Tool replay defaults to `DENY`; callers explicitly select `STUB` or `ALLOW`.
-Live side effects are never a harmless default.
+`replay()` takes an inclusive sequence range and a set of stages. The audio
+calls raise `ReplayError` when a record refers to audio the bundle does not
+contain, so a truncated recording cannot pass for a complete one.
 
-```mermaid
-flowchart LR
-    SPEC["ReplaySpec\nfidelity + range + stages + tool policy"]
-    RUNNER["ReplayRunner"]
-    RECORDS["bundle records"]
-    CASSETTES["per-stage cassettes"]
-    FRAMES["ReplayResult frames"]
+`easycat journal promote` copies one turn into its own bundle and prints a test
+that checks that recording. To test new code against an old turn, feed the
+recorded input to your agent or recognizer in a test of your own.
 
-    SPEC --> RUNNER
-    RECORDS --> RUNNER
-    RUNNER --> CASSETTES
-    CASSETTES --> FRAMES
-```
-
-Fast artifact replay masks known nondeterministic fields such as clocks.
-Provider version checks surface skew; forcing through mismatch may downgrade
-the determinism claim. Replay only starts at committable checkpoints when
-framework state requires it.
-
-See [`tests/runtime/test_replay.py`](../../tests/runtime/test_replay.py) and
-[`tests/debug/test_replay_and_bundle.py`](../../tests/debug/test_replay_and_bundle.py).
+See [`tests/bundles/test_replay.py`](../../tests/bundles/test_replay.py) and
+[`tests/bundles/test_replay_and_bundle.py`](../../tests/bundles/test_replay_and_bundle.py).
 
 ## 6.10 Debugger and CLI
 
@@ -349,15 +330,12 @@ and bundle model:
 - `easycat diff`
 - `easycat debugger serve`
 
-`easycat plan` is the odd one out: it projects nothing from a journal, because
-it runs *before* a session exists. See §5.5.
-
 The debugger server is in [`debugger/`](../../src/easycat/debugger). Its leaf
 modules separate source adapters, record filtering, audio coercion, and AEC
 diagnostics. It is loopback-only by default; remote exposure is a security
 decision, not a convenience flag to add to examples.
 
-`debug/_serialize.py` is the canonical record/config-to-JSON walk shared by
+`bundles/serialize.py` is the canonical record/config-to-JSON walk shared by
 exports and the debugger. Adding a second serializer would let live and
 postmortem views disagree.
 
@@ -379,7 +357,7 @@ When a report says “the bot cut me off and then spoke over me”:
 5. Compare audio positions and playback evidence, not just timestamps.
 6. Filter stage records to determine whether the fault entered at transport,
    audio processing, VAD, STT, agent, TTS, or playback.
-7. Promote the turn into a regression bundle:
+7. Cut the turn out into its own bundle:
 
    ```bash
    uv run easycat journal promote PATH TURN_ID --out regression.bundle
@@ -397,14 +375,14 @@ or format bug.
 - **Using EventBus as storage:** it disappears with the process.
 - **Treating raw bundles as share-safe:** transcripts and tools are sensitive.
 - **Appending before artifact commit:** creates dangling durable refs.
-- **Evicting referenced artifacts:** breaks replay of retained records.
-- **Adding record fields without defaults:** older bundles stop loading.
+- **Evicting referenced artifacts:** leaves retained records without their audio.
+- **Adding record fields without defaults:** bundles already written stop loading.
 - **Ignoring ring-buffer gaps:** absence of a record is not proof when
   eviction occurred.
 - **Running blocking artifact writes on the audio loop:** diagnostics become
   the latency bug.
-- **Allowing replay tools by default:** a debug command can repeat production
-  side effects.
+- **Running tools from a debug command:** it can repeat production side
+  effects.
 - **Duplicating serialization/filter rules:** CLI, debugger, and bundle views
   drift.
 - **Closing the journal before owned cleanup:** final cancellation/error
@@ -416,7 +394,7 @@ or format bug.
 2. Why does a journal record reference an artifact only after `put()`?
 3. What evidence disappears in light mode, and what remains?
 4. Why are redaction and retention separate knobs?
-5. What is the safe default replay tool policy?
+5. What does replay run?
 6. How would you prove that a missing event was actually never emitted rather
    than evicted?
 

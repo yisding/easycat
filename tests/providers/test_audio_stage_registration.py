@@ -7,35 +7,36 @@ from dataclasses import dataclass
 
 import pytest
 
-from easycat import (
-    AudioChunk,
-    Event,
-    available_vad_providers,
-    create_vad,
-    register_vad_provider,
+from easycat import AudioChunk
+from easycat._provider_registry import (
+    provider_env_vars,
+    provider_extras,
+    provider_probe_modules,
 )
-from easycat._provider_registry import provider_env_vars, provider_extras
-from easycat.config import EasyConfig
-from easycat.echo_cancellation import (
+from easycat.audio.echo_cancellation import (
     _CATALOG as ECHO_CATALOG,
 )
-from easycat.echo_cancellation import (
+from easycat.audio.echo_cancellation import (
     available_echo_canceller_providers,
     create_echo_canceller,
     parse_echo_canceller_string,
     register_echo_canceller_provider,
 )
-from easycat.noise_reduction import (
+from easycat.audio.noise_reduction import (
     _CATALOG as NOISE_CATALOG,
 )
-from easycat.noise_reduction import (
+from easycat.audio.noise_reduction import (
     available_noise_reducer_providers,
     create_noise_reducer,
     parse_noise_reducer_string,
     register_noise_reducer_provider,
 )
-from easycat.stt.openai_realtime_provider import OpenAIRealtimeSTTConfig
-from easycat.tts.openai_tts import OpenAITTSConfig
+from easycat.config import EasyConfig, create_session
+from easycat.events import Event
+from easycat.session._silent import NoopAgent
+from easycat.stt.openai_realtime import OpenAIRealtimeSTTConfig
+from easycat.tts.openai import OpenAITTSConfig
+from easycat.vad import available_vad_providers, create_vad, register_vad_provider
 from easycat.vad.factory import _CATALOG as VAD_CATALOG
 from easycat.vad.factory import parse_vad_string
 
@@ -118,53 +119,10 @@ class FakeEchoCanceller:
 
 
 @pytest.fixture(autouse=True)
-def restore_audio_stage_catalogs():
-    snapshots = []
+def restore_audio_stage_catalogs(monkeypatch: pytest.MonkeyPatch) -> None:
     for catalog in (VAD_CATALOG, NOISE_CATALOG, ECHO_CATALOG):
-        snapshots.append(
-            (
-                catalog,
-                dict(catalog.providers),
-                dict(catalog.env_vars),
-                dict(catalog.extras),
-                dict(catalog.api_domains),
-                dict(catalog.probe_modules),
-                dict(catalog.capabilities),
-                dict(catalog.capability_resolvers),
-                dict(catalog.config_to_provider),
-                catalog._discovered,
-            )
-        )
-    yield
-    for (
-        catalog,
-        providers,
-        env_vars,
-        extras,
-        api_domains,
-        probe_modules,
-        capabilities,
-        capability_resolvers,
-        reverse,
-        discovered,
-    ) in snapshots:
-        catalog.providers.clear()
-        catalog.providers.update(providers)
-        catalog.env_vars.clear()
-        catalog.env_vars.update(env_vars)
-        catalog.extras.clear()
-        catalog.extras.update(extras)
-        catalog.api_domains.clear()
-        catalog.api_domains.update(api_domains)
-        catalog.probe_modules.clear()
-        catalog.probe_modules.update(probe_modules)
-        catalog.capabilities.clear()
-        catalog.capabilities.update(capabilities)
-        catalog.capability_resolvers.clear()
-        catalog.capability_resolvers.update(capability_resolvers)
-        catalog.config_to_provider.clear()
-        catalog.config_to_provider.update(reverse)
-        object.__setattr__(catalog, "_discovered", discovered)
+        monkeypatch.setattr(catalog, "specs", dict(catalog.specs))
+        monkeypatch.setattr(catalog, "_discovered", catalog._discovered)
 
 
 def _easy_config(**kwargs) -> EasyConfig:
@@ -205,52 +163,23 @@ def _register_fake_echo() -> None:
     )
 
 
-def test_registered_vad_reaches_shortcut_factory_easyconfig_and_plan() -> None:
-    from easycat.planning import build_provider_plan
-    from easycat.planning.transport_registry import probe_module_for_extra
-
+def test_registered_vad_reaches_shortcut_factory_and_easyconfig() -> None:
     _register_fake_vad()
 
     parsed = parse_vad_string("fake-vad/energy-v2")
     provider = create_vad(parsed)
     config = _easy_config(vad="fake-vad/energy-v3")
-    plan = build_provider_plan(config, environ={})
 
     assert "fake-vad" in available_vad_providers()
     assert parsed == FakeVADConfig(model="energy-v2")
     assert isinstance(provider, FakeVAD)
-    assert isinstance(config.vad, FakeVADConfig)
-    assert plan.selected["vad"].provider == "fake-vad"
-    assert plan.selected["vad"].model == "energy-v3"
-    assert plan.selected["vad"].extra == "fake-audio"
-    assert plan.selected["vad"].capabilities == frozenset({"offline"})
-    assert "fake-audio" in plan.missing_extras
-    assert probe_module_for_extra("fake-audio") == "fake_audio"
+    assert config.vad == FakeVADConfig(model="energy-v3")
+    assert provider_extras()["fake-vad"] == "fake-audio"
+    assert provider_probe_modules()["fake-audio"] == "fake_audio"
+    assert VAD_CATALOG.capabilities_for_config(config.vad) == frozenset({"offline"})
 
 
-def test_registered_vad_round_trips_through_manifest_and_profile_plan(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    from easycat.planning import build_provider_plan
-    from easycat.project.loader import parse_manifest
-
-    _register_fake_vad()
-    monkeypatch.setenv("OPENAI_API_KEY", "test")
-    manifest = parse_manifest(
-        {"voice": {"default": {"transport": "websocket", "vad": "fake-vad/energy-v4"}}}
-    )
-
-    config = manifest.to_easyconfig("default", resolve_agent=False)
-    plan = build_provider_plan(manifest.profile("default"), environ={"OPENAI_API_KEY": "test"})
-
-    assert config.vad == FakeVADConfig(model="energy-v4")
-    assert plan.selected["vad"].provider == "fake-vad"
-    assert plan.selected["vad"].model == "energy-v4"
-
-
-def test_registered_noise_and_echo_stages_reach_easyconfig_factories_and_plan() -> None:
-    from easycat.planning import build_provider_plan
-
+def test_registered_noise_and_echo_stages_reach_easyconfig_and_factories() -> None:
     _register_fake_noise()
     _register_fake_echo()
 
@@ -260,7 +189,6 @@ def test_registered_noise_and_echo_stages_reach_easyconfig_factories_and_plan() 
         noise_reduction="fake-noise/denoise-v3",
         echo_cancellation="fake-echo/echo-v3",
     )
-    plan = build_provider_plan(config, environ={})
 
     assert "fake-noise" in available_noise_reducer_providers()
     assert "fake-echo" in available_echo_canceller_providers()
@@ -268,31 +196,24 @@ def test_registered_noise_and_echo_stages_reach_easyconfig_factories_and_plan() 
     assert isinstance(create_echo_canceller(echo_config), FakeEchoCanceller)
     assert config.noise_reduction == FakeNoiseConfig(model="denoise-v3")
     assert config.echo_cancellation == FakeEchoConfig(model="echo-v3")
-    assert plan.selected["noise_reducer"].provider == "fake-noise"
-    assert plan.selected["echo_canceller"].provider == "fake-echo"
 
 
-def test_live_audio_stage_instances_keep_identity_and_are_reported_accurately() -> None:
-    from easycat.config._factory import _create_vad, _resolve_echo_canceller
-    from easycat.config._factory import _resolve_noise_reducer as resolve_noise
-    from easycat.planning import build_provider_plan
-
+def test_live_audio_stage_instances_keep_identity() -> None:
     vad = FakeVAD(FakeVADConfig())
     noise = FakeNoiseReducer(FakeNoiseConfig())
     echo = FakeEchoCanceller(FakeEchoConfig())
-    config = _easy_config(vad=vad, noise_reduction=noise, echo_cancellation=echo)
-    plan = build_provider_plan(config, environ={})
+    config = _easy_config(
+        agent=NoopAgent(), vad=vad, noise_reduction=noise, echo_cancellation=echo
+    )
 
+    assert (config.vad, config.noise_reduction, config.echo_cancellation) == (vad, noise, echo)
     assert create_vad(vad) is vad
     assert create_noise_reducer(noise) is noise
     assert create_echo_canceller(echo) is echo
-    assert _create_vad(vad) is vad
-    assert resolve_noise(noise) is noise
-    assert _resolve_echo_canceller(echo) is echo
-    assert plan.selected["vad"].provider == "FakeVAD"
-    assert plan.selected["noise_reducer"].provider == "FakeNoiseReducer"
-    assert plan.selected["echo_canceller"].provider == "FakeEchoCanceller"
-    assert plan.selected["vad"].capabilities == frozenset({"injected"})
+
+    session = create_session(config)
+
+    assert (session.vad, session.noise_reducer, session.echo_canceller) == (vad, noise, echo)
 
 
 class _FakeEntryPoint:
@@ -332,21 +253,6 @@ def test_audio_stage_registration_rejects_builtin_names() -> None:
         register_noise_reducer_provider("rnnoise", FakeNoiseReducer, FakeNoiseConfig)
     with pytest.raises(ValueError, match="reserved"):
         register_echo_canceller_provider("livekit", FakeEchoCanceller, FakeEchoConfig)
-
-
-def test_audio_stage_probe_keeps_selected_identity_when_extra_name_is_shared() -> None:
-    from easycat.planning.transport_registry import probe_module_for_extra
-
-    register_vad_provider(
-        "fake-vad",
-        FakeVAD,
-        FakeVADConfig,
-        extra="webrtc",
-        probe_module="fake_audio",
-    )
-
-    assert probe_module_for_extra("webrtc", role="vad", provider="fake-vad") == "fake_audio"
-    assert probe_module_for_extra("webrtc") == "aiortc"
 
 
 def test_audio_stage_metadata_cannot_overwrite_speech_provider_names() -> None:

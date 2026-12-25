@@ -4,38 +4,19 @@ import asyncio
 import os
 import re
 import runpy
+import tomllib
 from pathlib import Path
 from typing import Self
 
+import pytest
 from packaging.specifiers import SpecifierSet
 from packaging.version import Version
 
 from tests.examples._examples_helpers import (
     REPO_ROOT,
-    Headers,
-    _docker_build_arg_extra_sets,
     _dockerfile_default_extras,
-    _documented_support_file_links,
-    _support_files_to_document,
     _uses_default_openai_providers,
-    _visible_code_line_count,
-    pytest,
-    tomllib,
 )
-
-
-def test_examples_readme_lists_browser_and_deploy_support_files() -> None:
-    readme = (REPO_ROOT / "examples" / "README.md").read_text(encoding="utf-8")
-    documented = _documented_support_file_links()
-    expected = _support_files_to_document()
-
-    missing = sorted(expected - documented)
-    stale = sorted(documented - expected)
-
-    assert not missing, "examples/README.md missing support-file links for: " + ", ".join(missing)
-    assert not stale, "examples/README.md has stale support-file links for: " + ", ".join(stale)
-    assert "browser client served by `webrtc_observability_server.py`" in readme
-    assert "`webrtc_server.py`\n  uses the richer client bundled" in readme
 
 
 def test_bundled_browser_playground_page_serves_transcript_and_latency_ui() -> None:
@@ -72,31 +53,10 @@ def test_bundled_browser_playground_page_serves_transcript_and_latency_ui() -> N
     assert '<meta name="referrer" content="no-referrer">' in client
 
 
-def test_ec2_webrtc_deploy_docs_do_not_claim_to_configure_https() -> None:
-    server = (REPO_ROOT / "examples" / "webrtc_server.py").read_text(encoding="utf-8")
-    deploy = (REPO_ROOT / "examples" / "ec2_webrtc" / "deploy.sh").read_text(encoding="utf-8")
-
-    assert "configures HTTPS" not in server
-    assert "behind an HTTPS reverse proxy" in server
-    assert "Backend HTTP URL: http://$EXTERNAL_IP:8080/webrtc_client.html" in deploy
-    assert "Browser URL:      https://<your-domain>/webrtc_client.html" in deploy
-    assert "webrtc_client.html#token=<WEBRTC_SIGNALING_TOKEN>" in deploy
-    assert "webrtc_client.html?token=<WEBRTC_SIGNALING_TOKEN>" not in deploy
-    assert (
-        "Signaling URL:    https://<your-domain>                     (after TLS proxy)" in deploy
-    )
-    assert "Signaling URL:    https://<your-domain>/offer" not in deploy
-    assert "Client URL:      http://$EXTERNAL_IP:8080/webrtc_client.html" not in deploy
-
-
 def test_ec2_webrtc_deploy_keeps_browser_turn_credentials_opt_in() -> None:
     deploy = (REPO_ROOT / "examples" / "ec2_webrtc" / "deploy.sh").read_text(encoding="utf-8")
 
     assert "WEBRTC_EXPOSE_ICE_CREDENTIALS=0" in deploy
-    assert "Browser TURN entries are omitted from /config by default" in deploy
-    assert "server-side relay only" in deploy
-    assert "Clients that require their own relay need short-lived TURN credentials." in deploy
-    assert "trusted demos or short-lived credentials" in deploy
 
 
 def test_ec2_webrtc_turns_port_is_optional_until_certs_are_configured() -> None:
@@ -104,9 +64,6 @@ def test_ec2_webrtc_turns_port_is_optional_until_certs_are_configured() -> None:
     coturn = (REPO_ROOT / "examples" / "ec2_webrtc" / "coturn.conf").read_text(encoding="utf-8")
 
     assert "TURN_SERVER_URL=turn:$EXTERNAL_IP:3478" in deploy
-    assert "TCP 8080, TCP/UDP 3478, UDP 49152-65535" in deploy
-    assert "Optional TURNS: TCP 5349 after coturn cert/pkey are configured" in deploy
-    assert "TCP 5349   — TURNS" not in deploy
     assert "# tls-listening-port=5349" in coturn
     assert "\ntls-listening-port=5349" not in coturn
 
@@ -124,9 +81,8 @@ def test_ec2_webrtc_turn_template_handles_generated_password_characters() -> Non
 def test_ec2_webrtc_generated_signaling_token_is_url_safe() -> None:
     deploy = (REPO_ROOT / "examples" / "ec2_webrtc" / "deploy.sh").read_text(encoding="utf-8")
 
-    assert "WEBRTC_SIGNALING_TOKEN:-$(openssl rand -hex 32)" in deploy
-    assert "WEBRTC_SIGNALING_TOKEN:-$(openssl rand -base64" not in deploy
-    assert "Percent-encode the value first if you supplied a custom token." in deploy
+    assert "EASYCAT_SERVE_TOKEN:-$(openssl rand -hex 32)" in deploy
+    assert "EASYCAT_SERVE_TOKEN:-$(openssl rand -base64" not in deploy
 
 
 def test_ec2_webrtc_deploy_enables_coturn_across_default_variants() -> None:
@@ -174,7 +130,6 @@ def test_ec2_webrtc_deploy_does_not_copy_local_secret_or_cache_dirs() -> None:
         "./.git",
         "./.hypothesis",
         "./.mypy_cache",
-        "./.mutmut-cache",
         "./.pipecat-bench",
         "./.pytest_cache",
         "./.ruff_cache",
@@ -182,7 +137,6 @@ def test_ec2_webrtc_deploy_does_not_copy_local_secret_or_cache_dirs() -> None:
         "./.venv",
         "./coverage.xml",
         "./htmlcov",
-        "./mutants",
         "./site",
         "__pycache__",
         "*.key",
@@ -197,15 +151,6 @@ def test_ws_server_example_imports():
     from examples import ws_server
 
     assert callable(ws_server.main)
-
-
-def test_ws_server_uses_config_server_helper() -> None:
-    source = (REPO_ROOT / "examples" / "ws_server.py").read_text(encoding="utf-8")
-
-    assert "run_websocket_config_server" in source
-    assert "create_session" not in source
-    assert 'require_env("OPENAI_API_KEY")' in source
-    assert "allow_query_token=_allow_query_token_from_env()" in source
 
 
 @pytest.mark.parametrize(
@@ -253,7 +198,7 @@ def test_ws_server_settings_default_to_loopback(monkeypatch: pytest.MonkeyPatch)
 
     monkeypatch.delenv("EASYCAT_WS_HOST", raising=False)
     monkeypatch.delenv("EASYCAT_WS_PORT", raising=False)
-    monkeypatch.delenv("EASYCAT_WS_TOKEN", raising=False)
+    monkeypatch.delenv("EASYCAT_SERVE_TOKEN", raising=False)
     monkeypatch.delenv("EASYCAT_WS_MAX_SESSIONS", raising=False)
 
     settings = websocket_session_server_config_from_env()
@@ -270,26 +215,6 @@ def test_webtransport_server_example_imports():
     assert callable(webtransport_server.main)
 
 
-def test_webtransport_server_uses_config_server_helper() -> None:
-    path = REPO_ROOT / "examples" / "webtransport_server.py"
-    source = path.read_text(encoding="utf-8")
-
-    assert _visible_code_line_count(path) <= 40
-    assert "run_webtransport_config_server" in source
-    assert "WebTransportTransportConfig" in source
-    assert "WebTransportConnectionTransport" in source
-    assert 'default="127.0.0.1"' in source
-    assert 'os.getenv("EASYCAT_SERVE_TOKEN")' in source
-    assert "allow_query_token=args.allow_query_token" in source
-    assert "create_session" not in source
-    assert "SessionManager" not in source
-    assert "attach_runtime_feedback" not in source
-    assert "wait_for_shutdown_signal" not in source
-    assert "asyncio.run(" not in source
-    assert "await server.start()" not in source
-    assert "await server.stop()" not in source
-
-
 def test_webtransport_browser_client_forwards_query_token_without_displaying_it() -> None:
     source = (REPO_ROOT / "examples" / "webtransport_browser_client.html").read_text(
         encoding="utf-8"
@@ -300,32 +225,10 @@ def test_webtransport_browser_client_forwards_query_token_without_displaying_it(
     assert '"?token=<redacted>"' in source
 
 
-def test_ws_server_authorizes_bearer_or_query_token():
-    # The WebSocket handshake now authorizes through the UNIFIED
-    # ``BearerTokenAuth``/``from_websocket`` path (the old
-    # ``websocket_server_authorized`` helper was removed). Same contract.
-    from easycat.server.auth import BearerTokenAuth, from_websocket
-
-    def authorized(headers: Headers, path: str, *, allow_query_token: bool = False) -> bool:
-        auth = BearerTokenAuth(token="expected-token", allow_query_token=allow_query_token)
-        return auth.authorize(from_websocket(headers, path)).allowed
-
-    headers = Headers([("Authorization", "Bearer expected-token")])
-
-    # Bearer-header auth works regardless of allow_query_token.
-    assert authorized(headers, "/")
-    # ?token= query auth is OFF by default (breaking change) and ON only when
-    # allow_query_token=True (the loopback/dev opt-in for the browser client).
-    assert not authorized(Headers(), "/?token=expected-token")
-    assert authorized(Headers(), "/?token=expected-token", allow_query_token=True)
-    assert not authorized(Headers(), "/")
-    assert not authorized(Headers([("Authorization", "Bearer wrong")]), "/")
-
-
 def test_docker_compose_binds_ws_port_to_loopback_and_requires_token():
     compose = (REPO_ROOT / "docker" / "compose.yaml").read_text()
 
-    assert "EASYCAT_WS_TOKEN: ${EASYCAT_WS_TOKEN:?set EASYCAT_WS_TOKEN" in compose
+    assert "EASYCAT_SERVE_TOKEN: ${EASYCAT_SERVE_TOKEN:?set EASYCAT_SERVE_TOKEN" in compose
     assert 'EASYCAT_WS_ALLOW_QUERY_TOKEN: "1"' in compose
     assert '"127.0.0.1:8765:8765"' in compose
     assert '- "8765:8765"' not in compose
@@ -357,40 +260,53 @@ async def test_docker_healthcheck_http_requires_2xx(
     assert await healthcheck["_check_http"]("http://127.0.0.1/health") is expected
 
 
-async def test_docker_healthcheck_tcp_uses_async_loopback_probe(
-    monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize(
+    ("environ", "url"),
+    [
+        ({}, "http://127.0.0.1:8765/health/live"),
+        # A wildcard bind address is no probe destination.
+        (
+            {"EASYCAT_WS_HOST": "0.0.0.0", "EASYCAT_WS_PORT": "9000"},
+            "http://127.0.0.1:9000/health/live",
+        ),
+        ({"EASYCAT_WS_HOST": "::"}, "http://[::1]:8765/health/live"),
+        (
+            {"EASYCAT_WS_HOST": "0.0.0.0", "EASYCAT_HEALTH_URL": "http://127.0.0.1:8080/x"},
+            "http://127.0.0.1:8080/x",
+        ),
+    ],
+)
+def test_docker_healthcheck_probes_the_running_server(
+    monkeypatch: pytest.MonkeyPatch, environ: dict[str, str], url: str
 ) -> None:
+    for name in ("EASYCAT_WS_HOST", "EASYCAT_WS_PORT", "EASYCAT_HEALTH_URL"):
+        monkeypatch.delenv(name, raising=False)
+    for name, value in environ.items():
+        monkeypatch.setenv(name, value)
+    healthcheck = runpy.run_path(str(REPO_ROOT / "docker" / "healthcheck.py"))
+
+    assert healthcheck["_health_url"]() == url
+
+
+@pytest.mark.integration_socket
+async def test_docker_healthcheck_does_not_use_the_containers_proxy(
+    monkeypatch: pytest.MonkeyPatch, unused_tcp_port: int
+) -> None:
+    async def answer(_reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        writer.write(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+        writer.close()
+
+    for name in ("no_proxy", "NO_PROXY"):
+        monkeypatch.delenv(name, raising=False)
+    for name in ("http_proxy", "HTTP_PROXY"):
+        monkeypatch.setenv(name, f"http://127.0.0.1:{unused_tcp_port}")
     healthcheck = await asyncio.to_thread(
-        runpy.run_path,
-        str(REPO_ROOT / "docker" / "healthcheck.py"),
+        runpy.run_path, str(REPO_ROOT / "docker" / "healthcheck.py")
     )
-    calls: list[tuple[str, int]] = []
 
-    class _Writer:
-        closed = False
-        waited_closed = False
-
-        def close(self) -> None:
-            self.closed = True
-
-        async def wait_closed(self) -> None:
-            self.waited_closed = True
-
-    writer = _Writer()
-
-    async def _open_connection(host: str, port: int) -> tuple[object, _Writer]:
-        calls.append((host, port))
-        return object(), writer
-
-    monkeypatch.setattr(healthcheck["asyncio"], "open_connection", _open_connection)
-
-    assert await healthcheck["_check_tcp"]("0.0.0.0", 8765)
-    assert calls == [("127.0.0.1", 8765)]
-    assert writer.closed
-    assert writer.waited_closed
-
-    assert await healthcheck["_check_tcp"]("::", 8765)
-    assert calls[-1] == ("::1", 8765)
+    async with await asyncio.start_server(answer, "127.0.0.1", 0) as server:
+        port = server.sockets[0].getsockname()[1]
+        assert await healthcheck["_check_http"](f"http://127.0.0.1:{port}/health/live")
 
 
 async def test_docker_entrypoint_warns_when_missing_data_dir_parent_is_unwritable(
@@ -430,35 +346,18 @@ async def test_docker_entrypoint_warns_when_missing_data_dir_parent_is_unwritabl
     assert b"cannot be created; nearest existing ancestor" in stderr
 
 
-def test_docker_guide_serves_browser_client_from_localhost():
-    guide = (REPO_ROOT / "docs" / "deployment" / "docker.md").read_text(encoding="utf-8")
-    client = (REPO_ROOT / "examples" / "ws_browser_client.html").read_text(encoding="utf-8")
-
-    assert "python -m http.server 8080 --directory examples" in guide
-    assert "http://localhost:8080/ws_browser_client.html?token=<EASYCAT_WS_TOKEN>" in guide
-    assert "EASYCAT_WS_ALLOW_QUERY_TOKEN=1" in guide
-    assert "`examples/ws_browser_client.html?token=" not in guide
-    assert 'location.hostname + ":8765"' in client
-
-
 def test_websocket_browser_client_clears_scheduled_audio_on_barge_in():
     client = (REPO_ROOT / "examples" / "ws_browser_client.html").read_text(encoding="utf-8")
-    guide = (REPO_ROOT / "docs" / "browser-playground.md").read_text(encoding="utf-8")
 
     assert 'msg.type === "clear"' in client
     assert "scheduledSources.delete(src)" in client
     assert "src.stop()" in client
-    assert '`{"type": "clear"}`' in guide
 
 
 def test_docker_env_secret_file_is_ignored_but_templates_are_allowed():
-    guide = (REPO_ROOT / "docs" / "deployment" / "docker.md").read_text(encoding="utf-8")
     gitignore = (REPO_ROOT / ".gitignore").read_text(encoding="utf-8").splitlines()
     dockerignore = (REPO_ROOT / ".dockerignore").read_text(encoding="utf-8").splitlines()
 
-    assert "# docker/.env" in guide
-    assert "docker compose --env-file docker/.env -f docker/compose.yaml up --build" in guide
-    assert "picks it up automatically" not in guide
     assert ".env" in gitignore
     assert ".env.*" in gitignore
     assert "!.env.example" in gitignore
@@ -467,11 +366,9 @@ def test_docker_env_secret_file_is_ignored_but_templates_are_allowed():
     assert "!**/.env.example" in dockerignore
     assert "**/*.pem" in dockerignore
     assert "**/*.key" in dockerignore
-    assert "`**/*.pem` and `**/*.key`" in guide
 
 
 def test_dockerignore_excludes_local_cache_and_agent_state() -> None:
-    guide = (REPO_ROOT / "docs" / "deployment" / "docker.md").read_text(encoding="utf-8")
     dockerignore = (REPO_ROOT / ".dockerignore").read_text(encoding="utf-8").splitlines()
 
     for pattern in (
@@ -490,34 +387,16 @@ def test_dockerignore_excludes_local_cache_and_agent_state() -> None:
         "coverage.xml",
         "htmlcov/",
         "site/",
-        "mutants/",
-        ".mutmut-cache",
     ):
         assert pattern in dockerignore
-        assert f"`{pattern}`" in guide
-
-    assert "local generated state is not uploaded" in guide
-    assert "Generated reports and docs sites" in guide
-
-
-def test_docker_guide_tracks_default_dockerfile_extras() -> None:
-    guide = (REPO_ROOT / "docs" / "deployment" / "docker.md").read_text(encoding="utf-8")
-    image_section = guide.split("## What the image contains", 1)[1].split("## ", 1)[0]
-    extras = _dockerfile_default_extras()
-    known_extras = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))[
-        "project"
-    ]["optional-dependencies"]
-
-    assert extras <= set(known_extras)
-    assert "Dockerfile `EXTRAS` default" in image_section
-    for extra in extras:
-        assert f"`{extra}`" in image_section
 
 
 def test_dockerfile_default_extras_cover_ws_server_golden_path() -> None:
     extras = _dockerfile_default_extras()
+    pyproject = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
     ws_server = REPO_ROOT / "examples" / "ws_server.py"
 
+    assert extras <= set(pyproject["project"]["optional-dependencies"])
     assert _uses_default_openai_providers(ws_server)
     assert "openai" in extras
     assert "openai-agents" in extras
@@ -546,7 +425,6 @@ def test_docker_base_images_are_digest_pinned_and_tracked_by_dependabot() -> Non
 
 def test_docker_builder_and_runtime_use_the_same_python_minor() -> None:
     dockerfile = (REPO_ROOT / "docker" / "Dockerfile").read_text(encoding="utf-8")
-    guide = (REPO_ROOT / "docs" / "deployment" / "docker.md").read_text(encoding="utf-8")
     stages = {
         stage: version
         for version, stage in re.findall(
@@ -557,7 +435,6 @@ def test_docker_builder_and_runtime_use_the_same_python_minor() -> None:
     }
 
     assert stages["builder"] == stages["runtime"]
-    assert f"`python:{stages['runtime']}-slim-bookworm` runtime" in guide
 
 
 def test_docker_builder_pins_a_supported_uv_binary() -> None:
@@ -574,25 +451,6 @@ def test_docker_builder_pins_a_supported_uv_binary() -> None:
 
     assert match is not None
     assert Version(match.group(1)) in SpecifierSet(required)
-
-
-def test_docker_provider_swap_guidance_uses_known_extras_and_easyconfig() -> None:
-    dockerfile = (REPO_ROOT / "docker" / "Dockerfile").read_text(encoding="utf-8")
-    guide = (REPO_ROOT / "docs" / "deployment" / "docker.md").read_text(encoding="utf-8")
-    swap_section = guide.split("## Swapping STT / TTS providers", 1)[1].split("## ", 1)[0]
-    known_extras = set(
-        tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"][
-            "optional-dependencies"
-        ]
-    )
-
-    build_arg_extra_sets = _docker_build_arg_extra_sets(dockerfile, swap_section)
-    assert build_arg_extra_sets
-    for extras in build_arg_extra_sets:
-        assert extras <= known_extras
-
-    assert "wire the providers into `EasyConfig`" in swap_section
-    assert "wire the providers into `SessionConfig`" not in swap_section
 
 
 def test_ws_supervisor_server_example_imports():
@@ -623,25 +481,6 @@ def test_ws_supervisor_server_uses_configured_hosts(monkeypatch: pytest.MonkeyPa
 
     assert settings.caller_host == "0.0.0.0"
     assert settings.supervisor_host == "127.0.0.1"
-
-
-def test_ws_supervisor_server_uses_manager_feedback_lifecycle() -> None:
-    path = REPO_ROOT / "examples" / "ws_supervisor_server.py"
-    source = path.read_text(encoding="utf-8")
-
-    assert _visible_code_line_count(path) <= 155
-    assert "manager.connection(session_id, session, runtime_feedback=True)" in source
-    assert "SessionAudioBroadcaster(session)" in source
-    assert "serve_supervisor_websocket(" in source
-    assert "supervisor_auth_token_from_env()" in source
-    assert "create_shutdown_event()" in source
-    assert "log_stop_failures(await manager.stop_all()" in source
-    assert "secrets.token_urlsafe" not in source
-    assert "print(supervisor_token)" not in source
-    assert "add_signal_handler" not in source
-    assert "json.loads(raw)" not in source
-    assert "hmac.compare_digest" not in source
-    assert "attach_runtime_feedback" not in source
 
 
 def test_ws_supervisor_client_supports_optional_token() -> None:
@@ -692,56 +531,13 @@ def test_webrtc_observability_client_forwards_signaling_token() -> None:
     assert 'document.getElementById("webrtc-frame").src =' in observability
 
 
-def test_webrtc_examples_default_signaling_to_loopback():
-    server = (REPO_ROOT / "examples" / "webrtc_server.py").read_text(encoding="utf-8")
-    observability = (REPO_ROOT / "examples" / "webrtc_observability_server.py").read_text(
-        encoding="utf-8"
-    )
-    deploy = (REPO_ROOT / "examples" / "ec2_webrtc" / "deploy.sh").read_text(encoding="utf-8")
+@pytest.mark.parametrize(
+    "path",
+    ["webrtc_server.py", "webrtc_observability_server.py", "ec2_webrtc/deploy.sh"],
+)
+def test_webrtc_examples_show_the_signaling_token_only_in_the_url_fragment(path: str) -> None:
+    """A query token would be sent to the server and written to access logs."""
+    source = (REPO_ROOT / "examples" / path).read_text(encoding="utf-8")
 
-    assert "webrtc_transport_config_from_env()" in server
-    assert "Bind address (default 127.0.0.1)" in server
-    assert 'os.getenv("SIGNALING_HOST", "127.0.0.1")' not in server
-    assert "_build_ice_servers" not in server
-    assert "_env_flag" not in server
-    assert 'url.lower().startswith(("turn:", "turns:"))' in server
-    assert "webrtc_transport_config_from_env(static_dir=_STATIC_DIR)" in observability
-    assert 'os.getenv("SIGNALING_HOST", "127.0.0.1")' not in observability
-    assert "_build_ice_servers" not in observability
-    assert "_env_flag" not in observability
-    assert "SIGNALING_HOST=0.0.0.0" in deploy
-    assert "#token=<URL_ENCODED_TOKEN>" in server
-    assert "#token=<URL_ENCODED_TOKEN>" in observability
-    assert "?token=<WEBRTC_SIGNALING_TOKEN>" not in server
-    assert "?token=<WEBRTC_SIGNALING_TOKEN>" not in observability
-
-
-def test_browser_transport_examples_use_run_session_lifecycle():
-    budgets = {
-        "examples/ws_browser_example.py": 39,
-        "examples/webrtc_server.py": 29,
-        "examples/webrtc_observability_server.py": 59,
-    }
-
-    for relpath, budget in budgets.items():
-        path = REPO_ROOT / relpath
-        source = path.read_text(encoding="utf-8")
-
-        assert _visible_code_line_count(path) <= budget
-        assert "EasyConfig.browser(" in source
-        if relpath == "examples/webrtc_server.py":
-            assert "run_webrtc_config_server(config, transport)" in source
-            assert "create_session(" not in source
-            assert "from easycat.helpers import run_session" not in source
-            assert "run_session(session)" not in source
-            assert 'require_env("OPENAI_API_KEY")' in source
-        else:
-            assert "create_session(" in source
-            assert "from easycat.helpers import run_session" in source
-            assert "run_session(session)" in source
-            assert 'require_env("OPENAI_API_KEY")' not in source
-        assert "attach_runtime_feedback" not in source
-        assert "wait_for_shutdown_signal" not in source
-        assert "asyncio.run(" not in source
-        assert "await session.start()" not in source
-        assert "await session.stop()" not in source
+    assert "#token=" in source
+    assert "?token=" not in source

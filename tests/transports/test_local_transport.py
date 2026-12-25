@@ -5,11 +5,12 @@ from __future__ import annotations
 import asyncio
 import importlib
 import importlib.util
+from types import SimpleNamespace
 
 import pytest
 
 import easycat.transports.local as local_mod
-from easycat.audio_format import PCM16_MONO_24K, AudioChunk, AudioFormat
+from easycat.audio.format import PCM16_MONO_24K, AudioChunk, AudioFormat
 from easycat.events import EventBus
 from easycat.transports.local import LocalTransport, LocalTransportConfig
 
@@ -79,6 +80,25 @@ class TestLocalTransport:
 
         assert requested == ["sounddevice", "numpy"]
         assert not transport.is_connected
+
+    async def test_the_listener_is_there_while_the_devices_are_open(self, monkeypatch):
+        """The session waits for a listener before it says its greeting."""
+
+        class FakeStream:
+            def __init__(self, **_settings: object) -> None:
+                self.stop = self.start = self.close = lambda: None
+
+        fake_sounddevice = SimpleNamespace(InputStream=FakeStream, OutputStream=FakeStream)
+        modules = {"sounddevice": fake_sounddevice, "numpy": SimpleNamespace()}
+        monkeypatch.setattr(local_mod, "require_module", lambda name, **_kwargs: modules[name])
+        transport = LocalTransport()
+
+        await transport.connect()
+        await transport.wait_for_client(timeout=1)
+        await transport.disconnect()
+
+        with pytest.raises(TimeoutError):
+            await transport.wait_for_client(timeout=0.01)
 
     @pytest.mark.asyncio
     async def test_connect_rolls_back_input_when_output_start_fails(self, monkeypatch):
@@ -732,7 +752,7 @@ class TestLocalTransport:
     async def test_mic_queue_full_emits_inbound_queue_full(self):
         """Mic-queue overflow surfaces a TransportDegraded like other transports."""
         from easycat.events import TransportDegraded
-        from easycat.transports._base import _DEGRADED_INBOUND_QUEUE_FULL
+        from easycat.transports.base import _DEGRADED_INBOUND_QUEUE_FULL
 
         transport = LocalTransport(LocalTransportConfig(max_pending_in_chunks=1))
         bus = EventBus()

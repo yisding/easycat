@@ -16,7 +16,7 @@ flowchart LR
     TEST["write/select failing evidence"]
     CHANGE["implement coherent change"]
     FOCUSED["focused tests + lint"]
-    LANE["validation/guard lane"]
+    LANE["wider suite"]
     AUDIT["docs + compatibility audit"]
 
     REPORT --> TRACE --> CONTRACT --> TEST --> CHANGE --> FOCUSED --> LANE --> AUDIT
@@ -57,7 +57,7 @@ flowchart LR
 Open, in order:
 
 1. [`session/_audio_router.py`](../../src/easycat/session/_audio_router.py)
-2. [`turn_manager.py`](../../src/easycat/turn_manager.py)
+2. [`session/turn_manager.py`](../../src/easycat/session/turn_manager.py)
 3. [`session/_stt_committer.py`](../../src/easycat/session/_stt_committer.py)
 4. [`session/_turn_runner.py`](../../src/easycat/session/_turn_runner.py)
 
@@ -69,7 +69,7 @@ records. Determine whether the wrong evidence entered at VAD, segment commit,
 endpoint policy, or stale generation.
 
 Add the smallest deterministic case to
-[`tests/turns/test_turn_manager.py`](../../tests/turns/test_turn_manager.py) or
+[`tests/session/test_turn_manager.py`](../../tests/session/test_turn_manager.py) or
 [`tests/session/test_stt_committer.py`](../../tests/session/test_stt_committer.py).
 Use a full pipeline test only if the failure depends on collaborator
 interaction.
@@ -77,8 +77,8 @@ interaction.
 ### Verify
 
 ```bash
-uv run pytest tests/turns/test_turn_manager.py tests/session/test_stt_committer.py
-uv run easycat validate quick
+uv run pytest tests/session/test_turn_manager.py tests/session/test_stt_committer.py
+just test-fast
 ```
 
 Do not begin by increasing `end_of_turn_silence_ms`; timing may only hide a
@@ -121,25 +121,19 @@ Implementation files:
 - [`session/_journal_sink.py`](../../src/easycat/session/_journal_sink.py)
   when durable mirroring is required;
 - [`docs/reference/events.md`](../reference/events.md); and
-- the public-export parity points. Every `Event` subclass defined in
-  `events.py` must appear in `ALL_EVENTS` (usually through its group tuple)
-  and be a top-level `easycat` export, so update
-  [`_public_api.py`](../../src/easycat/_public_api.py), the `TYPE_CHECKING`
-  block in [`__init__.py`](../../src/easycat/__init__.py),
-  `PUBLIC_API_SNAPSHOT` in
-  [`tests/test_public_api.py`](../../tests/test_public_api.py), and the Events
-  list in [`docs/public-api.md`](../public-api.md). A signal that should not be
-  public belongs outside `events.py`, for example as a journal record (§10.8).
+- `ALL_EVENTS` in the same file, usually through the tuple of its group. Every
+  `Event` subclass in `events.py` is public and belongs there. A signal that
+  should not be public belongs outside `events.py`, for example as a journal
+  record (§10.8).
 
 Tests:
 
 - [`tests/events/test_events.py`](../../tests/events/test_events.py)
 - [`tests/session/test_journal_sink.py`](../../tests/session/test_journal_sink.py)
-- [`tests/test_public_api.py`](../../tests/test_public_api.py)
-- `tests/docs/test_route_contracts.py::test_events_reference_tracks_public_event_types`
+- `tests/docs/test_reference_sync.py::test_events_reference_tracks_public_event_types`
 - one behavior test at the actual emitter.
 
-Finish with `just guard-docs`.
+Finish with `uv run pytest tests/docs tests/events`.
 
 Preserve defaults on added dataclass fields when compatibility permits.
 Provider normal streams should add `STTEvent`/`TTSEvent` metadata rather than
@@ -149,9 +143,8 @@ emitting the new public event themselves.
 
 ### Implement
 
-1. Add one provider module with a typed config dataclass, then add that config
-   to the built-in `STTConfig` or `TTSConfig` typing union in its factory.
-2. Implement the protocol and `version_info()`.
+1. Add one provider module with a typed config dataclass.
+2. Implement the protocol, and `version_info()` for a built-in provider.
 3. Normalize all outputs to `STTEvent` or `TTSEvent`.
 4. Implement prompt cancellation and resource teardown.
 5. Publish provider failures through the injected bus without awaiting app
@@ -162,8 +155,9 @@ emitting the new public event themselves.
 Add one `ProviderSpec` in
 [`stt/factory.py`](../../src/easycat/stt/factory.py) or
 [`tts/factory.py`](../../src/easycat/tts/factory.py). Include credential env,
-API domains, probe module, capabilities, and a non-empty install-extra name;
-the catalog contract tests reject a spec without one. Two registration points
+API domains, a probe URL for `easycat doctor`, capabilities, and an
+install-extra name; the catalog contract tests reject a built-in spec without
+them. Two registration points
 live outside the catalog:
 
 - declare that install extra in `pyproject.toml`
@@ -182,7 +176,7 @@ flowchart LR
     SPEC["ProviderSpec"]
     FACTORY["create/parse"]
     DOCTOR["doctor"]
-    SCAFFOLD["scaffold/planner"]
+    SCAFFOLD["scaffold"]
     REDACTION["domain redaction"]
     CONTRACT["contract matrix"]
 
@@ -208,8 +202,7 @@ Follow the in-tree checklist in
 (pip-installed) providers. Then run:
 
 ```bash
-just guard-contracts
-uv run easycat validate contracts
+just test-contracts
 ```
 
 Do not add parallel provider tables to doctor, scaffolding, or redaction.
@@ -222,7 +215,7 @@ support the behavior.
 If optional:
 
 1. define a narrow runtime-checkable capability protocol or helper in
-   [`runtime/capabilities.py`](../../src/easycat/runtime/capabilities.py);
+   [`providers.py`](../../src/easycat/providers.py);
 2. make absence a documented no-op or conservative fallback;
 3. use it at one central orchestration boundary;
 4. add a fake with and without the capability; and
@@ -243,8 +236,8 @@ Classify the change:
 | segment finalization | `STTCommitter` |
 | semantic endpoint scoring | smart-turn provider + `TurnStage` |
 | transcript-to-agent transition | `TurnRunner` |
-| barge-in cutoff | Session + `CancelOrchestrator` (signal fan-out, interruption-mode policy, journaling) |
-| interruption history application | `TurnRunner` via `session/interruption.py` |
+| barge-in cutoff | `Session._begin_barge_in` |
+| interruption mode, history application, and journaling | `TurnRunner` via `session/interruption.py` |
 
 ### Required evidence
 
@@ -277,7 +270,7 @@ A new collaborator is warranted when a coherent concern has:
 flowchart TD
     CLASS["new focused collaborator"]
     WIRING["extend SessionWiringContext\nif live session access is needed"]
-    BUILD["construct in _builder.py"]
+    BUILD["construct in _components.py"]
     COMP["add to SessionComponents"]
     UNPACK["assign in Session._unpack"]
     LIFE["start/stop/cancel ownership"]
@@ -308,9 +301,9 @@ instead of a collaborator.
 
 ### Keep producers and consumers aligned
 
-Put shared names in [`runtime/records.py`](../../src/easycat/runtime/records.py)
+Put shared names in [`journal/records.py`](../../src/easycat/journal/records.py)
 and validation in
-[`runtime/record_contracts.py`](../../src/easycat/runtime/record_contracts.py).
+[`journal/record_contracts.py`](../../src/easycat/journal/record_contracts.py).
 Update:
 
 - the producer;
@@ -319,8 +312,7 @@ Update:
 - [`docs/reference/journal-records.md`](../reference/journal-records.md); and
 - schema, old-bundle, and projection tests.
 
-Run focused runtime/debug tests and `just guard-ops` when operator
-interpretation changes.
+Run `uv run pytest tests/journal tests/bundles tests/debugger tests/observability`.
 
 ## 10.9 Recipe: Change Playback or Interruption Accounting
 
@@ -341,10 +333,10 @@ flowchart LR
 Inspect:
 
 - [`session/_audio_router.py`](../../src/easycat/session/_audio_router.py)
-- [`_turn_context.py`](../../src/easycat/_turn_context.py)
+- [`session/_turn_context.py`](../../src/easycat/session/_turn_context.py)
 - [`session/interruption.py`](../../src/easycat/session/interruption.py)
 - [`session/_turn_runner.py`](../../src/easycat/session/_turn_runner.py)
-- [`session/_cancel_orchestrator.py`](../../src/easycat/session/_cancel_orchestrator.py)
+- [`session/_session.py`](../../src/easycat/session/_session.py)
 
 Test direct transports, delivery-reporting buffered transports, fresh and
 stale marks, no-mark fallback, queue flush, bounded send-log eviction, and
@@ -381,7 +373,7 @@ copying an example loop. Add socket, auth, capacity, startup-failure, normal
 disconnect, and shutdown tests, then run:
 
 ```bash
-uv run easycat validate socket
+just test-socket
 ```
 
 ## 10.11 Recipe: Promote a Production Failure
@@ -396,7 +388,7 @@ uv run easycat validate socket
    ```
 
 5. Store only a redacted/minimized fixture appropriate for the repository.
-6. Load it with [`easycat.debug.testing`](../../src/easycat/debug/testing.py).
+6. Load it with [`easycat.testing`](../../src/easycat/testing/turns.py).
 7. Assert the failing record sequence, transcript, tool call, or latency.
 8. Add a smaller unit/property test too when the root cause can be isolated.
 
@@ -419,15 +411,17 @@ a full provider integration.
 
 For a top-level addition:
 
-1. justify why common application code needs the name;
-2. add it to [`_public_api.py`](../../src/easycat/_public_api.py);
+1. justify it: the top level has the app, the session, and the settings types that
+   a `VoiceApp` field takes, and everything else stays in its module;
+2. add it to the table of [`__init__.py`](../../src/easycat/__init__.py), which the
+   interpreter reads;
 3. keep the target module import-light;
-4. update TYPE_CHECKING imports in
-   [`__init__.py`](../../src/easycat/__init__.py);
+4. add `from module import Name as Name` to the `TYPE_CHECKING` imports in the same
+   file, which editors read;
 5. update [`docs/public-api.md`](../public-api.md);
 6. update the snapshot/lazy import assertions in
    [`tests/test_public_api.py`](../../tests/test_public_api.py); and
-7. run `just guard-docs`.
+7. run `uv run pytest tests/test_public_api.py tests/docs`.
 
 For removal, design a deprecation and migration. Moving a name to a submodule
 without that path is still a breaking removal.
@@ -435,34 +429,17 @@ without that path is still a breaking removal.
 For a new extension surface that is too specialized for top-level import,
 document and test the submodule contract instead.
 
-## 10.13 Recipe: Add a Documentation Route
+## 10.13 Recipe: Add a Documentation Page
 
-1. Write the maintained page and link it from
-   [`docs/README.md`](../README.md).
-2. Register the page in the intended order and nesting under `nav` in
+1. Write the page and link it from [`docs/README.md`](../README.md).
+2. Register it in the intended order and nesting under `nav` in
    [`mkdocs.yml`](../../mkdocs.yml).
-3. Add one route entry in
-   [`cli/docs.py`](../../src/easycat/cli/docs.py) with unique label/path,
-   audience, Diátaxis category, useful description, and valid commands.
-4. Add focused route-contract assertions when commands must track another
-   source.
-5. Regenerate:
+3. Verify:
 
    ```bash
-   uv run python scripts/regen_llms_txt.py
+   uv run pytest tests/docs tests/test_markdown_links.py
+   just docs
    ```
-
-6. Verify:
-
-   ```bash
-   uv run easycat docs --audience maintainers
-   uv run python scripts/regen_llms_txt.py --check
-   uv run --group docs mkdocs build --strict
-   just guard-docs
-   ```
-
-Do not insert the route where it breaks the intentionally tested primary
-reader prefix/suffix order.
 
 ## 10.14 Recipe: Prepare a Pull Request
 
@@ -471,7 +448,7 @@ Before declaring completion:
 1. inspect the diff and unrelated worktree changes;
 2. run formatting and lint;
 3. run focused tests that demonstrate the changed contract;
-4. run the appropriate guard and validation lane;
+4. run `just check`;
 5. regenerate checked-in outputs;
 6. review local Markdown links and public/persisted compatibility;
 7. state problem, solution, and test evidence in the PR; and
@@ -483,9 +460,8 @@ uv run ruff check .
 just check
 ```
 
-`just check` is the broad pre-PR gauntlet, not a substitute for the
-change-specific lane when contracts, sockets, stress, live providers, or
-release packaging are in scope.
+`just check` runs everything that needs no credentials. Live providers and
+release packaging need their own runs.
 
 ## 10.15 Final Maintainer Exercise
 
@@ -496,7 +472,7 @@ Choose one recent bug fix and produce a one-page change brief:
 - the data, control, and evidence-plane path;
 - the first stale-state boundary;
 - the focused test that would fail before the fix;
-- the validation lane;
+- the tests to run;
 - the public/persisted/documentation compatibility surfaces; and
 - the journal records that would prove correct behavior in production.
 

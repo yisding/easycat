@@ -6,51 +6,51 @@ from tests.observability._observability_helpers import (
     _make_run_ctx,
     _make_turn_ctx,
     asyncio,
-    observability,
     pytest,
+    telemetry,
 )
 
 
 def test_observability_is_noop_without_otel(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(observability, "_get_tracer", lambda: None)
-    monkeypatch.setattr(observability, "_get_meter", lambda: None)
+    monkeypatch.setattr(telemetry, "_get_tracer", lambda: None)
+    monkeypatch.setattr(telemetry, "_get_meter", lambda: None)
 
-    with observability.span("easycat.session", {"easycat.surface": "agent_bridge"}):
+    with telemetry.span("easycat.session", {"easycat.surface": "agent_bridge"}):
         pass
-    observability.record_histogram(
+    telemetry.record_histogram(
         "easycat.stage.latency",
         0.05,
         {"easycat.stage": "stt", "easycat.result": "pass"},
     )
-    observability.increment_counter("easycat.turns.total", attributes={"easycat.result": "pass"})
-    observability.observe_gauge("easycat.queue.depth", 3, {"easycat.stage": "tts"})
+    telemetry.increment_counter("easycat.turns.total", attributes={"easycat.result": "pass"})
+    telemetry.observe_gauge("easycat.queue.depth", 3, {"easycat.stage": "tts"})
 
 
 def test_no_sdk_path_validates_without_materializing_attributes(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(observability, "_get_tracer", lambda: None)
-    monkeypatch.setattr(observability, "_get_meter", lambda: None)
+    monkeypatch.setattr(telemetry, "_get_tracer", lambda: None)
+    monkeypatch.setattr(telemetry, "_get_meter", lambda: None)
     monkeypatch.setattr(
-        observability,
+        telemetry,
         "sanitize_attributes",
         lambda *args, **kwargs: pytest.fail("no exporter payload should be built"),
     )
 
-    with observability.span("easycat.agent.invoke", {"easycat.stage": "agent"}):
+    with telemetry.span("easycat.agent.invoke", {"easycat.stage": "agent"}):
         pass
-    observability.record_histogram(
+    telemetry.record_histogram(
         "easycat.stage.latency",
         0.01,
         {"easycat.stage": "agent", "easycat.result": "pass"},
     )
-    observability.observe_gauge("easycat.queue.depth", 1, {"easycat.stage": "tts"})
+    telemetry.observe_gauge("easycat.queue.depth", 1, {"easycat.stage": "tts"})
 
     with pytest.raises(ValueError, match="forbidden observability attribute: raw_text"):  # noqa: SIM117 nested scopes clarify setup and cleanup
-        with observability.span("easycat.agent.invoke", {"raw_text": "secret"}):
+        with telemetry.span("easycat.agent.invoke", {"raw_text": "secret"}):
             pass
     with pytest.raises(ValueError, match="unsupported observability attribute: unknown"):
-        observability.increment_counter("easycat.turns.total", attributes={"unknown": "x"})
+        telemetry.increment_counter("easycat.turns.total", attributes={"unknown": "x"})
 
 
 def test_opentelemetry_handles_are_cached(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -65,13 +65,13 @@ def test_opentelemetry_handles_are_cached(monkeypatch: pytest.MonkeyPatch) -> No
     def get_meter(name: str) -> object:
         nonlocal meter_lookups
         meter_lookups += 1
-        assert name == observability.INSTRUMENTATION_NAME
+        assert name == telemetry.INSTRUMENTATION_NAME
         return meter
 
     def get_tracer(name: str) -> object:
         nonlocal tracer_lookups
         tracer_lookups += 1
-        assert name == observability.INSTRUMENTATION_NAME
+        assert name == telemetry.INSTRUMENTATION_NAME
         return tracer
 
     package = ModuleType("opentelemetry")
@@ -85,10 +85,10 @@ def test_opentelemetry_handles_are_cached(monkeypatch: pytest.MonkeyPatch) -> No
     monkeypatch.setitem(sys.modules, "opentelemetry.metrics", metrics)
     monkeypatch.setitem(sys.modules, "opentelemetry.trace", trace)
 
-    assert observability._get_meter() is meter
-    assert observability._get_meter() is meter
-    assert observability._get_tracer() is tracer
-    assert observability._get_tracer() is tracer
+    assert telemetry._get_meter() is meter
+    assert telemetry._get_meter() is meter
+    assert telemetry._get_tracer() is tracer
+    assert telemetry._get_tracer() is tracer
     assert meter_lookups == 1
     assert tracer_lookups == 1
 
@@ -100,26 +100,26 @@ def test_opentelemetry_handles_cache_missing_package(monkeypatch: pytest.MonkeyP
     monkeypatch.setitem(sys.modules, "opentelemetry.metrics", None)
     monkeypatch.setitem(sys.modules, "opentelemetry.trace", None)
 
-    assert observability._get_meter() is None
-    assert observability._get_meter() is None
-    assert observability._get_tracer() is None
-    assert observability._get_tracer() is None
-    assert observability._get_meter.cache_info().misses == 1
-    assert observability._get_meter.cache_info().hits == 1
-    assert observability._get_tracer.cache_info().misses == 1
-    assert observability._get_tracer.cache_info().hits == 1
+    assert telemetry._get_meter() is None
+    assert telemetry._get_meter() is None
+    assert telemetry._get_tracer() is None
+    assert telemetry._get_tracer() is None
+    assert telemetry._get_meter.cache_info().misses == 1
+    assert telemetry._get_meter.cache_info().hits == 1
+    assert telemetry._get_tracer.cache_info().misses == 1
+    assert telemetry._get_tracer.cache_info().hits == 1
 
 
 def test_observable_gauge_uses_callback_contract(monkeypatch: pytest.MonkeyPatch) -> None:
     meter = _FakeMeter()
-    monkeypatch.setattr(observability, "_get_meter", lambda: meter)
+    monkeypatch.setattr(telemetry, "_get_meter", lambda: meter)
     monkeypatch.setattr(
-        observability,
+        telemetry,
         "_make_observation",
         lambda value, attributes: (value, attributes),
     )
 
-    observability.observe_gauge("easycat.queue.depth", 7, {"easycat.stage": "transport"})
+    telemetry.observe_gauge("easycat.queue.depth", 7, {"easycat.stage": "transport"})
 
     gauge = meter.gauges["easycat.queue.depth"]
     assert not hasattr(gauge, "observe")
@@ -128,15 +128,15 @@ def test_observable_gauge_uses_callback_contract(monkeypatch: pytest.MonkeyPatch
 
 @pytest.mark.asyncio
 async def test_text_turn_emits_session_and_agent_spans(monkeypatch: pytest.MonkeyPatch) -> None:
-    from easycat import create_text_session
+    from easycat.config import create_text_session
 
     class Agent:
         async def run(self, text: str) -> str:
             return f"echo: {text}"
 
     tracer = _FakeTracer()
-    monkeypatch.setattr(observability, "_get_tracer", lambda: tracer)
-    monkeypatch.setattr(observability, "_get_meter", lambda: None)
+    monkeypatch.setattr(telemetry, "_get_tracer", lambda: tracer)
+    monkeypatch.setattr(telemetry, "_get_meter", lambda: None)
     session = create_text_session(agent=Agent(), debug="off")
 
     result = await session.send_text("hello")
@@ -151,17 +151,17 @@ async def test_text_turn_emits_session_and_agent_spans(monkeypatch: pytest.Monke
 
 @pytest.mark.asyncio
 async def test_text_turn_emits_turn_metrics(monkeypatch: pytest.MonkeyPatch) -> None:
-    from easycat import create_text_session
+    from easycat.config import create_text_session
 
     class Agent:
         async def run(self, text: str) -> str:
             return f"echo: {text}"
 
     meter = _FakeMeter()
-    monkeypatch.setattr(observability, "_get_tracer", lambda: None)
-    monkeypatch.setattr(observability, "_get_meter", lambda: meter)
+    monkeypatch.setattr(telemetry, "_get_tracer", lambda: None)
+    monkeypatch.setattr(telemetry, "_get_meter", lambda: meter)
     monkeypatch.setattr(
-        observability,
+        telemetry,
         "_make_observation",
         lambda value, attributes: (value, attributes),
     )
@@ -180,13 +180,13 @@ async def test_text_turn_emits_turn_metrics(monkeypatch: pytest.MonkeyPatch) -> 
 async def test_audio_queue_emits_drop_counter_and_depth_gauge(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from easycat._bounded_queue import BoundedAudioQueue, DropPolicy
-    from easycat.audio_format import PCM16_MONO_16K, AudioChunk
+    from easycat.audio.format import PCM16_MONO_16K, AudioChunk
+    from easycat.audio.queue import BoundedAudioQueue, DropPolicy
 
     meter = _FakeMeter()
-    monkeypatch.setattr(observability, "_get_meter", lambda: meter)
+    monkeypatch.setattr(telemetry, "_get_meter", lambda: meter)
     monkeypatch.setattr(
-        observability,
+        telemetry,
         "_make_observation",
         lambda value, attributes: (value, attributes),
     )
@@ -206,13 +206,13 @@ async def test_audio_queue_emits_drop_counter_and_depth_gauge(
 async def test_audio_queue_refreshes_depth_after_block_put_and_close(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from easycat._bounded_queue import BoundedAudioQueue, DropPolicy
-    from easycat.audio_format import PCM16_MONO_16K, AudioChunk
+    from easycat.audio.format import PCM16_MONO_16K, AudioChunk
+    from easycat.audio.queue import BoundedAudioQueue, DropPolicy
 
     meter = _FakeMeter()
-    monkeypatch.setattr(observability, "_get_meter", lambda: meter)
+    monkeypatch.setattr(telemetry, "_get_meter", lambda: meter)
     monkeypatch.setattr(
-        observability,
+        telemetry,
         "_make_observation",
         lambda value, attributes: (value, attributes),
     )
@@ -233,50 +233,22 @@ async def test_audio_queue_refreshes_depth_after_block_put_and_close(
     assert meter.gauges["easycat.queue.depth"].collect() == [(0, {"easycat.stage": "audio_queue"})]
 
 
-def test_metric_definitions_match_validation_reference() -> None:
-    assert observability.METRIC_DEFINITIONS == {
-        "easycat.turn.latency": "histogram",
-        "easycat.stage.latency": "histogram",
-        "easycat.journal.append.latency": "histogram",
-        "easycat.sessions.active": "observable_gauge",
-        "easycat.turns.total": "counter",
-        "easycat.audio.bytes.total": "counter",
-        "easycat.audio.frames.total": "counter",
-        "easycat.provider.errors.total": "counter",
-        "easycat.session.errors.total": "counter",
-        "easycat.transport.disconnects.total": "counter",
-        "easycat.validation.failures.total": "counter",
-        "easycat.queue.depth": "observable_gauge",
-        "easycat.queue.dropped.total": "counter",
-        "easycat.event_loop.lag": "histogram",
-        "easycat.journal.degraded": "observable_gauge",
-        "easycat.interruption.total": "counter",
-        "easycat.interruption.cutoff_latency": "histogram",
-        "easycat.server.requests.total": "counter",
-        "easycat.server.request.duration": "histogram",
-        "easycat.server.sessions.rejected.total": "counter",
-        "easycat.server.connections.active": "observable_gauge",
-        "easycat.server.draining": "observable_gauge",
-    }
-
-
 @pytest.mark.asyncio
 async def test_interruption_emits_counter_with_surface_attribute(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from easycat.events import EventBus, Interruption
-    from easycat.runtime import InMemoryRingBuffer
+    from easycat.journal import InMemoryRingBuffer
     from easycat.session._journal_sink import SessionJournalSink
 
     meter = _FakeMeter()
-    monkeypatch.setattr(observability, "_get_tracer", lambda: None)
-    monkeypatch.setattr(observability, "_get_meter", lambda: meter)
+    monkeypatch.setattr(telemetry, "_get_tracer", lambda: None)
+    monkeypatch.setattr(telemetry, "_get_meter", lambda: meter)
 
     bus = EventBus()
     sink = SessionJournalSink(
         event_bus=bus,
         journal=InMemoryRingBuffer(),
-        artifact_store=None,
         session_id="session-a",
         current_turn_id=lambda turn_id=None: turn_id,
     )
@@ -292,7 +264,7 @@ async def test_interruption_emits_counter_with_surface_attribute(
 async def test_transport_send_span_and_audio_counters_emit(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from easycat.stages.transport import TransportStage
+    from easycat.session._stages.transport import TransportStage
 
     class _StubTransport:
         async def send_audio(self, chunk):
@@ -300,8 +272,8 @@ async def test_transport_send_span_and_audio_counters_emit(
 
     tracer = _FakeTracer()
     meter = _FakeMeter()
-    monkeypatch.setattr(observability, "_get_tracer", lambda: tracer)
-    monkeypatch.setattr(observability, "_get_meter", lambda: meter)
+    monkeypatch.setattr(telemetry, "_get_tracer", lambda: tracer)
+    monkeypatch.setattr(telemetry, "_get_meter", lambda: meter)
 
     stage = TransportStage(_StubTransport())
     payload = b"\x01\x02\x03\x04"
@@ -324,13 +296,13 @@ async def test_transport_send_span_and_audio_counters_emit(
 async def test_transport_drop_is_tagged_in_stage_latency(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from easycat.audio_format import PCM16_MONO_16K, AudioChunk
-    from easycat.stages.transport import TransportStage
+    from easycat.audio.format import PCM16_MONO_16K, AudioChunk
+    from easycat.session._stages.transport import TransportStage
     from tests._fakes import FakeTransport
 
     meter = _FakeMeter()
-    monkeypatch.setattr(observability, "_get_tracer", lambda: None)
-    monkeypatch.setattr(observability, "_get_meter", lambda: meter)
+    monkeypatch.setattr(telemetry, "_get_tracer", lambda: None)
+    monkeypatch.setattr(telemetry, "_get_meter", lambda: meter)
 
     stage = TransportStage(FakeTransport(accepted=False))
     chunk = AudioChunk(data=b"\x00\x00", format=PCM16_MONO_16K)
@@ -347,32 +319,32 @@ async def test_transport_drop_is_tagged_in_stage_latency(
 async def test_transport_send_validates_span_without_otel(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from easycat.stages.transport import TransportStage
+    from easycat.session._stages.transport import TransportStage
 
     class _StubTransport:
         async def send_audio(self, chunk):
             return True
 
-    monkeypatch.setattr(observability, "_get_tracer", lambda: None)
-    monkeypatch.setattr(observability, "_get_meter", lambda: None)
+    monkeypatch.setattr(telemetry, "_get_tracer", lambda: None)
+    monkeypatch.setattr(telemetry, "_get_meter", lambda: None)
     monkeypatch.setattr(
-        observability,
+        telemetry,
         "increment_counter",
         lambda *args, **kwargs: pytest.fail("unavailable metrics must be skipped"),
     )
     monkeypatch.setattr(
-        observability,
+        telemetry,
         "record_histogram",
         lambda *args, **kwargs: pytest.fail("unavailable metrics must be skipped"),
     )
-    original_span = observability.span
+    original_span = telemetry.span
     calls: list[tuple[str, dict[str, str]]] = []
 
     def _recording_span(name: str, attributes: dict[str, str]):
         calls.append((name, attributes))
         return original_span(name, attributes)
 
-    monkeypatch.setattr(observability, "span", _recording_span)
+    monkeypatch.setattr(telemetry, "span", _recording_span)
 
     stage = TransportStage(_StubTransport())
     assert await stage.execute(b"\x00\x00", _make_run_ctx(), _make_turn_ctx()) is True
@@ -388,7 +360,7 @@ async def test_transport_send_validates_span_without_otel(
 async def test_transport_send_error_increments_provider_errors_counter(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from easycat.stages.transport import TransportStage
+    from easycat.session._stages.transport import TransportStage
 
     class _BrokenTransport:
         async def send_audio(self, chunk):
@@ -396,8 +368,8 @@ async def test_transport_send_error_increments_provider_errors_counter(
 
     tracer = _FakeTracer()
     meter = _FakeMeter()
-    monkeypatch.setattr(observability, "_get_tracer", lambda: tracer)
-    monkeypatch.setattr(observability, "_get_meter", lambda: meter)
+    monkeypatch.setattr(telemetry, "_get_tracer", lambda: tracer)
+    monkeypatch.setattr(telemetry, "_get_meter", lambda: meter)
 
     stage = TransportStage(_BrokenTransport())
     with pytest.raises(RuntimeError, match="boom"):
@@ -418,8 +390,8 @@ async def test_transport_send_error_increments_provider_errors_counter(
 
 @pytest.mark.asyncio
 async def test_vad_detect_span_emits(monkeypatch: pytest.MonkeyPatch) -> None:
-    from easycat.audio_format import PCM16_MONO_16K, AudioChunk
-    from easycat.stages.vad import VADStage
+    from easycat.audio.format import PCM16_MONO_16K, AudioChunk
+    from easycat.session._stages.vad import VADStage
 
     class _StubVAD:
         async def process(self, chunk):
@@ -427,8 +399,8 @@ async def test_vad_detect_span_emits(monkeypatch: pytest.MonkeyPatch) -> None:
                 yield None
 
     tracer = _FakeTracer()
-    monkeypatch.setattr(observability, "_get_tracer", lambda: tracer)
-    monkeypatch.setattr(observability, "_get_meter", lambda: _FakeMeter())
+    monkeypatch.setattr(telemetry, "_get_tracer", lambda: tracer)
+    monkeypatch.setattr(telemetry, "_get_meter", lambda: _FakeMeter())
 
     stage = VADStage(_StubVAD())
     chunk = AudioChunk(data=b"\x00\x00\x00\x00", format=PCM16_MONO_16K)
@@ -445,8 +417,8 @@ async def test_vad_detect_span_emits(monkeypatch: pytest.MonkeyPatch) -> None:
 async def test_vad_error_increments_provider_errors_counter(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from easycat.audio_format import PCM16_MONO_16K, AudioChunk
-    from easycat.stages.vad import VADStage
+    from easycat.audio.format import PCM16_MONO_16K, AudioChunk
+    from easycat.session._stages.vad import VADStage
 
     class _BrokenVAD:
         async def process(self, chunk):
@@ -454,9 +426,9 @@ async def test_vad_error_increments_provider_errors_counter(
             if False:
                 yield None
 
-    monkeypatch.setattr(observability, "_get_tracer", lambda: _FakeTracer())
+    monkeypatch.setattr(telemetry, "_get_tracer", lambda: _FakeTracer())
     meter = _FakeMeter()
-    monkeypatch.setattr(observability, "_get_meter", lambda: meter)
+    monkeypatch.setattr(telemetry, "_get_meter", lambda: meter)
 
     stage = VADStage(_BrokenVAD())
     chunk = AudioChunk(data=b"\x00\x00", format=PCM16_MONO_16K)
@@ -484,12 +456,10 @@ async def test_audio_stage_attributes_error_to_failed_component(
 
     The echo canceller runs before the noise reducer; when it raises, the
     ``easycat.provider`` counter attribute must name the echo canceller
-    (not ``self._provider``, the noise reducer). This locks the
-    ``record_stage_failure(provider=error_provider)`` threading after the
-    stage-wrapper consolidation.
+    (not ``self._provider``, the noise reducer).
     """
-    from easycat.audio_format import PCM16_MONO_16K, AudioChunk
-    from easycat.stages.audio import AudioStage
+    from easycat.audio.format import PCM16_MONO_16K, AudioChunk
+    from easycat.session._stages.audio import AudioStage
 
     class _StubNR:
         async def process(self, chunk):
@@ -499,9 +469,9 @@ async def test_audio_stage_attributes_error_to_failed_component(
         async def process(self, chunk):
             raise ValueError("aec-bad")
 
-    monkeypatch.setattr(observability, "_get_tracer", lambda: _FakeTracer())
+    monkeypatch.setattr(telemetry, "_get_tracer", lambda: _FakeTracer())
     meter = _FakeMeter()
-    monkeypatch.setattr(observability, "_get_meter", lambda: meter)
+    monkeypatch.setattr(telemetry, "_get_meter", lambda: meter)
 
     stage = AudioStage(_StubNR(), echo_canceller=_BrokenEcho())
     chunk = AudioChunk(data=b"\x00\x00", format=PCM16_MONO_16K)
@@ -525,15 +495,15 @@ async def test_audio_stage_attributes_error_to_failed_component(
 async def test_stt_error_increments_provider_errors_counter(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from easycat.stages.stt import STTStage
+    from easycat.session._stages.stt import STTStage
 
     class _BrokenSTT:
         async def send_audio(self, chunk):
             raise RuntimeError("stt-down")
 
-    monkeypatch.setattr(observability, "_get_tracer", lambda: _FakeTracer())
+    monkeypatch.setattr(telemetry, "_get_tracer", lambda: _FakeTracer())
     meter = _FakeMeter()
-    monkeypatch.setattr(observability, "_get_meter", lambda: meter)
+    monkeypatch.setattr(telemetry, "_get_meter", lambda: meter)
 
     stage = STTStage(_BrokenSTT())
     with pytest.raises(RuntimeError, match="stt-down"):
@@ -556,15 +526,15 @@ async def test_stt_error_increments_provider_errors_counter(
 async def test_agent_error_increments_provider_errors_counter(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from easycat.stages.agent import AgentStage
+    from easycat.session._stages.agent import AgentStage
 
     class _BrokenAgent:
         async def run(self, text):
             raise RuntimeError("agent-down")
 
-    monkeypatch.setattr(observability, "_get_tracer", lambda: _FakeTracer())
+    monkeypatch.setattr(telemetry, "_get_tracer", lambda: _FakeTracer())
     meter = _FakeMeter()
-    monkeypatch.setattr(observability, "_get_meter", lambda: meter)
+    monkeypatch.setattr(telemetry, "_get_meter", lambda: meter)
 
     stage = AgentStage(_BrokenAgent())
     with pytest.raises(RuntimeError, match="agent-down"):
@@ -582,75 +552,16 @@ async def test_agent_error_increments_provider_errors_counter(
 
 
 @pytest.mark.asyncio
-async def test_transport_receive_span_and_audio_counters_emit(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """The audio router wraps inbound chunks in a transport.receive span."""
-    from easycat.audio_format import PCM16_MONO_16K, AudioChunk
-
-    tracer = _FakeTracer()
-    meter = _FakeMeter()
-    monkeypatch.setattr(observability, "_get_tracer", lambda: tracer)
-    monkeypatch.setattr(observability, "_get_meter", lambda: meter)
-
-    chunk = AudioChunk(data=b"\x00\x00\x00\x00", format=PCM16_MONO_16K)
-    # Simulate the wrap directly: the router code is too entangled with
-    # transport/turn-manager state to drive end-to-end here.  We instead
-    # exercise the exact emission pattern the router uses.
-    with observability.span("easycat.transport.receive", {"easycat.surface": "stt"}):
-        observability.increment_counter(
-            "easycat.audio.bytes.total",
-            value=len(chunk.data),
-            attributes={"easycat.surface": "stt"},
-        )
-        observability.increment_counter(
-            "easycat.audio.frames.total",
-            attributes={"easycat.surface": "stt"},
-        )
-
-    assert ("easycat.transport.receive", {"easycat.surface": "stt"}) in tracer.started
-    assert meter.counters["easycat.audio.bytes.total"].adds == [(4, {"easycat.surface": "stt"})]
-    assert meter.counters["easycat.audio.frames.total"].adds == [(1, {"easycat.surface": "stt"})]
-
-
-@pytest.mark.asyncio
-async def test_audio_router_source_has_transport_receive_wiring() -> None:
-    """The audio router source emits the transport.receive span around
-    the inbound chunk-processing block.
-
-    This is a structural assertion: end-to-end wiring through
-    ``AudioRouter`` is exercised by the broader integration suite; here
-    we just guard the literal source-level invariant so a refactor that
-    drops the span gets caught.
-    """
-    import inspect
-
-    from easycat.session import _audio_router
-
-    # The inbound receive loop is split across ``_run_pipeline`` (the
-    # transport iteration) and ``_process_chunk`` (per-chunk handling), so
-    # inspect both. Match on the span name rather than exact indentation so
-    # a reformat of the ``with`` block doesn't spuriously fail this guard.
-    src = inspect.getsource(_audio_router.AudioRouter._run_pipeline) + inspect.getsource(
-        _audio_router.AudioRouter._process_chunk
-    )
-    assert "observability.span(" in src
-    assert '"easycat.transport.receive"' in src
-    assert '"easycat.audio.bytes.total"' in src
-    assert '"easycat.audio.frames.total"' in src
-
-
-@pytest.mark.asyncio
 async def test_turn_commit_span_emits_on_text_turn(monkeypatch: pytest.MonkeyPatch) -> None:
-    from easycat import create_text_session
+    from easycat.config import create_text_session
 
     class Agent:
         async def run(self, text: str) -> str:
             return f"echo: {text}"
 
     tracer = _FakeTracer()
-    monkeypatch.setattr(observability, "_get_tracer", lambda: tracer)
-    monkeypatch.setattr(observability, "_get_meter", lambda: None)
+    monkeypatch.setattr(telemetry, "_get_tracer", lambda: tracer)
+    monkeypatch.setattr(telemetry, "_get_meter", lambda: None)
     session = create_text_session(agent=Agent(), debug="off")
     await session.send_text("hi")
     names = [name for name, _attrs in tracer.started]
@@ -660,8 +571,8 @@ async def test_turn_commit_span_emits_on_text_turn(monkeypatch: pytest.MonkeyPat
 @pytest.mark.asyncio
 async def test_agent_tool_span_emits_on_tool_call(monkeypatch: pytest.MonkeyPatch) -> None:
     """A turn that emits a tool_started event should open agent.tool span."""
-    from easycat import create_text_session
-    from easycat.integrations.agents.base import AgentBridgeEvent
+    from easycat.agents.base import AgentBridgeEvent
+    from easycat.config import create_text_session
     from tests._bridge_helpers import _TestBridgeBase
 
     class _ToolBridge(_TestBridgeBase):
@@ -673,8 +584,8 @@ async def test_agent_tool_span_emits_on_tool_call(monkeypatch: pytest.MonkeyPatc
             yield AgentBridgeEvent(kind="done", text="answer: 42")
 
     tracer = _FakeTracer()
-    monkeypatch.setattr(observability, "_get_tracer", lambda: tracer)
-    monkeypatch.setattr(observability, "_get_meter", lambda: None)
+    monkeypatch.setattr(telemetry, "_get_tracer", lambda: tracer)
+    monkeypatch.setattr(telemetry, "_get_meter", lambda: None)
     session = create_text_session(agent=_ToolBridge(), debug="off", wrap_agent=False)
     result = await session.send_text("compute")
     assert "answer" in result
@@ -686,15 +597,15 @@ async def test_agent_tool_span_emits_on_tool_call(monkeypatch: pytest.MonkeyPatc
 async def test_session_errors_counter_increments_on_dispatch_failure(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from easycat import create_text_session
+    from easycat.config import create_text_session
 
     class _BrokenAgent:
         async def run(self, text: str) -> str:
             raise RuntimeError("dispatch-broke")
 
-    monkeypatch.setattr(observability, "_get_tracer", lambda: _FakeTracer())
+    monkeypatch.setattr(telemetry, "_get_tracer", lambda: _FakeTracer())
     meter = _FakeMeter()
-    monkeypatch.setattr(observability, "_get_meter", lambda: meter)
+    monkeypatch.setattr(telemetry, "_get_meter", lambda: meter)
     session = create_text_session(agent=_BrokenAgent(), debug="off")
     with pytest.raises(RuntimeError, match="dispatch-broke") as exc_info:
         await session.send_text("hi")

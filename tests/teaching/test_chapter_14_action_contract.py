@@ -8,7 +8,7 @@ from typing import Any
 
 import pytest
 
-from easycat import EasyConfig
+from easycat.config import EasyConfig
 from easycat.session.actions import CustomAction, SessionActionResult, SessionActions
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -51,17 +51,3 @@ async def test_custom_action_example_uses_the_live_executor_contract(
     assert isinstance(result, SessionActionResult)
     assert result.metadata == {"frequency": 440}
     assert capsys.readouterr().out == "BEEP at 440 Hz\n"
-
-
-def test_custom_action_exercise_names_the_journal_lifecycle() -> None:
-    exercises = EXERCISES.read_text(encoding="utf-8")
-
-    assert "session_action.enqueued" not in exercises
-    assert "session_action_executors" not in exercises
-    for name in (
-        "session_action_requested",
-        "session_action_started",
-        "session_action_completed",
-        "session_action_failed",
-    ):
-        assert f"`{name}`" in exercises

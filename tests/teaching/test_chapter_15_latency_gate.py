@@ -10,9 +10,9 @@ from types import SimpleNamespace
 import pytest
 from typer.testing import CliRunner
 
+from easycat.bundles.export import export_debug_bundle
 from easycat.cli._app import _register_commands, app
-from easycat.debug.export import export_debug_bundle
-from easycat.runtime import JournalRecord, TimingInfo
+from easycat.journal import JournalRecord, TimingInfo
 from tests.teaching import _script_runner as script_runner
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -43,7 +43,9 @@ def _production_bundle(path: Path) -> None:
                 )
             )
             sequence += 1
-    export_debug_bundle(SimpleNamespace(journal=SimpleNamespace(read=lambda: records)), path)
+    export_debug_bundle(
+        SimpleNamespace(journal=SimpleNamespace(read=lambda start, limit: records)), path
+    )
 
 
 def _run_gate(
@@ -140,18 +142,6 @@ def test_latency_gate_rejects_malformed_metric_stats(stats: dict[str, object]) -
     assert result.returncode == 2
     assert result.stderr == ""
     assert json.loads(result.stdout)["reason"] == "invalid_report"
-
-
-def test_chapter_does_not_route_production_bundles_through_teaching_fixtures() -> None:
-    text = "\n".join(
-        (CHAPTER / name).read_text(encoding="utf-8") for name in ("README.md", "EXERCISES.md")
-    )
-
-    assert "translate.py" not in text
-    assert "translated.ndjson" not in text
-    assert "pipe the output into `evals.py`" not in text
-    assert "easycat latency PATH --json" in text
-    assert "latency_gate.py" in text
 
 
 def test_shell_examples_quote_latency_metric_redirection() -> None:

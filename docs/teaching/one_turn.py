@@ -17,16 +17,21 @@ import asyncio
 import math
 import time
 
-from easycat import (
-    PCM16_MONO_16K,
-    AudioChunk,
+from easycat import AudioChunk
+from easycat.audio import PCM16_MONO_16K
+from easycat.config import EasyConfig, create_session
+from easycat.events import (
     AudioIn,
-    EasyConfig,
+    BotStartedSpeaking,
+    BotStoppedSpeaking,
+    Event,
+    STTEvent,
+    STTEventType,
+    TTSEvent,
+    TTSEventType,
     VADStartSpeaking,
     VADStopSpeaking,
-    create_session,
 )
-from easycat.events import STTEvent, STTEventType, TTSEvent, TTSEventType
 
 FRAME_MS = 20  # length of one audio frame
 MS_PER_WORD = 80  # fake speaking rate; people take about 350 ms per word
@@ -140,7 +145,7 @@ class WeatherAgent:
             self.history[-1][1] += word + " "
             yield word + " "
 
-    def apply_interruption(self, delivered_text: str, _mode) -> None:
+    def apply_interruption(self, delivered_text: str) -> None:
         # EasyCat estimates what the user heard. The agent forgets the rest.
         self.history[-1][1] = delivered_text.strip() + "..."
 
@@ -201,9 +206,10 @@ async def main() -> None:
             text = getattr(event, "text", "")
             log.append((event.timestamp, "event", type(event).__name__, text and repr(text)))
 
-    session.event_bus.subscribe_all(on_event)
+    session.on(Event, on_event)  # every event
     bot_started, bot_stopped = asyncio.Event(), asyncio.Event()
-    session.on(bot_started_speaking=bot_started.set, bot_stopped_speaking=bot_stopped.set)
+    session.on(BotStartedSpeaking, lambda _event: bot_started.set())
+    session.on(BotStoppedSpeaking, lambda _event: bot_stopped.set())
 
     async with session:
         await asyncio.sleep(0.5)

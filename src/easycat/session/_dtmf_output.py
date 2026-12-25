@@ -5,8 +5,8 @@ from __future__ import annotations
 import array
 import asyncio
 
-from easycat._audio_utils import resample
-from easycat.audio_format import PCM16_MONO_8K, AudioChunk, AudioFormat
+from easycat.audio.convert import resample
+from easycat.audio.format import PCM16_MONO_8K, AudioChunk, AudioFormat
 from easycat.session._audio_router import DTMF_TONE_CHUNK_ATTR
 
 # In-band DTMF frames are 20 ms long (Twilio's media frame size).

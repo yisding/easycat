@@ -3,19 +3,16 @@
 from __future__ import annotations
 
 import asyncio
-import inspect
 import logging
 import os
 
 import pytest
 
-from easycat import EasyConfig, require_env, run
-from easycat._logging import _EASYCAT_LOG_LEVELS, _resolve_easycat_log_level
-from easycat.helpers import _feedback_enabled, _wired_summary
-from easycat.stt.openai_realtime_provider import OpenAIRealtimeSTTConfig
-from easycat.transports.local import LocalTransportConfig
-from easycat.transports.twilio_media import TwilioTransportConfig
-from easycat.transports.webrtc import WebRTCTransportConfig
+from easycat import require_env
+from easycat._internal.logging import _resolve_easycat_log_level
+from easycat.config import EasyConfig
+from easycat.helpers import _feedback_enabled
+from easycat.session._resolve import describe
 
 # ── EASYCAT_LOG_LEVEL ─────────────────────────────────────────────
 
@@ -33,21 +30,6 @@ def test_log_level_unknown_falls_back_to_default(monkeypatch: pytest.MonkeyPatch
 def test_log_level_unset_returns_default(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.delenv("EASYCAT_LOG_LEVEL", raising=False)
     assert _resolve_easycat_log_level(default=logging.ERROR) == logging.ERROR
-
-
-def test_run_docstring_tracks_log_level_env_vocabulary() -> None:
-    doc = run.__doc__ or ""
-    missing = sorted(level for level in _EASYCAT_LOG_LEVELS if level not in doc)
-
-    assert not missing, "run() docstring missing EASYCAT_LOG_LEVEL values: " + ", ".join(missing)
-
-
-def test_run_docstring_tracks_feedback_modes() -> None:
-    doc = run.__doc__ or ""
-
-    assert 'feedback="auto"' in doc
-    assert 'feedback="on"' in doc
-    assert 'feedback="off"' in doc
 
 
 def test_run_feedback_auto_uses_tty_outside_pytest(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -78,7 +60,7 @@ def test_run_feedback_rejects_unknown_value() -> None:
         _feedback_enabled("loud")  # type: ignore[arg-type]
 
 
-def test_wired_summary_handles_live_echo_canceller() -> None:
+def test_a_live_echo_canceller_is_named() -> None:
     class _CustomEchoCanceller:
         async def process(self, chunk: object) -> object:
             return chunk
@@ -91,7 +73,7 @@ def test_wired_summary_handles_live_echo_canceller() -> None:
         echo_cancellation=_CustomEchoCanceller(),
     )
 
-    assert "echo-cancel=on" in _wired_summary(config)
+    assert describe(config._resolve())["echo_cancellation"] == "_CustomEchoCanceller"
 
 
 def test_require_env_missing_value_gives_actionable_hint(monkeypatch: pytest.MonkeyPatch):
@@ -108,12 +90,13 @@ def test_require_env_missing_value_gives_actionable_hint(monkeypatch: pytest.Mon
     assert "uv run easycat doctor --env-file .env" in message
 
 
+@pytest.mark.parametrize("value", [None, "", " \t\r\n "], ids=["unset", "empty", "blank"])
 @pytest.mark.parametrize(
     ("var", "expected"),
     [("OPENAI_API_KEY", "EASYCAT_E203"), ("TWILIO_STREAM_URL", "EASYCAT_E210")],
 )
 def test_require_env_carries_the_shared_code_without_clobbering_the_exit_payload(
-    var: str, expected: str, monkeypatch: pytest.MonkeyPatch
+    var: str, expected: str, value: str | None, monkeypatch: pytest.MonkeyPatch
 ):
     """E-4: the code is attached BESIDE the exit payload, never over it.
 
@@ -122,7 +105,10 @@ def test_require_env_carries_the_shared_code_without_clobbering_the_exit_payload
     here. ``str(exc)`` reads from ``args`` and therefore cannot detect that
     regression — the ``exc.code`` assertions below are the ones that can.
     """
-    monkeypatch.delenv(var, raising=False)
+    if value is None:
+        monkeypatch.delenv(var, raising=False)
+    else:
+        monkeypatch.setenv(var, value)
 
     with pytest.raises(SystemExit) as excinfo:
         require_env(var)
@@ -142,6 +128,12 @@ def test_require_env_carries_the_shared_code_without_clobbering_the_exit_payload
     assert "uv run easycat doctor" in message
     assert "uv run --env-file .env ..." in message
     assert "uv run easycat doctor --env-file .env" in message
+
+
+def test_require_env_returns_the_value_unchanged(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setenv("TWILIO_STREAM_URL", " wss://host.test/x ")
+
+    assert require_env("TWILIO_STREAM_URL") == " wss://host.test/x "
 
 
 def test_require_env_uncaught_prints_the_hint_and_exits_one():
@@ -180,7 +172,9 @@ async def test_create_shutdown_event_wires_signal_handlers(monkeypatch: pytest.M
         captured["event"] = event
         return True
 
-    monkeypatch.setattr("easycat._signals.install_shutdown_signal_handlers", install_shutdown)
+    monkeypatch.setattr(
+        "easycat._internal.signals.install_shutdown_signal_handlers", install_shutdown
+    )
 
     event = create_shutdown_event()
 
@@ -192,258 +186,6 @@ async def test_create_shutdown_event_wires_signal_handlers(monkeypatch: pytest.M
 # ── Config factory presets ───────────────────────────────────────
 
 
-def test_mic_preset_uses_local_transport(monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.setenv("OPENAI_API_KEY", "openai-key")
-    cfg = EasyConfig.mic()
-    assert isinstance(cfg.transport, LocalTransportConfig)
-
-
-def test_browser_preset_uses_webrtc_transport_and_aec(
-    monkeypatch: pytest.MonkeyPatch,
-):
-    monkeypatch.setenv("OPENAI_API_KEY", "openai-key")
-    cfg = EasyConfig.browser()
-    assert isinstance(cfg.transport, WebRTCTransportConfig)
-    assert cfg.transport.host == "127.0.0.1"
-    assert cfg.echo_cancellation is not None
-    assert cfg.echo_cancellation.enabled is True
-
-
-def test_phone_preset_uses_twilio_transport(monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.setenv("OPENAI_API_KEY", "openai-key")
-    cfg = EasyConfig.phone()
-    assert isinstance(cfg.transport, TwilioTransportConfig)
-
-
-def test_preset_still_honors_explicit_overrides(monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.setenv("OPENAI_API_KEY", "openai-key")
-    cfg = EasyConfig.mic(stt=OpenAIRealtimeSTTConfig(api_key="override"))
-    # Explicit keyword takes precedence over the preset's transport-only
-    # default — the preset must not clobber other fields.
-    assert isinstance(cfg.stt, OpenAIRealtimeSTTConfig)
-    assert cfg.stt.api_key == "override"
-
-
-def test_session_teardown_surface_has_no_legacy_aliases() -> None:
-    """Session's public teardown surface is ``stop(force=...)`` only.
-
-    Relocated from the now-deleted plan-status test
-    ``test_dx_onramp_plan_marks_lifecycle_idiom_landed_with_current_evidence``:
-    this is the one piece of that test with real (non-prose) signal —
-    everything else there asserted hand-locked wording in README/AGENTS.md/
-    CLAUDE.md/the plan doc, which is not product behavior.
-    """
-    from easycat.session._session import Session
-
-    stop_signature = inspect.signature(Session.stop)
-
-    assert inspect.iscoroutinefunction(Session.__aenter__)
-    assert inspect.iscoroutinefunction(Session.__aexit__)
-    assert inspect.iscoroutinefunction(Session.wait_closed)
-    assert inspect.iscoroutinefunction(Session.stop)
-    assert stop_signature.parameters["force"].kind is inspect.Parameter.KEYWORD_ONLY
-    assert stop_signature.parameters["force"].default is False
-    for removed in ("shutdown", "close", "destroy", "_close", "_destroy"):
-        assert not hasattr(Session, removed)
-    assert callable(Session._finalize_debug_backends)
-
-
-# ── Debugger auto-launch on debug="full" ─────────────────────────
-
-
-def test_debug_full_skips_auto_launch_under_pytest(monkeypatch: pytest.MonkeyPatch):
-    """Ensure ``debug='full'`` does not spin up the debugger during pytest.
-
-    The auto-launch helper short-circuits when ``PYTEST_CURRENT_TEST``
-    is set so we don't crash test runs or fight for the debugger port.
-    """
-    from easycat.debugger._autolaunch import maybe_launch_debugger_ui
-
-    calls: list[object] = []
-
-    def _fake_serve(session, **kwargs):
-        calls.append(session)
-
-    # The skip fires before serve_session is consulted, so this
-    # monkeypatch should never be invoked.
-    monkeypatch.setattr(
-        "easycat.debugger.serve_session",
-        _fake_serve,
-        raising=False,
-    )
-    monkeypatch.setenv("PYTEST_CURRENT_TEST", "on")
-
-    maybe_launch_debugger_ui(session=object())
-    assert calls == []
-
-
-def _opt_in_interactive(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Clear guards and fake an interactive, opted-in terminal context."""
-    monkeypatch.delenv("PYTEST_CURRENT_TEST", raising=False)
-    monkeypatch.delenv("EASYCAT_DEBUGGER_DISABLE", raising=False)
-    monkeypatch.delenv("CI", raising=False)
-    monkeypatch.setenv("EASYCAT_DEBUGGER_AUTOLAUNCH", "1")
-    monkeypatch.setattr("sys.stderr.isatty", lambda: True, raising=False)
-
-
-def test_debug_full_does_not_auto_launch_without_opt_in(monkeypatch: pytest.MonkeyPatch):
-    """``debug='full'`` alone must NOT launch the debugger UI.
-
-    Durable capture and auto-launch are separate opt-ins so concurrent
-    sessions never race a port bind or pop a tab.
-    """
-    from easycat.debugger._autolaunch import maybe_launch_debugger_ui
-
-    calls: list[object] = []
-
-    def _fake_serve(session, **kwargs):
-        calls.append(session)
-
-    monkeypatch.setattr("easycat.debugger.serve_session", _fake_serve, raising=False)
-    monkeypatch.delenv("PYTEST_CURRENT_TEST", raising=False)
-    monkeypatch.delenv("EASYCAT_DEBUGGER_DISABLE", raising=False)
-    monkeypatch.delenv("CI", raising=False)
-    monkeypatch.delenv("EASYCAT_DEBUGGER_AUTOLAUNCH", raising=False)
-    # Even with an interactive terminal, no opt-in means no launch.
-    monkeypatch.setattr("sys.stderr.isatty", lambda: True, raising=False)
-
-    maybe_launch_debugger_ui(session=object())
-    assert calls == []
-
-
-def test_opted_in_no_ops_when_ci_set(monkeypatch: pytest.MonkeyPatch):
-    """An opted-in launch still no-ops under CI even with a TTY."""
-    from easycat.debugger._autolaunch import maybe_launch_debugger_ui
-
-    calls: list[object] = []
-
-    def _fake_serve(session, **kwargs):
-        calls.append(session)
-
-    monkeypatch.setattr("easycat.debugger.serve_session", _fake_serve, raising=False)
-    monkeypatch.delenv("PYTEST_CURRENT_TEST", raising=False)
-    monkeypatch.delenv("EASYCAT_DEBUGGER_DISABLE", raising=False)
-    monkeypatch.setenv("EASYCAT_DEBUGGER_AUTOLAUNCH", "1")
-    monkeypatch.setenv("CI", "true")
-    monkeypatch.setattr("sys.stderr.isatty", lambda: True, raising=False)
-
-    maybe_launch_debugger_ui(session=object())
-    assert calls == []
-
-
-def test_opted_in_no_ops_when_not_a_tty(monkeypatch: pytest.MonkeyPatch):
-    """An opted-in launch no-ops when stderr is not a TTY (daemonised server)."""
-    from easycat.debugger._autolaunch import maybe_launch_debugger_ui
-
-    calls: list[object] = []
-
-    def _fake_serve(session, **kwargs):
-        calls.append(session)
-
-    monkeypatch.setattr("easycat.debugger.serve_session", _fake_serve, raising=False)
-    monkeypatch.delenv("PYTEST_CURRENT_TEST", raising=False)
-    monkeypatch.delenv("EASYCAT_DEBUGGER_DISABLE", raising=False)
-    monkeypatch.delenv("CI", raising=False)
-    monkeypatch.setenv("EASYCAT_DEBUGGER_AUTOLAUNCH", "1")
-    monkeypatch.setattr("sys.stderr.isatty", lambda: False, raising=False)
-
-    maybe_launch_debugger_ui(session=object())
-    assert calls == []
-
-
-def test_config_knob_opt_in_attempts_launch(monkeypatch: pytest.MonkeyPatch):
-    """``config_opt_in=True`` arms the launch even without the env var."""
-    pytest.importorskip("aiohttp")
-
-    from easycat.debugger._autolaunch import maybe_launch_debugger_ui
-
-    calls: list[object] = []
-
-    def _fake_serve(session, **kwargs):
-        calls.append(session)
-
-    monkeypatch.setattr("easycat.debugger.serve_session", _fake_serve, raising=False)
-    monkeypatch.delenv("PYTEST_CURRENT_TEST", raising=False)
-    monkeypatch.delenv("EASYCAT_DEBUGGER_DISABLE", raising=False)
-    monkeypatch.delenv("CI", raising=False)
-    monkeypatch.delenv("EASYCAT_DEBUGGER_AUTOLAUNCH", raising=False)
-    monkeypatch.setenv("EASYCAT_DEBUGGER_OPEN_BROWSER", "0")
-    monkeypatch.setattr("sys.stderr.isatty", lambda: True, raising=False)
-
-    sentinel = object()
-    maybe_launch_debugger_ui(session=sentinel, config_opt_in=True)
-    assert calls == [sentinel]
-
-
-def test_debug_full_auto_launches_happy_path(monkeypatch: pytest.MonkeyPatch):
-    """``maybe_launch_debugger_ui`` forwards to ``serve_session`` when opted in."""
-    pytest.importorskip("aiohttp")
-
-    from easycat.debugger._autolaunch import maybe_launch_debugger_ui
-
-    calls: list[dict[str, object]] = []
-
-    def _fake_serve(session, **kwargs):
-        calls.append({"session": session, **kwargs})
-
-    monkeypatch.setattr("easycat.debugger.serve_session", _fake_serve, raising=False)
-    _opt_in_interactive(monkeypatch)
-    monkeypatch.delenv("EASYCAT_DEBUGGER_PORT", raising=False)
-    monkeypatch.setenv("EASYCAT_DEBUGGER_OPEN_BROWSER", "0")
-
-    sentinel = object()
-    maybe_launch_debugger_ui(session=sentinel)
-
-    assert len(calls) == 1
-    assert calls[0]["session"] is sentinel
-    assert calls[0]["port"] == 8765
-    assert calls[0]["open_browser"] is False
-    assert calls[0]["in_thread"] is True
-
-
-def test_debug_full_bad_port_env_falls_back_to_default(monkeypatch: pytest.MonkeyPatch):
-    """A non-integer ``EASYCAT_DEBUGGER_PORT`` must not crash the launch."""
-    pytest.importorskip("aiohttp")
-
-    from easycat.debugger._autolaunch import maybe_launch_debugger_ui
-
-    captured: dict[str, object] = {}
-
-    def _fake_serve(session, **kwargs):
-        captured.update(kwargs)
-
-    monkeypatch.setattr("easycat.debugger.serve_session", _fake_serve, raising=False)
-    _opt_in_interactive(monkeypatch)
-    monkeypatch.setenv("EASYCAT_DEBUGGER_PORT", "not-a-number")
-
-    maybe_launch_debugger_ui(session=object())
-
-    assert captured["port"] == 8765
-
-
-def test_debug_full_skips_when_aiohttp_missing(monkeypatch: pytest.MonkeyPatch):
-    """Missing aiohttp logs a hint and does not attempt to start the server."""
-    import sys
-
-    from easycat.debugger._autolaunch import maybe_launch_debugger_ui
-
-    calls: list[object] = []
-
-    def _fake_serve(session, **kwargs):
-        calls.append(session)
-
-    monkeypatch.setattr("easycat.debugger.serve_session", _fake_serve, raising=False)
-    _opt_in_interactive(monkeypatch)
-    # Block ``import aiohttp`` even if the debugger extra is installed —
-    # ``sys.modules[name] = None`` is the documented way to force a
-    # future ``import`` to raise ``ImportError``.
-    monkeypatch.setitem(sys.modules, "aiohttp", None)
-
-    maybe_launch_debugger_ui(session=object())
-
-    assert calls == []
-
-
 @pytest.mark.parametrize("value", ["0", "false", "off"])
 def test_wired_banner_suppressed_by_any_non_empty_no_color(
     monkeypatch: pytest.MonkeyPatch,
@@ -453,7 +195,7 @@ def test_wired_banner_suppressed_by_any_non_empty_no_color(
     """``NO_COLOR`` disables output decoration whenever it is non-empty.
 
     https://no-color.org: "when present and not an empty string (regardless of
-    its value)". ``easycat._console.color_enabled()`` honors that, but the
+    its value)". ``easycat._internal.console.color_enabled()`` honors that, but the
     banner policy in ``helpers._prepare_configured_session`` routes
     ``NO_COLOR`` through ``is_truthy``, so ``NO_COLOR=0`` still prints it.
     """

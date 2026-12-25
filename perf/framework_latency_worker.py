@@ -79,7 +79,8 @@ async def _shutdown_pipecat_runner(
 async def _sample_easycat(  # noqa: C901 - self-contained adapter mirrors a real Session
     llm_delay_s: float, tts_delay_s: float
 ) -> dict[str, Any]:
-    from easycat.audio_format import PCM16_MONO_16K, AudioChunk
+    from easycat.agents import AgentRunner
+    from easycat.audio.format import PCM16_MONO_16K, AudioChunk
     from easycat.events import (
         AgentRequestStarted,
         BotStoppedSpeaking,
@@ -88,11 +89,10 @@ async def _sample_easycat(  # noqa: C901 - self-contained adapter mirrors a real
         TTSEvent,
         TTSEventType,
     )
-    from easycat.integrations.agents import AgentRunner
     from easycat.session._session import Session
-    from easycat.session._types import SessionConfig
+    from easycat.session._types import SessionParts
+    from easycat.session.turn_manager import TurnTakingConfig
     from easycat.tts.input import TTSInput
-    from easycat.turn_manager import TurnManagerConfig
 
     class Transport:
         send_audio_is_nonblocking = True
@@ -181,14 +181,14 @@ async def _sample_easycat(  # noqa: C901 - self-contained adapter mirrors a real
     agent_request_started_at: list[float] = []
     turn_finished: asyncio.Future[None] = loop.create_future()
     session = Session(
-        SessionConfig(
+        SessionParts(
             transport=transport,
             vad=VAD(),
             stt=STT(),
             agent=AgentRunner(agent),
             tts=tts,
             noise_reducer=NoiseReducer(),
-            turn_manager_config=TurnManagerConfig(end_of_turn_silence_ms=1),
+            turn_taking=TurnTakingConfig(end_of_turn_silence_ms=1),
         )
     )
     session.event_bus.subscribe(

@@ -34,7 +34,7 @@ import importlib.util
 import sys
 from pathlib import Path
 
-from easycat.audio_format import AudioChunk
+from easycat.audio import AudioChunk
 from easycat.transports.local import LocalTransport
 
 

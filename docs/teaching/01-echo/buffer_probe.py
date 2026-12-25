@@ -14,7 +14,7 @@ from __future__ import annotations
 import json
 import queue
 
-from easycat import LocalTransportConfig
+from easycat.transports import LocalTransportConfig
 
 CONFIG = LocalTransportConfig()
 CHUNK_MS = CONFIG.frame_duration_ms

@@ -6,8 +6,9 @@ import asyncio
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
 
-from easycat import AudioChunk, register_stt_provider
+from easycat import AudioChunk
 from easycat.events import STTEvent, STTEventType
+from easycat.stt import register_stt_provider
 
 
 @dataclass(slots=True)
@@ -58,17 +59,9 @@ class ScriptedSTT:
         while (event := await self._queue.get()) is not None:
             yield event
 
-    def version_info(self) -> dict[str, str]:
-        return {
-            "provider": "scripted",
-            "model": self.config.model,
-            "api_version": "offline-v1",
-            "sdk_version": "none",
-        }
-
 
 def register() -> None:
-    """Make ``stt="scripted"`` available to configs, manifests, and plans."""
+    """Make ``stt="scripted"`` available to ``create_stt`` and every config."""
     register_stt_provider(
         "scripted",
         ScriptedSTT,

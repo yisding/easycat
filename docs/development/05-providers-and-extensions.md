@@ -3,7 +3,7 @@
 EasyCat separates the object that performs work from the wrapper that records
 the work, and separates both from the catalog that constructs named
 integrations. This keeps third-party providers small while giving the runtime
-uniform lifecycle, error, discovery, and replay behavior.
+uniform lifecycle, error, discovery, and recording behavior.
 
 ## 5.1 Three Different Concepts
 
@@ -11,7 +11,7 @@ uniform lifecycle, error, discovery, and replay behavior.
 flowchart LR
     CATALOG["ProviderCatalog\nname + config + metadata"]
     PROVIDER["provider instance\nprotocol behavior"]
-    STAGE["stage wrapper\njournal + replay + errors"]
+    STAGE["stage wrapper\njournal + artifacts + errors"]
     ORCH["session collaborator\nwhen and why to call"]
 
     CATALOG -->|constructs| PROVIDER
@@ -21,10 +21,10 @@ flowchart LR
 
 - A **provider** implements the structural behavior in
   [`providers.py`](../../src/easycat/providers.py).
-- A **stage** implements the uniform execution/evidence surface in
-  [`stages/base.py`](../../src/easycat/stages/base.py).
+- A **stage** makes one provider call and records it, on top of
+  [`ProviderStage`](../../src/easycat/session/_stages/provider_stage.py).
 - A **catalog** maps names and config types to implementations and discovery
-  metadata in [`_provider_catalog.py`](../../src/easycat/_provider_catalog.py).
+  metadata in [`_internal/provider_catalog.py`](../../src/easycat/_internal/provider_catalog.py).
 
 Provider authors usually implement the protocol, not a stage. Session creates
 the standard stage wrappers. A catalog is optional for direct instance
@@ -43,9 +43,10 @@ The core protocols are runtime-checkable and use duck typing:
 | `EchoCanceller` | near-end audio in/out, far-end reference in | `process`, `feed_reference` |
 | `Transport` | bidirectional audio | `connect`, `disconnect`, `receive_audio`, `send_audio` |
 
-All versioned providers expose `version_info()`. The agreed keys let a bundle
+Built-in providers also have `version_info()`. Its agreed keys let a bundle
 identify the provider/model/API/SDK that produced a failure without leaking
-credentials.
+credentials. The method is optional: for a custom provider without it, the
+journal records the class name.
 
 Runtime-checkable protocols verify member presence, not full async semantics,
 stream termination, return types, or resource behavior. They are dispatch
@@ -55,16 +56,16 @@ tools, not sufficient conformance tests.
 
 Only universally required behavior belongs on a runtime-checkable protocol.
 Transport playback marks, buffered-audio clearing, pending playout, AEC
-reference drains, provider warmup, health checks, and close hooks are
+reference drains, provider warmup, and close hooks are
 discovered structurally in
-[`runtime/capabilities.py`](../../src/easycat/runtime/capabilities.py).
+[`providers.py`](../../src/easycat/providers.py).
 
 ```mermaid
 flowchart TD
     OBJ["provider or transport"]
     CORE{"satisfies core protocol?"}
     CAP1{"supports aclose/close?"}
-    CAP2{"supports health_check?"}
+    CAP2{"supports warmup?"}
     CAP3{"supports playback marks?"}
     CAP4{"supports clear_audio?"}
     USE["use capability when present\nstrict no-op/fallback when absent"]
@@ -92,10 +93,8 @@ and runs during construction before provider work begins.
 
 Every concrete stage supplies:
 
-- an `execute` path;
-- a serializable state snapshot;
-- a replay path; and
-- `handle_upstream` for control-signal observation.
+- an `execute` path; and
+- a serializable state snapshot.
 
 ```mermaid
 sequenceDiagram
@@ -114,30 +113,29 @@ sequenceDiagram
 
 The concrete wrappers are:
 
-- [`AudioStage`](../../src/easycat/stages/audio.py) for AEC + NR;
-- [`VADStage`](../../src/easycat/stages/vad.py);
-- [`STTStage`](../../src/easycat/stages/stt.py);
-- [`AgentStage`](../../src/easycat/stages/agent.py);
-- [`TTSStage`](../../src/easycat/stages/tts.py);
-- [`TransportStage`](../../src/easycat/stages/transport.py); and
-- [`TurnStage`](../../src/easycat/stages/turn.py) for smart endpoint decisions.
+- [`AudioStage`](../../src/easycat/session/_stages/audio.py) for AEC + NR;
+- [`VADStage`](../../src/easycat/session/_stages/vad.py);
+- [`STTStage`](../../src/easycat/session/_stages/stt.py);
+- [`AgentStage`](../../src/easycat/session/_stages/agent.py);
+- [`TTSStage`](../../src/easycat/session/_stages/tts.py);
+- [`TransportStage`](../../src/easycat/session/_stages/transport.py); and
+- [`TurnStage`](../../src/easycat/session/_stages/turn.py) for smart endpoint decisions.
 
 `RunContext` carries session/run identity, journal, artifact store, debug
 detail, and capture-consent access. `TurnContext` carries the turn correlation
 and cancellation state.
 
 In `debug="light"`, stages avoid expensive per-frame artifacts and spans. In
-`full`, input/output refs permit replay. Stage wrappers also attribute
-exceptions to a stable stage/provider/surface and attach journal sequence
-context.
+`full`, input/output refs keep the audio that went in and came out. Stage
+wrappers also attribute exceptions to a stable stage/provider/surface and attach
+journal sequence context.
 
-Control signals are observational in stages. `handle_upstream()` can update
-local evidence state and journal the signal, but real cancellation belongs to
-the session orchestrator and provider lifecycle calls.
+Stages do not cancel anything. Cancelling a turn belongs to `Session`, its
+`CancelToken`, and the provider lifecycle calls.
 
 ## 5.5 Provider Catalogs
 
-[`ProviderSpec`](../../src/easycat/_provider_catalog.py) groups construction
+[`ProviderSpec`](../../src/easycat/_internal/provider_catalog.py) groups construction
 and discovery metadata:
 
 - provider class and config class;
@@ -145,6 +143,7 @@ and discovery metadata:
 - optional-dependency extra;
 - sensitive API domains;
 - optional import probe module;
+- probe URL for `easycat doctor`;
 - static and config/model-dependent capabilities.
 
 ```mermaid
@@ -152,8 +151,8 @@ flowchart TD
     SPEC["one ProviderSpec"]
     CONSTRUCT["factory construction"]
     PARSE["provider/model shortcut parsing"]
-    DOCTOR["doctor + readiness"]
-    SCAFFOLD["scaffold / planning"]
+    DOCTOR["doctor credential checks"]
+    SCAFFOLD["scaffold extras"]
     VALIDATE["validation matrix"]
     REDACT["sensitive-domain redaction"]
 
@@ -173,57 +172,22 @@ STT and TTS define built-in specs in
 [`stt/factory.py`](../../src/easycat/stt/factory.py) and
 [`tts/factory.py`](../../src/easycat/tts/factory.py). VAD, noise reduction,
 and echo cancellation keep optimized built-in fallback configuration while
-using extension-only catalogs for third-party config types. Their built-ins
-share one config type, so registering the same config type several times
-would make reverse dispatch ambiguous.
+using their catalogs for third-party config types. Their built-ins share one
+config type, so the catalog knows them by name only; registering the same
+config type several times would make reverse dispatch ambiguous.
 
 [`_provider_registry.py`](../../src/easycat/_provider_registry.py) aggregates
 the family catalogs only for consumers that need a cross-family view. Provider
 families remain independently importable.
 
-### The static planner
+### Provider or config?
 
-[`planning/`](../../src/easycat/planning/) is the catalog's most demanding
-consumer, and the reason several of the rules above exist. It resolves all seven
-pipeline roles **without instantiating a provider or importing a heavy SDK**,
-then reports missing environment variables, missing extras, selected backends
-whose SDK is absent even without a pip extra, and incompatible provider/transport
-combinations. It backs `easycat plan` and the manifest
-preflight.
-
-The roles are decided exactly once, in the private
-[`planning/_resolution.py`](../../src/easycat/planning/_resolution.py), against
-an injected `ProbeEnvironment` (the "is this module importable?" / "is this env
-var set?" answers, passed in as data rather than read from the interpreter, so a
-test can state an environment instead of monkeypatching one). Resolution returns
-a typed `ResolvedConfiguration` carrying every role decision plus the pipeline
-booleans; `build_provider_plan()` is then a pure projection of that result into
-the public `ProviderPlan`. The pure decisions the planner shares with
-`create_session` — the live-provider duck checks, the noise-reduction switch and
-the STT-native-endpointing turn policy — live one layer lower again, in the
-stdlib-only leaf
-[`_pipeline_decisions.py`](../../src/easycat/_pipeline_decisions.py).
-
-"Side-effect-free" is a hard constraint, not an aspiration, and it shapes the
-implementation:
-
-- shortcut strings are split the same way `parse_string` splits them but
-  **without calling it**, because `parse_string` reads the environment, can
-  raise `EASYCAT_E203`, and constructs a config;
-- missing extras are detected with `importlib.util.find_spec`, not
-  `require_module`, which imports;
-- the catalog factories are imported lazily inside `_resolution._catalogs()`, so
-  `import easycat.planning` itself stays free of provider SDK imports.
-
-STT/TTS and registered third-party providers read their metadata from
-`ProviderCatalog`; the built-in VAD / noise-reduction / echo-cancellation
-fallback chains and the transport/agent roles keep declarative metadata in
-[`planning/transport_registry.py`](../../src/easycat/planning/transport_registry.py).
-
-The planner is the *static counterpart* to `create_session`, so a
-planner-versus-`create_session` parity test is the required gate: a preview that
-disagrees with startup is worse than no preview. That is also why the planner
-belongs here rather than in chapter 6 — it consumes catalogs, not journals.
+Session construction and the VAD, noise-reduction, and echo-cancellation
+factories must agree on one question: is this value already a provider or only
+its config? The answer lives in one leaf that imports only the standard library,
+[`_internal/provider_instances.py`](../../src/easycat/_internal/provider_instances.py). A rule about
+which provider a session uses belongs in
+[`session/_resolve.py`](../../src/easycat/session/_resolve.py).
 
 ## 5.6 Registration and Entry Points
 
@@ -265,8 +229,8 @@ out-of-tree examples.
 
 There are two supported construction cases:
 
-1. A provider config dataclass declares an optional `event_bus` field. The
-   catalog/factory returns a replaced config with the shared bus when the field
+1. A provider config dataclass declares an optional `event_bus` field. Session
+   construction passes a copy of the config with the session bus when the field
    is unset.
 2. A prebuilt live instance implements `set_event_bus(event_bus)`. `Session`
    calls it before work starts.
@@ -277,7 +241,7 @@ fallback, not the contract.
 
 STT and TTS providers yield provider-scoped normal events, while provider
 failures may publish session `Error` events through the injected bus.
-[`ProviderErrorEmitter`](../../src/easycat/_provider_helpers.py) places
+[`ProviderErrorEmitter`](../../src/easycat/_internal/provider_errors.py) places
 asynchronous error-emission tasks in a named child of the Session runtime
 scope. Standalone providers use a local scope with the same drain semantics.
 That explicit ownership keeps pending publications alive, joins them during
@@ -374,10 +338,10 @@ transcript.
 
 Fallback is explicit policy, not exception swallowing:
 
-- VAD auto mode tries Silero, FunASR, TEN, then Krisp and raises with collected
+- VAD auto mode tries Silero, FunASR, then TEN and raises with collected
   installation evidence when none resolves. A session whose STT ends the turns
   catches that error, warns that the caller cannot interrupt the bot, and runs.
-- Noise reduction auto mode tries Krisp, then RNNoise, then follows its
+- Noise reduction auto mode tries RNNoise, then follows its
   `fallback_policy` (passthrough or error).
 - Echo cancellation uses LiveKit AEC when enabled/available, then follows its
   fallback policy.
@@ -415,7 +379,7 @@ class TestAcmeSTT(STTProviderContractSuite):
 ```
 
 The suite checks more than protocol membership: lifecycle, event types,
-iterator termination/freshness, cancellation, version metadata, and redaction.
+iterator termination/freshness, cancellation, and secret-free version metadata.
 EasyCat's own provider contract map is
 [`tests/contracts/README.md`](../../tests/contracts/README.md).
 
@@ -426,19 +390,16 @@ A provider change may need four evidence levels:
 3. session wiring tests proving event bus, formats, and teardown; and
 4. explicitly marked live canaries.
 
-Use `just guard-contracts` or `uv run easycat validate contracts`, then run a
-live lane only when credentials and external provider behavior are genuinely
-in scope.
+Use `just test-contracts`, then run live tests only when credentials and
+external provider behavior are genuinely in scope.
 
 ## 5.11 Provider Extension Checklist
 
 For an in-tree STT/TTS provider:
 
 1. add one implementation module and typed config;
-2. add one `ProviderSpec` to the family catalog and add its config class to
-   the `STTConfig`/`TTSConfig` union in the same factory (pinned by
-   [`test_builtin_config_typing_unions_match_catalog_specs`](../../tests/providers/test_provider_registration.py));
-3. implement `version_info`, teardown, normalized events, and error
+2. add one `ProviderSpec` to the family catalog;
+3. implement teardown, normalized events, and error
    publication;
 4. verify string parsing and config construction;
 5. add unit and offline contract/cassette coverage;
@@ -460,8 +421,8 @@ uv run easycat init my-vad --template provider
 
 - **Subclassing a framework base unnecessarily:** structural protocols are the
   public boundary.
-- **Writing a custom stage for a normal provider:** it bypasses shared replay
-  and error semantics.
+- **Writing a custom stage for a normal provider:** it bypasses the shared
+  recording and error handling.
 - **Using `isinstance` as conformance proof:** run the behavioral contract
   suite.
 - **Adding metadata in doctor/scaffold only:** the catalog must be the source.

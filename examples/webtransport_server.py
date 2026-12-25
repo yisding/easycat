@@ -31,13 +31,10 @@ from __future__ import annotations
 import argparse
 import os
 
-from easycat import (
-    EasyConfig,
-    WebTransportConnectionTransport,
-    WebTransportTransportConfig,
-    require_env,
-)
+from easycat import require_env
+from easycat.config import EasyConfig
 from easycat.server import run_webtransport_config_server
+from easycat.transports import WebTransportConnectionTransport, WebTransportTransportConfig
 
 
 def main(args: argparse.Namespace) -> None:

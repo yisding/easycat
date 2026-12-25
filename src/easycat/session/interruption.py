@@ -8,22 +8,18 @@ before interrupting.
 from __future__ import annotations
 
 import logging
+import re
 from dataclasses import dataclass
 from difflib import SequenceMatcher
 from typing import TYPE_CHECKING, Any, NamedTuple
 
-from easycat.integrations.agents._helpers import INTERRUPTION_NOTE
-from easycat.integrations.agents.base import CancellationMode
-from easycat.session.text import (
-    _cleanup_estimation_text,
-    _text_for_estimation_timeline,
-    _truncate_partial_text_to_boundary,
-)
-from easycat.tts.input import TTSInput
+from easycat.agents.base import INTERRUPTION_NOTE
+from easycat.text.sentences import is_word_char
+from easycat.tts.input import TTSInput, strip_ssml_tags
 
 if TYPE_CHECKING:
-    from easycat._turn_context import TurnContext
     from easycat.cancel import CancelToken
+    from easycat.session._turn_context import TurnContext
 
 logger = logging.getLogger(__name__)
 
@@ -45,31 +41,23 @@ def notify_bridge_interruption(
     ctx: Any | None = None,
     turn_id: str | None = None,
 ) -> bool:
-    """Notify a bridge about an end-of-turn interruption.
+    """Tell the agent about an interruption through ``apply_interruption``.
 
-    ``mode="truncate"`` calls :meth:`ExternalAgentBridge.apply_interruption`
-    with :class:`CancellationMode.IMMEDIATE_STOP` so the bridge rewrites
-    the last assistant message to what was actually heard.  ``mode="message"``
-    calls :meth:`append_interruption_note` instead.  Returns ``True`` on
-    success, ``False`` if the bridge raised.
+    ``mode="truncate"`` makes the bridge rewrite the last assistant message to
+    what was actually heard.  ``mode="message"`` passes a note instead, and the
+    bridge adds that to its history.  Returns ``True`` on success, ``False`` if
+    the bridge raised.
 
-    ``agent`` is normally the :class:`~easycat.stages.agent.AgentStage`, whose
-    ``apply_interruption`` / ``append_interruption_note`` accept ``ctx`` /
-    ``turn_id`` so the mutation is journaled on the recording boundary.  Plain
-    bridges (no journal kwargs) are still supported: the kwargs are only passed
-    when a ``ctx`` is supplied and otherwise omitted to keep the bare-bridge
-    call shape unchanged.
+    ``agent`` is normally the :class:`~easycat.session._stages.agent.AgentStage`, which
+    accepts ``ctx`` / ``turn_id`` so the change is journaled.  They are only
+    passed when a ``ctx`` is supplied, so a plain bridge works here too.
     """
+    note = INTERRUPTION_NOTE if mode == "message" else None
     journal_kwargs: dict[str, Any] = {}
     if ctx is not None:
         journal_kwargs = {"ctx": ctx, "turn_id": turn_id}
     try:
-        if mode == "message":
-            agent.append_interruption_note(INTERRUPTION_NOTE, **journal_kwargs)
-        else:
-            agent.apply_interruption(
-                delivered_text, CancellationMode.IMMEDIATE_STOP, **journal_kwargs
-            )
+        agent.apply_interruption(delivered_text, note=note, **journal_kwargs)
         return True
     except Exception:
         logger.debug("bridge interruption notification failed", exc_info=True)
@@ -482,3 +470,79 @@ def estimate_and_notify_interruption(
             notified=notified,
         )
     return None
+
+
+# ── Text that the estimate measures ─────────────────────────────────
+
+_PAUSE_MARKER = ""
+_PAUSE_CHARS_PER_SECOND = 14.0
+# TTS providers cap an SSML break at about 5-10 s; clamping here also bounds
+# the marker allocation for an arbitrarily large ``time`` value.
+_MAX_ESTIMATION_BREAK_MS = 10_000.0
+
+
+def _text_for_estimation_timeline(payload: TTSInput) -> str:
+    """Return text used for interruption timeline estimation.
+
+    For SSML payloads, explicit ``<break .../>`` pauses are expanded
+    into synthetic marker characters so byte→text interpolation accounts
+    for non-spoken silence regions.
+    """
+    if payload.format != "ssml":
+        return payload.text
+
+    def _break_repl(match: re.Match[str]) -> str:
+        attrs = match.group(1)
+        time_match = re.search(
+            r"""time\s*=\s*(['"])\s*((?:\d+(?:\.\d+)?)|(?:\.\d+))\s*(ms|s)\s*\1""",
+            attrs,
+            flags=re.IGNORECASE,
+        )
+        ms = 0.0
+        if time_match:
+            amount = float(time_match.group(2))
+            unit = time_match.group(3).lower()
+            ms = amount if unit == "ms" else amount * 1000.0
+        ms = min(ms, _MAX_ESTIMATION_BREAK_MS)
+        count = max(1, round((ms / 1000.0) * _PAUSE_CHARS_PER_SECOND)) if ms > 0 else 1
+        return _PAUSE_MARKER * count
+
+    with_markers = re.sub(r"<break\b([^>]*)/>", _break_repl, payload.text, flags=re.IGNORECASE)
+    return strip_ssml_tags(with_markers)
+
+
+def _cleanup_estimation_text(text: str) -> str:
+    """Remove synthetic pause markers from estimated spoken text."""
+    return text.replace(_PAUSE_MARKER, "")
+
+
+def _truncate_partial_text_to_boundary(text: str, chars: int) -> str:
+    """Trim a partial text estimate to a safer boundary.
+
+    If the proportional cut lands in the middle of a word, trim back to
+    the nearest non-word boundary so interruption context looks less
+    noisy.  ``is_word_char`` treats every alphanumeric character
+    (including CJK) as word, so this is effectively a no-op for
+    languages without whitespace word boundaries.
+    """
+    if chars <= 0:
+        return ""
+    if chars >= len(text):
+        return text
+
+    prefix = text[:chars]
+    next_char = text[chars]
+
+    # If the cut already lands on a boundary, keep the proportional
+    # estimate as-is.
+    if (not is_word_char(prefix[-1])) or (not is_word_char(next_char)):
+        return prefix
+
+    # Otherwise trim back to the nearest safe boundary in the prefix.
+    for i in range(len(prefix) - 1, -1, -1):
+        if not is_word_char(prefix[i]):
+            return prefix[: i + 1]
+
+    # Single long token with no internal boundary; keep the proportional
+    # cut.
+    return prefix

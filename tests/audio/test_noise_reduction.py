@@ -1,13 +1,12 @@
-"""Noise reduction tests: RNNoise, Krisp, factory, and helpers."""
+"""Noise reduction tests: RNNoise, factory, and helpers."""
 
 import struct
 from unittest.mock import MagicMock, patch
 
 import pytest
 
-from easycat.audio_format import PCM16_MONO_16K, AudioChunk, AudioFormat
-from easycat.noise_reduction import (
-    KrispNoiseReducer,
+from easycat.audio.format import PCM16_MONO_16K, AudioChunk, AudioFormat
+from easycat.audio.noise_reduction import (
     NoiseReducerConfig,
     PassthroughNoiseReducer,
     RNNoiseReducer,
@@ -21,7 +20,7 @@ def test_rnnoise_fails_without_library():
     """RNNoiseReducer should raise RuntimeError if pyrnnoise is missing."""
     with (
         patch(
-            "easycat.noise_reduction.require_module",
+            "easycat.audio.noise_reduction.require_module",
             side_effect=ImportError("RNNoise unavailable"),
         ),
         pytest.raises(RuntimeError, match="RNNoise"),
@@ -43,7 +42,7 @@ async def test_rnnoise_process_mocked():
 
     mock_rnnoise.process_mono_frame.side_effect = mock_process_mono_frame
 
-    with patch("easycat.noise_reduction.require_module", return_value=mock_rnnoise):
+    with patch("easycat.audio.noise_reduction.require_module", return_value=mock_rnnoise):
         reducer = RNNoiseReducer()
 
     # Create a 16 kHz chunk (320 samples = 20ms)
@@ -74,7 +73,7 @@ async def test_rnnoise_downmixes_stereo_before_mono_filtering():
         return frame, 0.0
 
     mock_rnnoise.process_mono_frame.side_effect = record_frame
-    with patch("easycat.noise_reduction.require_module", return_value=mock_rnnoise):
+    with patch("easycat.audio.noise_reduction.require_module", return_value=mock_rnnoise):
         reducer = RNNoiseReducer()
 
     stereo_format = AudioFormat(sample_rate=48_000, channels=2, sample_width=2)
@@ -100,7 +99,7 @@ async def test_rnnoise_preserves_buffered_mono_audio_across_channel_transition()
     mock_rnnoise.FRAME_SIZE = 480
     mock_rnnoise.create.return_value = MagicMock()
     mock_rnnoise.process_mono_frame.side_effect = lambda _state, frame: (frame, 0.0)
-    with patch("easycat.noise_reduction.require_module", return_value=mock_rnnoise):
+    with patch("easycat.audio.noise_reduction.require_module", return_value=mock_rnnoise):
         reducer = RNNoiseReducer()
 
     mono_format = AudioFormat(sample_rate=48_000, channels=1, sample_width=2)
@@ -128,7 +127,7 @@ async def test_rnnoise_carries_split_multichannel_frame_before_downmix():
     mock_rnnoise.FRAME_SIZE = 1
     mock_rnnoise.create.return_value = MagicMock()
     mock_rnnoise.process_mono_frame.side_effect = lambda _state, frame: (frame, 0.0)
-    with patch("easycat.noise_reduction.require_module", return_value=mock_rnnoise):
+    with patch("easycat.audio.noise_reduction.require_module", return_value=mock_rnnoise):
         reducer = RNNoiseReducer()
 
     stereo_format = AudioFormat(sample_rate=48_000, channels=2, sample_width=2)
@@ -151,7 +150,7 @@ async def test_rnnoise_discards_partial_source_frame_on_format_change_and_flush(
     mock_rnnoise.FRAME_SIZE = 1
     mock_rnnoise.create.return_value = MagicMock()
     mock_rnnoise.process_mono_frame.side_effect = lambda _state, frame: (frame, 0.0)
-    with patch("easycat.noise_reduction.require_module", return_value=mock_rnnoise):
+    with patch("easycat.audio.noise_reduction.require_module", return_value=mock_rnnoise):
         reducer = RNNoiseReducer()
 
     stereo_format = AudioFormat(sample_rate=48_000, channels=2, sample_width=2)
@@ -182,7 +181,7 @@ async def test_rnnoise_rejects_non_pcm16_audio(fmt):
     mock_rnnoise = MagicMock()
     mock_rnnoise.FRAME_SIZE = 480
     mock_rnnoise.create.return_value = MagicMock()
-    with patch("easycat.noise_reduction.require_module", return_value=mock_rnnoise):
+    with patch("easycat.audio.noise_reduction.require_module", return_value=mock_rnnoise):
         reducer = RNNoiseReducer()
 
     with pytest.raises(ValueError, match="PCM16"):
@@ -211,10 +210,10 @@ async def test_rnnoise_buffers_subframe_remainder_across_chunks():
     mock_rnnoise.process_mono_frame.side_effect = record_frame
     mock_rnnoise.create.return_value = MagicMock()
 
-    with patch("easycat.noise_reduction.require_module", return_value=mock_rnnoise):
+    with patch("easycat.audio.noise_reduction.require_module", return_value=mock_rnnoise):
         reducer = RNNoiseReducer()
 
-    from easycat.audio_format import PCM16_MONO_48K
+    from easycat.audio.format import PCM16_MONO_48K
 
     # Already at 48 kHz so no resampling reshapes the frame boundaries.
     # 500 samples = one whole 480-sample frame + a 20-sample remainder.
@@ -247,7 +246,7 @@ async def test_rnnoise_flush_preserves_source_rate_and_resampler_tail():
     mock_rnnoise.create.return_value = MagicMock()
     mock_rnnoise.process_mono_frame.side_effect = lambda _state, frame: (frame, 0.0)
 
-    with patch("easycat.noise_reduction.require_module", return_value=mock_rnnoise):
+    with patch("easycat.audio.noise_reduction.require_module", return_value=mock_rnnoise):
         reducer = RNNoiseReducer()
 
     data = struct.pack("<100h", *([1000] * 100))
@@ -266,46 +265,12 @@ def test_rnnoise_uses_pyrnnoise_state_lifecycle():
     mock_state = MagicMock()
     mock_rnnoise.create.return_value = mock_state
 
-    with patch("easycat.noise_reduction.require_module", return_value=mock_rnnoise):
+    with patch("easycat.audio.noise_reduction.require_module", return_value=mock_rnnoise):
         reducer = RNNoiseReducer()
         reducer.close()
 
     mock_rnnoise.create.assert_called_once()
     mock_rnnoise.destroy.assert_called_once_with(mock_state)
-
-
-# ── KrispNoiseReducer tests ─────────────────────────────────────────
-
-
-def test_krisp_fails_without_sdk():
-    """KrispNoiseReducer should raise RuntimeError if SDK is missing."""
-    with pytest.raises(RuntimeError, match="Krisp"):
-        KrispNoiseReducer()
-
-
-@pytest.mark.asyncio
-async def test_krisp_process_mocked():
-    """KrispNoiseReducer.process with mocked SDK."""
-    mock_module = MagicMock()
-    mock_session = MagicMock()
-    mock_module.create_noise_cancellation_session.return_value = mock_session
-
-    data = b"\x00\x00" * 160
-    mock_module.process_frame.return_value = data
-
-    import sys
-
-    sys.modules["krisp_audio"] = mock_module
-    try:
-        reducer = KrispNoiseReducer()
-        chunk = AudioChunk(data=data, format=PCM16_MONO_16K)
-        result = await reducer.process(chunk)
-
-        assert result.format == PCM16_MONO_16K
-        assert result.data == data
-        mock_module.process_frame.assert_called_once()
-    finally:
-        del sys.modules["krisp_audio"]
 
 
 # ── PassthroughNoiseReducer tests ────────────────────────────────────
@@ -341,23 +306,18 @@ def test_noise_reducer_factory_revalidates_mutated_backend():
 def test_factory_auto_falls_back_to_passthrough():
     """In auto mode with no SDKs available, factory returns passthrough."""
     with patch(
-        "easycat.noise_reduction.require_module", side_effect=ImportError("RNNoise unavailable")
+        "easycat.audio.noise_reduction.require_module",
+        side_effect=ImportError("RNNoise unavailable"),
     ):
         reducer = create_noise_reducer(NoiseReducerConfig(backend="auto"))
         assert isinstance(reducer, PassthroughNoiseReducer)
-
-
-def test_factory_explicit_krisp_fails():
-    """Explicitly requesting krisp without SDK should raise."""
-    with pytest.raises(RuntimeError, match="Krisp"):
-        create_noise_reducer(NoiseReducerConfig(backend="krisp"))
 
 
 def test_factory_explicit_rnnoise_fails():
     """Explicitly requesting rnnoise without pyrnnoise should raise."""
     with (
         patch(
-            "easycat.noise_reduction.require_module",
+            "easycat.audio.noise_reduction.require_module",
             side_effect=ImportError("RNNoise unavailable"),
         ),
         pytest.raises(RuntimeError, match="RNNoise"),
@@ -369,7 +329,7 @@ def test_factory_auto_fallback_policy_error_raises():
     """auto + fallback_policy='error' should fail loudly with an install hint."""
     with (
         patch(
-            "easycat.noise_reduction.require_module",
+            "easycat.audio.noise_reduction.require_module",
             side_effect=ImportError("RNNoise unavailable"),
         ),
         pytest.raises(RuntimeError) as exc_info,
@@ -386,10 +346,10 @@ def test_factory_auto_fallback_policy_passthrough_warns(caplog: pytest.LogCaptur
 
     with (
         patch(
-            "easycat.noise_reduction.require_module",
+            "easycat.audio.noise_reduction.require_module",
             side_effect=ImportError("RNNoise unavailable"),
         ),
-        caplog.at_level(logging.WARNING, logger="easycat.noise_reduction"),
+        caplog.at_level(logging.WARNING, logger="easycat.audio.noise_reduction"),
     ):
         reducer = create_noise_reducer(NoiseReducerConfig(backend="auto"))
     assert isinstance(reducer, PassthroughNoiseReducer)
@@ -410,27 +370,13 @@ def test_noise_reducer_config_rejects_unknown_fallback_policy():
 async def test_factory_auto_passthrough_processes_audio():
     """Factory auto -> passthrough should still process audio."""
     with patch(
-        "easycat.noise_reduction.require_module", side_effect=ImportError("RNNoise unavailable")
+        "easycat.audio.noise_reduction.require_module",
+        side_effect=ImportError("RNNoise unavailable"),
     ):
         reducer = create_noise_reducer()
         chunk = AudioChunk(data=b"\x00\x00" * 160, format=PCM16_MONO_16K)
         result = await reducer.process(chunk)
         assert result.data == chunk.data
-
-
-def test_factory_krisp_preferred_in_auto():
-    """In auto mode, Krisp should be tried first."""
-    mock_module = MagicMock()
-    mock_module.create_noise_cancellation_session.return_value = MagicMock()
-
-    import sys
-
-    sys.modules["krisp_audio"] = mock_module
-    try:
-        reducer = create_noise_reducer(NoiseReducerConfig(backend="auto"))
-        assert isinstance(reducer, KrispNoiseReducer)
-    finally:
-        del sys.modules["krisp_audio"]
 
 
 # ── Vectorized clip/round regression test ────────────────────────────
@@ -447,7 +393,7 @@ def test_clip_round_to_pcm16_bytes_matches_scalar_reference():
 
     np = pytest.importorskip("numpy")
 
-    from easycat.noise_reduction import _clip_round_to_pcm16_bytes
+    from easycat.audio.noise_reduction import _clip_round_to_pcm16_bytes
 
     def scalar_reference(samples: list[float]) -> bytes:
         clipped = (max(-32768, min(32767, round(v))) for v in samples)
@@ -488,7 +434,7 @@ def test_clip_round_to_pcm16_bytes_matches_scalar_reference():
 
 def test_resample_roundtrip_quality():
     """Resample 16k -> 48k -> 16k should approximately preserve audio."""
-    from easycat._audio_utils import resample
+    from easycat.audio.convert import resample
 
     # Create a simple tone-like pattern
     samples = [int(1000 * (i % 10) / 10) for i in range(160)]

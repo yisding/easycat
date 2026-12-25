@@ -43,7 +43,7 @@ def summarize_samples(samples_ms: list[float]) -> dict[str, float | int]:
     isolated environment that contains only Pipecat (see module docstring),
     which is why this import is deferred out of module scope.
     """
-    from easycat.validation.latency import LatencyPercentileStats
+    from easycat.bundles.percentiles import LatencyPercentileStats
 
     if not samples_ms:
         raise ValueError("at least one latency sample is required")
@@ -84,7 +84,7 @@ def _measure(call: Any, *, warmup: int, runs: int) -> list[float]:
 def _easycat_worker(*, warmup: int, runs: int) -> dict[str, Any]:
     import numpy as np
 
-    from easycat.audio_format import PCM16_MONO_16K, AudioChunk
+    from easycat.audio.format import PCM16_MONO_16K, AudioChunk
     from easycat.smart_turn import SmartTurnONNX
     from easycat.smart_turn.factory import _BUNDLED_MODEL
 

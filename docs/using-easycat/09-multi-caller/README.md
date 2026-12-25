@@ -42,7 +42,7 @@ talking into one conversation. So you give the server a function that builds a n
 caller:
 
 ```python
-from easycat import EasyConfig
+from easycat.config import EasyConfig
 from easycat.server import run_websocket_config_server
 
 
@@ -100,9 +100,8 @@ Authorization: Bearer <token>
 ```
 
 `run_websocket_config_server(config_for)`, called without a config object, reads the token from
-`EASYCAT_WS_TOKEN`. As soon as you pass a config object, that variable is ignored and `auth_token=` is what
-counts. `serve_websocket_config_sessions` never reads it. (`VoiceApp` uses another name,
-`EASYCAT_SERVE_TOKEN`, and so does the `VoiceServer` example below.)
+`EASYCAT_SERVE_TOKEN`. As soon as you pass a config object, that variable is ignored and `auth_token=` is what
+counts. `serve_websocket_config_sessions` never reads it. (`VoiceApp` falls back to it either way.)
 
 Browsers cannot add that header to a WebSocket. `run_websocket_config_server(..., allow_query_token=True)`
 accepts the token in the address instead, but addresses end up in logs and histories, so keep that for
@@ -167,7 +166,8 @@ PASS bind guard: public unauthenticated endpoint failed closed
 | One conversation on this computer | `VoiceApp.run("local")` |
 | A WebSocket server and nothing else | `run_websocket_config_server(...)` |
 | The same, inside your own asyncio program | `serve_websocket_config_sessions(...)` |
-| Browsers and WebSocket clients, health checks and metrics, one shared limit | `VoiceServer.from_app(...)` |
+| Browsers, with the microphone page included | `run_webrtc_config_server(...)` |
+| Your `VoiceApp` in any of these places, from the shell | `uv run easycat serve bot.py PLACE` |
 | Phone calls | [chapter 10](../10-telephony/) |
 | HTTP/3 clients | `run_webtransport_config_server(...)`, see the [production guide](../../deployment/production-servers.md#webtransport-servers) |
 
@@ -177,61 +177,49 @@ packet holds up all the sound behind it. The price of WebRTC is setup. The page 
 HTTPS before a browser allows the microphone, and callers behind strict firewalls need a relay (a TURN
 server). WebSocket is the easier choice between two servers on a good network.
 
-## Use `VoiceServer` for one production process policy
+## Every server tells you how full it is
 
-`VoiceServer` serves WebRTC and WebSocket from one process, with one limit and one token for both, and
-adds health and metrics addresses. It needs the `webrtc` extra even if you only use WebSocket. Keep
-`quickstart` as well, because your app's agent and VAD come from it
-(`uv sync --extra quickstart --extra webrtc --group dev`):
+The browser, WebSocket and phone servers answer three more addresses on their HTTP port, so a load balancer
+and your monitoring can ask without making a call. Start one, and ask it from a second terminal:
 
-```python
-from easycat.server import VoiceServer, VoiceServerConfig, bearer_auth_from_env
-
-server = VoiceServer.from_app(
-    app,  # the VoiceApp you have been building since chapter 0
-    VoiceServerConfig(
-        host="0.0.0.0",
-        port=8080,
-        max_sessions=64,
-        auth=bearer_auth_from_env("EASYCAT_SERVE_TOKEN"),
-    ),
-)
-server.run()
+```bash
+uv run easycat serve examples/voice_app.py websocket
 ```
 
-Two details are easy to miss:
+```bash
+curl -i http://127.0.0.1:8765/health/ready
+curl http://127.0.0.1:8765/metrics
+```
 
-- **It listens on two ports.** HTTP, health and WebRTC are on 8080. WebSocket callers connect to
-  `/ws` on the next port up, 8081. On 8080 that path answers 404, so open and route both.
-- **A bad token looks different.** The WebSocket helper refuses the handshake with HTTP 401.
-  `VoiceServer` accepts the connection and closes it at once with code 1008.
+- `/health/live` answers 200 while the process can answer at all.
+- `/health/ready` answers 503 while the server is full or shutting down. Load balancers use it to choose
+  where to send the next caller. [Chapter 11](../11-production-ops/) covers what to do with it.
+- `/metrics` counts the calls in progress and the callers turned away. When the server has a token, it wants
+  that token.
 
-`/health/ready` answers 503 while the server is full. Load balancers use it to choose where to send
-the next caller. [Chapter 11](../11-production-ops/) covers what to do with it.
+One server speaks one protocol. For browsers and WebSocket clients, run two processes, each with its own port
+and its own limit. If both run on one machine, the limits add up. The WebTransport server has no plain HTTP
+address, so it answers none of the three.
 
 ## Graceful shutdown is admission control plus a deadline
 
-You deploy a new version while forty people are talking. The old process gets a shutdown signal, and
-`server.run()` stops accepting callers at once. What happens to the forty depends on one setting:
+You deploy a new version while forty people are talking. The old process gets a shutdown signal and stops
+accepting callers at once. What happens to the forty?
 
-| | `drain_mode="stop_sessions"` (default) | `drain_mode="await_natural_end"` |
-|---|---|---|
-| A caller who is waiting for a reply, or hearing one | hears it to the end, then the call is over | carries on until they hang up |
-| Every other caller | the call is over at once | carries on until they hang up |
-| `drain_timeout_s` (default 30) | the longest that last reply and the cleanup may take | how long callers get before they are cut off |
-| Good for | development, scripts, an emergency | rolling deploys |
+| | What the caller hears |
+|---|---|
+| A caller who is waiting for a reply, or hearing one | the reply to its end, for up to ten seconds, then the call is over |
+| Every other caller | the call is over at once |
 
-The default sounds more patient than it is. It stops every session straight away, and all that a stopped
-session still does is finish its current reply, for up to ten seconds
-([chapter 6](../06-session-control/)).
+Every session is stopped straight away, and all that a stopped session still does is finish its current reply
+([chapter 6](../06-session-control/)). `drain_timeout_s` (default 30) is the longest that these last replies
+and the cleanup may take together. Whatever is left then is stopped by force, within
+`force_shutdown_timeout_s`. Give the process manager more time than both together, or it will kill the
+process during the wait.
 
-For deploys, choose `await_natural_end` and set `drain_timeout_s` near your longest acceptable call.
-Thirty seconds is shorter than most phone calls. Then give the process manager more time than
-`drain_timeout_s` and `force_shutdown_timeout_s` together, or it will kill the process during the wait.
-`stop(force=True)` skips the wait.
-
-The stand-alone helpers, such as `run_websocket_config_server`, and the phone servers of the next chapter
-have no `drain_mode`. They let a reply in progress finish and then end every call.
+EasyCat does not wait for callers to hang up. If a deploy should let the forty finish, wait before you send the
+signal: take the server out of the load balancer, and stop the process when `/metrics` reports no
+`active_sessions`. [Chapter 11](../11-production-ops/) turns that into a recipe.
 
 ## What you should be able to answer now
 

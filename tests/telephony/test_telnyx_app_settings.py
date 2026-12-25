@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import pytest
 
-from easycat.teardown_budgets import SERVER_DRAIN_TIMEOUT_S, SERVER_FORCE_SHUTDOWN_TIMEOUT_S
+from easycat._internal.teardown_budgets import (
+    SERVER_DRAIN_TIMEOUT_S,
+    SERVER_FORCE_SHUTDOWN_TIMEOUT_S,
+)
 from easycat.telephony.telnyx_app import TelnyxAppSettings, telnyx_app_settings_from_env
 
 
@@ -15,7 +18,6 @@ def _clear_telnyx_env(monkeypatch: pytest.MonkeyPatch) -> None:
         "TELNYX_API_KEY",
         "TELNYX_PUBLIC_KEY",
         "TELNYX_CONNECTION_ID",
-        "TELNYX_STREAM_TOKEN_SECRET",
         "TELNYX_WS_PORT",
         "TELNYX_MAX_SESSIONS",
         "TELNYX_START_TIMEOUT_S",
@@ -37,7 +39,6 @@ def test_full_env_parses_every_setting() -> None:
     env = {
         **BASE_ENV,
         "TELNYX_WS_PORT": "9001",
-        "TELNYX_STREAM_TOKEN_SECRET": "token-secret-value",
         "TELNYX_MAX_SESSIONS": "8",
         "TELNYX_START_TIMEOUT_S": "5",
         "TELNYX_DRAIN_TIMEOUT_S": "20",
@@ -52,7 +53,6 @@ def test_full_env_parses_every_setting() -> None:
     assert settings.public_key == "public-key-value"
     assert settings.connection_id == "conn-1"
     assert settings.ws_port == 9001
-    assert settings.stream_token_secret == "token-secret-value"
     assert settings.max_sessions == 8
     assert settings.start_timeout_s == 5.0
     assert settings.drain_timeout_s == 20.0
@@ -177,11 +177,9 @@ def test_repr_omits_secrets_but_keeps_public_fields() -> None:
         stream_url="wss://s",
         api_key="secret-api-key",
         public_key="portal-public-key",
-        stream_token_secret="secret-token-key",
     )
     rendered = repr(settings)
 
     assert "secret-api-key" not in rendered
-    assert "secret-token-key" not in rendered
     # The Ed25519 public key is not a credential; it stays visible.
     assert "portal-public-key" in rendered

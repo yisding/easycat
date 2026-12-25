@@ -85,7 +85,7 @@ This is a complete executor, with the two config fields it needs. In `goodbye_pr
    ```python
    from typing import Any
 
-   from easycat import EasyConfig
+   from easycat.config import EasyConfig
    from easycat.session.actions import (
        CustomAction,
        SessionAction,

@@ -8,28 +8,22 @@ from contextlib import asynccontextmanager
 from urllib.parse import parse_qsl
 
 import websockets
-from easycat import (
-    EasyConfig,
-    Session,
-    SessionManager,
-    TelephonyConfig,
-    TwilioConnectionTransport,
-    create_session,
-    require_env,
-)
-from easycat.server.transports import RuntimeSupervisor, WebSocketSessionRuntime
+from easycat import Session, SessionManager, TelephonyConfig, require_env
+from easycat.config import EasyConfig, create_session
+from easycat.server import RuntimeSupervisor, WebSocketSessionRuntime
 from easycat.telephony import (
     reconstruct_public_url,
     twilio_webhook_idempotency_key,
     validate_twilio_webhook_signature,
 )
 from easycat.transports import (
+    TwilioConnectionTransport,
     TwilioStreamTokenStore,
     TwilioTransportConfig,
     twilio_websocket_signature_process_request,
 )
-from easycat.transports._limits import MAX_WEBSOCKET_MESSAGE_BYTES
-from easycat.transports.twilio_media import twiml_connect_stream
+from easycat.transports.limits import MAX_WEBSOCKET_MESSAGE_BYTES
+from easycat.transports.twilio import twiml_connect_stream
 from fastapi import FastAPI, HTTPException, Request, Response
 from websockets.asyncio.server import ServerConnection
 
@@ -78,7 +72,7 @@ def create_app() -> FastAPI:
     force_shutdown_timeout_s = float(os.getenv("TWILIO_FORCE_SHUTDOWN_TIMEOUT_S", "10"))
     public_twiml_url = os.getenv("TWILIO_PUBLIC_TWIML_URL", "").strip()
     manager: SessionManager[int] = SessionManager()
-    stream_tokens = TwilioStreamTokenStore(os.getenv("TWILIO_STREAM_TOKEN_SECRET") or None)
+    stream_tokens = TwilioStreamTokenStore()
 
     async def build_session(ws: ServerConnection) -> Session | None:
         transport = TwilioConnectionTransport(

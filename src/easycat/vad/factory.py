@@ -7,11 +7,11 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, Literal, TypeAlias
 
-from easycat._numeric import require_positive_int, require_probability
-from easycat._pipeline_decisions import VAD_INSTANCE_METHODS, has_provider_shape
-from easycat._provider_catalog import ProviderCatalog
+from easycat._internal.numeric import require_positive_int, require_probability
+from easycat._internal.provider_catalog import ProviderCatalog
+from easycat._internal.provider_instances import VAD_INSTANCE_METHODS
 from easycat.providers import VADProvider
-from easycat.vad._base import (
+from easycat.vad.base import (
     _DEFAULT_VAD_SENSITIVITY,
     _VALID_VAD_BACKENDS,
     VADBackend,
@@ -19,33 +19,19 @@ from easycat.vad._base import (
     _validate_vad_backend,
 )
 from easycat.vad.funasr import _FUNASR_DEFAULT_CHUNK_MS, _FUNASR_DEFAULT_MODEL, FunASROnnxVAD
-from easycat.vad.krisp import KrispVAD
 from easycat.vad.silero import SileroVAD
 from easycat.vad.ten import _TEN_DEFAULT_SENSITIVITY, TenVAD
 
 logger = logging.getLogger(__name__)
 
-_ConcreteVADBackend: TypeAlias = Literal["silero", "funasr", "ten", "krisp"]
-VAD_PROVIDER_ENTRY_POINT_GROUP = "easycat.vad_providers"
-
-# Built-ins continue to use the optimized fallback chain below. The catalog is
-# intentionally extension-only because every built-in shares ``VADConfig``;
-# registering that one config type four times would make reverse dispatch
-# ambiguous. Third-party providers use their own config type and therefore map
-# cleanly through the same open catalog as STT/TTS.
-_CATALOG = ProviderCatalog(
-    specs={},
-    kind="VAD",
-    entry_point_group=VAD_PROVIDER_ENTRY_POINT_GROUP,
-)
+_ConcreteVADBackend: TypeAlias = Literal["silero", "funasr", "ten"]
 
 
 @dataclass(slots=True)
 class VADConfig:
     """Configuration for VAD factory."""
 
-    # "funasr", "krisp", "ten", "silero", or "auto"
-    # (auto tries silero -> funasr -> ten -> krisp)
+    # "silero", "funasr", "ten", or "auto" (tries them in that order)
     backend: VADBackend = "auto"
     # FunASR-specific
     funasr_model_dir: str = _FUNASR_DEFAULT_MODEL
@@ -53,9 +39,6 @@ class VADConfig:
     funasr_device_id: str | int = "-1"
     funasr_quantize: bool = False
     funasr_intra_op_num_threads: int = 4
-    funasr_cache_dir: str | None = None
-    # Krisp-specific
-    krisp_model_path: str | None = None
     # Shared VAD settings
     # min_speech_duration_ms doubles as the only barge-in debounce: a
     # confirmed VADStartSpeaking during bot playback cancels in-flight
@@ -100,7 +83,6 @@ def _build_funasr(config: VADConfig) -> VADProvider:
         device_id=config.funasr_device_id,
         quantize=config.funasr_quantize,
         intra_op_num_threads=config.funasr_intra_op_num_threads,
-        cache_dir=config.funasr_cache_dir,
     )
 
 
@@ -108,67 +90,34 @@ def _build_ten(_config: VADConfig) -> VADProvider:
     return TenVAD()
 
 
-def _build_krisp(config: VADConfig) -> VADProvider:
-    return KrispVAD(model_path=config.krisp_model_path)
-
-
 _AUTO_BACKENDS: tuple[_VADBackendSpec, ...] = (
     _VADBackendSpec("silero", "Silero", _build_silero),
     _VADBackendSpec("funasr", "FunASR", _build_funasr),
     _VADBackendSpec("ten", "TEN", _build_ten, _TEN_DEFAULT_SENSITIVITY),
-    _VADBackendSpec("krisp", "Krisp", _build_krisp),
 )
 _BACKEND_BY_NAME: dict[_ConcreteVADBackend, _VADBackendSpec] = {
     backend.name: backend for backend in _AUTO_BACKENDS
 }
 
 
-def register_vad_provider(
-    name: str,
-    provider_cls: type,
-    config_cls: type,
-    *,
-    env_var: str | None = None,
-    extra: str | None = None,
-    api_domains: tuple[str, ...] = (),
-    probe_module: str | None = None,
-    capabilities: frozenset[str] = frozenset(),
-) -> None:
-    """Register a third-party VAD provider and its discovery metadata."""
-    normalized = name.strip().lower() if isinstance(name, str) else ""
-    if normalized in _VALID_VAD_BACKENDS:
-        raise ValueError(f"VAD provider name {normalized!r} is reserved by a built-in backend.")
-    _CATALOG.register(
-        name,
-        provider_cls,
-        config_cls,
-        env_var=env_var,
-        extra=extra,
-        api_domains=api_domains,
-        probe_module=probe_module,
-        capabilities=capabilities,
-    )
+# The built-in backends share ``VADConfig``, so they are names here rather than
+# specs. A registered backend has its own config class.
+_CATALOG = ProviderCatalog(
+    "VAD",
+    instance_methods=VAD_INSTANCE_METHODS,
+    entry_point_group="easycat.vad_providers",
+    builtin_names=_VALID_VAD_BACKENDS,
+    builtin_config=lambda name: VADConfig(backend=_validate_vad_backend(name)),
+)
 
-
-def available_vad_providers() -> list[str]:
-    """Return every valid built-in or registered ``vad=`` provider name."""
-    return sorted(set(_VALID_VAD_BACKENDS) | set(_CATALOG.available_names()))
+register_vad_provider = _CATALOG.register
+available_vad_providers = _CATALOG.available_names
+parse_vad_string = _CATALOG.parse_string
 
 
 def is_vad_config(value: object) -> bool:
     """True when ``value`` is a built-in or registered VAD config."""
     return isinstance(value, VADConfig) or _CATALOG.is_config_instance(value)
-
-
-def parse_vad_string(spec: str) -> Any:
-    """Parse a built-in or registered ``provider/model`` VAD shortcut."""
-    provider, separator, model = spec.partition("/")
-    normalized = provider.strip().lower()
-    if normalized in _VALID_VAD_BACKENDS:
-        if separator and model.strip():
-            raise ValueError(f"Built-in VAD backend {normalized!r} does not accept a model.")
-        return VADConfig(backend=normalized)
-    return _CATALOG.parse_string(spec)
 
 
 def create_vad(config: Any = None) -> VADProvider:
@@ -177,33 +126,24 @@ def create_vad(config: Any = None) -> VADProvider:
     Selection order:
       1. If config.backend == "silero": use Silero (fail if unavailable)
       2. If config.backend == "ten": use TEN VAD (fail if unavailable)
-      3. If config.backend == "krisp": use Krisp (fail if unavailable)
-      4. If config.backend == "funasr": use FunASR ONNX VAD (fail if unavailable)
-      5. If config.backend == "auto" (default):
+      3. If config.backend == "funasr": use FunASR ONNX VAD (fail if unavailable)
+      4. If config.backend == "auto" (default):
          - Try Silero first (permissively-licensed, bundled ONNX model)
          - Fall back to FunASR ONNX VAD
          - Fall back to TEN VAD (PyPI ``ten-vad`` if user installed it)
-         - Fall back to Krisp (requires commercial SDK)
 
     Returns an object satisfying the VADProvider protocol.
     """
     if isinstance(config, str):
         config = parse_vad_string(config)
-    if config is not None and has_provider_shape(config, VAD_INSTANCE_METHODS):
-        return config
-    if _CATALOG.is_config_instance(config):
-        return _CATALOG.create_from_config(config, event_bus=None)
-
-    cfg = config if config is not None else VADConfig()
-    if not isinstance(cfg, VADConfig):
-        raise ValueError(  # noqa: TRY004 domain-specific validation error
-            f"Unsupported VAD configuration type: {type(cfg).__name__!r}. "
-            "Pass VADConfig, a registered VAD config, or a VAD provider instance."
-        )
-    backend = _validate_vad_backend(cfg.backend)
+    if config is None:
+        config = VADConfig()
+    if not isinstance(config, VADConfig):
+        return _CATALOG.create(config)
+    backend = _validate_vad_backend(config.backend)
     if backend == "auto":
-        return _create_first_available(cfg)
-    return _create_backend(_BACKEND_BY_NAME[backend], cfg)
+        return _create_first_available(config)
+    return _create_backend(_BACKEND_BY_NAME[backend], config)
 
 
 def _create_backend(backend: _VADBackendSpec, config: VADConfig) -> VADProvider:
@@ -247,8 +187,7 @@ def _no_backend_available(failures: list[_VADBackendFailure]) -> RuntimeError:
         "TEN VAD with: uv add 'easycat[ten-vad]' "
         "(repo: uv sync --extra ten-vad --group dev), or FunASR VAD with "
         "backend='funasr' and uv add 'easycat[funasr-vad]' "
-        "(repo: uv sync --extra funasr-vad --group dev). Krisp users can configure "
-        "krisp-audio."
+        "(repo: uv sync --extra funasr-vad --group dev)."
     )
     for failure in failures:
         error.add_note(f"{failure.backend.label}: {type(failure.error).__name__}: {failure.error}")

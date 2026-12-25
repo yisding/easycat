@@ -17,7 +17,7 @@ from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
 
-from easycat.integrations.agents._agent_runner import _await_with_timeout
+from easycat.agents.runner import _await_with_timeout
 
 
 async def _immediate() -> None:

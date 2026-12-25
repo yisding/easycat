@@ -1,113 +1,68 @@
 # Public API Contract
 
-This page defines what `from easycat import ...` means for application code.
-The exact top-level allowlist is also pinned in `tests/test_public_api.py`, so
-changes to this page and the snapshot should be reviewed together.
-This page is also listed in the maintained docs map; run `uv run easycat docs`
-to confirm it remains discoverable. Maintainers can use
-`uv run easycat docs --audience maintainers` for the focused route set
-(`uv run easycat docs --json` and
-`uv run easycat docs --audience maintainers --json` emit route entries and
-command hints). Coding agent? Use the root [AGENTS.md](../AGENTS.md) for
-repository coding rules; use [llms.txt](../llms.txt) for machine-readable docs
-route discovery or run `uv run easycat explain json-schema`.
+This page lists what `from easycat import ...` offers, and where everything else
+is. `tests/test_public_api.py` pins the same list, so change both together.
 
 ## Rules
 
-- The app-first entry point is `from easycat import VoiceApp`: one noun for a
-  voice product that runs across `local`/`browser`/`websocket`/`twilio`/
-  `telnyx` modes.
-- The first-run path is `VoiceApp(agent=...).run("local")`.
-- `EasyConfig` plus `run` is the explicit-configuration path when an app needs
-  provider, turn-taking, journal, or transport control. In applications that
-  already own an asyncio event loop, use `await arun(...)` instead.
-- Long-running applications should use `create_session` plus
-  `easycat.helpers.run_session`, or `create_text_session`.
-- Advanced users who own concrete providers should prefer
-  `Session.from_providers(...)`. They may also import `SessionConfig`,
-  provider protocols, transport configs, core events, and debug bundle helpers
-  from the top-level package when those names are listed below.
-- Provider implementations, bridge implementations, telephony internals, stage
-  internals, testing helpers, and recipes stay in their own submodules.
-- Top-level exports load lazily. Adding a top-level name must not make
-  `import easycat` import provider SDKs, transport SDKs, or telephony runtime
-  modules.
-- Any top-level addition or removal must update this page and the
-  `PUBLIC_API_SNAPSHOT` in `tests/test_public_api.py`.
-- Reader-facing snippets in the root README, maintained docs, examples, and
-  scaffold templates must use this allowlist when they write
-  `from easycat import ...`; import implementation-specific names from their
-  submodules instead.
-- The `Top-Level Allowlist` bullets below must exactly match `easycat.__all__`;
-  CI parses this section rather than accepting incidental mentions elsewhere.
-- `easycat.__version__` reports the installed distribution version for feature
-  detection. As conventional package metadata, it is deliberately outside the
-  app-facing `__all__` allowlist and loads lazily with the rest of this module.
-- After changing top-level exports, run
-  `just guard-docs` before opening the PR. It includes
-  `uv run pytest tests/test_public_api.py`. If `just` is not installed, use the
-  raw command table in
-  [`CONTRIBUTING.md`](../CONTRIBUTING.md#the-development-loop), or run
-  `uv run pytest tests/test_quickstart_e2e.py tests/install/test_install_guidance.py tests/docs tests/test_public_api.py tests/test_llms_txt.py tests/test_regen_guard_commands.py tests/cli/test_app.py tests/cli/test_json_schema.py tests/test_markdown_links.py`.
+- `VoiceApp` is the way in. It describes a bot once and runs it anywhere:
+  `VoiceApp(agent).run("local")`, `"text"`, `"browser"`, `"websocket"`,
+  `"webtransport"`, `"twilio"` or `"telnyx"`.
+- The top level has the app, the session, and the settings that a `VoiceApp` takes.
+  Everything else is imported from the module that owns it. The
+  [table below](#where-everything-else-is) says which one.
+- Top-level names load when they are first used. A new one must not make
+  `import easycat` import a provider SDK, a transport SDK or the telephony runtime.
+- Snippets in the README, the docs, the examples and the scaffold templates may use
+  only names from the list when they write `from easycat import ...`. CI checks it.
+- The `Top-Level Allowlist` bullets must match `easycat.__all__` exactly. After a
+  change, run `uv run pytest tests/test_public_api.py`.
 
 ## Preferred Imports
-
-Use the smallest import that matches your use case:
 
 ```python
 from easycat import VoiceApp
 
 
-VoiceApp(agent=agent).run("local")
+VoiceApp(agent).run("local")
 ```
 
-When provider or runtime choices need to be explicit, graduate to the config
-layer:
+Choose providers and behaviour on the same object. A name is enough for most
+providers, and a config object has the rest:
 
 ```python
-from easycat import EasyConfig, run
+from easycat import TurnTakingConfig, VoiceApp
+from easycat.tts import ElevenLabsTTSConfig
 
 
-run(EasyConfig.mic(agent=agent, stt="deepgram/flux", debug="full"))
+app = VoiceApp(
+    agent,
+    stt="deepgram/nova-3",
+    tts=ElevenLabsTTSConfig(voice="your-voice"),
+    turn_taking=TurnTakingConfig(end_of_turn_silence_ms=700),
+)
 ```
 
-The same convenience lifecycle is available without nesting an event loop:
+In a program that has an event loop already, use `await app.serve("local")`
+instead of `app.run("local")`. To control one conversation yourself, make its
+session:
 
 ```python
-from easycat import EasyConfig, arun
+from easycat import VoiceApp
+from easycat.events import STTFinal
 
 
 async def main(agent) -> None:
-    await arun(EasyConfig.mic(agent=agent))
+    session = VoiceApp(agent).session("local")
+    session.on(STTFinal, lambda event: print("You said:", event.text))
+    await session.run()
 ```
 
-Calling synchronous `run(...)` from an active event loop fails immediately
-with an error that points to `await arun(...)`; no session is created first.
+`session.on` returns an `EventSubscription`. Its `unsubscribe()` method stops
+listening, and calling it twice does no harm.
 
-For long-running apps that need event subscriptions, debugger setup, or other
-pre-start hooks, build and run the session directly:
-
-```python
-from easycat import EasyConfig, STTFinal, create_session
-from easycat.helpers import run_session
-
-
-def main(agent) -> None:
-    session = create_session(EasyConfig.mic(agent=agent))
-    subscription = session.subscribe_event(STTFinal, lambda e: print("You said:", e.text))
-    try:
-        run_session(session)
-    finally:
-        subscription.unsubscribe()
-```
-
-The returned `EventSubscription` is the preferred unsubscribe handle: it
-retains the exact event type and handler and its `unsubscribe()` method is
-idempotent. `session.unsubscribe_event(event_type, handler)` remains available
-for code that already manages those pairs directly.
-
-Multi-session owners can inspect every best-effort teardown attempt instead of
-inferring partial failure from logs:
+A server of your own can keep its sessions in a `SessionManager` and see every
+teardown that failed, instead of guessing from the logs:
 
 ```python
 report = await manager.stop_all(force=True)
@@ -115,33 +70,48 @@ for failure in report.failures:
     logger.error("session %r did not stop: %s", failure.key, failure.exception)
 ```
 
-`report.ok`, `attempted_keys`, `stopped_keys`, `failed_keys`, and `failures`
-describe the sweep. Failed sessions remain registered so teardown can be
-retried. Import `SessionStopReport` and `SessionStopFailure` from
-`easycat.session_manager` when explicit annotations are useful.
+`report.ok`, `attempted_keys`, `stopped_keys`, `failed_keys` and `failures`
+describe the sweep. A failed session stays registered, so you can try again.
+`SessionStopReport` and `SessionStopFailure` are in
+`easycat.server.session_manager` for annotations.
 
-Use submodules for rare or implementation-specific names:
+## Where Everything Else Is
 
-```python
-from easycat.integrations.agents import OpenAIAgentsBridge
-from easycat.telephony.ivr import IVRNavigator
-```
+| Module | What it has |
+| --- | --- |
+| `easycat.events` | Every event a session emits, such as `STTFinal`, `AgentFinal` and `TurnStarted`, and `EventBus`. |
+| `easycat.errors` | `EasyConfigError` and the error codes that `easycat explain` describes. |
+| `easycat.stt`, `easycat.tts`, `easycat.vad` | Provider configs, `create_*`, `available_*_providers` and `register_*_provider`. |
+| `easycat.agents` | The bridge for each agent framework. |
+| `easycat.server` | The settings of the servers, such as `BrowserServerConfig` and `TwilioServerConfig`, and what a server of your own needs. |
+| `easycat.transports` | The connections, such as `WebSocketTransport`, `TwilioConnectionTransport` and `LocalTransportConfig`. |
+| `easycat.telephony` | Outbound calls, DTMF, voicemail, IVR and the carrier helpers. |
+| `easycat.audio` | `PCM16_MONO_16K` and the other formats, noise reduction and echo cancellation. |
+| `easycat.text` | Output processors: `MarkdownStripProcessor`, `PauseProcessor`, `PhoneticReplacementProcessor`. |
+| `easycat.providers` | The protocols that a provider of your own implements. |
+| `easycat.cancel` | `CancelToken`. |
+| `easycat.journal`, `easycat.bundles` | The record of a session, and `export_debug_bundle`. |
+| `easycat.recipes` | `speak` and `transcribe_file`, for one call without a session. |
+| `easycat.testing` | Scripted providers, turn assertions and contract suites. |
 
-For raw provider instances, prefer the named constructor over the low-level
-config object:
+`EasyConfigError` is a `ValueError` and an `EasyCatError`. Catch `EasyCatError` for
+everything that EasyCat itself reports.
 
-```python
-from easycat import Session
+## Who Is Calling
 
+`WebSocketConnectionTransport.request`, `TwilioConnectionTransport.request`,
+and `TelnyxConnectionTransport.request` expose the accepted `websockets`
+handshake request when the server provides one. `WebRTCTransport.offer_request`
+exposes the accepted aiohttp offer request when the transport is created by
+the mounted WebRTC route, so session factories can derive per-connection
+configuration from headers or URL query parameters.
 
-session = Session.from_providers(
-    stt=my_stt,
-    tts=my_tts,
-    vad=my_vad,
-    transport=my_transport,
-    agent=my_agent,
-)
-```
+`AuthResult` intentionally carries only an authorization verdict, not an
+application principal. Applications that need a typed tenant or caller identity
+should use the same verifier in the server auth policy and in the session
+factory, reading the accepted request from the transport. See
+[Binding a typed principal](deployment/production-servers.md#binding-a-typed-principal)
+for the complete composition.
 
 ## Transport Extension Surface
 
@@ -167,10 +137,9 @@ custom transport.
 
 ## Provider Testing Extension Surface
 
-Out-of-tree provider and bridge packages can subclass the offline contract
-suites shipped from `easycat.testing`. This module is versioned as an extension
-surface but is not re-exported at the top level, keeping `import easycat`
-lightweight:
+`easycat.testing` is versioned as an extension surface but is not re-exported at
+the top level, keeping `import easycat` lightweight. Out-of-tree provider and
+bridge packages can subclass its offline contract suites:
 
 - `STTProviderContractSuite`
 - `TTSProviderContractSuite`
@@ -181,9 +150,6 @@ lightweight:
 - `ProviderContractSuite`
 - `RecordingAgentRecorder`
 - `AGENT_BRIDGE_EVENT_KINDS`
-- `ProviderCapabilities`
-- `ProviderCapabilityReport`
-- `ProviderIdentifier`
 - `contains_unredacted_sensitive_text`
 
 ```python
@@ -197,20 +163,44 @@ class TestAcmeSTT(STTProviderContractSuite):
 The [extending guides](extending/) show the corresponding suite for each
 provider surface and how to add optional live checks.
 
+The scripted providers play one whole voice turn with no microphone, API key,
+or network. They do not need pytest:
+
+- `scripted_session` — a voice session of your agent or `VoiceApp` whose caller says one
+  sentence.
+- `scripted_turn_config` — an `EasyConfig` with every scripted part in place.
+- `scripted_turn_providers` — the same parts as a `ScriptedTurnProviders` value.
+- `ScriptedTransport`, `ScriptedVAD`, `ScriptedSTT`, `ScriptedAgent`,
+  `ScriptedTTS` — the parts themselves.
+- `silent_pcm16_chunk` — one chunk of silence.
+
+The turn helpers test an agent, or check a recorded bundle. The
+[testing guide](testing-and-evals.md) shows how to use them:
+
+- `run_text_turn`, `run_text_turns`, `run_scripted_audio_turn` — run turns and
+  return a `TurnResult`.
+- `load_bundle` — open a recorded bundle. A `TurnResult` and a bundle are both a
+  `RecordSource`, so every check below accepts either.
+- `assert_exact_match`, `assert_regex`, `assert_no_error`,
+  `assert_tool_called`, `assert_turn_completed`, `assert_latency` — the checks.
+- `assert_llm_judge` — a check that asks a model, with `JUDGE_RUBRIC`.
+- `extract_transcript`, `find_record`, `iter_records`, `turn_records` — read the
+  records yourself.
+
 ## Agent Bridge Extension Surface
 
-Agent framework bridges are public from `easycat.integrations.agents`, not from
+Agent framework bridges are public from `easycat.agents`, not from
 the top-level `easycat` package. Application compilers and bridge authors can
 depend on this surface:
 
-- `ExternalAgentBridge` — async protocol implemented by every bridge.
+- `AgentBridge` — async protocol implemented by every bridge.
 - `AgentTurnInput` — normalized user turn input passed into bridges.
 - `AgentBridgeEvent` — normalized stream event yielded by bridges, including
   append-only text deltas and indexed text-part replacements.
 - `AgentRecorder` — write-side journal protocol passed into bridge turns.
-- `CancellationMode` — supported interruption and drain strategies.
 - `FrameworkStateSnapshot` — JSON-safe framework state captured by bridges.
-- `InterruptionPlan` — planned framework mutation used by interruption handling.
+- `journal_interruption` — writes the journal records around the history change
+  that a bridge makes in `apply_interruption`.
 - `INTERRUPTION_NOTE` — standard history note used when a partial assistant
   response is interrupted.
 - `BridgeTemplate` — starter base class for custom bridge authors; constructor
@@ -246,170 +236,41 @@ depend on this surface:
   human_response_step=None, display_name=None, include_internal_events=False)`.
 
 ```python
-from easycat.integrations.agents import PydanticAIBridge
+from easycat.agents import PydanticAIBridge
 ```
 
 ## Top-Level Allowlist
 
-### App Construction
+### The app and its conversations
 
 - `VoiceApp`
-- `EasyConfig`
-- `create_session`
-- `create_text_session`
-- `run`
-- `arun`
 - `Session`
-- `SessionConfig`
-- `SessionActions`
 - `SessionManager`
-- `SessionAudioBroadcaster`
-- `CallIdentity`
-- `CancelToken`
-- `auto_adapt_agent`
+- `SessionActions`
 
-### Configuration Helpers
+### Settings of an app
 
-- `OutboundCallConfig`
-- `TelephonyConfig`
-- `VoicemailDetectionConfig`
-- `SmartTurnConfig`
-- `TurnManagerConfig`
+- `TurnTakingConfig`
 - `TurnMode`
-- `attach_runtime_feedback`
-- `require_env`
-- `set_easycat_log_level`
-- `wait_for_shutdown_signal`
-
-### Provider Protocols And Factories
-
-- `EchoCanceller`
-- `EventBusBindable`
-- `NoiseReducer`
-- `STTProvider`
-- `Transport`
-- `TTSProvider`
-- `VADProvider`
-- `NoiseReducerConfig`
-- `STTProviderConfig`
-- `TTSProviderConfig`
 - `VADConfig`
-- `available_stt_providers`
-- `available_tts_providers`
-- `available_vad_providers`
-- `create_noise_reducer`
-- `create_stt_provider`
-- `create_tts_provider`
-- `create_vad`
-- `register_stt_provider`
-- `register_tts_provider`
-- `register_vad_provider`
+- `SmartTurnConfig`
+- `TimeoutConfig`
+- `TelephonyConfig`
+- `DebugConfig`
 
-### Events
-
-- `AgentDelta`
-- `AgentFinal`
-- `AgentRequestStarted`
-- `AudioIn`
-- `AudioOut`
-- `BotStartedSpeaking`
-- `BotStoppedSpeaking`
-- `CallAnswered`
-- `CallEnded`
-- `CallFailed`
-- `CallInitiated`
-- `CallRinging`
-- `CallScreening`
-- `CallStateChanged`
-- `DTMF`
-- `DTMFAggregated`
-- `Error`
-- `ErrorStage`
-- `Event`
-- `EventBus`
-- `IVRAction`
-- `Interruption`
-- `PlaybackMarkAck`
-- `ReconnectAttempt`
-- `ReconnectFailure`
-- `ReconnectSuccess`
-- `ScreeningResponse`
-- `ScreeningTimedOut`
-- `SessionActionCompleted`
-- `SessionActionFailed`
-- `SessionActionRequested`
-- `SessionActionStarted`
-- `STTFinal`
-- `STTPartial`
-- `SupervisorListenerAttached`
-- `SupervisorListenerDetached`
-- `TTSAudio`
-- `TTSMarkers`
-- `ToolCallDelta`
-- `ToolCallResult`
-- `ToolCallStarted`
-- `TransportAudioDelivered`
-- `TransportDegraded`
-- `TurnEnded`
-- `TurnStarted`
-- `VADStartSpeaking`
-- `VADStopSpeaking`
-- `VoicemailDetected`
-
-### Audio And Transports
+### Audio, recordings and errors
 
 - `AudioChunk`
 - `AudioFormat`
-- `PCM16_MONO_8K`
-- `PCM16_MONO_16K`
-- `PCM16_MONO_24K`
-- `PCM16_MONO_48K`
-- `ICEServer`
-- `LocalTransportConfig`
-- `TelnyxConnectionTransport`
-- `TwilioConnectionTransport`
-- `TwilioSessionActionConfig`
-- `WebRTCTransportConfig`
-- `run_webrtc_config_server`
-- `serve_webrtc_config_sessions`
-- `WebSocketConnectionTransport`
-- `WebSocketTransportConfig`
-- `WebTransportConnectionTransport`
-- `WebTransportServer`
-- `WebTransportTransportConfig`
-
-`WebSocketConnectionTransport.request`, `TwilioConnectionTransport.request`,
-and `TelnyxConnectionTransport.request` expose the accepted `websockets`
-handshake request when the server provides one. `WebRTCTransport.offer_request`
-exposes the accepted aiohttp offer request when the transport is created by
-the mounted WebRTC route, so session factories can derive per-connection
-configuration from headers or URL query parameters.
-
-`AuthResult` intentionally carries only an authorization verdict, not an
-application principal. Applications that need a typed tenant or caller identity
-should use the same verifier in the server auth policy and in the session
-factory, reading the accepted request from the transport. See
-[Binding a typed principal](deployment/production-servers.md#binding-a-typed-principal)
-for the complete composition.
-
-### Output Processing
-
-- `MarkdownStripProcessor`
-- `PauseProcessor`
-- `PhoneticReplacementProcessor`
-- `default_pronunciation_processors`
-
-### Debugging, Journals, And Errors
-
-- `EasyCatError`
-- `EasyConfigError`
-- `ErrorEntry`
-- `JournalRecordKind`
 - `RunBundle`
-- `export_debug_bundle`
+- `EasyCatError`
 
-`EasyConfigError` is also a `ValueError`; catch `EasyCatError` to handle both
-configuration and coded provider/construction failures.
+### Around an app
+
+- `require_env`
+
+`easycat.__version__` is the installed version. As package metadata it is not in
+`__all__`.
 
 ## Deprecation & Removal Policy
 

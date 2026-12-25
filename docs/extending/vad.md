@@ -20,7 +20,7 @@ intentionally remains the VAD starter so existing automation does not break.
 | --- | --- |
 | `process(chunk) -> AsyncIterator[Event]` | Yield `VADStartSpeaking` / `VADStopSpeaking` as speech state changes. |
 | `configure(*, min_speech_duration_ms, min_silence_duration_ms, sensitivity)` | Adjust detection thresholds. |
-| `version_info() -> dict[str, str]` | `provider` / `model` / `api_version` / `sdk_version` for the journal. |
+| `version_info() -> dict[str, str]` | Optional: `provider` / `model` / `api_version` / `sdk_version` for the journal. Without it, the journal shows the class name. |
 
 ## A complete provider
 
@@ -33,8 +33,8 @@ from array import array
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
 
-from easycat import Event, VADStartSpeaking, VADStopSpeaking
-from easycat.audio_format import AudioChunk
+from easycat.audio import AudioChunk
+from easycat.events import Event, VADStartSpeaking, VADStopSpeaking
 
 
 @dataclass
@@ -74,9 +74,6 @@ class EnergyVAD:
         sensitivity: float = 0.5,
     ) -> None:
         self._threshold = 1000.0 * (1.0 - sensitivity)
-
-    def version_info(self) -> dict[str, str]:
-        return {"provider": "energy", "model": "rms", "api_version": "v1", "sdk_version": "none"}
 ```
 
 A production VAD should also debounce with the configured
@@ -86,7 +83,8 @@ manager tolerates chatty VADs, but debouncing avoids spurious turn churn.
 ## Injecting it directly
 
 ```python
-from easycat import EasyConfig, run
+from easycat.config import EasyConfig
+from easycat.helpers import run
 
 run(EasyConfig.mic(vad=EnergyVAD(), agent=my_agent))
 ```
@@ -101,11 +99,10 @@ instances as well as STT, TTS, and transports.
 
 ## Registering a named VAD
 
-Reusable packages can make a config selectable by shortcut from `EasyConfig`,
-`easycat.toml`, and the provider planner:
+Reusable packages can make a config selectable by shortcut from `EasyConfig`:
 
 ```python
-from easycat import register_vad_provider
+from easycat.vad import register_vad_provider
 
 
 def register() -> None:
@@ -118,10 +115,9 @@ def register() -> None:
 ```
 
 The provider constructor receives the registered config. `EasyConfig(vad="energy")`
-and a manifest `vad = "energy"` both resolve `EnergyVADConfig()` and construct
-`EnergyVAD(config)` when the session starts. If the config declares a model
-field (or a custom `MODEL_FIELD` class variable), `"energy/model-name"` fills
-that field using the same shortcut grammar as STT/TTS.
+resolves `EnergyVADConfig()`, and the session constructs `EnergyVAD(config)` when
+it starts. If the config declares a `model` field, `"energy/model-name"` fills it,
+using the same shortcut grammar as STT/TTS.
 
 For automatic discovery from an installed package, publish the zero-argument
 registrar under the `easycat.vad_providers` entry-point group:
@@ -132,20 +128,15 @@ energy = "my_energy_vad:register"
 ```
 
 EasyCat loads this group lazily on the first VAD lookup. Registration metadata
-also accepts `extra`, `probe_module`, `capabilities`, optional `env_var`, and
-`api_domains`, matching the STT/TTS catalogs. Local VADs normally omit
+also accepts `extra`, `probe_module`, `capabilities`, optional `env_var`,
+`api_domains`, and `probe_url`, matching the STT/TTS catalogs. Local VADs normally omit
 `env_var`; no dummy API key is required.
-
-A built-in or registered backend may declare a probe module so the planner can
-report it missing without a pip extra — the case for a commercial SDK that ships
-no PyPI package, where there is no extra to install and `easycat plan` would
-otherwise report a backend the session refuses to construct as ready.
 
 ## Verifying conformance
 
 ```python
-from easycat import VADStartSpeaking
-from easycat.audio_format import PCM16_MONO_16K, AudioChunk
+from easycat.audio import PCM16_MONO_16K, AudioChunk
+from easycat.events import VADStartSpeaking
 from easycat.testing import VADProviderContractSuite
 
 

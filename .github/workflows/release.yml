@@ -17,21 +17,15 @@ permissions:
   contents: read
 
 jobs:
-  # Reuse the full release gate (build + twine check + clean out-of-tree wheel
-  # install + smoke + strict live/latency validation) so the tag path cannot
-  # drift from the manually dispatchable gate. `secrets: inherit` passes the
-  # live provider keys the gate reads; the reusable workflow keeps its own
-  # `release-validation` environment and minimal `contents: read` scope.
+  # The same gate a maintainer can run by hand. It has its own
+  # `release-validation` environment and only reads the repository.
   validate:
     uses: ./.github/workflows/release-validation.yml  # zizmor: ignore[self-repository]
-    # Pass only the four provider keys the gate reads, explicitly (not
-    # `secrets: inherit`, which would hand the reusable workflow every repo
-    # secret). No PyPI credential is passed — publishing is tokenless via OIDC.
+    # Pass only the provider key the gate reads, not `secrets: inherit`, which
+    # would hand it every repository secret. No PyPI credential is passed:
+    # publishing is tokenless via OIDC.
     secrets:
       OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
-      DEEPGRAM_API_KEY: ${{ secrets.DEEPGRAM_API_KEY }}
-      ELEVENLABS_API_KEY: ${{ secrets.ELEVENLABS_API_KEY }}
-      CARTESIA_API_KEY: ${{ secrets.CARTESIA_API_KEY }}
 
   # Build the distributions once, unprivileged (no `id-token` here), and hand
   # them to the publish job as a short-lived artifact. Keeping the build out of

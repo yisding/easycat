@@ -3,33 +3,36 @@ from __future__ import annotations
 import asyncio
 import threading
 import uuid
+from collections.abc import Callable
 from dataclasses import replace
 
 import pytest
 
-from easycat import (
-    CallInitiated,
+from easycat import Session, TurnMode
+from easycat.config import (
     EasyConfig,
-    EventBus,
-    Session,
-    SessionConfig,
-    STTProviderConfig,
-    TTSProviderConfig,
-    TurnMode,
+    EasyConfigError,
+    OutboundCallConfig,
+    TelephonyConfig,
     create_session,
 )
-from easycat.config import EasyConfigError, OutboundCallConfig, TelephonyConfig
-from easycat.config import _factory as config_factory
-from easycat.runtime.artifacts import ArtifactWriteReceipt
-from easycat.session._types import CallIdentity
-from easycat.stages._capture import put_artifact_async
-from easycat.stt.deepgram_provider import DeepgramSTTConfig
-from easycat.stt.openai_provider import OpenAISTT
+from easycat.errors import EasyCatError
+from easycat.events import CallInitiated, EventBus
+from easycat.journal.artifacts import ArtifactWriteReceipt
+from easycat.session import _build
+from easycat.session._stages.capture import put_artifact_async
+from easycat.session._types import SessionParts
+from easycat.stt.deepgram import DeepgramSTTConfig
+from easycat.stt.factory import create_stt
+from easycat.stt.openai import OpenAISTT, OpenAISTTConfig
+from easycat.telephony.call_identity import CallIdentity
 from easycat.telephony.retry import RetryStrategyConfig
 from easycat.timeouts import TimeoutConfig
-from easycat.transports.twilio_media import TwilioConnectionTransport
+from easycat.transports.twilio import TwilioConnectionTransport
+from easycat.tts.deepgram import DeepgramTTSConfig
+from easycat.tts.factory import create_tts
 from easycat.tts.input import TTSInputPolicy
-from easycat.tts.openai_tts import OpenAITTS, OpenAITTSConfig
+from easycat.tts.openai import OpenAITTS, OpenAITTSConfig
 from tests.config._helpers import (
     _DummyAgent,
     _DummyWebSocket,
@@ -86,16 +89,11 @@ class _BlockingArtifactStore:
         self._cleanup_token: str | None = None
         self._lock = threading.Lock()
 
-    def put(self, payload: bytes, *, artifact_class: str = "debug_verbose") -> str:
-        return self.put_with_cleanup_token(payload, artifact_class=artifact_class).ref
+    def put(self, payload: bytes) -> str:
+        return self.put_with_cleanup_token(payload).ref
 
-    def put_with_cleanup_token(
-        self,
-        payload: bytes,
-        *,
-        artifact_class: str = "debug_verbose",
-    ) -> ArtifactWriteReceipt:
-        del payload, artifact_class
+    def put_with_cleanup_token(self, payload: bytes) -> ArtifactWriteReceipt:
+        del payload
         self.started.set()
         if not self.release.wait(timeout=5):
             raise AssertionError("timed out waiting to release artifact put")
@@ -124,33 +122,41 @@ class _BlockingArtifactStore:
 
 
 @pytest.mark.asyncio
-async def test_outbound_identity_subscription_is_session_scoped_on_shared_bus() -> None:
-    bus = EventBus(handler_error_policy="raise")
-    victim = Session(
-        SessionConfig(runtime_mode="text_session", event_bus=bus, session_id="victim-session")
-    )
-    other = Session(
-        SessionConfig(runtime_mode="text_session", event_bus=bus, session_id="other-session")
-    )
-    config_factory._subscribe_outbound_identity(victim)
-    config_factory._subscribe_outbound_identity(other)
+async def test_outbound_identity_comes_from_the_initiated_call() -> None:
+    session = Session(SessionParts(runtime_mode="text_session"))
+    _build._connect_call(session, session.transport, None, session.event_bus)
 
     try:
-        await bus.emit(
+        await session.event_bus.emit(
             CallInitiated(
-                session_id=victim.session_id,
-                call_sid="CA-victim",
+                session_id=session.session_id,
+                call_sid="CA-outbound",
                 to="+15551112222",
                 from_="+15559876543",
             )
         )
 
-        assert victim.call_identity is not None
-        assert victim.call_identity.call_sid == "CA-victim"
-        assert other.call_identity is None
+        assert session.call_identity is not None
+        assert session.call_identity.call_sid == "CA-outbound"
     finally:
-        await victim.stop(force=True)
-        await other.stop(force=True)
+        await session.stop(force=True)
+
+
+@pytest.mark.asyncio
+async def test_a_call_the_bot_places_does_not_replace_the_inbound_caller() -> None:
+    session = Session(SessionParts(runtime_mode="text_session"))
+    _build._connect_call(session, session.transport, None, session.event_bus)
+    caller = CallIdentity(caller_number="+15551112222", direction="inbound", call_sid="CA-in")
+    session.call_identity = caller
+
+    try:
+        await session.event_bus.emit(
+            CallInitiated(call_sid="CA-transfer", to="+15553334444", from_="+15559876543")
+        )
+
+        assert session._caller_id.private_identity == caller
+    finally:
+        await session.stop(force=True)
 
 
 @pytest.mark.asyncio
@@ -159,14 +165,14 @@ async def test_session_stop_releases_outbound_identity_subscription_only() -> No
     observed: list[CallInitiated] = []
     external = bus.subscribe(CallInitiated, observed.append)
     session = Session(
-        SessionConfig(runtime_mode="text_session", event_bus=bus, session_id="stopped-session")
+        SessionParts(runtime_mode="text_session", event_bus=bus, session_id="stopped-session")
     )
-    config_factory._subscribe_outbound_identity(session)
+    _build._connect_call(session, session.transport, None, session.event_bus)
 
     await session.stop(force=True)
 
     assert external.active is True
-    assert bus.subscribers(CallInitiated) == [observed.append]
+    assert bus._handlers[CallInitiated] == [observed.append]
     event = CallInitiated(
         session_id="another-session",
         call_sid="CA-other",
@@ -264,7 +270,7 @@ def test_session_audio_capture_predicate_fails_closed():
 
 
 def test_enabling_capture_discards_pre_consent_turn_buffers():
-    from easycat.audio_format import PCM16_MONO_16K, AudioChunk
+    from easycat.audio.format import PCM16_MONO_16K, AudioChunk
 
     consent = {"enabled": False}
     session = create_session(
@@ -317,11 +323,10 @@ def test_create_session_closes_vad_when_later_construction_fails(
     vad = _ProviderShapeVAD()
     vad.closed = False
     vad.close = lambda: setattr(vad, "closed", True)
-    monkeypatch.setattr(config_factory, "_create_vad", lambda config: vad)
     monkeypatch.setattr(
-        config_factory,
-        "_resolve_agent",
-        lambda config, mcp_servers: (_ for _ in ()).throw(RuntimeError("agent failed")),
+        _build,
+        "_agent",
+        lambda bot: (_ for _ in ()).throw(RuntimeError("agent failed")),
     )
 
     with pytest.raises(RuntimeError, match="agent failed"):
@@ -329,7 +334,7 @@ def test_create_session_closes_vad_when_later_construction_fails(
             EasyConfig(
                 stt=_ProviderShapeSTT(),
                 tts=_ProviderShapeTTS(),
-                vad=_ProviderShapeVAD(),
+                vad=vad,
                 transport=_IdentitySinkTransport(),
                 agent=_DummyAgent(),
             )
@@ -379,12 +384,12 @@ def test_create_session_binds_custom_identity_sink_capability():
     assert session.call_identity is identity
 
 
-def test_create_session_accepts_root_exported_named_provider_configs() -> None:
+def test_create_session_accepts_provider_names() -> None:
     session = create_session(
         EasyConfig(
             openai_api_key="test-key",
-            stt=STTProviderConfig(provider="openai"),
-            tts=TTSProviderConfig(provider="openai"),
+            stt="openai",
+            tts="openai",
             vad=_ProviderShapeVAD(),
             transport=_IdentitySinkTransport(),
             agent=_DummyAgent(),
@@ -398,139 +403,64 @@ def test_create_session_accepts_root_exported_named_provider_configs() -> None:
     assert session.tts._config.event_bus is session.event_bus
 
 
-@pytest.mark.parametrize(
-    ("field_name", "provider_config", "kind"),
-    [
-        (
-            "stt",
-            STTProviderConfig(
-                provider="deepgram",
-                api_key="test-key",
-                params={"encoding": "mp3"},
-            ),
-            "STT",
-        ),
-        (
-            "tts",
-            TTSProviderConfig(
-                provider="deepgram",
-                api_key="test-key",
-                params={"encoding": "mp3"},
-            ),
-            "TTS",
-        ),
-    ],
-)
-def test_named_provider_configs_wrap_value_validation_errors(
-    field_name: str,
-    provider_config: STTProviderConfig | TTSProviderConfig,
-    kind: str,
-) -> None:
+@pytest.mark.parametrize("create", [create_stt, create_tts])
+def test_provider_options_wrap_value_validation_errors(create: Callable[..., object]) -> None:
     with pytest.raises(
-        EasyConfigError,
-        match=rf"Invalid params for 'deepgram' {kind} provider",
+        EasyConfigError, match=r"Invalid options for 'deepgram' (STT|TTS) provider"
     ) as exc_info:
-        EasyConfig(**{field_name: provider_config})
+        create("deepgram", api_key="test-key", warmup_timeout_s=0)
 
     assert isinstance(exc_info.value.__cause__, ValueError)
-    assert f"Unsupported Deepgram {kind} encoding" in str(exc_info.value)
+    assert "Deepgram warmup_timeout_s must be" in str(exc_info.value)
 
 
-_NAMED_WRAPPERS = pytest.mark.parametrize(
-    ("field_name", "wrapper_cls"),
-    [("stt", STTProviderConfig), ("tts", TTSProviderConfig)],
+_TYPED_CONFIGS = pytest.mark.parametrize(
+    ("field_name", "config_cls"),
+    [("stt", DeepgramSTTConfig), ("tts", DeepgramTTSConfig)],
 )
 
 
-@_NAMED_WRAPPERS
-def test_named_provider_params_api_key_beats_ambient_env(
-    monkeypatch: pytest.MonkeyPatch,
-    field_name: str,
-    wrapper_cls: type[STTProviderConfig | TTSProviderConfig],
+@_TYPED_CONFIGS
+def test_config_api_key_beats_ambient_env(
+    monkeypatch: pytest.MonkeyPatch, field_name: str, config_cls: type
 ) -> None:
-    """An explicit ``params["api_key"]`` must not be replaced by an ambient env key.
-
-    Regression: EasyConfig resolved named wrappers by overwriting the params key
-    with ``DEEPGRAM_API_KEY`` whenever the top-level ``api_key`` was unset, while
-    ``create_stt_provider``/``create_tts_provider`` kept the explicit params key.
-    """
     monkeypatch.setenv("DEEPGRAM_API_KEY", "ambient-env-key")
     monkeypatch.setenv("OPENAI_API_KEY", "openai-test-key")
 
-    config = EasyConfig(
-        **{field_name: wrapper_cls(provider="deepgram", params={"api_key": "params-key"})},
-        debug="off",
-    )
+    config = EasyConfig(**{field_name: config_cls(api_key="config-key")}, debug="off")
 
-    assert getattr(config, field_name).api_key == "params-key"
+    assert getattr(config, field_name).api_key == "config-key"
 
 
-@_NAMED_WRAPPERS
-def test_named_provider_top_level_api_key_beats_params_and_env(
-    monkeypatch: pytest.MonkeyPatch,
-    field_name: str,
-    wrapper_cls: type[STTProviderConfig | TTSProviderConfig],
+@_TYPED_CONFIGS
+def test_config_falls_back_to_env_without_explicit_key(
+    monkeypatch: pytest.MonkeyPatch, field_name: str, config_cls: type
 ) -> None:
-    """A usable top-level wrapper ``api_key`` still wins over params and env."""
     monkeypatch.setenv("DEEPGRAM_API_KEY", "ambient-env-key")
     monkeypatch.setenv("OPENAI_API_KEY", "openai-test-key")
 
-    config = EasyConfig(
-        **{
-            field_name: wrapper_cls(
-                provider="deepgram",
-                api_key="top-level-key",
-                params={"api_key": "params-key"},
-            )
-        },
-        debug="off",
-    )
-
-    assert getattr(config, field_name).api_key == "top-level-key"
-
-
-@_NAMED_WRAPPERS
-@pytest.mark.parametrize("params_key", [None, ""])
-def test_named_provider_falls_back_to_env_without_explicit_key(
-    monkeypatch: pytest.MonkeyPatch,
-    field_name: str,
-    wrapper_cls: type[STTProviderConfig | TTSProviderConfig],
-    params_key: str | None,
-) -> None:
-    """Without a usable explicit key, the provider env var is still the fallback."""
-    monkeypatch.setenv("DEEPGRAM_API_KEY", "ambient-env-key")
-    monkeypatch.setenv("OPENAI_API_KEY", "openai-test-key")
-    params = {} if params_key is None else {"api_key": params_key}
-
-    config = EasyConfig(
-        **{field_name: wrapper_cls(provider="deepgram", params=params)},
-        debug="off",
-    )
+    config = EasyConfig(**{field_name: config_cls()}, debug="off")
 
     assert getattr(config, field_name).api_key == "ambient-env-key"
 
 
-@_NAMED_WRAPPERS
-def test_named_openai_provider_params_key_beats_openai_api_key_override(
-    monkeypatch: pytest.MonkeyPatch,
-    field_name: str,
-    wrapper_cls: type[STTProviderConfig | TTSProviderConfig],
+@pytest.mark.parametrize(
+    ("field_name", "config_cls"), [("stt", OpenAISTTConfig), ("tts", OpenAITTSConfig)]
+)
+def test_openai_config_key_beats_openai_api_key_override(
+    monkeypatch: pytest.MonkeyPatch, field_name: str, config_cls: type
 ) -> None:
-    """``openai_api_key`` is a fallback for wrappers, not an override of params."""
+    """``openai_api_key`` is a fallback for a config, not an override of its key."""
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
 
     explicit = EasyConfig(
         openai_api_key="override-key",
-        **{field_name: wrapper_cls(provider="openai", params={"api_key": "params-key"})},
+        **{field_name: config_cls(api_key="config-key")},
         debug="off",
     )
-    fallback = EasyConfig(
-        openai_api_key="override-key",
-        **{field_name: wrapper_cls(provider="openai")},
-        debug="off",
-    )
+    fallback = EasyConfig(openai_api_key="override-key", **{field_name: "openai"}, debug="off")
 
-    assert getattr(explicit, field_name).api_key == "params-key"
+    assert getattr(explicit, field_name).api_key == "config-key"
     assert getattr(fallback, field_name).api_key == "override-key"
 
 
@@ -540,19 +470,18 @@ def test_named_provider_configs_preserve_easycat_errors(
     from easycat.stt.factory import _CATALOG
 
     _CATALOG.discover()
-    provider_cls, _config_cls = _CATALOG.providers["deepgram"]
     expected = EasyConfigError("provider-specific validation failed")
 
     class _FailingConfig:
         def __init__(self, **_kwargs: object) -> None:
             raise expected
 
-    monkeypatch.setitem(_CATALOG.providers, "deepgram", (provider_cls, _FailingConfig))
+    monkeypatch.setitem(
+        _CATALOG.specs, "deepgram", replace(_CATALOG.specs["deepgram"], config_cls=_FailingConfig)
+    )
 
     with pytest.raises(EasyConfigError) as exc_info:
-        EasyConfig(
-            stt=STTProviderConfig(provider="deepgram", api_key="test-key"),
-        )
+        create_stt("deepgram", api_key="test-key")
 
     assert exc_info.value is expected
 
@@ -631,11 +560,11 @@ def test_create_session_accepts_custom_provider_instances_without_sessionconfig(
     noise_reducer = _CustomNoiseReducer()
     echo_canceller = _CustomEchoCanceller()
 
-    monkeypatch.setattr("easycat.config._factory.create_stt_provider_from_config", _fail_factory)
-    monkeypatch.setattr("easycat.config._factory.create_tts_provider_from_config", _fail_factory)
-    monkeypatch.setattr("easycat.config._factory.create_vad", _fail_factory)
-    monkeypatch.setattr("easycat.config._factory.create_noise_reducer", _fail_factory)
-    monkeypatch.setattr("easycat.config._factory.create_echo_canceller", _fail_factory)
+    monkeypatch.setattr("easycat.session._build.create_stt", _fail_factory)
+    monkeypatch.setattr("easycat.session._build.create_tts", _fail_factory)
+    monkeypatch.setattr("easycat.session._build.create_vad", _fail_factory)
+    monkeypatch.setattr("easycat.session._build.create_noise_reducer", _fail_factory)
+    monkeypatch.setattr("easycat.session._build.create_echo_canceller", _fail_factory)
 
     session = create_session(
         EasyConfig(
@@ -661,12 +590,12 @@ def test_create_session_requires_agent_before_allocating_resources(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(
-        config_factory,
-        "_create_debug_resources",
+        _build,
+        "_artifact_store",
         lambda *_args, **_kwargs: pytest.fail("resources allocated before agent validation"),
     )
 
-    with pytest.raises(EasyConfigError, match="agent is required"):
+    with pytest.raises(EasyConfigError, match="A bot needs an agent"):
         create_session(
             EasyConfig(
                 stt=_ProviderShapeSTT(),
@@ -676,6 +605,29 @@ def test_create_session_requires_agent_before_allocating_resources(
                 agent=None,
             )
         )
+
+
+def test_create_session_reports_a_provider_chosen_later_without_its_key(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("DEEPGRAM_API_KEY", raising=False)
+    config = EasyConfig(
+        stt=_ProviderShapeSTT(),
+        tts=_ProviderShapeTTS(),
+        vad=_ProviderShapeVAD(),
+        transport=_IdentitySinkTransport(),
+        agent=_DummyAgent(),
+    )
+    config.stt = "deepgram"
+    monkeypatch.setattr(
+        _build,
+        "_artifact_store",
+        lambda *_args, **_kwargs: pytest.fail("resources allocated before the key check"),
+    )
+
+    with pytest.raises(EasyCatError, match="DEEPGRAM_API_KEY") as caught:
+        create_session(config)
+    assert caught.value.code == "EASYCAT_E203"
 
 
 def test_create_session_revalidates_mutated_privacy_policy_before_resources(
@@ -690,8 +642,8 @@ def test_create_session_revalidates_mutated_privacy_policy_before_resources(
     )
     config.caller_id_exposure = "offf"  # type: ignore[assignment]
     monkeypatch.setattr(
-        config_factory,
-        "_create_debug_resources",
+        _build,
+        "_artifact_store",
         lambda *_args, **_kwargs: pytest.fail("resources allocated before policy validation"),
     )
 
@@ -711,8 +663,8 @@ def test_create_session_revalidates_mutated_timeout_policy_before_resources(
     )
     config.timeouts.agent_timeout = 0.0
     monkeypatch.setattr(
-        config_factory,
-        "_create_debug_resources",
+        _build,
+        "_artifact_store",
         lambda *_args, **_kwargs: pytest.fail("resources allocated before timeout validation"),
     )
 
@@ -734,8 +686,8 @@ def test_create_session_revalidates_mutated_outbound_policy_before_resources(
     )
     outbound.max_call_duration_s = 0
     monkeypatch.setattr(
-        config_factory,
-        "_create_debug_resources",
+        _build,
+        "_artifact_store",
         lambda *_args, **_kwargs: pytest.fail("resources allocated before outbound validation"),
     )
 
@@ -757,8 +709,8 @@ def test_create_session_revalidates_mutated_nested_voicemail_policy_before_resou
     )
     outbound.voicemail_detection.mode = "detect_end"  # type: ignore[assignment]
     monkeypatch.setattr(
-        config_factory,
-        "_create_debug_resources",
+        _build,
+        "_artifact_store",
         lambda *_args, **_kwargs: pytest.fail("resources allocated before voicemail validation"),
     )
 
@@ -786,8 +738,8 @@ def test_create_session_rejects_replaced_outbound_before_resources(
     )
     config.telephony.outbound = _RaisingCopyOutbound()  # type: ignore[assignment]
     monkeypatch.setattr(
-        config_factory,
-        "_create_debug_resources",
+        _build,
+        "_artifact_store",
         lambda *_args, **_kwargs: pytest.fail("resources allocated before outbound type check"),
     )
 
@@ -810,8 +762,8 @@ def test_create_session_revalidates_mutated_outbound_boolean_before_resources(
     )
     outbound.classification_gate = "false"  # type: ignore[assignment]
     monkeypatch.setattr(
-        config_factory,
-        "_create_debug_resources",
+        _build,
+        "_artifact_store",
         lambda *_args, **_kwargs: pytest.fail("resources allocated before boolean validation"),
     )
 
@@ -831,16 +783,16 @@ def test_create_session_revalidates_mutated_telephony_boolean_before_resources(
         agent=_DummyAgent(),
         telephony=telephony,
     )
-    telephony.enable_outbound_call_manager = "false"  # type: ignore[assignment]
+    telephony.enable_dtmf_aggregator = "false"  # type: ignore[assignment]
     monkeypatch.setattr(
-        config_factory,
-        "_create_debug_resources",
+        _build,
+        "_artifact_store",
         lambda *_args, **_kwargs: pytest.fail(
             "resources allocated before telephony boolean validation"
         ),
     )
 
-    with pytest.raises(EasyConfigError, match="enable_outbound_call_manager must be a boolean"):
+    with pytest.raises(EasyConfigError, match="enable_dtmf_aggregator must be a boolean"):
         create_session(config)
 
 
@@ -864,8 +816,8 @@ def test_create_session_rejects_replaced_telephony_before_copying_nested_fields(
     )
     config.telephony = _RaisingCopyTelephony()  # type: ignore[assignment]
     monkeypatch.setattr(
-        config_factory,
-        "_create_debug_resources",
+        _build,
+        "_artifact_store",
         lambda *_args, **_kwargs: pytest.fail("resources allocated before telephony type check"),
     )
 
@@ -893,7 +845,7 @@ def test_create_session_copies_timeout_policy_for_runtime() -> None:
     assert session._timeout_config.agent_timeout == 12.0
 
 
-def test_audio_runtime_config_copies_nested_retry_policy() -> None:
+def test_resolving_copies_nested_retry_policy() -> None:
     retry = RetryStrategyConfig(max_retries=4)
     outbound = OutboundCallConfig(from_number="+15551234567", retry_strategy=retry)
     config = EasyConfig(
@@ -905,7 +857,7 @@ def test_audio_runtime_config_copies_nested_retry_policy() -> None:
         telephony=TelephonyConfig(outbound=outbound),
     )
 
-    runtime = config_factory._audio_runtime_config(config)
+    runtime = config._resolve()
     runtime_retry = runtime.telephony.outbound.retry_strategy  # type: ignore[union-attr]
     retry.max_retries = 1
 
@@ -914,7 +866,7 @@ def test_audio_runtime_config_copies_nested_retry_policy() -> None:
     assert runtime_retry.max_retries == 4
 
 
-def test_audio_runtime_config_accepts_telephony_config_subclasses() -> None:
+def test_resolving_keeps_telephony_config_subclasses() -> None:
     class _PolicyTelephony(TelephonyConfig):
         pass
 
@@ -931,7 +883,7 @@ def test_audio_runtime_config_accepts_telephony_config_subclasses() -> None:
         telephony=telephony,
     )
 
-    runtime = config_factory._audio_runtime_config(config)
+    runtime = config._resolve()
 
     assert type(runtime.telephony) is _PolicyTelephony
     assert type(runtime.telephony.outbound) is _PolicyOutbound  # type: ignore[union-attr]
@@ -954,8 +906,8 @@ def test_create_session_revalidates_mutated_retry_policy_before_resources(
     )
     retry.base_delay_s = float("nan")
     monkeypatch.setattr(
-        config_factory,
-        "_create_debug_resources",
+        _build,
+        "_artifact_store",
         lambda *_args, **_kwargs: pytest.fail("resources allocated before retry validation"),
     )
 
@@ -986,9 +938,7 @@ def test_create_session_accepts_policy_only_custom_tts(
         raise RuntimeError("provider config factory should not be called")
 
     tts = _CustomTTS()
-    monkeypatch.setattr(
-        "easycat.config._factory.create_tts_provider_from_config", _fail_tts_factory
-    )
+    monkeypatch.setattr("easycat.session._build.create_tts", _fail_tts_factory)
 
     # Flux STT keeps SmartTurn (and the Silero VAD it pulls in) off by default
     # even on the local-mic preset, so this TTS-policy test stays free of the
@@ -1024,7 +974,7 @@ def test_create_session_preserves_data_dir_before_emergency_export(
 ) -> None:
     armed_with: list[object] = []
     monkeypatch.setattr(
-        "easycat.config._factory.install_emergency_export",
+        "easycat.session._build.install_emergency_export",
         lambda session: armed_with.append(session),
     )
 

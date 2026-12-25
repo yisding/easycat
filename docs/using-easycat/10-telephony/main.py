@@ -35,7 +35,7 @@ from easycat.telephony import (
 from easycat.telephony.ivr import classify_ivr_prompt
 from easycat.telephony.screening import match_screening_platform
 from easycat.transports import TwilioStreamTokenStore
-from easycat.transports.twilio_media import twiml_connect_stream
+from easycat.transports.twilio import twiml_connect_stream
 
 AUTH_TOKEN = "chapter-10-test-auth-token"
 CALL_SID = "CA_CHAPTER_10"
@@ -118,7 +118,7 @@ def check_signed_media_handoff() -> None:
         signature="wrong",
     )
 
-    token_store = TwilioStreamTokenStore("chapter-10-stream-secret")
+    token_store = TwilioStreamTokenStore()
     stream_token = token_store.issue()
     parameters = twilio_stream_parameters_from_form(form)
     xml = twiml_connect_stream(

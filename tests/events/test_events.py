@@ -2,55 +2,29 @@ import asyncio
 import functools
 import inspect
 import logging
+from typing import Any
 
 import pytest
 
-import easycat
 import easycat.events as events_module
-from easycat.audio_format import PCM16_MONO_16K, AudioChunk
+from easycat.audio.format import PCM16_MONO_16K, AudioChunk
 from easycat.events import (
     ALL_EVENTS,
-    DTMF,
     TELEPHONY_EVENTS,
-    TRANSPORT_EVENTS,
     AgentDelta,
     AgentFinal,
-    AgentRequestStarted,
-    AudioIn,
-    BotStartedSpeaking,
-    BotStoppedSpeaking,
     CallStateChanged,
-    DTMFAggregated,
     Error,
     ErrorStage,
     Event,
     EventBus,
-    Interruption,
     IVRAction,
     IVRActionType,
-    PlaybackMarkAck,
-    ReconnectAttempt,
-    ReconnectFailure,
-    ReconnectSuccess,
     ScreeningResponse,
     STTEvent,
-    STTEventType,
     STTFinal,
     STTPartial,
-    ToolCallDelta,
-    ToolCallResult,
     ToolCallStarted,
-    TransportAudioDelivered,
-    TransportDegraded,
-    TTSAudio,
-    TTSEvent,
-    TTSEventType,
-    TTSMarkers,
-    TurnEnded,
-    TurnStarted,
-    VADStartSpeaking,
-    VADStopSpeaking,
-    VoicemailDetected,
 )
 
 # ── Event dataclass tests ─────────────────────────────────────────
@@ -71,95 +45,6 @@ def test_agent_delta_can_describe_an_indexed_replacement() -> None:
 
     assert event.part_index == 2
     assert event.replacement is True
-
-
-@pytest.mark.parametrize(
-    ("make_event", "field_checks"),
-    [
-        pytest.param(
-            lambda: AudioIn(chunk=_SHARED_CHUNK), [("chunk", _is_shared_chunk)], id="audio-in"
-        ),
-        pytest.param(lambda: VADStartSpeaking(), [], id="vad-start-speaking"),
-        pytest.param(lambda: VADStopSpeaking(), [], id="vad-stop-speaking"),
-        pytest.param(lambda: STTPartial(text="hel"), [("text", "hel")], id="stt-partial"),
-        pytest.param(lambda: STTFinal(text="hello"), [("text", "hello")], id="stt-final"),
-        pytest.param(lambda: AgentRequestStarted(), [], id="agent-request-started"),
-        pytest.param(lambda: AgentDelta(text="Hi"), [("text", "Hi")], id="agent-delta"),
-        pytest.param(
-            lambda: AgentFinal(text="Hi there!"), [("text", "Hi there!")], id="agent-final"
-        ),
-        pytest.param(
-            lambda: TTSAudio(chunk=_SHARED_CHUNK), [("chunk", _is_shared_chunk)], id="tts-audio"
-        ),
-        pytest.param(
-            lambda: TTSMarkers(markers=[{"word": "hello", "offset": 0.0}]),
-            [("markers", _markers_len_1)],
-            id="tts-markers",
-        ),
-        pytest.param(lambda: BotStartedSpeaking(), [], id="bot-started-speaking"),
-        pytest.param(lambda: BotStoppedSpeaking(), [], id="bot-stopped-speaking"),
-        pytest.param(lambda: TurnStarted(), [], id="turn-started"),
-        pytest.param(lambda: TurnEnded(), [], id="turn-ended"),
-        pytest.param(lambda: Interruption(), [], id="interruption"),
-        pytest.param(
-            lambda: PlaybackMarkAck(mark_name="m1"),
-            [("mark_name", "m1")],
-            id="playback-mark-ack",
-        ),
-        pytest.param(
-            lambda: ToolCallStarted(tool_name="search", call_id="abc123"),
-            [("tool_name", "search"), ("call_id", "abc123")],
-            id="tool-call-started",
-        ),
-        pytest.param(
-            lambda: ToolCallDelta(call_id="abc123", delta="partial"),
-            [("delta", "partial")],
-            id="tool-call-delta",
-        ),
-        pytest.param(
-            lambda: ToolCallResult(call_id="abc123", result="done"),
-            [("result", "done")],
-            id="tool-call-result",
-        ),
-        pytest.param(
-            lambda: ReconnectAttempt(provider="deepgram", attempt=1),
-            [("provider", "deepgram"), ("attempt", 1)],
-            id="reconnect-attempt",
-        ),
-        pytest.param(
-            lambda: ReconnectSuccess(provider="deepgram"),
-            [("provider", "deepgram")],
-            id="reconnect-success",
-        ),
-        pytest.param(
-            lambda: ReconnectFailure(provider="deepgram", error="timeout"),
-            [("error", "timeout")],
-            id="reconnect-failure",
-        ),
-        pytest.param(lambda: DTMF(digit="5"), [("digit", "5")], id="dtmf"),
-        pytest.param(
-            lambda: DTMFAggregated(sequence="1234#"),
-            [("sequence", "1234#")],
-            id="dtmf-aggregated",
-        ),
-        pytest.param(
-            lambda: VoicemailDetected(result="machine"),
-            [("result", "machine"), ("call_sid", "")],
-            id="voicemail-detected-default-call-sid",
-        ),
-        pytest.param(
-            lambda: VoicemailDetected(result="machine", call_sid="CA123"),
-            [("result", "machine"), ("call_sid", "CA123")],
-            id="voicemail-detected-explicit-call-sid",
-        ),
-    ],
-)
-def test_event_construction_and_fields(make_event, field_checks):
-    event = make_event()
-    assert event.timestamp > 0
-    for attr, expected in field_checks:
-        actual = getattr(event, attr)
-        assert expected(actual) if callable(expected) else actual == expected
 
 
 def test_telephony_helper_payloads_are_events():
@@ -222,16 +107,6 @@ def test_all_events_contains_every_concrete_event_type():
 
     assert set(ALL_EVENTS) == concrete_event_types
     assert len(ALL_EVENTS) == len(set(ALL_EVENTS))
-
-
-def test_transport_events_are_in_the_public_event_catalog():
-    assert TRANSPORT_EVENTS == (TransportAudioDelivered, TransportDegraded)
-    assert all(event_type in ALL_EVENTS for event_type in TRANSPORT_EVENTS)
-
-
-def test_top_level_exports_include_every_public_event():
-    for event_type in ALL_EVENTS:
-        assert getattr(easycat, event_type.__name__) is event_type
 
 
 def test_error_event():
@@ -342,34 +217,6 @@ def test_event_base_fields_are_keyword_only():
 # ── Provider-scoped event tests ────────────────────────────────────
 
 
-def test_stt_event_partial():
-    event = STTEvent(type=STTEventType.PARTIAL, text="hel")
-    assert event.type == STTEventType.PARTIAL
-    assert event.text == "hel"
-
-
-def test_stt_event_final():
-    event = STTEvent(type=STTEventType.FINAL, text="hello")
-    assert event.type == STTEventType.FINAL
-    assert event.text == "hello"
-
-
-def test_tts_event_audio():
-    chunk = AudioChunk(data=b"\x00\x00", format=PCM16_MONO_16K)
-    event = TTSEvent(type=TTSEventType.AUDIO, audio=chunk)
-    assert event.type == TTSEventType.AUDIO
-    assert event.audio is chunk
-    assert event.markers is None
-
-
-def test_tts_event_markers():
-    markers = [{"word": "hi", "offset": 0.0}]
-    event = TTSEvent(type=TTSEventType.MARKERS, markers=markers)
-    assert event.type == TTSEventType.MARKERS
-    assert event.markers == markers
-    assert event.audio is None
-
-
 # ── EventBus tests ─────────────────────────────────────────────────
 
 
@@ -405,45 +252,18 @@ async def test_eventbus_async_handler():
     assert received[0].text == "async hello"
 
 
-def test_eventbus_subscribers_snapshot_excludes_globals_and_parents():
-    bus = EventBus()
-
-    def exact(event: STTFinal) -> None: ...
-
-    def global_handler(event: Event) -> None: ...
-
-    bus.subscribe(STTFinal, exact)
-    bus.subscribe_all(global_handler)
-    # A parent-class subscription must not leak into the exact-type snapshot.
-    bus.subscribe(Event, global_handler)
-
-    snapshot = bus.subscribers(STTFinal)
-    assert snapshot == [exact]
-    # Snapshot is a copy: later subscriptions do not mutate it.
-    bus.subscribe(STTFinal, lambda e: None)
-    assert snapshot == [exact]
-    assert len(bus.subscribers(STTFinal)) == 2
-
-
-def test_eventbus_subscribers_empty_for_unknown_type():
-    bus = EventBus()
-    assert bus.subscribers(STTFinal) == []
-    # Querying must not create an empty bucket in the underlying defaultdict.
-    assert STTFinal not in bus._handlers
-
-
 @pytest.mark.asyncio
-async def test_eventbus_reserved_handler_precedes_global_and_public_observers() -> None:
+async def test_eventbus_reserved_handler_precedes_public_observers() -> None:
     bus = EventBus()
     order: list[str] = []
     reserved = bus._subscribe_reserved(STTFinal, lambda _event: order.append("reserved"))
-    bus.subscribe_all(lambda _event: order.append("global"))
+    bus.subscribe(Event, lambda _event: order.append("any"))
     public = bus.subscribe(STTFinal, lambda _event: order.append("public"))
 
     await bus.emit(STTFinal(text="first"))
 
-    assert order == ["reserved", "global", "public"]
-    assert len(bus.subscribers(STTFinal)) == 1
+    assert order == ["reserved", "public", "any"]
+    assert len(bus._handlers[STTFinal]) == 1
 
     reserved.unsubscribe()
     public.unsubscribe()
@@ -451,7 +271,7 @@ async def test_eventbus_reserved_handler_precedes_global_and_public_observers() 
     await bus.emit(STTFinal(text="second"))
 
     assert not reserved.active
-    assert order == ["global"]
+    assert order == ["any"]
 
 
 @pytest.mark.asyncio
@@ -463,7 +283,7 @@ async def test_eventbus_reserved_failure_prevents_public_observation() -> None:
         raise RuntimeError("private lifecycle failed")
 
     bus._subscribe_reserved(STTFinal, fail)
-    bus.subscribe_all(observed.append)
+    bus.subscribe(Event, observed.append)
     bus.subscribe(STTFinal, observed.append)
 
     with pytest.raises(RuntimeError, match="private lifecycle failed"):
@@ -496,21 +316,6 @@ async def test_eventbus_no_cross_event_dispatch():
 
 
 @pytest.mark.asyncio
-async def test_eventbus_unsubscribe():
-    bus = EventBus()
-    received: list = []
-
-    def handler(event: STTFinal) -> None:
-        received.append(event)
-
-    bus.subscribe(STTFinal, handler)
-    bus.unsubscribe(STTFinal, handler)
-
-    await bus.emit(STTFinal(text="hello"))
-    assert len(received) == 0
-
-
-@pytest.mark.asyncio
 async def test_eventbus_subscription_token_unsubscribes_idempotently():
     bus = EventBus()
     received: list[STTFinal] = []
@@ -528,7 +333,7 @@ async def test_eventbus_subscription_token_unsubscribes_idempotently():
 
 
 @pytest.mark.asyncio
-async def test_eventbus_handler_error_does_not_stop_others():
+async def test_eventbus_handler_error_does_not_stop_others(caplog: pytest.LogCaptureFixture):
     bus = EventBus()
     received: list = []
 
@@ -543,11 +348,9 @@ async def test_eventbus_handler_error_does_not_stop_others():
 
     await bus.emit(STTFinal(text="hello"))
     assert len(received) == 1
-    assert bus.handler_failures == 1
-    assert bus.last_handler_error is not None
-    assert bus.last_handler_error.handler_name == "bad_handler"
-    assert bus.last_handler_error.event_type == "STTFinal"
-    assert isinstance(bus.last_handler_error.exception, RuntimeError)
+    [record] = caplog.records
+    assert record.getMessage() == "Error in handler bad_handler for event STTFinal"
+    assert record.exc_info is not None and record.exc_info[0] is RuntimeError
 
 
 def test_eventbus_rejects_unknown_handler_error_policy():
@@ -575,13 +378,15 @@ def test_eventbus_rejects_non_finite_slow_handler_threshold(threshold):
 def test_eventbus_rejects_oversized_int_slow_handler_threshold_with_value_error(threshold):
     # math.isfinite() converts ints to C doubles and raises OverflowError for
     # integers beyond float range; the documented validation error is ValueError
-    # (see easycat._numeric.is_finite_number).
+    # (see easycat._internal.numeric.is_finite_number).
     with pytest.raises(ValueError, match="slow_handler_threshold_s"):
         EventBus(slow_handler_threshold_s=threshold)
 
 
 @pytest.mark.asyncio
-async def test_eventbus_raise_error_policy_stops_and_propagates():
+async def test_eventbus_raise_error_policy_stops_and_propagates(
+    caplog: pytest.LogCaptureFixture,
+):
     bus = EventBus(handler_error_policy="raise")
     received: list[STTFinal] = []
 
@@ -599,13 +404,13 @@ async def test_eventbus_raise_error_policy_stops_and_propagates():
 
     assert received == []
     assert bus.handler_error_policy == "raise"
-    assert bus.handler_failures == 1
-    assert bus.last_handler_error is not None
-    assert bus.last_handler_error.handler_name == "bad_handler"
+    assert "Error in handler bad_handler for event STTFinal" in caplog.text
 
 
 @pytest.mark.asyncio
-async def test_eventbus_raise_error_policy_propagates_async_handler_error():
+async def test_eventbus_raise_error_policy_propagates_async_handler_error(
+    caplog: pytest.LogCaptureFixture,
+):
     bus = EventBus(handler_error_policy="raise")
     received: list[STTFinal] = []
 
@@ -620,9 +425,7 @@ async def test_eventbus_raise_error_policy_propagates_async_handler_error():
         await bus.emit(STTFinal(text="hello"))
 
     assert received == []
-    assert bus.handler_failures == 1
-    assert bus.last_handler_error is not None
-    assert bus.last_handler_error.handler_name == "bad_handler"
+    assert "Error in handler bad_handler for event STTFinal" in caplog.text
 
 
 @pytest.mark.asyncio
@@ -651,19 +454,10 @@ async def test_eventbus_handler_error_with_partial_logs_and_continues(
     )
 
 
-@pytest.mark.asyncio
-async def test_eventbus_subscribe_all_receives_multiple_event_types():
-    bus = EventBus()
-    received: list[str] = []
-
-    def handler(event: object) -> None:
-        received.append(type(event).__name__)
-
-    bus.subscribe_all(handler)
-    await bus.emit(STTPartial(text="p"))
-    await bus.emit(STTFinal(text="f"))
-
-    assert received == ["STTPartial", "STTFinal"]
+@pytest.mark.parametrize("not_an_event", ["stt_final", STTEvent, (), (STTFinal, str), [STTFinal]])
+def test_subscribing_to_something_that_is_no_event_says_what_to_pass(not_an_event: Any):
+    with pytest.raises(TypeError, match="Pass an event class from easycat.events, such as STTF"):
+        EventBus().subscribe(not_an_event, print)
 
 
 @pytest.mark.asyncio
@@ -681,36 +475,6 @@ async def test_eventbus_event_subscriber_receives_telephony_helper_events():
     await bus.emit(changed)
 
     assert received == [screening, action, changed]
-
-
-@pytest.mark.asyncio
-async def test_eventbus_unsubscribe_all():
-    bus = EventBus()
-    received: list[str] = []
-
-    def handler(event: object) -> None:
-        received.append(type(event).__name__)
-
-    bus.subscribe_all(handler)
-    bus.unsubscribe_all(handler)
-    await bus.emit(STTFinal(text="hello"))
-
-    assert not received
-
-
-@pytest.mark.asyncio
-async def test_eventbus_subscribe_all_token_unsubscribes_idempotently():
-    bus = EventBus()
-    received: list[str] = []
-
-    token = bus.subscribe_all(lambda event: received.append(type(event).__name__))
-    token.unsubscribe()
-    token.unsubscribe()
-
-    await bus.emit(STTFinal(text="hello"))
-
-    assert token.active is False
-    assert received == []
 
 
 @pytest.mark.asyncio

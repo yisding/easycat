@@ -15,7 +15,7 @@ from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from typing import Any
 
-from easycat._numeric import is_finite_number
+from easycat._internal.numeric import is_finite_number
 from easycat.errors import EasyCatError
 from easycat.events import TTSEventType
 
@@ -36,10 +36,9 @@ def _finite_positive_timeout(value: Any, *, name: str) -> float:
 def resolve_provider_name(provider: Any, fallback: str) -> str:
     """Derive a provider's reported name from ``version_info()``.
 
-    Every provider implements ``version_info()`` returning a ``provider``
-    key. The base-class default is ``"unknown"``; treat that (and a
-    missing key) as no signal and fall back to the generic stage label so
-    timeout diagnostics name the real backend when it is known.
+    ``version_info()`` is optional. Without it, or when it has no usable
+    ``provider`` name, fall back to the generic stage label so timeout
+    diagnostics name the real backend when it is known.
     """
     version_info = getattr(provider, "version_info", None)
     if callable(version_info):

@@ -8,19 +8,18 @@ from typing import Any
 import httpx
 import pytest
 
-from easycat.audio_format import PCM16_MONO_16K, AudioChunk
+from easycat.audio.format import PCM16_MONO_16K, AudioChunk
 from easycat.events import STTEvent, STTEventType
-from easycat.stt.cartesia_provider import CartesiaSTT, CartesiaSTTConfig
-from easycat.stt.deepgram_provider import DeepgramSTT, DeepgramSTTConfig
-from easycat.stt.elevenlabs_provider import ElevenLabsSTT, ElevenLabsSTTConfig
+from easycat.stt.cartesia import CartesiaSTT, CartesiaSTTConfig
+from easycat.stt.deepgram import DeepgramSTT, DeepgramSTTConfig
+from easycat.stt.elevenlabs import ElevenLabsSTT, ElevenLabsSTTConfig
 from easycat.stt.factory import _CATALOG as _STT_CATALOG
-from easycat.stt.openai_provider import OpenAISTT, OpenAISTTConfig
-from easycat.stt.openai_realtime_provider import (
+from easycat.stt.openai import OpenAISTT, OpenAISTTConfig
+from easycat.stt.openai_realtime import (
     OpenAIRealtimeSTT,
     OpenAIRealtimeSTTConfig,
 )
 from easycat.testing import STTProviderContractSuite
-from tests.contracts.provider_surface_matrix import PROVIDER_SURFACE_CONTRACTS
 
 pytestmark = [pytest.mark.contract, pytest.mark.surface_stt, pytest.mark.provider("matrix")]
 
@@ -77,7 +76,7 @@ class _QueueWebSocket:
     ) -> None:
         self._responder = responder
         self._queue: asyncio.Queue[str | object] = asyncio.Queue()
-        self._closed = False
+        self.close_code: int | None = None
 
     async def send(self, message: str | bytes) -> None:
         response, terminal = self._responder(message)
@@ -88,9 +87,9 @@ class _QueueWebSocket:
         await asyncio.sleep(0)
 
     async def close(self) -> None:
-        if self._closed:
+        if self.close_code is not None:
             return
-        self._closed = True
+        self.close_code = 1000
         await self._queue.put(self._STOP)
 
     def __aiter__(self) -> _QueueWebSocket:
@@ -129,16 +128,13 @@ def _openai_realtime_response(message: str | bytes) -> tuple[str | None, bool]:
                     "transcript": "hello from OpenAI Realtime",
                 }
             ),
-            True,
+            False,
         )
     return (None, False)
 
 
 def _deepgram_response(message: str | bytes) -> tuple[str | None, bool]:
-    message_type = _json_message(message).get("type")
-    if message_type == "CloseStream":
-        return (None, True)
-    if message_type != "Finalize":
+    if _json_message(message).get("type") != "Finalize":
         return (None, False)
     return (
         json.dumps(
@@ -149,7 +145,7 @@ def _deepgram_response(message: str | bytes) -> tuple[str | None, bool]:
                 "from_finalize": True,
             }
         ),
-        True,
+        False,
     )
 
 
@@ -208,7 +204,6 @@ def _openai_realtime_stt() -> OpenAIRealtimeSTT:
     return OpenAIRealtimeSTT(
         OpenAIRealtimeSTTConfig(
             api_key="contract-key",
-            persistent_ws=False,
             ws_connect=_ws_connect(_openai_realtime_response),
         )
     )
@@ -218,7 +213,6 @@ def _deepgram_stt() -> DeepgramSTT:
     return DeepgramSTT(
         DeepgramSTTConfig(
             api_key="contract-key",
-            persistent_ws=False,
             ws_connect=_ws_connect(_deepgram_response),
         )
     )
@@ -228,8 +222,7 @@ def _elevenlabs_stt() -> ElevenLabsSTT:
     return ElevenLabsSTT(
         ElevenLabsSTTConfig(
             api_key="contract-key",
-            mode="realtime",
-            realtime_commit_strategy="manual",
+            commit_strategy="manual",
             ws_connect=_ws_connect(_elevenlabs_response),
         )
     )
@@ -254,15 +247,6 @@ _BUILT_IN_STT_FACTORIES_BY_NAME = {
 _BUILT_IN_STT_FACTORIES = tuple(
     pytest.param(factory, id=name) for name, factory in _BUILT_IN_STT_FACTORIES_BY_NAME.items()
 )
-
-
-def test_stt_provider_contract_matrix_has_rows() -> None:
-    rows = [row for row in PROVIDER_SURFACE_CONTRACTS if row.surface == "stt"]
-
-    assert rows
-    assert all(
-        row.contract_path == "tests/contracts/test_stt_provider_contracts.py" for row in rows
-    )
 
 
 def test_real_stt_contract_factories_cover_catalog() -> None:

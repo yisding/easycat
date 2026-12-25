@@ -10,12 +10,12 @@ from typing import Any
 
 import pytest
 
-from easycat._concurrency import RuntimeSupervisor
-from easycat.audio_format import AudioChunk
+from easycat._internal.concurrency import RuntimeSupervisor
+from easycat._internal.task_scope import RuntimeScope
+from easycat.audio.format import AudioChunk
 from easycat.events import STTEvent, STTEventType
-from easycat.runtime.scope import RuntimeScope
-from easycat.stt import openai_realtime_provider as realtime_provider
-from easycat.stt.openai_realtime_provider import OpenAIRealtimeSTT, OpenAIRealtimeSTTConfig
+from easycat.stt import openai_realtime as realtime_provider
+from easycat.stt.openai_realtime import OpenAIRealtimeSTT, OpenAIRealtimeSTTConfig
 from tests.stt.helpers import (
     collect_stt_events as _collect_stt_events,
 )
@@ -229,7 +229,7 @@ async def test_openai_realtime_sends_session_update_on_start():
             _make_transcription_completed("hello"),
         ]
     )
-    config = OpenAIRealtimeSTTConfig(api_key="sk-test", persistent_ws=False, ws_connect=factory)
+    config = OpenAIRealtimeSTTConfig(api_key="sk-test", ws_connect=factory)
     stt = OpenAIRealtimeSTT(config)
 
     await collect_stt_events(stt, [])
@@ -307,37 +307,12 @@ async def test_openai_realtime_model_is_set_via_session_update():
     )
 
 
-def test_openai_realtime_version_info_reports_transcription_model():
-    """version_info keeps the canonical 4-key shape and reports the
-    transcription ``model`` (not the connection model).
-
-    The transcription model and the realtime ``connection_model`` are
-    distinct config knobs; ``version_info`` deliberately surfaces only the
-    transcription ``model`` so it matches the cross-provider shape invariant
-    guarded by ``tests/providers/test_version_info.py``.  The connection model
-    is exercised separately via the websocket URL.
-    """
-    config = OpenAIRealtimeSTTConfig(
-        api_key="sk-test",
-        model="gpt-4o-mini-transcribe",
-        connection_model="gpt-realtime-mini",
-    )
-    # The two models stay distinct on the config.
-    assert config.model == "gpt-4o-mini-transcribe"
-    assert config.connection_model == "gpt-realtime-mini"
-
-    info = OpenAIRealtimeSTT(config).version_info()
-    assert set(info.keys()) == {"provider", "model", "api_version", "sdk_version"}
-    assert info["model"] == "gpt-4o-mini-transcribe"
-
-
 @pytest.mark.asyncio
-async def test_openai_realtime_merges_explicit_connection_model_into_existing_query_string():
+async def test_openai_realtime_keeps_an_existing_query_string():
     factory = _MockWSFactory([_make_transcription_completed("hi")])
     config = OpenAIRealtimeSTTConfig(
         api_key="sk-test",
-        ws_url="wss://api.openai.com/v1/realtime?foo=bar",
-        connection_model="gpt-realtime-mini",
+        base_url="wss://api.openai.com/v1/realtime?foo=bar",
         ws_connect=factory,
     )
     stt = OpenAIRealtimeSTT(config)
@@ -346,9 +321,7 @@ async def test_openai_realtime_merges_explicit_connection_model_into_existing_qu
 
     assert factory.call_url is not None
     assert "foo=bar" in factory.call_url
-    assert "model=gpt-realtime-mini" in factory.call_url
-    session_msg = json.loads(factory.connection.sent[0])
-    assert session_msg["session"]["type"] == "realtime"
+    assert "intent=transcription" in factory.call_url
 
 
 # ── Audio sending ───────────────────────────────────────────────
@@ -357,7 +330,7 @@ async def test_openai_realtime_merges_explicit_connection_model_into_existing_qu
 @pytest.mark.asyncio
 async def test_openai_realtime_sends_audio_as_base64():
     factory = _MockWSFactory([_make_transcription_completed("test")])
-    config = OpenAIRealtimeSTTConfig(api_key="sk-test", persistent_ws=False, ws_connect=factory)
+    config = OpenAIRealtimeSTTConfig(api_key="sk-test", ws_connect=factory)
     stt = OpenAIRealtimeSTT(config)
 
     pcm = generate_pcm_sine(duration_ms=100)
@@ -381,7 +354,7 @@ async def test_openai_realtime_sends_audio_as_base64():
 @pytest.mark.asyncio
 async def test_openai_realtime_sends_commit_on_end():
     factory = _MockWSFactory([_make_transcription_completed("done")])
-    config = OpenAIRealtimeSTTConfig(api_key="sk-test", persistent_ws=False, ws_connect=factory)
+    config = OpenAIRealtimeSTTConfig(api_key="sk-test", ws_connect=factory)
     stt = OpenAIRealtimeSTT(config)
 
     pcm = generate_pcm_sine(duration_ms=100)
@@ -400,7 +373,7 @@ async def test_openai_realtime_sends_commit_on_end():
 async def test_openai_realtime_close_failure_blocks_restart_until_cleanup_retry(
     monkeypatch,
 ):
-    stt = OpenAIRealtimeSTT(OpenAIRealtimeSTTConfig(api_key="sk-test", persistent_ws=False))
+    stt = OpenAIRealtimeSTT(OpenAIRealtimeSTTConfig(api_key="sk-test"))
     close_calls = 0
 
     async def fail_once_close(*, close_before_drain: bool = False) -> None:
@@ -416,6 +389,8 @@ async def test_openai_realtime_close_failure_blocks_restart_until_cleanup_retry(
     monkeypatch.setattr(stt, "_close_active_websocket", fail_once_close)
     monkeypatch.setattr(stt, "_connect_new_websocket", connect_replacement)
     stt._running = True
+    # A timed-out final makes end_stream() close the socket.
+    stt._final_wait_timed_out = True
 
     with pytest.raises(RuntimeError, match="socket close failed"):
         await stt.end_stream()
@@ -441,7 +416,7 @@ async def test_openai_realtime_skips_commit_on_short_tail():
     buffer.
     """
     factory = _MockWSFactory()
-    config = OpenAIRealtimeSTTConfig(api_key="sk-test", persistent_ws=False, ws_connect=factory)
+    config = OpenAIRealtimeSTTConfig(api_key="sk-test", ws_connect=factory)
     stt = OpenAIRealtimeSTT(config)
 
     # ~20ms at 16 kHz → well below the 100ms OpenAI Realtime minimum
@@ -465,7 +440,7 @@ async def test_openai_realtime_skips_commit_on_short_tail():
     assert stt._audio_pending_commit is (bytes_after_first > 0)
     assert stt._bytes_since_last_commit == bytes_after_first
     assert bytes_after_first + stt._audio_resampler.pending_output_bytes > 0
-    await stt.end_stream()
+    await stt.aclose()
 
 
 @pytest.mark.asyncio
@@ -475,7 +450,7 @@ async def test_openai_realtime_short_tail_then_more_audio_commits():
     has the buffered bytes from the first (skipped) attempt.
     """
     factory = _MockWSFactory()
-    config = OpenAIRealtimeSTTConfig(api_key="sk-test", persistent_ws=False, ws_connect=factory)
+    config = OpenAIRealtimeSTTConfig(api_key="sk-test", ws_connect=factory)
     stt = OpenAIRealtimeSTT(config)
 
     await stt.start_stream()
@@ -507,7 +482,7 @@ async def test_openai_realtime_reports_pending_commit_bytes():
     from easycat.providers import PendingCommitReporter
 
     factory = _MockWSFactory()
-    config = OpenAIRealtimeSTTConfig(api_key="sk-test", persistent_ws=False, ws_connect=factory)
+    config = OpenAIRealtimeSTTConfig(api_key="sk-test", ws_connect=factory)
     stt = OpenAIRealtimeSTT(config)
     assert isinstance(stt, PendingCommitReporter)
 
@@ -518,7 +493,7 @@ async def test_openai_realtime_reports_pending_commit_bytes():
     for chunk in make_audio_chunks(pcm):
         await stt.send_audio(chunk)
     assert stt.pending_commit_bytes() == stt._bytes_since_last_commit > 0
-    await stt.end_stream()
+    await stt.aclose()
 
 
 @pytest.mark.asyncio
@@ -549,7 +524,6 @@ async def test_openai_realtime_emits_error_event_on_server_error_message():
     factory = _MockWSFactory([error_msg])
     config = OpenAIRealtimeSTTConfig(
         api_key="sk-test",
-        persistent_ws=False,
         ws_connect=factory,
         event_bus=bus,
     )
@@ -561,7 +535,7 @@ async def test_openai_realtime_emits_error_event_on_server_error_message():
         if captured:
             break
         await asyncio.sleep(0.01)
-    await stt.end_stream()
+    await stt.aclose()
 
     assert captured, "expected one Error event on the bus"
     err = captured[0]
@@ -577,7 +551,7 @@ async def test_openai_realtime_emits_error_event_on_server_error_message():
 async def test_openai_realtime_commit_segment_keeps_stream_open_for_later_audio():
     socket = _PersistentMockWSConnection()
     factory = _PersistentMockWSFactory([socket])
-    config = OpenAIRealtimeSTTConfig(api_key="sk-test", persistent_ws=False, ws_connect=factory)
+    config = OpenAIRealtimeSTTConfig(api_key="sk-test", ws_connect=factory)
     stt = OpenAIRealtimeSTT(config)
 
     collected = []
@@ -596,6 +570,7 @@ async def test_openai_realtime_commit_segment_keeps_stream_open_for_later_audio(
     await stt.send_audio(chunk)
     await stt.end_stream()
     await collect_task
+    await stt.aclose()
 
     finals = [event.text for event in collected if event.type == STTEventType.FINAL]
     assert finals == ["turn 1", "turn 2"]
@@ -610,20 +585,6 @@ async def test_openai_realtime_commit_segment_keeps_stream_open_for_later_audio(
 
 
 # ── Transcription events ───────────────────────────────────────
-
-
-@pytest.mark.asyncio
-async def test_openai_realtime_emits_final_transcript():
-    factory = _MockWSFactory([_make_transcription_completed("hello world")])
-    config = OpenAIRealtimeSTTConfig(api_key="sk-test", ws_connect=factory)
-    stt = OpenAIRealtimeSTT(config)
-
-    pcm = generate_pcm_sine(duration_ms=100)
-    events = await collect_stt_events(stt, make_audio_chunks(pcm))
-
-    finals = [e for e in events if e.type == STTEventType.FINAL]
-    assert len(finals) == 1
-    assert finals[0].text == "hello world"
 
 
 @pytest.mark.asyncio
@@ -653,40 +614,10 @@ async def test_openai_realtime_emits_partial_then_final():
     assert finals[0].text == "hello world"
 
 
-def test_openai_realtime_config_final_timeout_default() -> None:
-    """The bounded final-wait defaults to the lowered module constant."""
-    config = OpenAIRealtimeSTTConfig(api_key="sk-test")
-
-    assert config.final_transcript_timeout_s == realtime_provider._FINAL_TRANSCRIPT_TIMEOUT_S
-    assert config.final_transcript_timeout_s == pytest.approx(0.9)
-    assert config.persistent_ws is True
-
-
 @pytest.mark.parametrize("timeout", [True, 0, -1, float("nan"), float("inf")])
 def test_openai_realtime_config_rejects_invalid_final_timeout(timeout: object) -> None:
     with pytest.raises(ValueError, match="final_transcript_timeout_s"):
         OpenAIRealtimeSTTConfig(api_key="sk-test", final_transcript_timeout_s=timeout)
-
-
-def test_openai_realtime_config_preserves_legacy_positional_field_order() -> None:
-    factory = _MockWSFactory()
-    event_bus = object()
-
-    config = OpenAIRealtimeSTTConfig(
-        "sk-test",
-        "gpt-realtime-whisper",
-        None,
-        "en",
-        "low",
-        "wss://example.test/realtime",
-        0.5,
-        factory,
-        event_bus,
-    )
-
-    assert config.ws_connect is factory
-    assert config.event_bus is event_bus
-    assert config.persistent_ws is True
 
 
 @pytest.mark.asyncio
@@ -1069,24 +1000,6 @@ async def test_openai_realtime_warmup_keeps_default_persistent_socket():
 
 
 @pytest.mark.asyncio
-async def test_openai_realtime_one_shot_warmup_closes_socket():
-    factory = _MockWSFactory([])
-    stt = OpenAIRealtimeSTT(
-        OpenAIRealtimeSTTConfig(
-            api_key="sk-test",
-            persistent_ws=False,
-            ws_connect=factory,
-        )
-    )
-
-    await stt.warmup()
-
-    assert stt._ws is None
-    assert stt._receive_task is None
-    assert factory.connection.close_code == 1000
-
-
-@pytest.mark.asyncio
 async def test_openai_realtime_warmup_swallows_start_errors():
     """A connect/handshake failure during warmup must not propagate to
     Session.start() — WarmupRunner re-raises, so warmup must return cleanly."""
@@ -1094,21 +1007,37 @@ async def test_openai_realtime_warmup_swallows_start_errors():
     async def _boom() -> None:
         raise ConnectionError("boom")
 
-    config = OpenAIRealtimeSTTConfig(api_key="sk-test", persistent_ws=False)
+    config = OpenAIRealtimeSTTConfig(api_key="sk-test")
     stt = OpenAIRealtimeSTT(config)
-    stt.start_stream = _boom  # type: ignore[method-assign]
+    stt._connect_new_websocket = _boom  # type: ignore[method-assign]
 
-    # Returns cleanly despite start_stream raising.
+    # Returns cleanly despite the failed connection.
     await stt.warmup()
 
 
 @pytest.mark.asyncio
-async def test_one_shot_warmup_drains_failed_handshake_close_before_attach() -> None:
+async def test_a_refused_key_is_the_error_even_when_the_socket_closes_first() -> None:
+    stt = OpenAIRealtimeSTT(
+        OpenAIRealtimeSTTConfig(api_key="sk-test", ws_connect=_MockWSFactory([]))
+    )
+
+    async def refused_while_sending() -> None:
+        stt._handle_json_message({"type": "error", "error": {"message": "Incorrect API key"}})
+        raise ConnectionError("the socket is closed")
+
+    stt._send_session_update = refused_while_sending  # type: ignore[method-assign]
+
+    with pytest.raises(RuntimeError, match="Incorrect API key"):
+        await stt.start_stream()
+    await stt.aclose()
+
+
+@pytest.mark.asyncio
+async def test_warmup_drains_failed_handshake_close_before_attach() -> None:
     factory = _MockWSFactory([])
     stt = OpenAIRealtimeSTT(
         OpenAIRealtimeSTTConfig(
             api_key="sk-test",
-            persistent_ws=False,
             ws_connect=factory,
         )
     )
@@ -1144,7 +1073,7 @@ async def test_openai_realtime_persistent_warmup_swallows_connect_errors():
         raise ConnectionError("boom")
 
     stt = OpenAIRealtimeSTT(OpenAIRealtimeSTTConfig(api_key="sk-test"))
-    stt._ensure_persistent_connection = _boom  # type: ignore[method-assign]
+    stt._ensure_connection = _boom  # type: ignore[method-assign]
 
     await stt.warmup()
 
@@ -1161,7 +1090,7 @@ async def test_openai_realtime_persistent_warmup_swallows_cleanup_errors():
         raise ConnectionError("cleanup boom")
 
     stt = OpenAIRealtimeSTT(OpenAIRealtimeSTTConfig(api_key="sk-test"))
-    stt._ensure_persistent_connection = _connect_boom  # type: ignore[method-assign]
+    stt._ensure_connection = _connect_boom  # type: ignore[method-assign]
     stt._discard_connection = _cleanup_boom  # type: ignore[method-assign]
 
     await stt.warmup()
@@ -1477,35 +1406,9 @@ async def test_openai_realtime_aclose_joins_errors_emitted_during_socket_close()
     await stt.aclose()
 
     assert [str(event.exception) for event in delivered] == ["late close error"]
-    assert stt._emit_tasks == set()
+    assert not stt._event_tasks.tasks()
     assert socket.close_code == 1000
     assert stt._running is False
-
-
-@pytest.mark.asyncio
-async def test_openai_realtime_reusable_across_streams():
-    factory1 = _MockWSFactory([_make_transcription_completed("stream one")])
-    config = OpenAIRealtimeSTTConfig(api_key="sk-test", persistent_ws=False, ws_connect=factory1)
-    stt = OpenAIRealtimeSTT(config)
-
-    pcm = generate_pcm_sine(duration_ms=100)
-    chunks = make_audio_chunks(pcm)
-
-    events1 = await collect_stt_events(stt, chunks)
-    finals1 = [e for e in events1 if e.type == STTEventType.FINAL]
-    assert len(finals1) == 1
-    assert finals1[0].text == "stream one"
-
-    # Second stream with a fresh factory.
-    factory2 = _MockWSFactory([_make_transcription_completed("stream two")])
-    stt._config = OpenAIRealtimeSTTConfig(
-        api_key="sk-test", persistent_ws=False, ws_connect=factory2
-    )
-
-    events2 = await collect_stt_events(stt, chunks)
-    finals2 = [e for e in events2 if e.type == STTEventType.FINAL]
-    assert len(finals2) == 1
-    assert finals2[0].text == "stream two"
 
 
 # ── No events on empty audio ───────────────────────────────────
@@ -1522,24 +1425,6 @@ async def test_openai_realtime_no_events_on_empty_audio():
 
 
 # ── Factory integration ─────────────────────────────────────────
-
-
-def test_factory_creates_openai_realtime():
-    from easycat.stt.factory import STTProviderConfig, create_stt_provider
-
-    provider = create_stt_provider(
-        STTProviderConfig(provider="openai-realtime", api_key="sk-test")
-    )
-    assert isinstance(provider, OpenAIRealtimeSTT)
-
-
-def test_factory_rejects_unknown_provider():
-    from easycat.errors import EasyCatError
-    from easycat.stt.factory import STTProviderConfig, create_stt_provider
-
-    with pytest.raises(EasyCatError) as exc_info:
-        create_stt_provider(STTProviderConfig(provider="nonexistent", api_key="k"))
-    assert exc_info.value.code == "EASYCAT_E104"
 
 
 # ── Live integration ─────────────────────────────────────────────

@@ -18,7 +18,6 @@ uv run --env-file .env python agent.py  # Run
 uv run pytest                                 # Offline tests (no API keys needed)
 uv run ruff check agent.py custom_vad.py test_custom_vad.py           # Lint
 uv run ruff check --fix agent.py custom_vad.py test_custom_vad.py     # Auto-fix lint findings
-uv run easycat docs                           # Maintained docs routes
 ```
 
 ## Testing and evals
@@ -32,7 +31,7 @@ asserted as built behind `pytest.importorskip("agents")`, and
 machinery (the send_text path, the audio pipeline, journal, and latency
 metrics) runs end to end. A green run means the app is wired and the
 pipeline is healthy; it says nothing about live model quality. Build on
-it with the helpers in `easycat.debug.testing`:
+it with the helpers in `easycat.testing`:
 
 - `run_text_turn(agent_or_config, "...")` drives one real text turn
   and returns a journal-backed `TurnResult`.

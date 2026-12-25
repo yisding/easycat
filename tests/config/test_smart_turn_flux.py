@@ -5,17 +5,12 @@ import math
 
 import pytest
 
-from easycat import (
-    EasyConfig,
-    STTProviderConfig,
-    create_session,
-)
-from easycat.config import TelephonyConfig
+from easycat.config import EasyConfig, TelephonyConfig, create_session
 from easycat.errors import EasyCatError, EasyConfigError
+from easycat.session.turn_manager import TurnMode, TurnTakingConfig
 from easycat.smart_turn import SmartTurnConfig
-from easycat.stt.deepgram_provider import DeepgramSTTConfig
-from easycat.tts.openai_tts import OpenAITTSConfig
-from easycat.turn_manager import TurnManagerConfig, TurnMode
+from easycat.stt.deepgram import DeepgramSTTConfig
+from easycat.tts.openai import OpenAITTSConfig
 from tests.config._helpers import (
     _DummyAgent,
     _stub_audio_backends,
@@ -67,16 +62,13 @@ def test_create_session_lets_deepgram_flux_string_shortcut_end_turns(
     assert session._auto_turn_from_stt_final is True
 
 
-def test_named_provider_config_preserves_flux_endpointing_capabilities(
+def test_provider_name_preserves_flux_endpointing_capabilities(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    monkeypatch.setenv("DEEPGRAM_API_KEY", "test-key")
     _stub_audio_backends(monkeypatch)
     config = EasyConfig(
-        stt=STTProviderConfig(
-            provider="deepgram",
-            api_key="test-key",
-            params={"model": "flux-general-en"},
-        ),
+        stt="deepgram/flux-general-en",
         tts=OpenAITTSConfig(api_key="test-key"),
         agent=_DummyAgent(),
     )
@@ -112,15 +104,15 @@ def test_create_session_keeps_flux_auto_turn_disabled_for_push_to_talk(
         create_vad_called = True
         return _VAD()
 
-    monkeypatch.setattr("easycat.config._factory.create_vad", _create_vad)
+    monkeypatch.setattr("easycat.session._build.create_vad", _create_vad)
     monkeypatch.setattr(
-        "easycat.config._factory.create_noise_reducer", lambda *_args, **_kwargs: _NoiseReducer()
+        "easycat.session._build.create_noise_reducer", lambda *_args, **_kwargs: _NoiseReducer()
     )
 
     config = EasyConfig(
         stt=DeepgramSTTConfig(api_key="test-key", model="flux-general-en"),
         tts=OpenAITTSConfig(api_key="test-key"),
-        turn_taking=TurnManagerConfig(mode=TurnMode.PUSH_TO_TALK),
+        turn_taking=TurnTakingConfig(mode=TurnMode.PUSH_TO_TALK),
         agent=_DummyAgent(),
     )
 
@@ -153,9 +145,9 @@ def test_create_session_keeps_vad_enabled_for_flux_when_smart_turn_enabled(
         create_vad_called = True
         return _VAD()
 
-    monkeypatch.setattr("easycat.config._factory.create_vad", _create_vad)
+    monkeypatch.setattr("easycat.session._build.create_vad", _create_vad)
     monkeypatch.setattr(
-        "easycat.config._factory.create_noise_reducer", lambda *_args, **_kwargs: _NoiseReducer()
+        "easycat.session._build.create_noise_reducer", lambda *_args, **_kwargs: _NoiseReducer()
     )
 
     config = EasyConfig(
@@ -258,7 +250,7 @@ def test_create_session_endpoint_threshold_overrides_smart_turn(
     # whose logging setup detaches caplog's handler before the warning lands.
     config = EasyConfig(
         openai_api_key="test-key",
-        turn_taking=TurnManagerConfig(endpoint_threshold=0.8),
+        turn_taking=TurnTakingConfig(endpoint_threshold=0.8),
         smart_turn=SmartTurnConfig(enabled=True, threshold=0.5),
         agent=_DummyAgent(),
         debug="off",
@@ -293,9 +285,9 @@ def test_create_session_keeps_vad_enabled_for_flux_when_voicemail_detector_enabl
         create_vad_called = True
         return _VAD()
 
-    monkeypatch.setattr("easycat.config._factory.create_vad", _create_vad)
+    monkeypatch.setattr("easycat.session._build.create_vad", _create_vad)
     monkeypatch.setattr(
-        "easycat.config._factory.create_noise_reducer", lambda *_args, **_kwargs: _NoiseReducer()
+        "easycat.session._build.create_noise_reducer", lambda *_args, **_kwargs: _NoiseReducer()
     )
 
     config = EasyConfig(
@@ -335,9 +327,9 @@ def _stub_pipeline(monkeypatch: pytest.MonkeyPatch) -> list[bool]:
         created.append(True)
         return _VAD()
 
-    monkeypatch.setattr("easycat.config._factory.create_vad", _create_vad)
+    monkeypatch.setattr("easycat.session._build.create_vad", _create_vad)
     monkeypatch.setattr(
-        "easycat.config._factory.create_noise_reducer", lambda *_args, **_kwargs: _NoiseReducer()
+        "easycat.session._build.create_noise_reducer", lambda *_args, **_kwargs: _NoiseReducer()
     )
     return created
 
@@ -349,7 +341,7 @@ def test_mutating_stt_to_flux_before_create_session_disables_smart_turn(
 
     ``__post_init__`` materializes ``smart_turn=None`` into a concrete
     ``SmartTurnConfig``, so the "left unset" signal is gone by the time
-    ``create_session`` calls ``_validate_for_session``. Without a recompute
+    ``create_session`` resolves the config again. Without a recompute
     the mic preset's smart-turn stayed on, ``auto_turn_from_stt_final``
     stayed False, and EasyCat's VAD double-endpointed against Flux's own.
     """
@@ -371,10 +363,10 @@ def test_mutating_stt_to_flux_before_create_session_disables_smart_turn(
     assert session._auto_turn_from_stt_final is True
 
 
-def test_validate_for_session_recomputes_smart_turn_after_stt_mutation(
+def test_resolving_recomputes_smart_turn_after_stt_mutation(
     monkeypatch: pytest.MonkeyPatch,
 ):
-    """The recompute happens on the config itself, not only inside the build."""
+    """The recompute happens when the config is resolved, before anything is built."""
     monkeypatch.setenv("DEEPGRAM_API_KEY", "test-key")
 
     config = EasyConfig(
@@ -386,9 +378,9 @@ def test_validate_for_session_recomputes_smart_turn_after_stt_mutation(
     assert config.smart_turn.enabled is True
 
     config.stt = "deepgram/flux-general-en"
-    config._validate_for_session()
+    smart_turn = config._resolve().smart_turn
 
-    assert config.smart_turn.enabled is False
+    assert smart_turn.enabled is False
 
 
 def test_mutating_stt_away_from_flux_restores_the_mic_preset_default(
@@ -458,12 +450,12 @@ def test_in_place_smart_turn_threshold_edit_survives_the_recompute(
 
     config.smart_turn.threshold = 0.8
     config.stt = "deepgram/flux-general-en"
-    config._validate_for_session()
+    smart_turn = config._resolve().smart_turn
 
-    assert config.smart_turn.threshold == 0.8
+    assert smart_turn.threshold == 0.8
     # The edit also makes the whole object explicit, so the Flux default
     # (disabled) no longer overrides it.
-    assert config.smart_turn.enabled is True
+    assert smart_turn.enabled is True
 
 
 def test_in_place_smart_turn_disable_survives_the_recompute():
@@ -485,18 +477,14 @@ def test_in_place_smart_turn_disable_survives_the_recompute():
     config.smart_turn.enabled = False
     config.smart_turn.threshold = 0.9
     config.stt = "openai/gpt-4o-transcribe"
-    config._validate_for_session()
+    smart_turn = config._resolve().smart_turn
 
-    assert config.smart_turn.enabled is False
-    assert config.smart_turn.threshold == 0.9
+    assert smart_turn.enabled is False
+    assert smart_turn.threshold == 0.9
 
 
 def test_smart_turn_assigned_after_construction_is_normalized():
-    """A late ``cfg.smart_turn = True`` resolves to a ``SmartTurnConfig``.
-
-    ``_normalized_smart_turn`` asserts the field is already typed, so a bool
-    assigned after construction previously reached the factory unnormalized.
-    """
+    """A late ``cfg.smart_turn = True`` resolves to a ``SmartTurnConfig``."""
     config = EasyConfig(
         stt=DeepgramSTTConfig(api_key="test-key", model="flux-general-en"),
         tts=OpenAITTSConfig(api_key="test-key"),
@@ -505,7 +493,7 @@ def test_smart_turn_assigned_after_construction_is_normalized():
     assert config.smart_turn.enabled is False
 
     config.smart_turn = True
-    config._validate_for_session()
+    smart_turn = config._resolve().smart_turn
 
-    assert isinstance(config.smart_turn, SmartTurnConfig)
-    assert config.smart_turn.enabled is True
+    assert isinstance(smart_turn, SmartTurnConfig)
+    assert smart_turn.enabled is True

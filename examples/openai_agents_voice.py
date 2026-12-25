@@ -19,14 +19,13 @@ except ImportError as exc:
 
 from easycat import VoiceApp
 
-app = VoiceApp(agent=Agent(name="assistant", instructions="You are a helpful voice assistant."))
+app = VoiceApp(Agent(name="assistant", instructions="You are a helpful voice assistant."))
 app.run("local")
 
 # Next, try (change one token, or type `easycat.` to browse the surface):
-#   VoiceApp(agent=..., stt="deepgram/nova-2")  swap STT (key + --extra deepgram)
+#   VoiceApp(..., stt="deepgram/nova-2")  swap STT (key + --extra deepgram)
 #   tools=[...] on your Agent      tools live on YOUR Agent, not on EasyCat
-#   app.run("browser")             serve in a browser (needs --extra webrtc)
-#   debug="full"                   record a journal under .easycat/journals/
+#   app.run("browser")             serve in a browser (needs --extra browser)
+#   VoiceApp(..., debug="full")    record a journal under .easycat/journals/
 #   uv run easycat inspect .easycat/journals/<session_id>.sqlite
-#   uv run easycat docs --audience learners
 # Full ground-up ladder: docs/teaching/00-hello-audio/

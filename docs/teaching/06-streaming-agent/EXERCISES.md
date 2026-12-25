@@ -112,7 +112,7 @@ Then undo that and try the other direction: allow the *first* piece to end at a 
 function for this:
 
 ```python
-from easycat.session.text import split_first_clause
+from easycat.text.sentences import split_first_clause
 ```
 
 It takes and returns the same things as `split_at_sentence_boundaries`. Predict the four first-audio
@@ -175,7 +175,7 @@ Try it first, then open one hint at a time.
 <summary>Hint 1 of 3</summary>
 
 The `agent.sentence` records in the bundle hold the exact text that went to the voice.
-`load_bundle(PATH).records()` from `easycat.debug.testing` gives you all records as dictionaries.
+`load_bundle(PATH).records()` from `easycat.testing` gives you all records as dictionaries.
 
 </details>
 

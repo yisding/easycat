@@ -8,14 +8,14 @@ from typing import TYPE_CHECKING
 from easycat.transports._telephony_media import parse_call_direction
 
 if TYPE_CHECKING:
-    from easycat.transports.twilio_media import TwilioTransportConfig
+    from easycat.transports.twilio import TwilioTransportConfig
 
 from collections.abc import Callable, Mapping
 from typing import Any
 
-from easycat.telephony._stream_tokens import StreamTokenContext
-from easycat.transports._telephony_media import parse_wire_int as _parse_twilio_int
-from easycat.transports._telephony_media import run_stream_token_validation
+from easycat.telephony.call_identity import CallIdentity
+from easycat.telephony.stream_tokens import StreamTokenContext
+from easycat.transports._telephony_media import parse_wire_int, run_stream_token_validation
 
 logger = logging.getLogger(__name__)
 
@@ -30,10 +30,8 @@ def _parse_twilio_start_identity(
     call_sid: str | None,
     *,
     excluded_parameter_names: set[str] | None = None,
-) -> tuple[Any, str, str]:
+) -> CallIdentity:
     """Build a CallIdentity from Twilio ``start.customParameters``."""
-    from easycat.session._types import CallIdentity
-
     params = _custom_parameters(start) or {}
     for name in excluded_parameter_names or set():
         params.pop(name, None)
@@ -69,7 +67,7 @@ def _parse_twilio_start_identity(
         country=country or None,
         custom_fields=params,
     )
-    return identity, caller, called
+    return identity
 
 
 def _pop_twilio_aliases(params: dict[str, str], primary: str, alias: str) -> str:
@@ -161,7 +159,7 @@ def _observe_twilio_sequence_gap(
     previous_sequence: int | None,
     emit_degraded: Callable[..., None],
 ) -> int | None:
-    sequence = _parse_twilio_int(msg.get("sequenceNumber"))
+    sequence = parse_wire_int(msg.get("sequenceNumber"))
     if sequence is None:
         return None
     if previous_sequence is not None and sequence != previous_sequence + 1:
@@ -183,7 +181,7 @@ def _observe_twilio_timestamp_gap(
     previous_duration_ms: int | None,
     emit_degraded: Callable[..., None],
 ) -> int | None:
-    timestamp_ms = _parse_twilio_int(media.get("timestamp"))
+    timestamp_ms = parse_wire_int(media.get("timestamp"))
     if timestamp_ms is None:
         return None
     if (
@@ -217,7 +215,7 @@ class _TwilioStreamDiagnostics:
 
     def start(self, msg: dict[str, Any]) -> None:
         self.reset()
-        self._last_sequence_number = _parse_twilio_int(msg.get("sequenceNumber"))
+        self._last_sequence_number = parse_wire_int(msg.get("sequenceNumber"))
 
     def observe_sequence(self, msg: dict[str, Any]) -> None:
         self._last_sequence_number = _observe_twilio_sequence_gap(

@@ -7,30 +7,23 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 import websockets
-from easycat import (
-    EasyConfig,
-    Session,
-    SessionManager,
-    TelephonyConfig,
-    TelnyxConnectionTransport,
-    create_session,
-    require_env,
-)
-from easycat.server.transports import RuntimeSupervisor, WebSocketSessionRuntime
+from easycat import Session, SessionManager, TelephonyConfig, require_env
+from easycat.config import EasyConfig, create_session
+from easycat.server import RuntimeSupervisor, WebSocketSessionRuntime
 from easycat.telephony import (
     build_answer_payload,
     parse_telnyx_webhook,
     telnyx_webhook_idempotency_key,
     verify_telnyx_webhook_signature,
 )
-from easycat.telephony._stream_tokens import STREAM_TOKEN_PARAMETER, StreamTokenStore
-from easycat.telephony.telnyx import (
+from easycat.telephony.stream_tokens import STREAM_TOKEN_PARAMETER, StreamTokenStore
+from easycat.telephony.telnyx_client import TelnyxCallControlClient
+from easycat.telephony.telnyx_webhooks import (
     TELNYX_WEBHOOK_SIGNATURE_HEADER,
     TELNYX_WEBHOOK_TIMESTAMP_HEADER,
 )
-from easycat.telephony.telnyx_client import TelnyxCallControlClient
-from easycat.transports import TelnyxTransportConfig
-from easycat.transports._limits import MAX_WEBSOCKET_MESSAGE_BYTES
+from easycat.transports import TelnyxConnectionTransport, TelnyxTransportConfig
+from easycat.transports.limits import MAX_WEBSOCKET_MESSAGE_BYTES
 from fastapi import FastAPI, HTTPException, Request, Response
 from websockets.asyncio.server import ServerConnection
 
@@ -47,7 +40,7 @@ def create_app() -> FastAPI:
     drain_timeout_s = float(os.getenv("TELNYX_DRAIN_TIMEOUT_S", "30"))
     force_shutdown_timeout_s = float(os.getenv("TELNYX_FORCE_SHUTDOWN_TIMEOUT_S", "10"))
     manager: SessionManager[int] = SessionManager()
-    stream_tokens = StreamTokenStore(os.getenv("TELNYX_STREAM_TOKEN_SECRET") or None)
+    stream_tokens = StreamTokenStore()
 
     async def build_session(ws: ServerConnection) -> Session | None:
         transport = TelnyxConnectionTransport(

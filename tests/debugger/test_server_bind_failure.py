@@ -2,7 +2,7 @@
 
 ``serve_session(..., in_thread=True)`` must probe-bind on the calling thread
 *before* starting the daemon so a port collision raises synchronously (instead
-of an unhandled exception inside a background thread the autolaunch try/except
+of an unhandled exception inside a background thread the caller's try/except
 can never catch). And a session whose bind fails must open no browser tab.
 """
 

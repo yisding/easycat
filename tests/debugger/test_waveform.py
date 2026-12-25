@@ -4,7 +4,7 @@ import struct
 import zlib
 from array import array
 
-from easycat.debug._pcm import full_scale, is_supported_width
+from easycat.bundles.pcm import full_scale, is_supported_width
 from easycat.debugger._audio import _safe_audio_format_from_metadata
 from easycat.debugger._waveform import decode_pcm_peaks, encode_peaks_png
 
@@ -147,7 +147,7 @@ def test_decode_pcm_peaks_rounds_odd_sums_instead_of_flooring():
     # (3,-4): sum -1, average -0.5 -> 0.  (3,4): sum 7, average 3.5 -> 4.
     # Floor division ("//") wrongly yields -1 and 3 -- it never rounds up, so
     # the strip picks up a systematic negative bias.  Must agree with
-    # easycat.debug._pcm.decode_pcm_mono.
+    # easycat.bundles.pcm.decode_pcm_mono.
     stereo = array("h", [3, -4, 3, 4]).tobytes()
     peaks = decode_pcm_peaks(stereo, sample_width=2, channels=2, buckets=2)
     assert peaks == [(0, 0), (4, 4)]

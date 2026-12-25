@@ -72,17 +72,17 @@ You run four processes with `max_sessions=20`. Calls last 4 minutes on average a
 deploy one process at a time.
 
 1. How many callers can you serve normally, and how many during the deploy?
-2. Which `drain_mode` do you choose, and what `drain_timeout_s`?
+2. A process should lose no call. What do you wait for before you stop it, and where do you read it?
 3. What does the process manager need to know?
 4. How long does the whole deploy take in the worst case?
 
 <details markdown="1">
 <summary>One set of answers</summary>
 
-1. 80, and 60 while one process is draining. 2. `await_natural_end` with 900 seconds, or less if you
-accept cutting off the longest calls. 3. A termination period longer than `drain_timeout_s` plus
-`force_shutdown_timeout_s`. 4. Up to an hour, 15 minutes per process. If that is too slow, start the new
-process before you drain the old one.
+1. 80, and 60 while one process is out of rotation. 2. Until `active_sessions` in `/metrics` is 0, at most 900
+seconds, or less if you accept cutting off the longest calls. 3. A termination period longer than that wait
+plus `drain_timeout_s` plus `force_shutdown_timeout_s`. 4. Up to an hour, 15 minutes per process. If that is
+too slow, start the new process before you take the old one out.
 
 </details>
 
@@ -93,4 +93,4 @@ You can say:
 - what must be created for each caller and what may be shared;
 - how one caller's tool can damage another caller's audio, and two ways to prevent it;
 - why a full server says no instead of asking callers to wait;
-- what callers experience during a deploy in each drain mode.
+- what callers experience when the server stops, and how to let them finish first.

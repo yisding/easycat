@@ -19,8 +19,8 @@ import pathlib
 
 import pytest
 
-from easycat._audio_utils import resample
-from easycat.runtime import JournalRecordKind
+from easycat.audio.convert import resample
+from easycat.journal import JournalRecordKind
 from tests.e2e._assertions import assert_turn_complete
 from tests.e2e._audio import decode_and_asr, detect_clipping, measure_rms
 
@@ -50,7 +50,7 @@ def _build_full_stack_session(*, transport, instructions, debug="full"):
     """
     from agents import Agent  # type: ignore[import-untyped]
 
-    from easycat import EasyConfig, create_session
+    from easycat.config import EasyConfig, create_session
 
     api_key = os.environ["OPENAI_API_KEY"]
     agent = Agent(name="e2e_full_stack", instructions=instructions, model="gpt-4o-mini")
@@ -211,7 +211,9 @@ async def test_full_stack_provider_versions_reflect_real_backends(
 
     # VAD is a real backend (Silero uses the bundled ONNX model by default)
     vad_info = session.vad.version_info()
-    assert vad_info["provider"] in ("silero", "ten", "krisp"), f"expected real VAD, got {vad_info}"
+    assert vad_info["provider"] in ("silero", "funasr", "ten"), (
+        f"expected real VAD, got {vad_info}"
+    )
 
     # STT and TTS are OpenAI
     stt_info = session.stt.version_info()

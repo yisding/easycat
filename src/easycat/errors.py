@@ -10,9 +10,8 @@ Codes are namespaced by range:
 * ``E1xx`` — scaffolding (init, templates, config JSON)
 * ``E2xx`` — environment (doctor checks)
 * ``E3xx`` — runtime (session execution)
-* ``E4xx`` — bundle / replay
+* ``E4xx`` — bundle / journal
 * ``E5xx`` — CLI usage
-* ``E6xx`` — project manifest (``easycat.toml``)
 
 Adding a code is a one-file change: call :func:`register` at module
 load time and (optionally) bind the returned factory to a module-level
@@ -24,7 +23,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from difflib import get_close_matches
-from typing import Any, Literal
+from typing import Any
 
 
 class EasyCatError(Exception):
@@ -35,23 +34,10 @@ class EasyCatError(Exception):
     module produce instances of this class.
     """
 
-    #: Per-instance fix text. ``None`` means "use the registry entry's fix".
-    #: Class-level so subclasses that bypass ``__init__`` (``EasyConfigError``)
-    #: still read a defined attribute.
-    _fix: str | None = None
-
-    def __init__(
-        self,
-        error_code: str,
-        message: str,
-        *,
-        fix: str | None = None,
-        **context: Any,
-    ) -> None:
+    def __init__(self, error_code: str, message: str, **context: Any) -> None:
         self.code = error_code
         self.message = message
         self.context = context
-        self._fix = fix
         super().__init__(self._render())
 
     def __reduce__(self) -> tuple[Any, ...]:
@@ -80,20 +66,7 @@ class EasyCatError(Exception):
         return f"{base}\n  Fix: {fix}\n  Run `easycat explain {self.code}` for details."
 
     def rendered_fix(self) -> str | None:
-        """Return this error's fix: the per-instance override, else the registry's.
-
-        A registry ``fix`` is written for a whole code, so a code that covers
-        several defect shapes (``EASYCAT_E602`` spans "unknown transport" and
-        "phone profile with no token") can only offer the generic instruction.
-        A raiser that knows the exact defect passes ``fix=`` to the factory and
-        the SAME string then reaches every surface: ``str(exc)`` at startup,
-        ``easycat plan``/``easycat doctor``, and ``SetupIssue.from_error``'s
-        ``fix`` — so the byte-identity contract still holds. ``easycat explain
-        <code>`` keeps showing the registry text, which is the code-level
-        documentation.
-        """
-        if self._fix is not None:
-            return self._fix
+        """Return the registry's fix for this error, with its context filled in."""
         entry = REGISTRY.get(self.code)
         if entry is None:
             return None
@@ -168,111 +141,6 @@ REGISTRY: dict[str, ErrorEntry] = {}
 ErrorFactory = Callable[..., EasyCatError]
 
 
-@dataclass(frozen=True, slots=True)
-class SetupIssue:
-    """One coded setup failure, in the shape every surface reports.
-
-    ``code``     — the stable ``EASYCAT_Exxx``.
-    ``reason``   — a stable, content-free token: ``"missing_env"``,
-                   ``"missing_extra"``, ``"missing_backend"``,
-                   ``"unset_reference"``, ``"incomplete_selection"``,
-                   ``"unresolvable_profile"``.
-                   The same vocabulary ``ProviderPlan.blocking_errors()``
-                   already emits.
-    ``field``    — the concrete thing at fault: an env-var NAME, an install
-                   extra, a ``"<role>:<provider>"`` backend entry, or a manifest
-                   path such as ``"[voice.default]"``. NEVER a value.
-    ``role``     — the pipeline role that needs it (``"stt"`` / ``"tts"`` /
-                   ``"transport"`` / …), or ``""`` when not role-scoped.
-    ``detail``   — the rendered registry headline (or a situational message).
-    ``fix``      — the rendered registry fix.
-    ``severity`` — ``"blocking"`` when the issue stops the SELECTED VOICE
-                   PROFILE from serving one call; ``"warning"`` when it is a
-                   real, reportable setup gap that does NOT stop that profile
-                   from serving (a role that degrades gracefully, or a
-                   requirement owned by a different surface, such as
-                   ``[server] auth``).
-    """
-
-    code: str
-    reason: str
-    field: str = ""
-    role: str = ""
-    detail: str = ""
-    fix: str = ""
-    severity: Literal["blocking", "warning"] = "blocking"
-
-    def as_dict(self) -> dict[str, str]:
-        """``{code, reason, severity}`` plus any non-empty optional field."""
-        payload: dict[str, str] = {
-            "code": self.code,
-            "reason": self.reason,
-            "severity": self.severity,
-        }
-        for name in ("field", "role", "detail", "fix"):
-            value: str = getattr(self, name)
-            if value:
-                payload[name] = value
-        return payload
-
-    @classmethod
-    def from_error(
-        cls,
-        err: EasyCatError,
-        *,
-        reason: str,
-        field: str = "",
-        role: str = "",
-        severity: Literal["blocking", "warning"] = "blocking",
-    ) -> SetupIssue:
-        """Project an UNRAISED :class:`EasyCatError` into an issue.
-
-        ``detail = err.message`` and ``fix = err.rendered_fix() or ""``, so an
-        issue and the exception raised for the same cause carry byte-identical
-        text. :meth:`EasyCatError.rendered_fix` already guards a missing
-        substitution by returning the raw template, so this never raises.
-
-        **This constructor does NOT redact.** ``errors.py`` is a stdlib-only
-        leaf and must not import ``easycat.validation.redaction``. Some coded
-        errors interpolate a RAW manifest value into their message
-        (``EASYCAT_E104``'s headline is one), so any issue built from a CAUGHT
-        EXCEPTION that will reach a terminal or an HTTP body MUST instead be
-        built through :func:`easycat.planning.selection.selection_issue`, which
-        redacts ``detail`` and ``fix``. Calling ``from_error`` directly is safe
-        only for an error the caller constructed itself from known-safe context
-        (an env-var name, an install extra, a manifest path).
-        """
-        return cls(
-            code=err.code,
-            reason=reason,
-            field=field,
-            role=role,
-            detail=err.message,
-            fix=err.rendered_fix() or "",
-            severity=severity,
-        )
-
-    @classmethod
-    def from_code(
-        cls,
-        factory: ErrorFactory,
-        *,
-        reason: str,
-        field: str = "",
-        role: str = "",
-        severity: Literal["blocking", "warning"] = "blocking",
-        **context: Any,
-    ) -> SetupIssue:
-        """Sugar for ``from_error(factory(**context), ...)``."""
-        return cls.from_error(
-            factory(**context),
-            reason=reason,
-            field=field,
-            role=role,
-            severity=severity,
-        )
-
-
 def register(
     code: str,
     headline: str,
@@ -287,11 +155,6 @@ def register(
     The returned factory accepts arbitrary kwargs which are (a) used as
     ``str.format()`` substitutions on ``headline`` when present and
     (b) attached as the ``context`` on the produced :class:`EasyCatError`.
-
-    ``fix`` is the one RESERVED kwarg: it overrides the registry's fix text on
-    that instance (see :meth:`EasyCatError.rendered_fix`) instead of becoming a
-    substitution or a ``context`` entry. No registered ``headline``/``fix``
-    template references ``{fix}``, so nothing is shadowed.
     """
     entry = ErrorEntry(code, headline, cause, fix, example, list(related or []))
     if code in REGISTRY:
@@ -299,14 +162,13 @@ def register(
     REGISTRY[code] = entry
 
     def factory(**ctx: Any) -> EasyCatError:
-        fix_override: str | None = ctx.pop("fix", None)
         try:
             message = headline.format(**ctx)
         except KeyError as exc:
             raise RuntimeError(
                 f"{code}: headline template missing substitution for {exc}"
             ) from exc
-        return EasyCatError(code, message, fix=fix_override, **ctx)
+        return EasyCatError(code, message, **ctx)
 
     factory.__name__ = code
     factory.__qualname__ = code
@@ -403,14 +265,14 @@ EASYCAT_E105 = register(
     "EASYCAT_E105",
     "Invalid application configuration: {problem}",
     cause=(
-        "An EasyConfig, TextSessionConfig, or low-level SessionConfig value is "
-        "missing a mode-required collaborator or contains an unsupported policy value."
+        "A setting of the bot, or of the place where it runs, is missing or has a value "
+        "that does not work."
     ),
     fix=(
-        "Use EasyConfig plus create_session/run for descriptor-based setup, or provide "
-        "all live collaborators when constructing SessionConfig directly."
+        "Change the setting that the message names. `print(app.check(...))` checks a "
+        "VoiceApp without running it."
     ),
-    example="run(EasyConfig.mic(agent=my_agent))",
+    example="VoiceApp(my_agent).run()",
     related=["EASYCAT_E104", "EASYCAT_E203"],
 )
 
@@ -447,7 +309,7 @@ EASYCAT_E202 = register(
         "EasyCat repo, use `uv sync --extra {extra} --group dev`."
     ),
     example="uv add 'easycat[openai-agents]'  # or: uv sync --extra openai-agents --group dev",
-    related=["EASYCAT_E203", "EASYCAT_E602"],
+    related=["EASYCAT_E203"],
 )
 
 EASYCAT_E203 = register(
@@ -459,9 +321,9 @@ EASYCAT_E203 = register(
         "obvious example placeholder."
     ),
     fix=(
-        "Set the env var: `export {var}=...`. If the project uses a "
-        "`.env` file, copy `.env.example` to `.env`, fill in keys there, "
-        "and verify it with `easycat doctor --env-file .env`."
+        "Set it: `export {var}=...`. If it is in a `.env` file, run your bot with "
+        "`uv run --env-file .env python bot.py`, and check the file with "
+        "`easycat doctor --env-file .env`."
     ),
     example="export OPENAI_API_KEY=sk-...  # or: easycat doctor --env-file .env",
     related=["EASYCAT_E202"],
@@ -564,39 +426,16 @@ EASYCAT_E210 = register(
     "EASYCAT_E210",
     "Required project environment variable is missing or invalid: {var}",
     cause=(
-        "The selected EasyCat project (its `[tool.easycat.scaffold]` table or its "
-        "`easycat.toml` profile) declares this environment variable as a startup "
-        "requirement, but doctor found it unset, still set to an example "
-        "placeholder, or invalid for its declared use."
+        "The EasyCat project declares this environment variable as a startup "
+        "requirement in its `[tool.easycat.scaffold]` table, but doctor found it "
+        "unset, still set to an example placeholder, or invalid for its declared use."
     ),
     fix=(
         "Copy `.env.example` to `.env`, replace every required placeholder with "
-        "the real project value, and rerun `easycat doctor --env-file .env` "
-        "(or `easycat doctor --manifest easycat.toml --env-file .env`)."
+        "the real project value, and rerun `easycat doctor --env-file .env`."
     ),
     example="easycat doctor --env-file .env",
     related=["EASYCAT_E203", "EASYCAT_E202"],
-)
-
-EASYCAT_E211 = register(
-    "EASYCAT_E211",
-    "Selected backend {provider!r} for role {role} is not importable.",
-    cause=(
-        "The selected backend needs a vendor SDK that ships no PyPI package, so "
-        "EasyCat declares no install extra for it (Krisp is the built-in example). "
-        "The planner probed the backend's own Python module and it is absent, so "
-        "`create_session` would raise when it built that role. This is the gap a "
-        "missing-extra check structurally cannot find, which is why it is a code "
-        "of its own rather than EASYCAT_E202."
-    ),
-    fix=(
-        "Install the {provider} SDK the way its vendor documents and make sure its "
-        "Python module imports in this environment — there is no `easycat[...]` "
-        "extra to add for it. To run without it, pick a different {role} backend "
-        "in the `[voice.<profile>]` table of your `easycat.toml`."
-    ),
-    example="easycat plan --manifest easycat.toml  # re-check once the SDK imports",
-    related=["EASYCAT_E202", "EASYCAT_E104"],
 )
 
 
@@ -697,7 +536,7 @@ EASYCAT_E305 = register(
 
 
 # ══════════════════════════════════════════════════════════════════
-# E4xx — bundle / replay
+# E4xx — bundle / journal
 # ══════════════════════════════════════════════════════════════════
 
 EASYCAT_E401 = register(
@@ -729,24 +568,7 @@ EASYCAT_E402 = register(
         "if the file is corrupt."
     ),
     example="load_bundle('/tmp/run.zip')",
-    related=["EASYCAT_E401", "EASYCAT_E403"],
-)
-
-EASYCAT_E403 = register(
-    "EASYCAT_E403",
-    "Replay diverged from recorded bundle: {detail}",
-    cause=(
-        "Replaying a recorded bundle produced output that no longer "
-        "matches the recording — pipeline behavior changed, or the "
-        "bundle was recorded with a different configuration."
-    ),
-    fix=(
-        "Inspect the divergence detail and the bundle's recorded config. "
-        "If the change is intentional, re-record the bundle; otherwise "
-        "treat the divergence as a regression."
-    ),
-    example="",
-    related=["EASYCAT_E402"],
+    related=["EASYCAT_E401"],
 )
 
 EASYCAT_E404 = register(
@@ -761,9 +583,9 @@ EASYCAT_E404 = register(
     ),
     fix=(
         "Point at a `.sqlite` journal written by a session with "
-        '`debug="light"` or `debug="full"` (by default under '
-        "`.easycat/journals/`). Use `easycat bundles show <path>` for an "
-        "exported ZIP bundle."
+        '`debug="full"` (by default under `.easycat/journals/`); '
+        '`debug="light"` keeps its journal in memory. '
+        "Use `easycat bundles show <path>` for an exported ZIP bundle."
     ),
     example="easycat tail .easycat/journals/session-abc123.sqlite",
     related=["EASYCAT_E207", "EASYCAT_E402"],
@@ -788,96 +610,6 @@ EASYCAT_E501 = register(
 )
 
 
-# ══════════════════════════════════════════════════════════════════
-# E6xx — project manifest (easycat.toml)
-# ══════════════════════════════════════════════════════════════════
-
-EASYCAT_E601 = register(
-    "EASYCAT_E601",
-    "Manifest file not found: {path}",
-    cause=(
-        "`easycat serve --manifest` (or `VoiceServer.from_manifest`) could "
-        "not find an `easycat.toml`. The loader looks at `--manifest`, then "
-        "`EASYCAT_MANIFEST`, then `easycat.toml` in the working directory."
-    ),
-    fix=(
-        "Create an `easycat.toml`, pass `--manifest path/to/easycat.toml`, "
-        "or set `EASYCAT_MANIFEST`."
-    ),
-    example="easycat serve --manifest easycat.toml",
-    related=["EASYCAT_E602"],
-)
-
-EASYCAT_E602 = register(
-    "EASYCAT_E602",
-    "Invalid manifest {path}: {problem}",
-    cause=(
-        "The manifest is not valid TOML, is missing a required table/field, "
-        "uses an unknown profile, or names an unknown transport. The schema "
-        "rejects unknown keys so typos fail loudly."
-    ),
-    fix=(
-        "Check the manifest against `docs/deployment/production-servers.md`. "
-        "Each `[voice.<profile>]` needs a known `transport` "
-        "(`webrtc`/`websocket`/`twilio`/`telnyx`/`local`)."
-    ),
-    example='[voice.default]\ntransport = "webrtc"',
-    related=["EASYCAT_E601", "EASYCAT_E603", "EASYCAT_E203", "EASYCAT_E202"],
-)
-
-EASYCAT_E603 = register(
-    "EASYCAT_E603",
-    "Manifest field {field!r} must be an env reference (bearer-env:NAME), not a literal secret.",
-    cause=(
-        "A `auth`/`token` field carried a literal-looking secret. Secrets "
-        "must never be committed to `easycat.toml`; the loader requires the "
-        "`bearer-env:NAME` grammar and resolves the value from the "
-        "environment at load time so a token never appears in the manifest, "
-        "logs, or `--json`/`/manifest` dumps."
-    ),
-    fix=(
-        "Replace the literal with an env reference, e.g. "
-        '`auth = "bearer-env:EASYCAT_SERVE_TOKEN"`, and export the secret '
-        "in the environment (`export EASYCAT_SERVE_TOKEN=...`)."
-    ),
-    example='auth = "bearer-env:EASYCAT_SERVE_TOKEN"',
-    related=["EASYCAT_E602"],
-)
-
-EASYCAT_E604 = register(
-    "EASYCAT_E604",
-    "Manifest env reference {reference!r} points at an unset variable {var!r}.",
-    cause=(
-        "An `auth`/`token` field used the `bearer-env:NAME` grammar, but the "
-        "named environment variable is unset or empty at load time."
-    ),
-    fix=(
-        "Export the variable before serving (`export {var}=...`), or use a "
-        "`.env` file and verify with `easycat doctor --env-file .env`."
-    ),
-    example="export EASYCAT_SERVE_TOKEN=...",
-    related=["EASYCAT_E603"],
-)
-
-EASYCAT_E605 = register(
-    "EASYCAT_E605",
-    "Manifest agent reference {reference!r} could not be resolved: {detail}",
-    cause=(
-        "A `[voice.<profile>] agent` used the `python:module:function` "
-        "grammar, but the module or attribute could not be imported, or it "
-        "was not callable. The resolver imports lazily so a typo or a missing "
-        "extra surfaces here."
-    ),
-    fix=(
-        "Check the dotted path resolves (`python -c 'import module'`), that "
-        "the attribute exists and is callable, and that any provider extra "
-        "the agent needs is installed."
-    ),
-    example='agent = "python:app:create_agent"',
-    related=["EASYCAT_E602"],
-)
-
-
 __all__ = [
     "EASYCAT_E101",
     "EASYCAT_E102",
@@ -894,7 +626,6 @@ __all__ = [
     "EASYCAT_E208",
     "EASYCAT_E209",
     "EASYCAT_E210",
-    "EASYCAT_E211",
     "EASYCAT_E301",
     "EASYCAT_E302",
     "EASYCAT_E303",
@@ -902,20 +633,13 @@ __all__ = [
     "EASYCAT_E305",
     "EASYCAT_E401",
     "EASYCAT_E402",
-    "EASYCAT_E403",
     "EASYCAT_E404",
     "EASYCAT_E501",
-    "EASYCAT_E601",
-    "EASYCAT_E602",
-    "EASYCAT_E603",
-    "EASYCAT_E604",
-    "EASYCAT_E605",
     "REGISTRY",
     "EasyCatError",
     "EasyConfigError",
     "ErrorEntry",
     "ErrorFactory",
-    "SetupIssue",
     "all_codes",
     "get_entry",
     "register",

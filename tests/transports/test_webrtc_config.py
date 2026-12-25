@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from easycat.audio_format import PCM16_MONO_16K, AudioFormat
+from easycat.audio.format import PCM16_MONO_16K, AudioFormat
 from easycat.transports.webrtc import (
     ICEServer,
     WebRTCTransport,
@@ -96,7 +96,7 @@ class TestWebRTCTransportConfig:
             "TURN_USERNAME",
             "TURN_CREDENTIAL",
             "WEBRTC_EXPOSE_ICE_CREDENTIALS",
-            "WEBRTC_SIGNALING_TOKEN",
+            "EASYCAT_SERVE_TOKEN",
             "WEBRTC_MAX_SESSIONS",
         ):
             monkeypatch.delenv(name, raising=False)
@@ -119,7 +119,7 @@ class TestWebRTCTransportConfig:
         monkeypatch.setenv("TURN_USERNAME", "turn-user")
         monkeypatch.setenv("TURN_CREDENTIAL", "turn-secret")
         monkeypatch.setenv("WEBRTC_EXPOSE_ICE_CREDENTIALS", "yes")
-        monkeypatch.setenv("WEBRTC_SIGNALING_TOKEN", "signaling-secret")
+        monkeypatch.setenv("EASYCAT_SERVE_TOKEN", "signaling-secret")
         monkeypatch.setenv("WEBRTC_MAX_SESSIONS", "12")
 
         config = webrtc_transport_config_from_env(static_dir="/tmp/web")
@@ -138,7 +138,7 @@ class TestWebRTCTransportConfig:
         assert config.ice_servers[1].credential == "turn-secret"
 
     def test_env_config_treats_blank_signaling_token_as_missing(self, monkeypatch):
-        monkeypatch.setenv("WEBRTC_SIGNALING_TOKEN", "   ")
+        monkeypatch.setenv("EASYCAT_SERVE_TOKEN", "   ")
 
         config = webrtc_transport_config_from_env()
 
@@ -165,28 +165,9 @@ class TestWebRTCTransportConfig:
 
 
 class TestWebRTCTransportConformance:
-    def test_has_protocol_methods(self):
-        t = WebRTCTransport()
-        assert callable(t.connect)
-        assert callable(t.disconnect)
-        assert callable(t.receive_audio)
-        assert callable(t.send_audio)
-        assert callable(t.clear_audio)
-
-    def test_is_transport_protocol(self):
-        from easycat.providers import Transport
-
-        t = WebRTCTransport()
-        assert isinstance(t, Transport)
-
-    def test_initial_state(self):
-        t = WebRTCTransport()
-        assert not t.is_connected
-        assert not t.has_client
-
     def test_echo_cancellation_default_is_on(self):
         # Deliberate flip from the prior implicit ``False`` default: WebRTC is a
         # browser-mic transport and matches WebSocket's EasyCat-side AEC default.
-        from easycat.runtime.capabilities import default_echo_cancellation_enabled
+        from easycat.providers import default_echo_cancellation_enabled
 
         assert default_echo_cancellation_enabled(WebRTCTransport()) is True

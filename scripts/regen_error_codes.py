@@ -26,9 +26,8 @@ RANGES: tuple[tuple[str, str, str], ...] = (
     ("E1xx", "Scaffolding", "`easycat init`, templates, and config JSON."),
     ("E2xx", "Environment", "`easycat doctor` checks: credentials, extras, reachability."),
     ("E3xx", "Runtime", "Session execution: providers, transports, turns."),
-    ("E4xx", "Bundle and replay", "Debug bundles, journals, and replay inputs."),
+    ("E4xx", "Bundle and journal", "Debug bundles and journals."),
     ("E5xx", "CLI usage", "Command invocation and argument problems."),
-    ("E6xx", "Project manifest", "`easycat.toml` loading and validation."),
 )
 
 _HEADER = """\

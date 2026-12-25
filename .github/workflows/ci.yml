@@ -7,8 +7,7 @@ on:
     branches: [main]
   workflow_dispatch:
 
-# Minimal default token scope for every job (only checkout needs read).
-# Individual jobs override this if they ever need more.
+# Only checkout needs a token.
 permissions:
   contents: read
 
@@ -16,13 +15,11 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+# setup-uv exports the requested version as UV_PYTHON, so a plain `uv run` and
+# the `just` recipes use it.
 jobs:
-  # Single lint gate: pre-commit runs every hook — ruff check/format,
-  # Import Linter layering contracts, check-yaml, whitespace hygiene,
-  # codespell, actionlint, and zizmor (workflow static analysis) — so CI,
-  # the local pre-commit hook, and `just pre-commit` all grade the exact
-  # same surface with no duplicated jobs.
   lint:
+    name: Lint (pre-commit)
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -35,16 +32,15 @@ jobs:
           enable-cache: true
           cache-dependency-glob: "**/uv.lock"
           python-version: "3.12"
-      - run: uv sync --locked --group dev --python 3.12
+      - run: uv sync --locked --group dev
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
           path: ~/.cache/pre-commit
           key: pre-commit-${{ runner.os }}-${{ hashFiles('.pre-commit-config.yaml') }}
-      - name: Run pre-commit (all hooks)
-        run: uv run pre-commit run --all-files --show-diff-on-failure
+      - run: uv run pre-commit run --all-files --show-diff-on-failure
 
   typecheck:
-    name: Type Check (mypy)
+    name: Type check (mypy)
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -60,32 +56,21 @@ jobs:
       - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3  # v4.0.0
         with:
           just-version: "1.59.0"
-      - run: uv sync --locked --group dev --python 3.12
-      # Gate: the whole package at zero errors (vendored vad/_funasr_runtime
-      # excluded, stricter checks layered on the core packages — see the
-      # [[tool.mypy.overrides]] tables in pyproject.toml). `just typecheck`
-      # keeps local runs and CI grading the exact same surface.
-      - name: mypy (gate, whole package)
-        run: just typecheck
-      # Consumer snippets exercise overloads and public typing from a clean
-      # downstream graph. Keep their one cold mypy process serial instead of
-      # repeating it inside every Python/coverage/minimum-dependency xdist job.
-      - name: Downstream type contracts
-        run: uv run --python 3.12 pytest -q tests/typecheck/test_consumer_contracts.py
+      - run: uv sync --locked --group dev
+      - run: just typecheck
+      - name: Check the public types from a consumer's side
+        run: uv run pytest -q tests/typecheck/test_consumer_contracts.py
 
+  # The oldest and newest supported Python. The coverage job runs the same tests
+  # on 3.12, and nightly-validation.yml runs the whole suite on every supported version.
   test:
-    name: Validate Quick
+    name: Test (Python ${{ matrix.python-version }})
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        # PRs run the oldest and newest supported Pythons; 3.12 is covered
-        # per-PR by the coverage job below, and nightly-validation.yml runs
-        # the full-local suite across every advertised version.
         python-version: ["3.11", "3.15"]
-    env:
-      VALIDATION_ARTIFACTS_DIR: .easycat/validation/ci/${{ github.job }}-py${{ matrix.python-version }}-${{ github.run_id }}-${{ github.run_attempt }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -96,39 +81,46 @@ jobs:
           enable-cache: true
           cache-dependency-glob: "**/uv.lock"
           python-version: ${{ matrix.python-version }}
-      - run: uv sync --locked --group dev --python ${{ matrix.python-version }}
-      - run: uv run --python ${{ matrix.python-version }} easycat validate quick --artifacts-dir "$VALIDATION_ARTIFACTS_DIR" --junit-prefix "quick-py${{ matrix.python-version }}" --show-output
-      - name: Validate direct-fork tests serially
-        run: >-
-          uv run --python ${{ matrix.python-version }} pytest -q
-          -o faulthandler_timeout=0
-          -o timeout=0
-          --junitxml="$VALIDATION_ARTIFACTS_DIR/serial-junit.xml"
-          --junit-prefix "serial-py${{ matrix.python-version }}"
-          tests/runtime/test_artifacts.py
-          tests/runtime/test_crash_sweep.py
-          tests/vad/test_silero.py
-          -m serial
-      - name: Upload quick validation artifacts
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+      - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3  # v4.0.0
         with:
-          name: validation-report-quick-py${{ matrix.python-version }}-${{ github.run_id }}-${{ github.run_attempt }}
-          path: |
-            ${{ env.VALIDATION_ARTIFACTS_DIR }}/latest.json
-            ${{ env.VALIDATION_ARTIFACTS_DIR }}/runs/**/report.json
-            ${{ env.VALIDATION_ARTIFACTS_DIR }}/runs/**/junit.xml
-            ${{ env.VALIDATION_ARTIFACTS_DIR }}/serial-junit.xml
-            ${{ env.VALIDATION_ARTIFACTS_DIR }}/runs/**/stdout.log
-            ${{ env.VALIDATION_ARTIFACTS_DIR }}/runs/**/stderr.log
+          just-version: "1.59.0"
+      - run: uv sync --locked --group dev
+      - run: just test-fast
+      - run: just test-serial
 
-  minimum-dependencies:
-    name: Minimum Direct Dependencies
+  coverage:
+    name: Test with coverage (Python 3.12)
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
+        with:
+          version: "0.13.15"
+          enable-cache: true
+          cache-dependency-glob: "**/uv.lock"
+          python-version: "3.12"
+      - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3  # v4.0.0
+        with:
+          just-version: "1.59.0"
+      - run: uv sync --locked --group dev
+      - run: just coverage
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        if: always()
+        with:
+          name: coverage-${{ github.run_id }}-${{ github.run_attempt }}
+          path: coverage.xml
+
+  # The browser and phone servers need these extras. Without them most of the
+  # socket tests skip.
+  integration:
+    name: Socket and contract tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
     env:
-      # Keep this job's nested `uv run pytest` inside the environment resolved
-      # below instead of switching back to the default resolution strategy.
+      # Run in the environment installed below, without another sync.
       UV_NO_SYNC: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -140,37 +132,60 @@ jobs:
           enable-cache: true
           cache-dependency-glob: "**/uv.lock"
           python-version: "3.12"
-      # Changing the resolution mode makes uv resolve a fresh minimum-direct
-      # lock instead of reusing the committed highest-compatible lock.
+      - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3  # v4.0.0
+        with:
+          just-version: "1.59.0"
       - run: >-
-          uv sync --resolution lowest-direct --upgrade --group dev
-          --extra langchain --extra telephony --python 3.12
-      - run: uv run --no-sync --python 3.12 easycat validate quick --show-output
-      # The universal project lock must satisfy unselected extras too, so
-      # LangGraph and OpenAI Agents can raise the effective LangChain/HTTPX
-      # versions. Exercise the downstream package floors explicitly as well.
-      - name: Install exact downstream compatibility floors
+          uv sync --locked --group dev
+          --extra browser --extra twilio --extra telnyx
+      - run: just test-socket
+      - run: just test-contracts
+      - name: Test who the FastAPI phone examples let in
         run: >-
-          uv pip install --python .venv/bin/python
+          uv run pytest -q tests/examples/test_fastapi_phone_examples.py --fail-on-skip
+
+  minimum-dependencies:
+    name: Minimum direct dependencies
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      # Keep `uv run` in the environment resolved below instead of syncing it
+      # back to the committed lock.
+      UV_NO_SYNC: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
+        with:
+          version: "0.13.15"
+          enable-cache: true
+          cache-dependency-glob: "**/uv.lock"
+          python-version: "3.12"
+      - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3  # v4.0.0
+        with:
+          just-version: "1.59.0"
+      - name: Resolve the oldest allowed version of every direct dependency
+        run: >-
+          uv sync --resolution lowest-direct --upgrade --group dev
+          --extra langchain --extra twilio
+      - run: just test-fast
+      # The lock also has to satisfy the extras that are not selected, and some of
+      # them raise these versions. Install the declared floors themselves.
+      - name: Install the exact floors
+        run: >-
+          uv pip install
           "aiohttp==3.13.3" "httpx==0.27.0" "langchain-core==1.5.3"
           "rich==13.8.0" "typer==0.27.1" "websockets==14.0"
-      - name: Assert exact direct dependency floors
+      - name: Test the exact floors
         run: >-
-          .venv/bin/python -c
-          'from importlib.metadata import version;
-          expected={"aiohttp":"3.13.3","httpx":"0.27.0","langchain-core":"1.5.3",
-          "rich":"13.8.0","typer":"0.27.1","websockets":"14.0"};
-          actual={name:version(name) for name in expected};
-          assert actual == expected, actual'
-      - name: Test exact downstream compatibility floors
-        run: >-
-          .venv/bin/python -m pytest -q
-          tests/integrations/agents/test_langchain_bridge_history_store.py
-          tests/integrations/agents/test_langchain_bridge_stream_config.py
-          tests/integrations/agents/test_langchain_bridge_interruption.py
-          tests/integrations/agents/test_langchain_bridge_invoke.py
+          uv run pytest -q
+          tests/agents/test_langchain_bridge_history_store.py
+          tests/agents/test_langchain_bridge_stream_config.py
+          tests/agents/test_langchain_bridge_interruption.py
+          tests/agents/test_langchain_bridge_invoke.py
           tests/transports/test_websocket_transport.py
-          tests/websocket/test_reconnecting_ws.py
+          tests/core/test_reconnecting_ws.py
           tests/stt/test_stt_openai.py
           tests/tts/test_tts_openai.py
           tests/server/test_webrtc_routes.py
@@ -196,128 +211,18 @@ jobs:
           version: "0.13.15"
           enable-cache: true
           python-version: "3.12"
-      - name: Create isolated LangChain environment
-        run: uv venv --python 3.12 .venv-langchain
-      - name: Install documented LangChain line
-        run: >-
+      # A pip-style install, because this checks what a user gets from the extra
+      # rather than what the lock pins.
+      - run: uv venv .venv-langchain
+      - run: >-
           uv pip install --python .venv-langchain/bin/python
           -e ".[quickstart,${{ matrix.extra }}]"
-      - name: Smoke examples and bridge runtime
-        run: >-
+      - run: >-
           .venv-langchain/bin/python
           scripts/smoke_langchain_versions.py --line ${{ matrix.line }}
 
-  coverage:
-    name: Coverage + guard suite (diff-cover report-only)
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-        with:
-          persist-credentials: false
-          fetch-depth: 0  # diff-cover needs origin/main history
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
-        with:
-          version: "0.13.15"
-          enable-cache: true
-          cache-dependency-glob: "**/uv.lock"
-          python-version: "3.12"
-      - run: uv sync --locked --group dev --python 3.12
-      # pytest --cov (NOT `coverage run -m pytest -n auto`, which reports 0%
-      # under xdist; pytest-cov itself is xdist-safe). Uses the `just cov`
-      # marker slice but deliberately KEEPS the `guard` docs/prose tests (which
-      # `just cov`/`just test-fast`/`validate quick` skip for the fast loop) so
-      # this per-PR Python 3.12 job is the PR signal for the guard suite too.
-      - name: Run safe slice with coverage
-        run: >-
-          uv run --python 3.12 pytest -q -n auto --dist load
-          -m "not integration_socket and not integration_live and not integration_external and not contract and not latency and not slow and not stress and not serial and not flaky"
-          --cov --cov-report=term-missing --cov-report=xml:coverage.xml
-      # Report-only: PRs see how much of the changed lines they cover.
-      # Does NOT fail the build yet (see opt-in --fail-under below).
-      - name: Diff coverage vs main
-        if: github.event_name == 'pull_request'
-        # Pass github.base_ref through env instead of interpolating it directly
-        # into the shell command, so a crafted branch name cannot inject code
-        # (zizmor template-injection).
-        env:
-          BASE_REF: ${{ github.base_ref }}
-        run: >-
-          uv run --python 3.12 diff-cover coverage.xml
-          --compare-branch="origin/$BASE_REF"
-          --markdown-report=diff-cover.md || true
-      - name: Upload coverage report
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
-        with:
-          name: coverage-py3.12-${{ github.run_id }}-${{ github.run_attempt }}
-          path: |
-            coverage.xml
-            diff-cover.md
-
-  integration-socket:
-    name: Validate Socket
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    env:
-      VALIDATION_ARTIFACTS_DIR: .easycat/validation/ci/${{ github.job }}-py3.12-${{ github.run_id }}-${{ github.run_attempt }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
-        with:
-          version: "0.13.15"
-          enable-cache: true
-          cache-dependency-glob: "**/uv.lock"
-          python-version: "3.12"
-      - run: uv sync --locked --group dev --python 3.12
-      - run: uv run --python 3.12 easycat validate socket --artifacts-dir "$VALIDATION_ARTIFACTS_DIR" --junit-prefix "socket-py3.12" --show-output
-      - name: Upload socket validation artifacts
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
-        with:
-          name: validation-report-socket-py3.12-${{ github.run_id }}-${{ github.run_attempt }}
-          path: |
-            ${{ env.VALIDATION_ARTIFACTS_DIR }}/latest.json
-            ${{ env.VALIDATION_ARTIFACTS_DIR }}/runs/**/report.json
-            ${{ env.VALIDATION_ARTIFACTS_DIR }}/runs/**/junit.xml
-            ${{ env.VALIDATION_ARTIFACTS_DIR }}/runs/**/stdout.log
-            ${{ env.VALIDATION_ARTIFACTS_DIR }}/runs/**/stderr.log
-            ${{ env.VALIDATION_ARTIFACTS_DIR }}/runs/**/webrtc/stats.jsonl
-
-  contracts:
-    name: Validate Contracts
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    env:
-      VALIDATION_ARTIFACTS_DIR: .easycat/validation/ci/${{ github.job }}-py3.12-${{ github.run_id }}-${{ github.run_attempt }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
-        with:
-          version: "0.13.15"
-          enable-cache: true
-          cache-dependency-glob: "**/uv.lock"
-          python-version: "3.12"
-      - run: uv sync --locked --group dev --python 3.12
-      - run: uv run --python 3.12 easycat validate contracts --artifacts-dir "$VALIDATION_ARTIFACTS_DIR" --junit-prefix "contracts-py3.12" --show-output
-      - name: Upload contract validation artifacts
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
-        with:
-          name: validation-report-contracts-py3.12-${{ github.run_id }}-${{ github.run_attempt }}
-          path: |
-            ${{ env.VALIDATION_ARTIFACTS_DIR }}/latest.json
-            ${{ env.VALIDATION_ARTIFACTS_DIR }}/runs/**/report.json
-            ${{ env.VALIDATION_ARTIFACTS_DIR }}/runs/**/junit.xml
-            ${{ env.VALIDATION_ARTIFACTS_DIR }}/runs/**/stdout.log
-            ${{ env.VALIDATION_ARTIFACTS_DIR }}/runs/**/stderr.log
-
-  build-smoke:
-    name: Build Smoke
+  package:
+    name: Build and check the package
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -330,20 +235,16 @@ jobs:
           enable-cache: true
           cache-dependency-glob: "**/uv.lock"
           python-version: "3.12"
-      # No project sync: `uv build` resolves the build backend in its own
-      # isolated environment and twine runs via uvx.
       - run: uv build
-      - name: Enforce 13 MiB wheel size budget
+      - name: Enforce the 13 MiB wheel limit
         run: python scripts/check_wheel_size.py dist/*.whl
       - run: uvx twine check dist/*
 
-  # DX3: the generated project's own tests, run from the built wheel, outside
-  # the workspace, with the agent SDK installed. This is the ONLY continuously
-  # running lane where `tests/test_agent.py`'s `importorskip("agents")` half
-  # actually executes -- every other lane syncs `--group dev` only, where
-  # `agents` is absent and that half silently skips.
+  # Builds the wheel, installs it with the agent SDK outside the checkout, creates
+  # a project with `easycat init`, and runs the tests that project ships with. The
+  # other jobs do not install the SDK, so those tests skip there.
   generated-app-smoke:
-    name: Generated App Smoke
+    name: Generated app smoke
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -356,74 +257,7 @@ jobs:
           enable-cache: true
           cache-dependency-glob: "**/uv.lock"
           python-version: "3.12"
-      - run: uv build --wheel
-      - name: Install the wheel into a throwaway venv outside the workspace
-        run: |
-          echo "APP_VENV=$RUNNER_TEMP/easycat-app-venv" >> "$GITHUB_ENV"
-          uv venv "$RUNNER_TEMP/easycat-app-venv" --python 3.12
-          WHEEL_PATH="$(find "$GITHUB_WORKSPACE/dist" -name '*.whl' | head -n 1)"
-          uv pip install --python "$RUNNER_TEMP/easycat-app-venv/bin/python" \
-            "easycat[openai-agents] @ file://$WHEEL_PATH" pytest
-      - name: Scaffold a project outside the checkout
-        working-directory: ${{ runner.temp }}
-        env:
-          PYTHONPATH: ""
-        run: |
-          "$APP_VENV/bin/easycat" init "$RUNNER_TEMP/easycat-app-smoke" \
-            --template openai-agents --no-git --json
-          ! grep -q "tool.uv.sources" "$RUNNER_TEMP/easycat-app-smoke/pyproject.toml"
-      - name: Import the generated app (nothing may start)
-        working-directory: ${{ runner.temp }}/easycat-app-smoke
-        env:
-          PYTHONPATH: ""
-        run: timeout 30 "$APP_VENV/bin/python" -c "import agent, tools"
-      - name: Install the network guard and prove it loaded (canary)
-        run: |
-          mkdir -p "$RUNNER_TEMP/netguard"
-          cp "$GITHUB_WORKSPACE/tests/_netguard/sitecustomize.py" "$RUNNER_TEMP/netguard/"
-          if PYTHONPATH="$RUNNER_TEMP/netguard" "$APP_VENV/bin/python" \
-              -c "import socket; socket.create_connection(('api.openai.com', 443), timeout=5)" 2>guard.err; then
-            echo "network guard did not block outbound traffic"; exit 1
-          fi
-          grep -q "easycat test guard: outbound network blocked" guard.err
-      - name: Generated tests pass with an ambient credential and no provider traffic
-        working-directory: ${{ runner.temp }}/easycat-app-smoke
-        env:
-          PYTHONPATH: ${{ runner.temp }}/netguard
-          OPENAI_API_KEY: sk-ambient-not-used
-        run: |
-          # GitHub's default step shell is `bash -e {0}` -- errexit but NOT
-          # pipefail -- so without this line a failing pytest piped into `tee`
-          # would leave the pipeline status at tee's 0 and this step, the only
-          # continuous proof that a generated project's tests pass, would stay
-          # green on a broken app. Same reason as nightly-validation.yml.
-          set -o pipefail
-          # Console script, not `python -m pytest`: it does NOT prepend the cwd,
-          # so this also proves the generated `[tool.pytest.ini_options]
-          # pythonpath = ["."]` key from PR1 (see design section 0.2).
-          "$APP_VENV/bin/pytest" tests -q -rs -p no:cacheprovider -p no:randomly | tee run.log
-          if grep -q "skipped" run.log; then
-            echo "a generated test skipped with the SDK installed"; exit 1
-          fi
-          # `-rs` prints "file:line: reason" and never a test name, so assert on
-          # the exact nodeid instead: a skip reports "1 skipped", not "1 passed".
-          "$APP_VENV/bin/pytest" \
-            tests/test_agent.py::test_agent_wires_its_instructions_and_tools \
-            -q -p no:cacheprovider | tee wiring.log
-          grep -q "1 passed" wiring.log
-      - name: A broken tool must fail the generated tests (A3)
-        working-directory: ${{ runner.temp }}/easycat-app-smoke
-        env:
-          PYTHONPATH: ""
-          OPENAI_API_KEY: sk-ambient-not-used
-        run: |
-          python - <<'PY'
-          import pathlib
-          p = pathlib.Path("tools.py")
-          text = p.read_text(encoding="utf-8")
-          assert '"%H:%M"' in text, "seeded-break target moved; update this step"
-          p.write_text(text.replace('"%H:%M"', '"%H hours"'), encoding="utf-8")
-          PY
-          if "$APP_VENV/bin/pytest" tests -q -p no:cacheprovider; then
-            echo "generated tests did not detect a broken app"; exit 1
-          fi
+      - run: uv sync --locked --group dev
+      - run: >-
+          uv run pytest -q tests/cli/e2e/test_generated_project_wheel.py
+          -m integration_external --fail-on-skip

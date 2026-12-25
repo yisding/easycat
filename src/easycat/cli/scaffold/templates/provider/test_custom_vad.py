@@ -9,15 +9,11 @@ from __future__ import annotations
 
 import asyncio
 
-from easycat import (
-    PCM16_MONO_16K,
-    AudioChunk,
-    VADStartSpeaking,
-    VADStopSpeaking,
-    available_vad_providers,
-    create_vad,
-)
+from easycat import AudioChunk
+from easycat.audio import PCM16_MONO_16K
+from easycat.events import VADStartSpeaking, VADStopSpeaking
 from easycat.testing import VADProviderContractSuite
+from easycat.vad import available_vad_providers, create_vad
 
 from custom_vad import EnergyVAD, EnergyVADConfig, register
 
@@ -40,11 +36,6 @@ def test_registers_named_vad_shortcut() -> None:
     register()
     assert "energy" in available_vad_providers()
     assert isinstance(create_vad("energy"), EnergyVAD)
-
-
-def test_version_info_reports_journal_fields() -> None:
-    info = EnergyVAD().version_info()
-    assert {"provider", "model", "api_version", "sdk_version"} <= set(info)
 
 
 def test_emits_events_only_on_speech_transitions() -> None:

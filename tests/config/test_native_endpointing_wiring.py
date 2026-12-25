@@ -15,11 +15,12 @@ import sys
 
 import pytest
 
-from easycat import EasyConfig, create_session
-from easycat.stt.cartesia_provider import CartesiaSTTConfig
-from easycat.stt.elevenlabs_provider import ElevenLabsSTTConfig
-from easycat.stubs import NoopVAD
-from easycat.tts.openai_tts import OpenAITTSConfig
+from easycat._internal.provider_catalog import ProviderSpec
+from easycat.config import EasyConfig, create_session
+from easycat.session._silent import NoopVAD
+from easycat.stt.cartesia import CartesiaSTTConfig
+from easycat.stt.elevenlabs import ElevenLabsSTTConfig
+from easycat.tts.openai import OpenAITTSConfig
 from easycat.vad import VADConfig
 from easycat.vad.factory import _CATALOG as VAD_CATALOG
 from tests.config._helpers import _DummyAgent, _stub_audio_backends
@@ -87,16 +88,7 @@ def test_elevenlabs_realtime_vad_ends_turns_and_keeps_vad_for_barge_in(monkeypat
 
 def test_elevenlabs_manual_commit_keeps_local_vad(monkeypatch):
     _stub_audio_backends(monkeypatch)
-    config = _build(ElevenLabsSTTConfig(api_key="k", realtime_commit_strategy="manual"))
-
-    session = create_session(config)
-    assert session._enable_vad is True
-    assert session._auto_turn_from_stt_final is False
-
-
-def test_elevenlabs_batch_keeps_local_vad(monkeypatch):
-    _stub_audio_backends(monkeypatch)
-    config = _build(ElevenLabsSTTConfig(api_key="k", mode="batch"))
+    config = _build(ElevenLabsSTTConfig(api_key="k", commit_strategy="manual"))
 
     session = create_session(config)
     assert session._enable_vad is True
@@ -114,7 +106,7 @@ def test_missing_vad_backend_warns_once_and_keeps_the_session(monkeypatch, caplo
     def _missing(*_args, **_kwargs):
         raise error("Install Silero VAD with: uv add 'easycat[silero-vad]'")
 
-    monkeypatch.setattr("easycat.config._factory.create_vad", _missing)
+    monkeypatch.setattr("easycat.session._build.create_vad", _missing)
 
     with caplog.at_level(logging.WARNING, logger="easycat"):
         session = create_session(_build(CartesiaSTTConfig(api_key="k"), debug="off"))
@@ -132,7 +124,7 @@ def test_missing_vad_backend_still_fails_when_the_vad_ends_turns(monkeypatch):
     def _missing(*_args, **_kwargs):
         raise RuntimeError("No VAD backend available")
 
-    monkeypatch.setattr("easycat.config._factory.create_vad", _missing)
+    monkeypatch.setattr("easycat.session._build.create_vad", _missing)
 
     with pytest.raises(RuntimeError, match="No VAD backend available"):
         create_session(_build(CartesiaSTTConfig(api_key="k", model="ink-whisper")))
@@ -147,14 +139,13 @@ def test_invalid_vad_backend_still_fails_when_the_stt_ends_turns():
 
 
 def test_registered_vad_without_its_key_warns_when_the_stt_ends_turns(monkeypatch, caplog):
-    """The provider catalog reports an unbuildable backend as ``EasyConfigError``."""
+    """The provider catalog reports a missing key as an ``EasyCatError``."""
 
     class _KeyedVADConfig:
         api_key = None
 
-    monkeypatch.setitem(VAD_CATALOG.providers, "keyedvad", (NoopVAD, _KeyedVADConfig))
-    monkeypatch.setitem(VAD_CATALOG.env_vars, "keyedvad", "KEYED_VAD_API_KEY")
-    monkeypatch.setitem(VAD_CATALOG.config_to_provider, _KeyedVADConfig, NoopVAD)
+    spec = ProviderSpec(NoopVAD, _KeyedVADConfig, env_var="KEYED_VAD_API_KEY")
+    monkeypatch.setitem(VAD_CATALOG.specs, "keyedvad", spec)
 
     with caplog.at_level(logging.WARNING, logger="easycat"):
         session = create_session(
@@ -162,7 +153,7 @@ def test_registered_vad_without_its_key_warns_when_the_stt_ends_turns(monkeypatc
         )
 
     assert session._enable_vad is False
-    assert "API key is required for VAD provider 'keyedvad'" in caplog.text
+    assert "Missing API key: KEYED_VAD_API_KEY" in caplog.text
 
 
 def test_passthrough_vad_is_accepted_when_the_stt_ends_turns(caplog):
@@ -176,19 +167,14 @@ def test_passthrough_vad_is_accepted_when_the_stt_ends_turns(caplog):
     assert "interrupt the bot" not in caplog.text
 
 
-def test_real_factory_and_planner_agree_on_a_missing_barge_in_backend(monkeypatch):
-    """Krisp has no PyPI package, so its real constructor fails everywhere."""
-    from easycat.planning import build_provider_plan
-
-    monkeypatch.setitem(sys.modules, "krisp_audio", None)
+def test_a_missing_barge_in_backend_does_not_stop_the_session(monkeypatch):
+    """The STT ends the turns, so a VAD that cannot be built costs only barge-in."""
+    monkeypatch.setitem(sys.modules, "ten_vad", None)
     config = _build(
         CartesiaSTTConfig(api_key="k"),
-        vad=VADConfig(backend="krisp"),
+        vad=VADConfig(backend="ten"),
         openai_api_key="k",
         debug="off",
     )
 
     assert create_session(config)._enable_vad is False
-    plan = build_provider_plan(config, environ={"OPENAI_API_KEY": "k", "CARTESIA_API_KEY": "k"})
-    assert plan.missing_backends == ()
-    assert "vad_backend_krisp_missing_degraded" in plan.warnings

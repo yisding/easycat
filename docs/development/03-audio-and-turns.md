@@ -8,8 +8,8 @@ listener. EasyCat keeps those distinctions explicit.
 
 ## 3.1 `AudioChunk` Is the Format Contract
 
-[`AudioFormat`](../../src/easycat/audio_format.py) names sample rate, channel
-count, sample width, and encoding. [`AudioChunk`](../../src/easycat/audio_format.py)
+[`AudioFormat`](../../src/easycat/audio/format.py) names sample rate, channel
+count, sample width, and encoding. [`AudioChunk`](../../src/easycat/audio/format.py)
 couples bytes to that format and derives sample count and duration.
 
 ```mermaid
@@ -41,7 +41,7 @@ event loop happened to schedule frames. That matters for:
 
 Start with [`tests/audio/test_audio_format.py`](../../tests/audio/test_audio_format.py)
 and the resampling cases in
-[`tests/audio/test_audio_utils.py`](../../tests/audio/test_audio_utils.py).
+[`tests/audio/test_audio_convert.py`](../../tests/audio/test_audio_convert.py).
 
 ## 3.2 Ingress Pipeline
 
@@ -98,8 +98,8 @@ bot off. The VAD is optional in this mode, so ten failed frames in a row switch
 it off for the session instead of ending the call
 ([`tests/session/test_native_endpointing_barge_in.py`](../../tests/session/test_native_endpointing_barge_in.py)).
 
-[`AudioStage`](../../src/easycat/stages/audio.py) groups AEC and noise
-reduction as one replay stage but preserves the internal AEC-before-NR order.
+[`AudioStage`](../../src/easycat/session/_stages/audio.py) groups AEC and noise
+reduction as one stage but preserves the internal AEC-before-NR order.
 Noise reduction is nonlinear and can destroy the relationship the adaptive
 echo canceller needs to converge.
 
@@ -135,7 +135,7 @@ are executable in
 
 ## 3.4 TurnManager State Machine
 
-[`TurnManager`](../../src/easycat/turn_manager.py) consumes VAD events and
+[`TurnManager`](../../src/easycat/session/turn_manager.py) consumes VAD events and
 processed audio. Its internal state machine is:
 
 ```mermaid
@@ -173,9 +173,9 @@ It emits `TurnStarted` and `TurnEnded`. It does **not** emit `STTFinal` or run
 the agent. Those are downstream responsibilities.
 
 The exhaustive transition cases live in
-[`tests/turns/test_turn_manager.py`](../../tests/turns/test_turn_manager.py);
+[`tests/session/test_turn_manager.py`](../../tests/session/test_turn_manager.py);
 duration and chunk-count bounds are in
-[`tests/turns/test_turn_manager_buffer_limits.py`](../../tests/turns/test_turn_manager_buffer_limits.py).
+[`tests/session/test_turn_manager_buffer_limits.py`](../../tests/session/test_turn_manager_buffer_limits.py).
 
 ## 3.5 Pre-Roll and Stream Priming
 
@@ -244,7 +244,7 @@ flowchart TD
 
 - `stt_segment_silence_ms` controls when
   [`STTCommitter`](../../src/easycat/session/_stt_committer.py) asks STT to
-  finalize a segment. It is stored on `TurnManagerConfig` for a single tuning
+  finalize a segment. It is stored on `TurnTakingConfig` for a single tuning
   surface but consumed by the session collaborator.
 - `end_of_turn_silence_ms` controls the conversational fallback endpoint.
 - A terminally punctuated STT final can shorten the fixed timer only for the
@@ -258,7 +258,7 @@ flowchart TD
 
 Smart turn is [`smart_turn/`](../../src/easycat/smart_turn/) running a
 bundled ONNX model,
-[`models/smart-turn-v3.2-cpu.onnx`](../../src/easycat/models/), so the semantic
+[`smart_turn/models/smart-turn-v3.2-cpu.onnx`](../../src/easycat/smart_turn/models/), so the semantic
 endpoint decision is local and adds no network hop — which is why treating its
 latency as part of the pause budget above matters.
 
@@ -309,7 +309,7 @@ flowchart LR
     TEXT --> PROVIDER --> EVENTS --> QUEUE --> DRAIN --> TRANSPORT --> DELIVERY
 ```
 
-[`BoundedAudioQueue`](../../src/easycat/_bounded_queue.py) supports three
+[`BoundedAudioQueue`](../../src/easycat/audio/queue.py) supports three
 policies:
 
 | Policy | Good fit | Audio consequence |
@@ -321,18 +321,18 @@ policies:
 Dropping the oldest outbound chunk makes the listener hear an utterance jump
 forward mid-sentence, so outbound keeps the accepted prefix instead. Built-in
 transports bound ingress separately with `_InboundAudioQueue`
-([`transports/_base.py`](../../src/easycat/transports/_base.py)), which
+([`transports/base.py`](../../src/easycat/transports/base.py)), which
 rejects the arriving frame and emits an `inbound_queue_full`
 `TransportDegraded`; this is why `Session.start()` warms models before
-`connect()`. The builder's constants in
-[`session/_builder.py`](../../src/easycat/session/_builder.py) are authoritative
+`connect()`. The constants in
+[`session/_components.py`](../../src/easycat/session/_components.py) are authoritative
 for current size and policy; do not duplicate those numbers in downstream
 docs or code.
 
 A transport that plays in real time can hold only so much. While it reports more
 than a few seconds of unplayed audio through `pending_playout_ms()`, the drain
 loop leaves the next chunk in the session's queue
-([`_transport_pacing.py`](../../src/easycat/_transport_pacing.py)), where a
+([`transports/pacing.py`](../../src/easycat/transports/pacing.py)), where a
 barge-in can still flush it.
 
 The router counts a chunk as in flight before awaiting the send lock, so a

@@ -57,6 +57,6 @@ and which print `Your turn — you can speak now.`?
   voice ends before EasyCat has heard 250 ms of you, there is nothing left to interrupt
   and your words are an ordinary new turn.
 
-One default is worth seeing written out. `VoiceApp(agent=agent)` and
-`VoiceApp(agent=agent, stt="openai-realtime")` are the same app. Chapter 2 changes that
+One default is worth seeing written out. `VoiceApp(agent)` and
+`VoiceApp(agent, stt="openai-realtime")` are the same app. Chapter 2 changes that
 argument for real.

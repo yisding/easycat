@@ -1,105 +1,269 @@
-"""``VoiceServerConfig`` — the process-policy owner for :class:`VoiceServer`.
+"""The settings of the servers.
 
-Ownership rule (MF-4e): ``VoiceServerConfig`` owns ALL process policy
-(host/port, capacity, draining timeouts, auth, CORS, metrics, health). A
-mounted :class:`~easycat.VoiceApp` contributes ONLY its per-transport
-``config_factory`` (how to build an ``EasyConfig``/``Session`` for a
-connection). The server therefore does NOT inherit a single app's
-transport-server defaults (e.g. ``WebSocketSessionServerConfig``'s divergent
-``max_sessions=10`` / ``port=8765``) — ``VoiceServerConfig`` keeps ``64`` /
-``8080``.
+``app.run("browser", port=9000)`` is short for
+``app.run(BrowserServerConfig(port=9000))``. The Twilio and Telnyx servers add their
+settings in :mod:`easycat.telephony.twilio_server` and
+:mod:`easycat.telephony.telnyx_server`.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+import os
+from abc import ABC, abstractmethod
+from collections.abc import Iterator, Sequence
+from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Literal
+from typing import Any
 
-from easycat._numeric import is_finite_number
-from easycat.server._capacity import _validate_max_sessions
-
-# ``AuthPolicy`` is a real type as of M5 (``easycat.server.auth``). The import
-# is light (auth.py pulls only hmac/dataclasses/typing/os and the leaf
-# ``is_loopback_host`` from ``easycat._net``), so importing it at module load
-# does not pull aiohttp or any heavy SDK and keeps ``import easycat.server`` light.
-from easycat.server.auth import AuthPolicy
-from easycat.teardown_budgets import (
+from easycat._internal.auth import EASYCAT_SERVE_TOKEN_ENV, BearerTokenAuth
+from easycat._internal.net import is_loopback_host, normalize_auth_token
+from easycat._internal.numeric import is_finite_number
+from easycat._internal.teardown_budgets import (
     SERVER_DRAIN_TIMEOUT_S,
     SERVER_FORCE_SHUTDOWN_TIMEOUT_S,
+    STANDALONE_WEBRTC_FORCE_SHUTDOWN_TIMEOUT_S,
 )
+from easycat.audio.format import PCM16_MONO_16K, AudioFormat
+from easycat.errors import EasyConfigError
+from easycat.session._resolve import Problem, ProblemKind
+from easycat.transports.webrtc_config import ICEServer, WebRTCTransportConfig
+from easycat.transports.websocket import WebSocketTransportConfig
+from easycat.transports.webtransport_config import WebTransportTransportConfig
 
-_DRAIN_MODES = frozenset({"stop_sessions", "await_natural_end"})
+_CERT_ENV = "EASYCAT_WEBTRANSPORT_CERT"
+_KEY_ENV = "EASYCAT_WEBTRANSPORT_KEY"
 
 
-@dataclass
-class VoiceServerConfig:
-    """Process-policy configuration for :class:`VoiceServer`.
+@dataclass(frozen=True, kw_only=True)
+class ServerConfig(ABC):
+    """What every server has: an address, a password and a limit."""
 
-    M4 reads ``host`` / ``port`` / ``max_sessions`` / ``enable_websocket`` /
-    ``enable_health``. M5 makes ``auth`` / ``unsafe_allow_no_auth`` /
-    ``allow_query_token`` LIVE (the unified bind guard + ``/ws`` authorization).
-    The remaining fields are declared now so later milestones land cleanly, but
-    several are still inert:
-
-    * ``auth`` / ``unsafe_allow_no_auth`` / ``allow_query_token`` — LIVE in M5
-      (the unified guard + ``/ws`` authorization consume them).
-    * ``enable_webrtc`` — LIVE in M7: when ``True`` and a ``session_factory`` is
-      configured, ``VoiceServer`` mounts the WebRTC routes under ``/webrtc/*`` on
-      the health listener, sharing the capacity gate and active-session set with
-      ``/ws``.
-    * ``enable_metrics`` — metric emission/registration is M8.
-    * ``manifest_path`` / ``profile`` — the manifest loader is M6a.
-    """
-
+    #: ``"0.0.0.0"`` lets other machines connect.
     host: str = "127.0.0.1"
     port: int = 8080
-    public_base_url: str | None = None
+    #: The password of this server, sent as ``Authorization: Bearer <token>``. When it is
+    #: not set here, the server uses the ``EASYCAT_SERVE_TOKEN`` environment variable.
+    serve_token: str | None = field(default=None, repr=False)
+    #: Callers beyond this many are turned away until one leaves.
     max_sessions: int = 64
-    drain_timeout_s: float = SERVER_DRAIN_TIMEOUT_S
+    #: How long a stopping server waits for the calls it cuts off.
     force_shutdown_timeout_s: float = SERVER_FORCE_SHUTDOWN_TIMEOUT_S
-    drain_mode: Literal["stop_sessions", "await_natural_end"] = "stop_sessions"
-    # The unified auth policy (M5). ``None`` means no token policy — subject to
-    # the non-loopback bind guard, which still raises for a non-loopback host
-    # unless ``unsafe_allow_no_auth`` is set.
-    auth: AuthPolicy | None = None
-    # Mirror of the ``AuthPolicy`` escape hatch: the ONLY way to bind a
-    # non-loopback host with no token. Default keeps the unified guard armed.
-    unsafe_allow_no_auth: bool = False
-    # Mirror of ``BearerTokenAuth.allow_query_token`` (default OFF — a breaking
-    # change for the browser WS client, which cannot set handshake headers).
-    # When ``auth`` is a ``BearerTokenAuth`` the server honors its own
-    # ``allow_query_token``; this field is the process-layer default for
-    # policies the server constructs from env.
-    allow_query_token: bool = False
-    cors_allowed_origins: tuple[str, ...] = ()
-    enable_websocket: bool = True
-    # LIVE in M7: mount the WebRTC routes under ``/webrtc/*`` (requires a
-    # ``session_factory``).
-    enable_webrtc: bool = True
-    enable_health: bool = True
-    enable_metrics: bool = True
-    manifest_path: Path | None = None
-    profile: str = "default"
 
     def __post_init__(self) -> None:
-        _validate_max_sessions(self.max_sessions)
-        if isinstance(self.port, bool) or not isinstance(self.port, int):
-            raise ValueError("port must be an integer")  # noqa: TRY004 domain-specific validation error
-        if not 0 <= self.port <= 65535:
-            raise ValueError("port must be between 0 and 65535")
-        if self.enable_websocket and self.port == 65535:
-            raise ValueError(
-                "port=65535 leaves no room for the raw WebSocket listener, which binds "
-                "port + 1; choose a port <= 65534 or set enable_websocket=False"
+        self._require_whole_number("port", 0, 65535)
+        self._require_whole_number("max_sessions", 1)
+        for name in ("drain_timeout_s", "force_shutdown_timeout_s"):
+            seconds = getattr(self, name, 0)
+            if not is_finite_number(seconds) or seconds < 0:
+                raise self._invalid(name, "a finite number of seconds, 0 or more")
+
+    def _require_whole_number(self, name: str, lowest: int, highest: int | None = None) -> None:
+        value = getattr(self, name)
+        is_whole = isinstance(value, int) and not isinstance(value, bool)
+        if not is_whole or value < lowest or (highest is not None and value > highest):
+            limits = f"from {lowest} to {highest}" if highest else f"of at least {lowest}"
+            raise self._invalid(name, f"a whole number {limits}")
+
+    def _invalid(self, name: str, requirement: str) -> EasyConfigError:
+        value = getattr(self, name)
+        return EasyConfigError(
+            f"{type(self).__name__}.{name} must be {requirement} (got {value!r})."
+        )
+
+    def token(self) -> str | None:
+        """Return the token to ask for, or ``None``. A blank token is no token."""
+        return normalize_auth_token(self.serve_token) or normalize_auth_token(
+            os.environ.get(EASYCAT_SERVE_TOKEN_ENV)
+        )
+
+    def auth(self) -> BearerTokenAuth | None:
+        """Return the check that a request has to pass, or ``None`` for an open server."""
+        token = self.token()
+        return None if token is None else BearerTokenAuth(token=token)
+
+    @abstractmethod
+    def problems(self) -> Iterator[Problem]:
+        """Report what would stop this server from starting."""
+
+    @abstractmethod
+    def transport_config(self) -> Any:
+        """Return the settings of one caller's connection."""
+
+    @abstractmethod
+    def ready_message(self) -> str:
+        """Say how to reach the running server."""
+
+
+@dataclass(frozen=True, kw_only=True)
+class _TokenServerConfig(ServerConfig):
+    """A server that asks each caller for the token."""
+
+    #: Accept ``?token=`` in the URL too, for a browser client that cannot send headers.
+    #: URLs end up in logs, so prefer the header.
+    allow_query_token: bool = False
+    #: Let anybody who can reach the server use it, and spend your provider credits.
+    unsafe_allow_no_auth: bool = False
+
+    def auth(self) -> BearerTokenAuth | None:
+        """Return the check that each caller has to pass, or ``None`` for an open server."""
+        auth = super().auth()
+        return auth and replace(auth, allow_query_token=self.allow_query_token)
+
+    def problems(self) -> Iterator[Problem]:
+        """Report what would stop this server from starting."""
+        is_open = self.token() is None and not self.unsafe_allow_no_auth
+        if is_open and not is_loopback_host(self.host):
+            yield where_problem(
+                "unsafe-bind",
+                f"Refusing to listen on {self.host!r} without a token, because anybody could use "
+                f"your bot. Set {EASYCAT_SERVE_TOKEN_ENV}, or pass serve_token=. To serve "
+                "everybody on purpose, pass unsafe_allow_no_auth=True.",
             )
-        if not isinstance(self.drain_mode, str) or self.drain_mode not in _DRAIN_MODES:
-            raise ValueError(
-                f"Invalid drain_mode={self.drain_mode!r}. Must be one of {sorted(_DRAIN_MODES)}."
+
+    def _address(self, scheme: str) -> str:
+        """Return the address to open on this machine, where a browser allows the microphone."""
+        is_here = is_loopback_host(self.host) or self.host in ("0.0.0.0", "::", "")
+        host = "localhost" if is_here else self.host
+        return f"{scheme}://{f'[{host}]' if ':' in host else host}:{self.port}"
+
+    def _token_hint(self) -> str:
+        if self.token() is None:
+            return ""
+        return "\nEach client has to send the header Authorization: Bearer <your serve token>."
+
+
+@dataclass(frozen=True, kw_only=True)
+class BrowserServerConfig(_TokenServerConfig):
+    """Serve a web page that talks to the bot over WebRTC. Needs ``easycat[browser]``."""
+
+    #: Your own page instead of the bundled one. ``None`` serves no files.
+    static_dir: str | Path | None = WebRTCTransportConfig._USE_BUNDLED
+    #: Web origins, such as ``"https://example.com"``, whose pages may connect here.
+    cors_allowed_origins: Sequence[str] = ()
+    #: Callers behind a strict firewall need a TURN server of yours in this list.
+    ice_servers: Sequence[ICEServer] = field(
+        default_factory=lambda: tuple(WebRTCTransportConfig().ice_servers)
+    )
+    #: Send the TURN username and password to the page. Use short-lived ones.
+    expose_ice_credentials: bool = False
+    audio_format: AudioFormat = PCM16_MONO_16K
+    #: How long a stopping server waits for the bot to finish its sentence in each call.
+    drain_timeout_s: float = SERVER_DRAIN_TIMEOUT_S
+    force_shutdown_timeout_s: float = STANDALONE_WEBRTC_FORCE_SHUTDOWN_TIMEOUT_S
+
+    def transport_config(self) -> WebRTCTransportConfig:
+        """Return the settings of one caller's connection."""
+        return WebRTCTransportConfig(
+            ice_servers=list(self.ice_servers), audio_format=self.audio_format
+        )
+
+    def signaling_config(self) -> WebRTCTransportConfig:
+        """Return the settings of the HTTP routes that connect the callers."""
+        return replace(
+            self.transport_config(),
+            host=self.host,
+            port=self.port,
+            static_dir=None if self.static_dir is None else str(self.static_dir),
+            cors_allowed_origins=tuple(self.cors_allowed_origins),
+            expose_ice_credentials=self.expose_ice_credentials,
+            auth_token=self.token(),
+            allow_query_token=self.allow_query_token,
+            max_sessions=self.max_sessions,
+        )
+
+    def ready_message(self) -> str:
+        """Say how to reach the running server. The token itself is never printed."""
+        address = self._address("http")
+        if self.token() is None:
+            return f"Open {address} in a browser."
+        return (
+            f"Open {address}/webrtc_client.html#token=<your serve token> in a browser.\n"
+            "Put your URL-encoded serve token after #token=. The page does not send that part "
+            "of the address over the network."
+        )
+
+
+@dataclass(frozen=True, kw_only=True)
+class WebSocketServerConfig(_TokenServerConfig):
+    """Serve any program that can open a WebSocket. Needs no extra."""
+
+    port: int = 8765
+    audio_format: AudioFormat = PCM16_MONO_16K
+    #: How long a stopping server waits for the bot to finish its sentence in each call.
+    drain_timeout_s: float = SERVER_DRAIN_TIMEOUT_S
+
+    def transport_config(self) -> WebSocketTransportConfig:
+        """Return the settings of one caller's connection."""
+        return WebSocketTransportConfig(audio_format=self.audio_format)
+
+    def ready_message(self) -> str:
+        """Say how to reach the running server."""
+        return f"Connect a WebSocket client to {self._address('ws')}.{self._token_hint()}"
+
+
+@dataclass(frozen=True, kw_only=True)
+class WebTransportServerConfig(_TokenServerConfig):
+    """Serve browsers over HTTP/3. Needs ``easycat[webtransport]`` and a TLS certificate."""
+
+    port: int = 4433
+    path: str = "/easycat"
+    #: PEM files. Without them, the server uses ``EASYCAT_WEBTRANSPORT_CERT`` and
+    #: ``EASYCAT_WEBTRANSPORT_KEY``.
+    certfile: str | Path | None = None
+    keyfile: str | Path | None = None
+    audio_format: AudioFormat = PCM16_MONO_16K
+
+    def certificate(self) -> tuple[str, str]:
+        """Return the paths of the certificate and its key, or blanks for what is not set."""
+        return (
+            str(self.certfile or os.environ.get(_CERT_ENV) or ""),
+            str(self.keyfile or os.environ.get(_KEY_ENV) or ""),
+        )
+
+    def problems(self) -> Iterator[Problem]:
+        """Report what would stop this server from starting."""
+        yield from super().problems()
+        certfile, keyfile = self.certificate()
+        if not certfile or not keyfile:
+            yield where_problem(
+                "settings",
+                "webtransport needs a TLS certificate and its key. Pass certfile= and keyfile=, "
+                f"or set {_CERT_ENV} and {_KEY_ENV}. To make a pair for this machine: "
+                "openssl req -x509 -newkey rsa:2048 -keyout key.pem -out cert.pem -days 1 "
+                '-nodes -subj "/CN=localhost"',
             )
-        for name, value in (
-            ("drain_timeout_s", self.drain_timeout_s),
-            ("force_shutdown_timeout_s", self.force_shutdown_timeout_s),
-        ):
-            if not is_finite_number(value) or value < 0:
-                raise ValueError(f"{name} must be a finite number >= 0")
+            return
+        for name, path in (("certfile", certfile), ("keyfile", keyfile)):
+            if not Path(path).is_file():
+                yield where_problem("settings", f"There is no file at {name}={path!r}.")
+
+    def transport_config(self) -> WebTransportTransportConfig:
+        """Return the settings of one caller's connection."""
+        return WebTransportTransportConfig(audio_format=self.audio_format)
+
+    def listener_config(self) -> WebTransportTransportConfig:
+        """Return the settings of the HTTP/3 listener."""
+        certfile, keyfile = self.certificate()
+        return replace(
+            self.transport_config(),
+            host=self.host,
+            port=self.port,
+            path=self.path,
+            certfile=certfile,
+            keyfile=keyfile,
+            auth_token=self.token(),
+            allow_query_token=self.allow_query_token,
+            unsafe_allow_no_auth=self.unsafe_allow_no_auth,
+            max_concurrent_sessions=self.max_sessions,
+            force_shutdown_timeout_s=self.force_shutdown_timeout_s,
+        )
+
+    def ready_message(self) -> str:
+        """Say how to reach the running server."""
+        address = f"{self._address('https')}{self.path}"
+        return f"Connect a WebTransport client to {address}.{self._token_hint()}"
+
+
+def where_problem(kind: ProblemKind, message: str) -> Problem:
+    """Describe something that stops a bot in the place it was told to run."""
+    return Problem(kind, "where", EasyConfigError(message))

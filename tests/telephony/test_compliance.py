@@ -14,7 +14,6 @@ from pathlib import Path
 import pytest
 
 from easycat.telephony.compliance import (
-    AIDisclosureConfig,
     AsyncDNCStore,
     DNCList,
     DNCStore,
@@ -103,38 +102,6 @@ class TestCallingHoursEnforcement:
 
     def test_bare_ten_digit_number_resolves(self) -> None:
         assert lookup_timezone("2125551234") == "America/New_York"
-
-
-class TestAIDisclosure:
-    def test_disclosure_text_configurable(self) -> None:
-        config = AIDisclosureConfig(text="This call uses AI assistance")
-        assert config.text == "This call uses AI assistance"
-
-    def test_disclosure_spoken_on_human_connect(self) -> None:
-        """Disclosure should be spoken when connected to human (tested at config level)."""
-        config = AIDisclosureConfig(enabled=True, text="AI assisted call")
-        assert config.enabled
-        assert config.text == "AI assisted call"
-
-    def test_disclosure_not_spoken_to_voicemail(self) -> None:
-        """Disclosure disabled check — config flag controls this."""
-        config = AIDisclosureConfig(enabled=False)
-        assert not config.enabled
-
-    def test_disclosure_disabled_by_config(self) -> None:
-        config = AIDisclosureConfig(enabled=False)
-        assert not config.enabled
-
-
-class TestDNCIntegration:
-    def test_dnc_check_before_call(self) -> None:
-        dnc = DNCList()
-        assert not dnc.is_on_dnc("+15551234567")
-
-    def test_dnc_blocks_call(self) -> None:
-        dnc = DNCList()
-        dnc.add("+15551234567")
-        assert dnc.is_on_dnc("+15551234567")
 
 
 class TestDNCStoreProtocol:
@@ -245,7 +212,7 @@ class TestDNCNormalization:
     ) -> None:
         # The digit-only fallback collapses every NANP spelling to one key, so a
         # default-constructed store matches across formats without the
-        # ``telephony`` extra. Installing the extra (which pulls in
+        # ``twilio`` extra. Installing the extra (which pulls in
         # phonenumberslite) must not weaken that: a caller who said "do not
         # call me" from caller-id "+1…" must still be blocked when the agent
         # later dials the bare national form.

@@ -13,7 +13,7 @@ Public entry points:
 * :class:`WebTransportServer` — multi-client aioquic server.  Pass a
   ``session_handler`` coroutine and one is invoked per client with a
   fully-wired :class:`WebTransportConnectionTransport` ready to plug into
-  ``create_session(...)``.  Use this lower-level form when you need custom
+  ``app.session(...)``.  Use this lower-level form when you need custom
   per-client orchestration beyond the config helper.
 * :class:`WebTransportTransport` — single-client server.  Implements the
   :class:`~easycat.providers.Transport` protocol directly, mirroring
@@ -102,30 +102,30 @@ from collections.abc import Awaitable, Callable
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
-from easycat._concurrency import LifecycleGate
-from easycat._extras import require_module
-from easycat._net import normalize_auth_token
-from easycat.audio_format import AudioChunk, AudioFormat
-from easycat.runtime._event_tasks import RuntimeTaskScope
-from easycat.runtime.scope import RuntimeScope
-from easycat.transports._base import (
-    AudioQueueMixin,
-    make_version_info,
-)
-from easycat.transports._webtransport_config import (
-    WebTransportTransportConfig,
-    _build_quic_configuration,
-)
+from easycat._internal.concurrency import LifecycleGate
+from easycat._internal.event_tasks import RuntimeTaskScope
+from easycat._internal.extras import require_module
+from easycat._internal.net import normalize_auth_token
+from easycat._internal.task_scope import RuntimeScope
+from easycat.audio.format import AudioChunk, AudioFormat
 from easycat.transports._webtransport_connection import WebTransportConnectionTransport
 from easycat.transports._webtransport_h3 import (
     _preflight_aioquic_backpressure_api,
     _protocol_factory,
 )
+from easycat.transports.base import (
+    AudioQueueMixin,
+    make_version_info,
+)
+from easycat.transports.webtransport_config import (
+    WebTransportTransportConfig,
+    _build_quic_configuration,
+)
 
 if TYPE_CHECKING:
     from aioquic.asyncio.server import QuicServer
 
-    from easycat.server.auth import AuthPolicy
+    from easycat._internal.auth import AuthPolicy
 
 logger = logging.getLogger(__name__)
 
@@ -179,13 +179,13 @@ class WebTransportServer:
     Wraps :func:`aioquic.asyncio.serve` and dispatches each accepted
     WebTransport session to ``session_handler``.  Each handler invocation
     receives a fresh :class:`WebTransportConnectionTransport` ready to be
-    passed to :func:`~easycat.create_session`.
+    passed to :meth:`VoiceApp.session <easycat.app.VoiceApp.session>`.
 
     Example::
 
         async def handle(transport: WebTransportConnectionTransport) -> None:
-            session = create_session(EasyConfig(transport=transport, agent=...))
-            async with manager.connection(id(transport), session, runtime_feedback=True):
+            session = app.session(transport)
+            async with manager.connection(id(transport), session, show_transcript=True):
                 await transport.wait_closed()
 
         server = WebTransportServer(
@@ -248,7 +248,7 @@ class WebTransportServer:
         if token is None:
             self._auth_policy: AuthPolicy | None = None
         else:
-            from easycat.server.auth import BearerTokenAuth
+            from easycat._internal.auth import BearerTokenAuth
 
             self._auth_policy = BearerTokenAuth(
                 token=token,
@@ -352,7 +352,7 @@ class WebTransportServer:
                 "remain; call stop() again to retry cleanup"
             )
         self._accepting_sessions = False
-        from easycat.server.auth import authorized_bind, enforce_bind_guard
+        from easycat._internal.auth import authorized_bind, enforce_bind_guard
 
         enforce_bind_guard(
             self._config.host,
@@ -625,10 +625,9 @@ class WebTransportTransport(AudioQueueMixin):
     :class:`WebTransportConnectionTransport` — no extra buffering between
     this outer transport and the inner session.
 
-    For multi-client deployments, prefer
-    :func:`easycat.server.serve_webtransport_config_sessions`; drop to
+    For multi-client deployments, prefer ``app.serve("webtransport", ...)``; drop to
     :class:`WebTransportServer` only when you need custom per-client
-    orchestration beyond returning an ``EasyConfig``.
+    orchestration.
     """
 
     transport_kind = "webtransport"

@@ -2,11 +2,10 @@
 
 This page lists every public EasyCat event type with its when-emitted
 semantics. The catalog below is kept honest by
-`tests/docs/test_route_contracts.py::test_events_reference_tracks_public_event_types`,
-which compares it against the event classes exported from `easycat`.
+`tests/docs/test_reference_sync.py::test_events_reference_tracks_public_event_types`,
+which compares it against the event classes in `easycat.events`.
 
-Run `uv run easycat explain events` for a terminal summary of this page, and
-`uv run easycat docs --audience app-builders` for the surrounding route map.
+Run `uv run easycat explain events` for a terminal summary of this page.
 
 The `EventBus` drives application behavior — it is NOT an observability sink.
 For durable, replayable records use `session.journal` or
@@ -18,8 +17,7 @@ four-layer model.
 EasyCat has two event layers, and only one of them is meant for your code:
 
 - **EasyCat-level events** (this catalog) are emitted on the session
-  `EventBus`. Subscribe with `session.subscribe_event(STTFinal, handler)` or
-  `bus.subscribe(...)`. Every event carries optional `session_id` /
+  `EventBus`. Subscribe with `session.on(STTFinal, handler)`. Every event carries optional `session_id` /
   `turn_id` correlation fields (injected by `Session`) and a monotonic
   `timestamp`.
 - **Provider-scoped events** (`STTEvent`, `TTSEvent`) are produced by STT/TTS
@@ -31,11 +29,10 @@ EasyCat has two event layers, and only one of them is meant for your code:
 
 Handlers may be sync or async; `EventBus.emit()` dispatches inline in
 subscription order and also invokes handlers registered for parent classes,
-so subscribing to `Event` receives everything (`subscribe_all` does the
-same).
+so subscribing to `Event` receives everything. Pass a tuple of event types to
+give several of them one handler.
 
-`Session.subscribe_event(EventType, handler)` links the event class to the
-handler parameter for type checkers. For example, an `STTFinal` subscription
+`Session.on(EventType, handler)` links the event class to the handler parameter for type checkers. For example, an `STTFinal` subscription
 infers `event` as `STTFinal` in a lambda and rejects a callback annotated for an
 unrelated event type. Keep the returned subscription and call its idempotent
 `unsubscribe()` method when the listener's owner shuts down.
@@ -150,12 +147,13 @@ unrelated event type. Keep the returned subscription and call its idempotent
   dropped as echo unless `suppress_inbound_dtmf_during_tones=False`.
 - `DTMFAggregated` — the DTMF aggregator completed a multi-digit sequence.
 - `VoicemailDetected` — voicemail/answering-machine detection resolved to
-  `human`, `machine`, or `unknown`.
+  `human`, `machine`, or `unknown`. `greeting_ended=True` means that the phone
+  provider heard the machine's greeting to its end.
 - `CallInitiated` — EasyCat placed an outbound call; carries the call id and
   destination/source numbers.
 - `CallRinging` — the outbound call entered the remote-ringing state.
 - `CallAnswered` — a call was answered (by a human, machine, or screener);
-  triggers the configured greeting. `direction` says which side placed it: the
+  on a phone, the bot speaks its greeting now. `direction` says which side placed it: the
   media transports emit this event too, so consumers that only apply to
   calls this session placed — the outbound call-state machine and its
   classification gate — check for `direction="inbound"` and skip. The Twilio

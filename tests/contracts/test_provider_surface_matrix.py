@@ -46,13 +46,13 @@ def test_stt_tts_matrix_rows_match_provider_catalog_metadata() -> None:
         catalog = catalog_by_surface.get(row.surface)
         if catalog is None:
             continue
-        assert row.required_extra == catalog.extras[row.provider], (
+        assert row.required_extra == catalog.specs[row.provider].extra, (
             f"{row.provider}/{row.surface}: required_extra {row.required_extra!r} "
-            f"diverges from catalog extra {catalog.extras[row.provider]!r}"
+            f"diverges from catalog extra {catalog.specs[row.provider].extra!r}"
         )
-        assert row.credential_env_var == catalog.env_vars[row.provider], (
+        assert row.credential_env_var == catalog.specs[row.provider].env_var, (
             f"{row.provider}/{row.surface}: credential_env_var {row.credential_env_var!r} "
-            f"diverges from catalog env var {catalog.env_vars[row.provider]!r}"
+            f"diverges from catalog env var {catalog.specs[row.provider].env_var!r}"
         )
 
 

@@ -6,7 +6,7 @@ or users can talk to isolated agents in one server process.
 
 Setup (local):
     export OPENAI_API_KEY="..."
-    uv sync --extra openai --extra openai-agents --extra webrtc --group dev
+    uv sync --extra openai --extra openai-agents --extra browser --group dev
     uv run easycat doctor
     uv run easycat doctor --env-file .env  # if keys live in .env
     uv run easycat doctor --env-file .env --json  # for parseable checks
@@ -30,11 +30,11 @@ Environment variables:
                                     TURN is server-side relay only.
     SIGNALING_HOST        — Optional.  Bind address (default 127.0.0.1).
     SIGNALING_PORT        — Optional.  Listen port (default 8080).
-    WEBRTC_SIGNALING_TOKEN — Optional on localhost; required for public binds.
+    EASYCAT_SERVE_TOKEN — Optional on localhost; required for public binds.
     WEBRTC_MAX_SESSIONS   — Optional.  Concurrent browser sessions (default 64).
 
 Then open http://localhost:8080 in your browser. When
-``WEBRTC_SIGNALING_TOKEN`` is set, use the printed ``#token=`` bootstrap URL and
+``EASYCAT_SERVE_TOKEN`` is set, use the printed ``#token=`` bootstrap URL and
 replace its placeholder with the URL-encoded token value.
 The bundled client is same-origin with the signaling server. If you host a
 custom browser UI elsewhere, pass explicit cors_allowed_origins to
@@ -47,7 +47,8 @@ reverse proxy (e.g. nginx or Caddy with a TLS certificate).
 
 from __future__ import annotations
 
-from easycat import EasyConfig, require_env
+from easycat import require_env
+from easycat.config import EasyConfig
 from easycat.server import run_webrtc_config_server
 from easycat.transports import webrtc_transport_config_from_env
 

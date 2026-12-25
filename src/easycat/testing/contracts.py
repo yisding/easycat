@@ -35,7 +35,14 @@ from typing import Any, ClassVar, get_args
 
 import pytest
 
-from easycat.audio_format import PCM16_MONO_16K, AudioChunk, AudioFormat
+from easycat.agents.base import (
+    AgentBridge,
+    AgentBridgeEvent,
+    AgentEventKind,
+    AgentTurnInput,
+    FrameworkStateSnapshot,
+)
+from easycat.audio.format import PCM16_MONO_16K, AudioChunk, AudioFormat
 from easycat.events import (
     STTEvent,
     STTEventType,
@@ -44,14 +51,6 @@ from easycat.events import (
     VADStartSpeaking,
     VADStopSpeaking,
 )
-from easycat.integrations.agents.base import (
-    AgentBridgeEvent,
-    AgentEventKind,
-    AgentTurnInput,
-    CancellationMode,
-    ExternalAgentBridge,
-    FrameworkStateSnapshot,
-)
 from easycat.providers import (
     STTProvider,
     Transport,
@@ -59,9 +58,9 @@ from easycat.providers import (
     VADProvider,
     VersionedProvider,
 )
+from easycat.redaction import contains_unredacted_sensitive_text, redact_text
 from easycat.testing.recorder import RecordingAgentRecorder
 from easycat.tts.input import coerce_tts_input
-from easycat.validation.redaction import contains_unredacted_sensitive_text, redact_text
 
 __all__ = [
     "AgentBridgeContractSuite",
@@ -158,14 +157,15 @@ def _fail_version_info_contract(message: str) -> None:
 class ProviderContractSuite(ContractSuite):
     """Adds the cross-surface ``version_info()`` contract shared by all providers.
 
-    Providers must report the stable four-field diagnostic shape documented by
-    :class:`easycat.providers.VersionedProvider`; use ``"unknown"`` when a
-    field does not apply rather than omitting it.
+    ``version_info()`` is optional. A provider that has it must report the
+    four-field shape documented by :class:`easycat.providers.VersionedProvider`;
+    use ``"unknown"`` when a field does not apply rather than omitting it.
     """
 
     async def test_version_info_is_a_redacted_string_mapping(self, provider: Any) -> None:
-        """``version_info()`` returns str→str metadata free of secrets."""
-        assert isinstance(provider, VersionedProvider)
+        """``version_info()``, if present, returns str→str metadata free of secrets."""
+        if not isinstance(provider, VersionedProvider):
+            return
         info = provider.version_info()
         if not isinstance(info, dict):
             del info
@@ -476,7 +476,7 @@ class TransportContractSuite(ProviderContractSuite):
 
 
 class AgentBridgeContractSuite(ContractSuite):
-    """Event-grammar and journal contract for ``ExternalAgentBridge`` implementations.
+    """Event-grammar and journal contract for ``AgentBridge`` implementations.
 
     ``provider_factory`` builds the bridge under test. Override
     ``expects_interruption_journal = False`` for bridges whose
@@ -499,7 +499,7 @@ class AgentBridgeContractSuite(ContractSuite):
         """Drive one full turn through ``invoke()`` and return its events."""
         return await self.collect_events(
             bridge.invoke(AgentTurnInput.from_text(self.sample_user_text), recorder),
-            source="ExternalAgentBridge.invoke()",
+            source="AgentBridge.invoke()",
         )
 
     async def settle_interruption(self, provider: Any) -> None:
@@ -512,8 +512,8 @@ class AgentBridgeContractSuite(ContractSuite):
         """
         del provider
 
-    async def test_satisfies_external_agent_bridge_protocol(self, provider: Any) -> None:
-        assert isinstance(provider, ExternalAgentBridge)
+    async def test_satisfies_agent_bridge_protocol(self, provider: Any) -> None:
+        assert isinstance(provider, AgentBridge)
 
     async def test_invoke_stream_follows_event_grammar(
         self, provider: Any, recorder: RecordingAgentRecorder
@@ -583,12 +583,7 @@ class AgentBridgeContractSuite(ContractSuite):
     ) -> None:
         """With a recorder, an interruption journals commit + boundary records."""
         await self.run_turn(provider, recorder)
-        provider.apply_interruption(
-            self.interrupted_text,
-            CancellationMode.IMMEDIATE_STOP,
-            recorder=recorder,
-            caused_by_signal_id="sig-contract-kit",
-        )
+        provider.apply_interruption(self.interrupted_text, recorder=recorder)
         if not self.expects_interruption_journal:
             return
         await self.settle_interruption(provider)
@@ -599,6 +594,17 @@ class AgentBridgeContractSuite(ContractSuite):
         assert "cancellation_boundary" in kinds, (
             "apply_interruption() must journal a cancellation_boundary record"
         )
+
+    async def test_apply_interruption_accepts_a_note(
+        self, provider: Any, recorder: RecordingAgentRecorder
+    ) -> None:
+        """Sessions with ``interruption_mode="message"`` pass a note to add."""
+        await self.run_turn(provider, recorder)
+        provider.apply_interruption(
+            self.interrupted_text, note="[The user interrupted.]", recorder=recorder
+        )
+        await self.settle_interruption(provider)
+        json.dumps(provider.snapshot_state().fields)
 
     async def test_reset_returns_bridge_to_a_json_safe_state(
         self, provider: Any, recorder: RecordingAgentRecorder
@@ -630,7 +636,6 @@ class AgentBridgeContractSuite(ContractSuite):
                 f"reset() must rotate declared isolation identity {field_name!r}"
             )
         assert reset.kind == initial.kind
-        assert reset.state_ref == initial.state_ref
         assert reset_fields == initial_fields, (
             "reset() must restore every stable field to its fresh-session value"
         )

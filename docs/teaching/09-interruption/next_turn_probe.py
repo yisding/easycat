@@ -22,9 +22,9 @@ import cancel  # noqa: E402
 import estimate  # noqa: E402
 from heard_probe import REPLY, length_ms  # noqa: E402
 
-from easycat.audio_format import PCM16_MONO_24K, AudioChunk  # noqa: E402
+from easycat.audio import PCM16_MONO_24K, AudioChunk  # noqa: E402
 from easycat.events import STTEventType, TTSEventType  # noqa: E402
-from easycat.runtime import InMemoryRingBuffer  # noqa: E402
+from easycat.journal import InMemoryRingBuffer  # noqa: E402
 
 USER_SAYS = ["How do I make tomato soup?", "Sorry, what came after the onion?"]
 INTERRUPT_AFTER_MS = 4_000

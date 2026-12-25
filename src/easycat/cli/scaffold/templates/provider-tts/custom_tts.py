@@ -7,8 +7,10 @@ from array import array
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
 
-from easycat import PCM16_MONO_24K, AudioChunk, register_tts_provider
+from easycat import AudioChunk
+from easycat.audio import PCM16_MONO_24K
 from easycat.events import TTSEvent, TTSEventType
+from easycat.tts import register_tts_provider
 from easycat.tts.input import TTSInput
 
 
@@ -54,17 +56,9 @@ class ToneTTS:
     async def cancel(self) -> None:
         self._cancelled = True
 
-    def version_info(self) -> dict[str, str]:
-        return {
-            "provider": "tone",
-            "model": self.config.model,
-            "api_version": "offline-v1",
-            "sdk_version": "none",
-        }
-
 
 def register() -> None:
-    """Make ``tts="tone"`` available to configs, manifests, and plans."""
+    """Make ``tts="tone"`` available to ``create_tts`` and every config."""
     register_tts_provider(
         "tone",
         ToneTTS,

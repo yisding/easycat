@@ -143,18 +143,10 @@ explained below.
 `VoiceApp` runs both listeners for you, HTTP on port 8000 and the media WebSocket on 8766:
 
 ```python
-from easycat import EasyConfig, VoiceApp
+from easycat import VoiceApp
 
-
-def config_for(transport):
-    return EasyConfig.phone(
-        transport=transport,
-        agent=build_agent(),
-        greeting="Hello, this is the support desk. How can I help?",
-    )
-
-
-VoiceApp(config_factory=config_for).run(
+app = VoiceApp(build_agent, greeting="Hello, this is the support desk. How can I help?")
+app.run(
     "twilio",
     stream_url="wss://voice.example.com/media",
     twilio_auth_token=twilio_auth_token,
@@ -162,10 +154,9 @@ VoiceApp(config_factory=config_for).run(
 )
 ```
 
-**Speak first.** A caller who hears nothing says "hello?" and then hangs up. `greeting=` is spoken once
-when the call is answered. It exists for phone calls: a browser or a microphone never reports an
-answered call, so there it stays silent. Callers can talk over it, and many will, so put nothing in it
-that they must hear.
+**Speak first.** A caller who hears nothing says "hello?" and then hangs up. `greeting=` is spoken once,
+when the call is answered. On a microphone or in a browser it is spoken when the session starts.
+Callers can talk over it, and many will, so put nothing in it that they must hear.
 
 The server takes 64 calls by default (`max_sessions`). An extra call is refused only when its audio
 connects. By then Twilio has already picked up, so the caller hears the line drop. For a proper busy signal,
@@ -197,8 +188,8 @@ The other choices are `"system_message"` and `"off"`.
 
 ## Status callbacks drive call lifecycle
 
-Twilio reports the progress of a call to an address you choose. `parse_call_status_callback` turns each
-report into an event:
+Twilio reports the progress of a call to an address you choose. `emit_call_status` turns each report into
+an event:
 
 | Twilio says | EasyCat event |
 |---|---|
@@ -207,6 +198,7 @@ report into an event:
 | `in-progress` | `CallAnswered` |
 | `completed` | `CallEnded` |
 | `busy`, `no-answer`, `failed`, `canceled` | `CallFailed` |
+| who answered a call that you placed (`AnsweredBy`) | `VoicemailDetected` |
 
 These requests can arrive twice or out of order. Write handlers that can run twice without harm, such
 as "set the status of this `CallSid`", and never "add one to the counter".
@@ -260,15 +252,46 @@ out and a real person hears nothing, and hangs up. EasyCat waits, but not for lo
 dial -> ringing -> answered. Who is it?  (the bot's voice is held back)
                      a person                  speak
                      a screening service       give a name and a reason
-                     voicemail                 leave a message, or hang up
+                     voicemail                 hang up, or leave a message first
                      a menu                    press a key
                      still unknown after 5 s   speak anyway
 ```
 
-The 5 seconds are `classification_gate_timeout_s`. The clues come from Twilio's answering machine detection
-(AMD), from the words that are heard, and from timing. All of them make mistakes, so plan for both:
-an opening line that also makes sense as a voicemail message is the cheapest protection. `greeting=`
-does not wait for the answer to this question, so leave it out for outbound calls.
+Switch this on with `outbound`, and say what to do when a machine answers:
+
+```python
+from easycat import TelephonyConfig
+from easycat.telephony import LeaveMessage, OutboundCallConfig
+
+telephony = TelephonyConfig(
+    outbound=OutboundCallConfig(
+        on_voicemail=LeaveMessage("Hi, this is the clinic. Please call us back."),
+    ),
+)
+```
+
+The bot stops talking, waits for the end of the greeting, speaks the message and hangs up. Without
+`on_voicemail` it hangs up at once. With `on_voicemail=None` the agent goes on talking and your app decides
+in a handler for `CallStateChanged`, when `new` is `OutboundCallState.VOICEMAIL`. Do not act on
+`VoicemailDetected`. That is only one of the clues, and it can be about a person.
+
+This is for calls that your bot places. A Twilio stream does not say which way the call went, unless you
+pass that on: `twilio_stream_parameters_from_form` does it in the TwiML that you return.
+
+The clues come from the phone provider's answering machine detection, from the words that are heard, and
+from timing. Give the provider's reports to the session, or only the words are left: for Twilio, pass every
+request to your `status_callback_url` to `emit_call_status`, as
+[`examples/twilio_app.py`](../../../examples/twilio_app.py) does. For Telnyx, pass every webhook about
+the call to `emit_telnyx_call_event`. A server with several calls finds the right session with
+`CallSessionIndex.emit`, as [`examples/telnyx_app.py`](../../../examples/telnyx_app.py) does.
+
+All clues can be wrong, so plan for both mistakes. Taking a person for a machine means hanging up on them,
+or reading them the message. Taking a machine for a person puts your agent's first words on the recording,
+so choose an opening line that also makes sense there. The 5 seconds are `classification_gate_timeout_s`.
+`greeting=` does not wait for the answer to this question, so leave it out for outbound calls.
+
+Nobody has tested this against a real voicemail system yet. Call your own voicemail before you call a
+customer's.
 
 `IVRNavigator` recognises menus and asks your code what to press. It decides only: give it a sender, or
 set `ivr_dtmf_mode="in_band"`, before it presses anything.
@@ -290,13 +313,16 @@ seconds by default.
 
 ## Telnyx on the same ladder
 
-`app.run("telnyx", ...)` works the same way. Three things differ:
+`app.run("telnyx", ...)` works the same way. Four things differ:
 
 1. Telnyx signs its webhooks with a public key (Ed25519), so you configure `TELNYX_PUBLIC_KEY`.
-2. It does not sign the WebSocket. The one-time token is the only check there, so treat it as a password.
+2. A one-time token is the only check that EasyCat makes on the WebSocket, so treat it as a password.
 3. It sends 16,000 samples a second by default. That does not add back what the phone network removed.
+4. A call stays open when its audio stream closes. EasyCat hangs up when the session stops, and needs your
+   API key for that. In a server of your own, set `TelephonyConfig.telnyx_actions`, and end the calls that
+   get no session with `CallSessionIndex`.
 
-[Telnyx setup](../../reference/telnyx-setup.md) lists the settings.
+[Telnyx setup](../../reference/telnyx-setup.md) lists the settings, and shows how to place a call.
 
 ## Graduate to a live phone last
 
@@ -305,9 +331,9 @@ Install one of these. `uv sync` removes what you do not name, so the second repl
 
 ```bash
 # both providers
-uv sync --extra openai --extra telephony --extra telnyx --extra telephony-fastapi --extra openai-agents --group dev
+uv sync --extra openai --extra twilio --extra telnyx --extra openai-agents --group dev
 # or Telnyx alone
-uv sync --extra openai --extra telnyx --extra telephony-fastapi --extra openai-agents --group dev
+uv sync --extra openai --extra telnyx --extra openai-agents --group dev
 ```
 
 ```bash

@@ -9,9 +9,15 @@ from unittest.mock import patch
 import pytest
 
 import easycat.transports.webtransport as webtransport_mod
-from easycat.audio_format import PCM16_MONO_16K, AudioChunk
+from easycat.audio.format import PCM16_MONO_16K, AudioChunk
 from easycat.events import EventBus, TransportDegraded
-from easycat.testing._transport_lifecycle import (
+from easycat.transports.webtransport import (
+    WebTransportConnectionTransport,
+    WebTransportServer,
+    WebTransportTransport,
+    WebTransportTransportConfig,
+)
+from tests._lifecycle.transports import (
     ConnectLeadershipObservation,
     DegradedEmissionObservation,
     DisconnectDuringConnectObservation,
@@ -23,12 +29,6 @@ from easycat.testing._transport_lifecycle import (
     QueueOverflowObservation,
     StartupRollbackObservation,
     TransportLifecycleScenarioSuite,
-)
-from easycat.transports.webtransport import (
-    WebTransportConnectionTransport,
-    WebTransportServer,
-    WebTransportTransport,
-    WebTransportTransportConfig,
 )
 from tests.transports._webtransport_helpers import _FakeH3, _FakeQuicProtocol
 

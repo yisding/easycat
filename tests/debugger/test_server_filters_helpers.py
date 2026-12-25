@@ -7,16 +7,14 @@ pytest.importorskip("aiohttp")
 import json
 import zipfile
 
-from easycat.debug._issues import build_issues as _build_issues
-from easycat.debug._turn_timeline import (
-    build_timeline as _build_timeline,
-)
-from easycat.debug._turn_timeline import (
+from easycat.bundles.bundle import RunBundle
+from easycat.bundles.export import export_debug_bundle
+from easycat.bundles.issues import build_issues as _build_issues
+from easycat.bundles.turn_timeline import (
     summarise_turns as _summarise_turns,
 )
-from easycat.debug.bundle import RunBundle
-from easycat.debug.export import export_debug_bundle
-from easycat.debugger._records import (
+from easycat.debugger._sources import _session_source
+from easycat.debugger.records import (
     _SEARCH_MAX_QUERY_LEN,
     _SEARCH_SCAN_LIMIT,
     _build_transcript,
@@ -24,14 +22,13 @@ from easycat.debugger._records import (
     _filter_records,
     _search_records,
 )
-from easycat.debugger._sources import _session_source
-from easycat.runtime import InMemoryRingBuffer
-from easycat.runtime.artifacts import InMemoryArtifactStore
-from easycat.runtime.records import (
+from easycat.journal import InMemoryRingBuffer
+from easycat.journal.artifacts import InMemoryArtifactStore
+from easycat.journal.records import (
     ErrorInfo,
-    FrameworkTransitionRecord,
     JournalRecord,
     JournalRecordKind,
+    RecoveredSessionMarker,
     TimingInfo,
 )
 
@@ -139,7 +136,7 @@ def test_build_issues_surfaces_errors_empty_stt_and_latency():
     # The shared issue engine uses unified codes (any errored record ->
     # record_error; per-stage latency
     # -> slow_milestone with the stage in the ``metric`` field).  Its full code
-    # surface (barge-in, audio-health, latency) is covered by tests/debug/.
+    # surface (barge-in, audio-health, latency) is covered by tests/bundles/.
     assert {"record_error", "empty_stt_final", "slow_turn"} <= codes
     assert out["summary"]["error"] >= 1
     assert out["summary"]["warning"] >= 2
@@ -179,12 +176,12 @@ def test_build_transcript_delegates_to_shared_helper():
     """The server transcript projection is the shared dependency-free helper.
 
     ``_build_transcript`` must be byte-identical to
-    ``debug/_turn_timeline.extract_turn_transcripts`` so the SPA transcript
+    ``bundles/turn_timeline.extract_turn_transcripts`` so the SPA transcript
     panel and the two-source ``easycat diff`` agree on what each turn said.
     """
     import json as _json
 
-    from easycat.debug._turn_timeline import extract_turn_transcripts
+    from easycat.bundles.turn_timeline import extract_turn_transcripts
 
     records = [
         {"sequence": 1, "name": "stt_final", "turn_id": "t1", "data": {"text": "hi there"}},
@@ -277,7 +274,7 @@ def test_serve_bundle_raises_helpful_error_when_aiohttp_missing(monkeypatch, tmp
 
     monkeypatch.setattr(srv, "_make_app", lambda *_a, **_kw: _no_aiohttp())
     with pytest.raises(ImportError):
-        srv.serve_bundle(bundle_path, open_browser=False)
+        srv.serve_bundle(bundle_path, port=0, open_browser=False)
 
 
 def test_debugger_source_session_adapts_live_journal():
@@ -285,7 +282,7 @@ def test_debugger_source_session_adapts_live_journal():
     artifact bytes from the session's artifact store."""
     artifact_store = InMemoryArtifactStore()
     journal = InMemoryRingBuffer(capacity=8, artifact_store=artifact_store)
-    ref = artifact_store.put(b"hello-world", artifact_class="replay_critical")
+    ref = artifact_store.put(b"hello-world")
 
     class _StubSession:
         session_id = "stub-1"
@@ -365,10 +362,9 @@ def test_live_and_bundle_serialization_agree_with_tags_and_subclass_fields(tmp_p
     record identically — including ``tags`` and record-subclass fields.
 
     Regression for #28: the server used to walk a hardcoded attribute tuple that
-    dropped ``tags`` and ``FrameworkTransitionRecord`` fields
-    (``framework`` / ``direction`` / ``bridge_latency_ms``), so a record looked
-    narrower live than in a bundle. Both paths now share
-    :func:`easycat.debug._serialize.record_to_dict`, so they must agree.
+    dropped ``tags`` and the extra fields of record subclasses, so a record
+    looked narrower live than in a bundle. Both paths now share
+    :func:`easycat.bundles.serialize.record_to_dict`, so they must agree.
     """
     records = [
         JournalRecord(
@@ -381,16 +377,14 @@ def test_live_and_bundle_serialization_agree_with_tags_and_subclass_fields(tmp_p
             data={"text": "hello"},
             tags=frozenset({"debug", "runtime"}),
         ),
-        FrameworkTransitionRecord(
+        RecoveredSessionMarker(
             sequence=2,
             session_id="sess-agree",
-            name="framework_enter",
             timing=TimingInfo(wall_ns=4, mono_ns=5, cpu_ns=6),
             turn_id="turn-1",
             tags=frozenset({"agent"}),
-            framework="openai_agents",
-            direction="enter",
-            bridge_latency_ms=12.5,
+            recovered_record_count=3,
+            original_session_id="sess-crashed",
         ),
     ]
     session = _DualSession(records)
@@ -409,18 +403,17 @@ def test_live_and_bundle_serialization_agree_with_tags_and_subclass_fields(tmp_p
     assert live == bundle
 
     # The server now GAINS the fields it used to drop.
-    base, transition = live
+    base, marker = live
     assert base["tags"] == ["debug", "runtime"]
-    assert transition["tags"] == ["agent"]
-    assert transition["framework"] == "openai_agents"
-    assert transition["direction"] == "enter"
-    assert transition["bridge_latency_ms"] == 12.5
+    assert marker["tags"] == ["agent"]
+    assert marker["recovered_record_count"] == 3
+    assert marker["original_session_id"] == "sess-crashed"
 
 
 def test_journal_view_exposes_latest_sequence():
     """``JournalView`` re-exposes the backend's O(1) ``latest_sequence`` so
     live-tailing callers can detect growth without re-reading the journal."""
-    from easycat.runtime import JournalView
+    from easycat.journal import JournalView
 
     journal = InMemoryRingBuffer(capacity=8)
     view = JournalView(journal)
@@ -439,7 +432,7 @@ def test_session_source_progress_is_cheap_and_tracks_growth():
     ``records()`` (full ``read()`` + ``_record_to_dict`` per record) every
     500ms just to compare a count.
     """
-    from easycat.runtime import JournalView
+    from easycat.journal import JournalView
 
     journal = InMemoryRingBuffer(capacity=8)
 
@@ -476,13 +469,13 @@ def test_session_source_progress_is_cheap_and_tracks_growth():
 
 
 async def test_timeline_helpers_are_shared_with_cli(tmp_path):
-    """The waterfall math lives once in ``debug/_turn_timeline``.
+    """The waterfall math lives once in ``bundles/turn_timeline``.
 
     The debugger endpoints and ``easycat bundles show`` / ``inspect``
     must compute identical per-turn spans, and ``turn_waterfall`` decorates
     the shared timeline with milestone deltas for the CLI.
     """
-    from easycat.debug import _turn_timeline
+    from easycat.bundles import turn_timeline as _turn_timeline
 
     bundle_path = await _build_voice_bundle(tmp_path)
     records = list(RunBundle.load(bundle_path).records())
@@ -746,50 +739,7 @@ def test_search_records_sets_scan_truncated_past_limit():
     assert len(matched) == _SEARCH_SCAN_LIMIT
 
 
-def test_summarise_turns_dedupes_t3_8_interrupt_fanout():
-    """T3.8 fans an InterruptSignal across 8 stages, so a single
-    barge-in would appear as 9 interruptions (8 control_signal + 1
-    legacy interruption event).  ``_summarise_turns`` must dedupe by
-    ``signal_id`` and report 1.
-    """
-    sig_id = "barge-1"
-    records = [
-        {
-            "sequence": 1,
-            "turn_id": "t1",
-            "name": "interruption",
-            "data": {},
-            "timing": {"wall_ns": 1_000_000},
-        },
-    ]
-    # Fan-out from T3.8: one control_signal per stage, all sharing
-    # the same signal_id.
-    for i, stage in enumerate(
-        ("transport", "tts", "agent", "turn", "stt", "vad", "audio", "telephony")
-    ):
-        records.append(
-            {
-                "sequence": 2 + i,
-                "turn_id": "t1",
-                "kind": "control",
-                "name": "control_signal",
-                "data": {
-                    "stage": stage,
-                    "observed_stage": stage,
-                    "signal_kind": "interrupt",
-                    "signal_id": sig_id,
-                },
-                "timing": {"wall_ns": (2 + i) * 1_000_000},
-            }
-        )
-    out = _summarise_turns(records)
-    assert len(out) == 1
-    assert out[0]["interruption_count"] == 1
-
-
-def test_summarise_turns_counts_legacy_interruption_when_no_signals():
-    """Older bundles have only the legacy ``interruption`` event with
-    no ``control_signal`` records.  The counter should still find them."""
+def test_summarise_turns_counts_interruptions():
     records = [
         {
             "sequence": 1,
@@ -802,44 +752,3 @@ def test_summarise_turns_counts_legacy_interruption_when_no_signals():
     out = _summarise_turns(records)
     assert len(out) == 1
     assert out[0]["interruption_count"] == 1
-
-
-def test_build_timeline_skips_control_signal_records_for_spans():
-    """``control_signal`` from a barge-in shouldn't generate synthetic
-    instant-spans for stages that had no real pipeline activity in
-    that turn (e.g. telephony in a pure-WS session)."""
-    records = [
-        {
-            "sequence": 1,
-            "turn_id": "t1",
-            "name": "stage_start",
-            "data": {"stage": "tts"},
-            "timing": {"wall_ns": 1_000_000},
-        },
-        {
-            "sequence": 2,
-            "turn_id": "t1",
-            "name": "stage_complete",
-            "data": {"stage": "tts"},
-            "timing": {"wall_ns": 5_000_000},
-        },
-        # Barge-in fan-out reaches telephony but it had no real activity.
-        {
-            "sequence": 3,
-            "turn_id": "t1",
-            "kind": "control",
-            "name": "control_signal",
-            "data": {
-                "stage": "telephony",
-                "observed_stage": "telephony",
-                "signal_kind": "interrupt",
-                "signal_id": "barge-1",
-            },
-            "timing": {"wall_ns": 6_000_000},
-        },
-    ]
-    timeline = _build_timeline(records)
-    assert len(timeline) == 1
-    stage_names = [s["stage"] for s in timeline[0]["spans"]]
-    assert "tts" in stage_names
-    assert "telephony" not in stage_names

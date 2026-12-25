@@ -31,8 +31,8 @@ from pathlib import Path
 
 from latency_budget import split_the_wait
 
-from easycat.debug.testing import load_bundle
-from easycat.validation.latency import LatencyPercentileStats
+from easycat.bundles.percentiles import LatencyPercentileStats
+from easycat.testing import load_bundle
 
 REQUIRED_COLUMNS = {"bundle", "reference_transcript", "had_real_barge_in"}
 NAME = 26  # width of the first column

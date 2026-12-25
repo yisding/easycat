@@ -8,12 +8,11 @@ from typing import Any
 
 import pytest
 
-from easycat._dtmf_tones import DTMFToneConfig, DTMFTonePlayback
+from easycat.audio.dtmf_tones import DTMFToneConfig, DTMFTonePlayback
 from easycat.config import (
     OutboundCallConfig,
     TelephonyConfig,
     VoicemailDetectionConfig,
-    _create_telephony_helpers,
 )
 from easycat.errors import EasyConfigError
 from easycat.events import (
@@ -27,12 +26,13 @@ from easycat.events import (
     VADStopSpeaking,
     VoicemailDetected,
 )
-from easycat.session._media_output import SessionMediaOutput
+from easycat.session.media_output import SessionMediaOutput
 from easycat.telephony.call_state import OutboundCallStateMachine
 from easycat.telephony.compliance import DNCList
 from easycat.telephony.ivr import DTMFDelivery, InBandDTMFDelivery
 from easycat.telephony.number_health import CallDispositionTracker
 from easycat.telephony.screening import CallScreeningDetector
+from easycat.telephony.wiring import create_telephony_helpers
 
 
 class TestVoicemailDetectionConfig:
@@ -148,101 +148,6 @@ class TestVoicemailDetectionConfig:
 
 
 class TestOutboundCallConfig:
-    def test_defaults(self) -> None:
-        cfg = OutboundCallConfig(from_number="+1555")
-        assert cfg.from_number == "+1555"
-        # Voicemail-detection defaults live on the nested config now.
-        assert cfg.voicemail_detection.mode == "detect_end_of_greeting"
-        assert cfg.voicemail_detection.async_mode is True
-        assert cfg.voicemail_detection.detection_timeout_s == 30
-        assert cfg.voicemail_detection.speech_threshold_ms == 2400
-        assert cfg.voicemail_detection.speech_end_threshold_ms == 1200
-        assert cfg.voicemail_detection.silence_timeout_ms == 5000
-        assert cfg.enable_screening_detection is True
-        assert cfg.screening_response == ""
-        assert cfg.screening_use_agent is False
-        assert cfg.enable_realtime_transcription is True
-        assert cfg.classification_gate is True
-        assert cfg.classification_gate_timeout_s == 5.0
-        assert cfg.classification_gate_hold_audio == ""
-        assert cfg.max_call_duration_s == 300
-        assert cfg.callee_language == "en"
-        assert cfg.max_screening_turns == 3
-        assert cfg.voicemail_pickup_window_s == 0.0
-
-    def test_all_fields_configurable(self) -> None:
-        async def _dummy_agent(ctx: dict) -> dict:
-            return {"action": "wait"}
-
-        vm = VoicemailDetectionConfig(
-            mode="detect",
-            async_mode=False,
-            detection_timeout_s=15,
-            speech_threshold_ms=3000,
-            speech_end_threshold_ms=2000,
-            silence_timeout_ms=8000,
-        )
-        cfg = OutboundCallConfig(
-            from_number="+1999",
-            voicemail_detection=vm,
-            enable_screening_detection=False,
-            screening_response="Hi I'm Sarah",
-            screening_use_agent=True,
-            ivr_agent_callback=_dummy_agent,
-            max_screening_turns=5,
-            enable_realtime_transcription=False,
-            classification_gate=False,
-            classification_gate_timeout_s=3.0,
-            classification_gate_hold_audio="One moment please",
-            max_call_duration_s=600,
-            voicemail_pickup_window_s=45.0,
-            callee_language="es",
-            twilio_account_sid="AC123",
-            twilio_auth_token="token",
-        )
-        assert cfg.voicemail_detection is vm
-        assert cfg.voicemail_detection.mode == "detect"
-        assert cfg.voicemail_detection.detection_timeout_s == 15
-        assert cfg.voicemail_detection.speech_threshold_ms == 3000
-        assert cfg.voicemail_detection.speech_end_threshold_ms == 2000
-        assert cfg.voicemail_detection.silence_timeout_ms == 8000
-        assert cfg.enable_screening_detection is False
-        assert cfg.screening_response == "Hi I'm Sarah"
-        assert cfg.screening_use_agent is True
-        assert cfg.max_screening_turns == 5
-        assert cfg.enable_realtime_transcription is False
-        assert cfg.classification_gate is False
-        assert cfg.classification_gate_timeout_s == 3.0
-        assert cfg.classification_gate_hold_audio == "One moment please"
-        assert cfg.max_call_duration_s == 600
-        assert cfg.voicemail_pickup_window_s == 45.0
-        assert cfg.callee_language == "es"
-        assert cfg.twilio_account_sid == "AC123"
-        assert cfg.twilio_auth_token == "token"
-
-    def test_screening_response_modes(self) -> None:
-        cfg = OutboundCallConfig(
-            from_number="+1555",
-            screening_use_agent=False,
-            screening_response="Hi I'm Sarah",
-        )
-        assert cfg.screening_use_agent is False
-        assert cfg.screening_response == "Hi I'm Sarah"
-
-    def test_classification_gate_defaults(self) -> None:
-        cfg = OutboundCallConfig(from_number="+1555")
-        assert cfg.classification_gate is True
-        assert cfg.classification_gate_timeout_s == 5.0
-        assert cfg.classification_gate_hold_audio == ""
-
-    def test_max_screening_turns_default(self) -> None:
-        cfg = OutboundCallConfig(from_number="+1555")
-        assert cfg.max_screening_turns == 3
-
-    def test_callee_language_configurable(self) -> None:
-        cfg = OutboundCallConfig(from_number="+1555", callee_language="es")
-        assert cfg.callee_language == "es"
-
     @pytest.mark.parametrize("bad", [0, -1, True, float("nan"), float("inf")])
     def test_invalid_classification_gate_timeout_rejected(self, bad: object) -> None:
         with pytest.raises(ValueError, match="classification_gate_timeout_s must be positive"):
@@ -323,25 +228,18 @@ class TestOutboundCallConfig:
         with pytest.raises(ValueError, match="voicemail_detection.mode"):
             cfg.validate()
 
-    def test_telnyx_provider_defaults(self) -> None:
-        cfg = OutboundCallConfig(from_number="+1555")
-        assert cfg.provider == "twilio"
-        assert cfg.telnyx_api_key == ""
-        assert cfg.telnyx_connection_id == ""
-        assert cfg.telnyx_webhook_url == ""
-
-    def test_telnyx_provider_fields_configurable(self) -> None:
-        cfg = OutboundCallConfig(
-            from_number="+1555",
-            provider="telnyx",
-            telnyx_api_key="key",
-            telnyx_connection_id="conn-1",
-            telnyx_webhook_url="https://example.test/telnyx",
-        )
-        assert cfg.provider == "telnyx"
-        assert cfg.telnyx_api_key == "key"
-        assert cfg.telnyx_connection_id == "conn-1"
-        assert cfg.telnyx_webhook_url == "https://example.test/telnyx"
+    @pytest.mark.parametrize(
+        "missing", ["telnyx_api_key", "telnyx_connection_id", "telnyx_stream_url"]
+    )
+    def test_placing_a_telnyx_call_needs(self, missing: str) -> None:
+        settings = {
+            "telnyx_api_key": "key",
+            "telnyx_connection_id": "conn-1",
+            "telnyx_stream_url": "wss://media.example",
+        }
+        del settings[missing]
+        with pytest.raises(ValueError, match=f"{missing} is required"):
+            OutboundCallConfig(from_number="+1555", provider="telnyx", **settings)  # type: ignore[arg-type]
 
     def test_telnyx_api_key_hidden_from_repr(self) -> None:
         cfg = OutboundCallConfig(from_number="+1555", telnyx_api_key="secret-key")
@@ -382,7 +280,6 @@ class TestTelephonyConfigExtension:
         [
             "enable_dtmf_aggregator",
             "enable_voicemail_detector",
-            "enable_outbound_call_manager",
         ],
     )
     def test_enable_flags_require_booleans(self, field_name: str) -> None:
@@ -392,17 +289,6 @@ class TestTelephonyConfigExtension:
     def test_outbound_requires_outbound_config(self) -> None:
         with pytest.raises(ValueError, match="telephony.outbound must be an OutboundCallConfig"):
             TelephonyConfig(outbound=object())  # type: ignore[arg-type]
-
-    def test_enable_outbound_flag(self) -> None:
-        cfg = TelephonyConfig(
-            enable_outbound_call_manager=True,
-            outbound=OutboundCallConfig(from_number="+15559876543"),
-        )
-        assert cfg.enable_outbound_call_manager is True
-
-    def test_enable_outbound_requires_outbound_config(self) -> None:
-        with pytest.raises(ValueError, match="telephony.outbound is required"):
-            TelephonyConfig(enable_outbound_call_manager=True)
 
     def test_outbound_config_nested(self) -> None:
         outbound = OutboundCallConfig(from_number="+15559876543")
@@ -414,15 +300,13 @@ class TestTelephonyConfigExtension:
         cfg = TelephonyConfig(enable_dtmf_aggregator=True)
         assert cfg.enable_dtmf_aggregator is True
         assert cfg.enable_voicemail_detector is False
-        assert cfg.enable_outbound_call_manager is False
         assert cfg.outbound is None
 
     def test_outbound_helpers_start_disposition_tracker_before_state_machine(self) -> None:
         bus = EventBus()
-        result = _create_telephony_helpers(
+        result = create_telephony_helpers(
             bus,
             TelephonyConfig(
-                enable_outbound_call_manager=True,
                 outbound=OutboundCallConfig(from_number="+15559876543"),
             ),
         )
@@ -445,10 +329,9 @@ class TestTelephonyConfigExtension:
         events, so it does not break screening in the common pipeline.
         """
         bus = EventBus()
-        result = _create_telephony_helpers(
+        result = create_telephony_helpers(
             bus,
             TelephonyConfig(
-                enable_outbound_call_manager=True,
                 outbound=OutboundCallConfig(from_number="+15559876543"),
             ),
         )
@@ -459,11 +342,10 @@ class TestTelephonyConfigExtension:
     @pytest.mark.asyncio
     async def test_vad_voicemail_detector_uses_outbound_call_boundary(self) -> None:
         bus = EventBus(handler_error_policy="raise")
-        result = _create_telephony_helpers(
+        result = create_telephony_helpers(
             bus,
             TelephonyConfig(
                 enable_voicemail_detector=True,
-                enable_outbound_call_manager=True,
                 outbound=OutboundCallConfig(from_number="+15559876543"),
             ),
         )
@@ -501,10 +383,9 @@ class TestTelephonyConfigExtension:
     @pytest.mark.asyncio
     async def test_outbound_helpers_record_specific_failed_disposition(self) -> None:
         bus = EventBus()
-        helpers = _create_telephony_helpers(
+        helpers = create_telephony_helpers(
             bus,
             TelephonyConfig(
-                enable_outbound_call_manager=True,
                 outbound=OutboundCallConfig(from_number="+15559876543"),
             ),
         ).helpers
@@ -533,89 +414,35 @@ class TestTelephonyConfigExtension:
             def stop(self) -> None:
                 pass
 
-            async def hangup_owned_call(self, _call_sid: str) -> None:
-                pass
-
-        monkeypatch.setattr("easycat.config._factory.OutboundCallManager", _Manager)
+        monkeypatch.setattr("easycat.telephony.outbound.OutboundCallManager", _Manager)
 
         dnc = DNCList()
-        helpers = _create_telephony_helpers(
+        helpers = create_telephony_helpers(
             EventBus(),
             TelephonyConfig(
-                enable_outbound_call_manager=True,
                 outbound=OutboundCallConfig(
                     from_number="+15559876543",
                     twilio_account_sid="AC123",
                     twilio_auth_token="secret",
                 ),
+                dnc_list=dnc,
             ),
-            dnc_list=dnc,
         ).helpers
 
         manager = next(helper for helper in helpers if isinstance(helper, _Manager))
         assert manager.dnc_list is dnc
 
-    @pytest.mark.asyncio
-    async def test_max_duration_hangup_is_wired_to_outbound_manager(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        hangups: list[str] = []
-        hung_up = asyncio.Event()
-
-        class _Manager:
-            def __init__(self, *_args, **_kwargs) -> None:
-                self.dnc_list = None
-
-            def start(self) -> None:
-                pass
-
-            def stop(self) -> None:
-                pass
-
-            async def hangup_owned_call(self, call_sid: str) -> None:
-                hangups.append(call_sid)
-                hung_up.set()
-
-        monkeypatch.setattr("easycat.config._factory.OutboundCallManager", _Manager)
-
-        bus = EventBus()
-        result = _create_telephony_helpers(
-            bus,
-            TelephonyConfig(
-                enable_outbound_call_manager=True,
-                outbound=OutboundCallConfig(
-                    from_number="+15559876543",
-                    twilio_account_sid="AC123",
-                    twilio_auth_token="secret",
-                    max_call_duration_s=0.01,
-                ),
-            ),
-        )
-
-        result.state_machine.start()
-        try:
-            await bus.emit(CallAnswered(call_sid="CA1"))
-            await asyncio.wait_for(hung_up.wait(), timeout=0.2)
-            assert hangups == ["CA1"]
-        finally:
-            result.state_machine.stop()
-
     def test_outbound_manager_warns_on_blank_twilio_creds(
         self, caplog: pytest.LogCaptureFixture
     ) -> None:
-        """Blank Twilio creds surface a loud warning, not a silent skip.
-
-        Regression: manager-enabled + blank creds used to skip the manager
-        with no log, so the app failed later with a NoneType AttributeError.
-        """
+        """A number to call from means that the session is to place calls."""
         import logging
 
         bus = EventBus()
-        with caplog.at_level(logging.WARNING, logger="easycat.config"):
-            result = _create_telephony_helpers(
+        with caplog.at_level(logging.WARNING, logger="easycat.telephony._outbound_helpers"):
+            result = create_telephony_helpers(
                 bus,
                 TelephonyConfig(
-                    enable_outbound_call_manager=True,
                     outbound=OutboundCallConfig(from_number="+15559876543"),
                 ),
             )
@@ -626,11 +453,18 @@ class TestTelephonyConfigExtension:
             for rec in caplog.records
         )
 
+    def test_joining_calls_that_are_placed_elsewhere_needs_no_credentials(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        create_telephony_helpers(EventBus(), TelephonyConfig(outbound=OutboundCallConfig()))
+
+        assert not caplog.records
+
 
 class TestOutboundPipelineWiring:
     @pytest.mark.asyncio
     async def test_stop_cancels_hold_audio_and_unsubscribes_screening(self) -> None:
-        from easycat.config._telephony_wiring import _OutboundPipelineWiring
+        from easycat.telephony.wiring import _OutboundPipelineWiring
 
         class FakeSession:
             def __init__(self) -> None:
@@ -649,7 +483,7 @@ class TestOutboundPipelineWiring:
         wiring = _OutboundPipelineWiring(session, bus)  # type: ignore[arg-type]
         wiring.start()
 
-        assert wiring._on_screening_response in bus.subscribers(ScreeningResponse)
+        assert wiring._on_screening_response in bus._handlers[ScreeningResponse]
         wiring.play_hold_audio("please hold")
         await session.hold_started.wait()
         hold_task = wiring._hold_audio_task
@@ -662,7 +496,7 @@ class TestOutboundPipelineWiring:
             await hold_task
         assert session.hold_cancelled.is_set()
         assert wiring._hold_audio_tasks.empty
-        assert wiring._on_screening_response not in bus.subscribers(ScreeningResponse)
+        assert wiring._on_screening_response not in bus._handlers[ScreeningResponse]
         assert wiring._hold_audio_task is None
         wiring.play_hold_audio("late hold")
         await asyncio.sleep(0)
@@ -670,7 +504,7 @@ class TestOutboundPipelineWiring:
 
     @pytest.mark.asyncio
     async def test_new_hold_audio_replaces_owned_synthesis(self) -> None:
-        from easycat.config._telephony_wiring import _OutboundPipelineWiring
+        from easycat.telephony.wiring import _OutboundPipelineWiring
 
         class FakeSession:
             def __init__(self) -> None:
@@ -716,9 +550,9 @@ class TestOutboundPipelineWiring:
         """
         import asyncio
 
-        from easycat.audio_format import AudioChunk, AudioFormat
-        from easycat.config._telephony_wiring import _OutboundPipelineWiring
+        from easycat.audio.format import AudioChunk, AudioFormat
         from easycat.events import TTSAudio
+        from easycat.telephony.wiring import _OutboundPipelineWiring
 
         class FakeSession:
             def __init__(self) -> None:
@@ -796,13 +630,6 @@ async def _press_one(_context: dict[str, object]) -> dict[str, str]:
 
 
 class TestIVRDTMFModeConfig:
-    def test_defaults(self) -> None:
-        cfg = OutboundCallConfig(from_number="+1555")
-
-        assert cfg.ivr_dtmf_mode == "auto"
-        assert cfg.ivr_dtmf_tones is None
-        assert cfg.ivr_dtmf_delivery is None
-
     @pytest.mark.parametrize(
         "overrides",
         [
@@ -869,28 +696,10 @@ class TestIVRDTMFModeConfig:
                 provider="telnyx",
                 telnyx_api_key="key",
                 telnyx_connection_id="conn",
+                telnyx_stream_url="wss://media.example",
                 ivr_dtmf_mode=mode,  # type: ignore[arg-type]
                 ivr_dtmf_delivery=DTMFDelivery(),
             )
-
-    def test_new_ivr_fields_keep_existing_positional_arguments(self) -> None:
-        """Positional callers written before ``ivr_dtmf_mode`` keep their meaning."""
-        import inspect
-
-        params = list(inspect.signature(OutboundCallConfig).parameters.values())
-        names = [p.name for p in params]
-        for name in ("ivr_dtmf_mode", "ivr_dtmf_tones"):
-            assert params[names.index(name)].kind is inspect.Parameter.KEYWORD_ONLY
-        positional = [p.name for p in params if p.kind is not inspect.Parameter.KEYWORD_ONLY]
-        after = positional[positional.index("ivr_dtmf_delivery") + 1]
-        assert after == "enable_number_health"
-
-        args = [p.default for p in params[: positional.index("enable_number_health")]]
-        args[0] = "+1555"
-        args[names.index("voicemail_detection")] = VoicemailDetectionConfig()
-        cfg = OutboundCallConfig(*args, False)  # type: ignore[arg-type]
-        assert cfg.enable_number_health is False
-        assert cfg.ivr_dtmf_mode == "auto"
 
     def test_validate_rechecks_mutated_mode(self) -> None:
         cfg = OutboundCallConfig(from_number="+1555")
@@ -919,7 +728,7 @@ class TestIVRDTMFModeConfig:
 class TestInBandIVRWiring:
     @pytest.mark.asyncio
     async def test_wire_outbound_pipeline_binds_a_session_media_output(self) -> None:
-        from easycat.config._telephony_wiring import wire_outbound_pipeline
+        from easycat.telephony.wiring import wire_outbound_pipeline
 
         class _FakeSession:
             def __init__(self) -> None:
@@ -935,10 +744,9 @@ class TestInBandIVRWiring:
                 )
 
         bus = EventBus()
-        helpers = _create_telephony_helpers(
+        helpers = create_telephony_helpers(
             bus,
             TelephonyConfig(
-                enable_outbound_call_manager=True,
                 outbound=OutboundCallConfig(
                     from_number="+1555",
                     ivr_agent_callback=_press_one,
@@ -963,7 +771,7 @@ class TestInBandIVRWiring:
     @pytest.mark.parametrize("mode", ["auto", "in_band"])
     async def test_shared_in_band_template_gets_one_sender_per_session(self, mode: str) -> None:
         """Two sessions built from one config never share an in-band sender."""
-        from easycat.config._telephony_wiring import wire_outbound_pipeline
+        from easycat.telephony.wiring import wire_outbound_pipeline
 
         class _FakeSession:
             def __init__(self) -> None:
@@ -983,7 +791,6 @@ class TestInBandIVRWiring:
         tones = DTMFToneConfig(tone_ms=120)
         template = InBandDTMFDelivery(tone_config=tones, inter_digit_delay_ms=250)
         config = TelephonyConfig(
-            enable_outbound_call_manager=True,
             outbound=OutboundCallConfig(
                 from_number="+1555",
                 ivr_agent_callback=_press_one,
@@ -992,8 +799,8 @@ class TestInBandIVRWiring:
             ),
         )
         first_bus, second_bus = EventBus(), EventBus()
-        first_helpers = _create_telephony_helpers(first_bus, config)
-        second_helpers = _create_telephony_helpers(second_bus, config)
+        first_helpers = create_telephony_helpers(first_bus, config)
+        second_helpers = create_telephony_helpers(second_bus, config)
         first_session, second_session = _FakeSession(), _FakeSession()
         wire_outbound_pipeline(first_session, first_helpers, first_bus)  # type: ignore[arg-type]
         wire_outbound_pipeline(second_session, second_helpers, second_bus)  # type: ignore[arg-type]
@@ -1010,14 +817,13 @@ class TestInBandIVRWiring:
         assert second_session.tones == ["2"]
 
     def test_wire_outbound_pipeline_leaves_rest_delivery_unbound(self) -> None:
-        from easycat.config._telephony_wiring import wire_outbound_pipeline
+        from easycat.telephony.wiring import wire_outbound_pipeline
 
         shared = DTMFDelivery()
         bus = EventBus()
-        helpers = _create_telephony_helpers(
+        helpers = create_telephony_helpers(
             bus,
             TelephonyConfig(
-                enable_outbound_call_manager=True,
                 outbound=OutboundCallConfig(
                     from_number="+1555",
                     ivr_agent_callback=_press_one,

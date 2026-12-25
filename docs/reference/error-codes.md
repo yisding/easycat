@@ -77,9 +77,9 @@ for the fix text.
 
 **Invalid application configuration: {problem}**
 
-- **Cause:** An EasyConfig, TextSessionConfig, or low-level SessionConfig value is missing a mode-required collaborator or contains an unsupported policy value.
-- **Fix:** Use EasyConfig plus create_session/run for descriptor-based setup, or provide all live collaborators when constructing SessionConfig directly.
-- **Example:** `run(EasyConfig.mic(agent=my_agent))`
+- **Cause:** A setting of the bot, or of the place where it runs, is missing or has a value that does not work.
+- **Fix:** Change the setting that the message names. `print(app.check(...))` checks a VoiceApp without running it.
+- **Example:** `VoiceApp(my_agent).run()`
 - **Related:** [EASYCAT_E104](#easycat_e104), [EASYCAT_E203](#easycat_e203)
 
 ## E2xx — Environment
@@ -101,14 +101,14 @@ for the fix text.
 - **Cause:** The agent or template needs a Python package that is in one of EasyCat's optional extras, but that extra is not installed.
 - **Fix:** Install the extra: `uv add 'easycat[{extra}]'`. From the EasyCat repo, use `uv sync --extra {extra} --group dev`.
 - **Example:** `uv add 'easycat[openai-agents]'  # or: uv sync --extra openai-agents --group dev`
-- **Related:** [EASYCAT_E203](#easycat_e203), [EASYCAT_E602](#easycat_e602)
+- **Related:** [EASYCAT_E203](#easycat_e203)
 
 ### EASYCAT_E203
 
 **Missing API key: {var}**
 
 - **Cause:** The provider you selected needs an API key in an environment variable, but the variable is unset, empty, or still contains an obvious example placeholder.
-- **Fix:** Set the env var: `export {var}=...`. If the project uses a `.env` file, copy `.env.example` to `.env`, fill in keys there, and verify it with `easycat doctor --env-file .env`.
+- **Fix:** Set it: `export {var}=...`. If it is in a `.env` file, run your bot with `uv run --env-file .env python bot.py`, and check the file with `easycat doctor --env-file .env`.
 - **Example:** `export OPENAI_API_KEY=sk-...  # or: easycat doctor --env-file .env`
 - **Related:** [EASYCAT_E202](#easycat_e202)
 
@@ -165,19 +165,10 @@ for the fix text.
 
 **Required project environment variable is missing or invalid: {var}**
 
-- **Cause:** The selected EasyCat project (its `[tool.easycat.scaffold]` table or its `easycat.toml` profile) declares this environment variable as a startup requirement, but doctor found it unset, still set to an example placeholder, or invalid for its declared use.
-- **Fix:** Copy `.env.example` to `.env`, replace every required placeholder with the real project value, and rerun `easycat doctor --env-file .env` (or `easycat doctor --manifest easycat.toml --env-file .env`).
+- **Cause:** The EasyCat project declares this environment variable as a startup requirement in its `[tool.easycat.scaffold]` table, but doctor found it unset, still set to an example placeholder, or invalid for its declared use.
+- **Fix:** Copy `.env.example` to `.env`, replace every required placeholder with the real project value, and rerun `easycat doctor --env-file .env`.
 - **Example:** `easycat doctor --env-file .env`
 - **Related:** [EASYCAT_E203](#easycat_e203), [EASYCAT_E202](#easycat_e202)
-
-### EASYCAT_E211
-
-**Selected backend {provider!r} for role {role} is not importable.**
-
-- **Cause:** The selected backend needs a vendor SDK that ships no PyPI package, so EasyCat declares no install extra for it (Krisp is the built-in example). The planner probed the backend's own Python module and it is absent, so `create_session` would raise when it built that role. This is the gap a missing-extra check structurally cannot find, which is why it is a code of its own rather than EASYCAT_E202.
-- **Fix:** Install the {provider} SDK the way its vendor documents and make sure its Python module imports in this environment — there is no `easycat[...]` extra to add for it. To run without it, pick a different {role} backend in the `[voice.<profile>]` table of your `easycat.toml`.
-- **Example:** `easycat plan --manifest easycat.toml  # re-check once the SDK imports`
-- **Related:** [EASYCAT_E202](#easycat_e202), [EASYCAT_E104](#easycat_e104)
 
 ## E3xx — Runtime
 
@@ -226,9 +217,9 @@ Session execution: providers, transports, turns.
 - **Fix:** Check sustained network connectivity and the provider's status page, then restart the session. Raise the reconnect attempt limit only if the outage is expected to be transient.
 - **Related:** [EASYCAT_E304](#easycat_e304)
 
-## E4xx — Bundle and replay
+## E4xx — Bundle and journal
 
-Debug bundles, journals, and replay inputs.
+Debug bundles and journals.
 
 ### EASYCAT_E401
 
@@ -246,22 +237,14 @@ Debug bundles, journals, and replay inputs.
 - **Cause:** The bundle could not be read or parsed — the file is missing, truncated, not a valid EasyCat bundle, or was produced by an incompatible schema version.
 - **Fix:** Confirm the path points at a complete bundle produced by a compatible EasyCat version. Re-export from the source session if the file is corrupt.
 - **Example:** `load_bundle('/tmp/run.zip')`
-- **Related:** [EASYCAT_E401](#easycat_e401), [EASYCAT_E403](#easycat_e403)
-
-### EASYCAT_E403
-
-**Replay diverged from recorded bundle: {detail}**
-
-- **Cause:** Replaying a recorded bundle produced output that no longer matches the recording — pipeline behavior changed, or the bundle was recorded with a different configuration.
-- **Fix:** Inspect the divergence detail and the bundle's recorded config. If the change is intentional, re-record the bundle; otherwise treat the divergence as a regression.
-- **Related:** [EASYCAT_E402](#easycat_e402)
+- **Related:** [EASYCAT_E401](#easycat_e401)
 
 ### EASYCAT_E404
 
 **Not an EasyCat journal: {path}**
 
 - **Cause:** The file is not a SQLite database, or it is a SQLite database with no `journal` table. `easycat tail` retries a missing table briefly — a live session creates it moments after the file appears — then reports the target as unusable rather than waiting forever.
-- **Fix:** Point at a `.sqlite` journal written by a session with `debug="light"` or `debug="full"` (by default under `.easycat/journals/`). Use `easycat bundles show <path>` for an exported ZIP bundle.
+- **Fix:** Point at a `.sqlite` journal written by a session with `debug="full"` (by default under `.easycat/journals/`); `debug="light"` keeps its journal in memory. Use `easycat bundles show <path>` for an exported ZIP bundle.
 - **Example:** `easycat tail .easycat/journals/session-abc123.sqlite`
 - **Related:** [EASYCAT_E207](#easycat_e207), [EASYCAT_E402](#easycat_e402)
 
@@ -276,53 +259,3 @@ Command invocation and argument problems.
 - **Cause:** `easycat explain` could not find this code in the registry.
 - **Fix:** Run `easycat explain --list` to see every registered code. Common codes: E101 (init target exists), E203 (missing API key), E204 (provider unreachable).
 - **Example:** `easycat explain --list`
-
-## E6xx — Project manifest
-
-`easycat.toml` loading and validation.
-
-### EASYCAT_E601
-
-**Manifest file not found: {path}**
-
-- **Cause:** `easycat serve --manifest` (or `VoiceServer.from_manifest`) could not find an `easycat.toml`. The loader looks at `--manifest`, then `EASYCAT_MANIFEST`, then `easycat.toml` in the working directory.
-- **Fix:** Create an `easycat.toml`, pass `--manifest path/to/easycat.toml`, or set `EASYCAT_MANIFEST`.
-- **Example:** `easycat serve --manifest easycat.toml`
-- **Related:** [EASYCAT_E602](#easycat_e602)
-
-### EASYCAT_E602
-
-**Invalid manifest {path}: {problem}**
-
-- **Cause:** The manifest is not valid TOML, is missing a required table/field, uses an unknown profile, or names an unknown transport. The schema rejects unknown keys so typos fail loudly.
-- **Fix:** Check the manifest against `docs/deployment/production-servers.md`. Each `[voice.<profile>]` needs a known `transport` (`webrtc`/`websocket`/`twilio`/`telnyx`/`local`).
-- **Example:** `[voice.default]
-transport = "webrtc"`
-- **Related:** [EASYCAT_E601](#easycat_e601), [EASYCAT_E603](#easycat_e603), [EASYCAT_E203](#easycat_e203), [EASYCAT_E202](#easycat_e202)
-
-### EASYCAT_E603
-
-**Manifest field {field!r} must be an env reference (bearer-env:NAME), not a literal secret.**
-
-- **Cause:** A `auth`/`token` field carried a literal-looking secret. Secrets must never be committed to `easycat.toml`; the loader requires the `bearer-env:NAME` grammar and resolves the value from the environment at load time so a token never appears in the manifest, logs, or `--json`/`/manifest` dumps.
-- **Fix:** Replace the literal with an env reference, e.g. `auth = "bearer-env:EASYCAT_SERVE_TOKEN"`, and export the secret in the environment (`export EASYCAT_SERVE_TOKEN=...`).
-- **Example:** `auth = "bearer-env:EASYCAT_SERVE_TOKEN"`
-- **Related:** [EASYCAT_E602](#easycat_e602)
-
-### EASYCAT_E604
-
-**Manifest env reference {reference!r} points at an unset variable {var!r}.**
-
-- **Cause:** An `auth`/`token` field used the `bearer-env:NAME` grammar, but the named environment variable is unset or empty at load time.
-- **Fix:** Export the variable before serving (`export {var}=...`), or use a `.env` file and verify with `easycat doctor --env-file .env`.
-- **Example:** `export EASYCAT_SERVE_TOKEN=...`
-- **Related:** [EASYCAT_E603](#easycat_e603)
-
-### EASYCAT_E605
-
-**Manifest agent reference {reference!r} could not be resolved: {detail}**
-
-- **Cause:** A `[voice.<profile>] agent` used the `python:module:function` grammar, but the module or attribute could not be imported, or it was not callable. The resolver imports lazily so a typo or a missing extra surfaces here.
-- **Fix:** Check the dotted path resolves (`python -c 'import module'`), that the attribute exists and is callable, and that any provider extra the agent needs is installed.
-- **Example:** `agent = "python:app:create_agent"`
-- **Related:** [EASYCAT_E602](#easycat_e602)

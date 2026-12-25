@@ -30,9 +30,9 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
-from easycat.debug.testing import load_bundle
 from easycat.events import STTEvent, STTEventType, TTSEventType
-from easycat.runtime import InMemoryRingBuffer
+from easycat.journal import InMemoryRingBuffer
+from easycat.testing import load_bundle
 
 FIRST_TOKEN_MS = 400  # every model call pays this again
 TOKEN_MS = 20

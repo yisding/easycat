@@ -18,22 +18,24 @@ import json
 import logging
 import os
 from dataclasses import dataclass, field
-from typing import Any, ClassVar
+from typing import Any, ClassVar, cast
 
 import websockets
 from websockets.asyncio.server import ServerConnection
+from websockets.frames import CloseCode
 
-from easycat._audio_utils import PCM16StreamResampler
-from easycat._epoch import Epoch, Lease
-from easycat.audio_format import PCM16_MONO_16K, AudioChunk, AudioFormat
-from easycat.runtime._event_tasks import RuntimeTaskScope
-from easycat.runtime.scope import BackgroundTaskScope, RuntimeScope
-from easycat.teardown_budgets import (
+from easycat._internal.auth import EASYCAT_SERVE_TOKEN_ENV
+from easycat._internal.epoch import Epoch, Lease
+from easycat._internal.event_tasks import RuntimeTaskScope
+from easycat._internal.task_scope import BackgroundTaskScope, RuntimeScope
+from easycat._internal.teardown_budgets import (
     SERVER_DRAIN_TIMEOUT_S,
     SERVER_FORCE_SHUTDOWN_TIMEOUT_S,
 )
-from easycat.transports._base import AudioQueueMixin, ServerTransportBase, make_version_info
-from easycat.transports._limits import DEFAULT_INBOUND_AUDIO_MAX_BYTES
+from easycat.audio.convert import PCM16StreamResampler
+from easycat.audio.format import PCM16_MONO_16K, AudioChunk, AudioFormat
+from easycat.transports.base import AudioQueueMixin, ServerTransportBase, make_version_info
+from easycat.transports.limits import DEFAULT_INBOUND_AUDIO_MAX_BYTES
 
 logger = logging.getLogger(__name__)
 _MIN_NEGOTIATED_SAMPLE_RATE = 8000
@@ -44,7 +46,7 @@ _MAX_NEGOTIATED_SAMPLE_RATE = 384000
 # mirror conditions that previously only reached ``logger.warning``; emitting
 # them keeps the journal the single source of truth for observability.  The
 # cross-transport ``inbound_queue_full`` code is emitted by ``_enqueue_chunk``
-# in ``_base`` and needs no wiring here.
+# in ``base`` and needs no wiring here.
 _DEGRADED_EXTRA_CLIENT_REJECTED = "extra_client_rejected"
 _DEGRADED_CONTROL_DECODE_FAILED = "control_decode_failed"
 _DEGRADED_INVALID_SAMPLE_RATE = "invalid_sample_rate"
@@ -96,7 +98,7 @@ def websocket_session_server_config_from_env(
     return WebSocketSessionServerConfig(
         host=os.getenv(f"{prefix}_HOST", "127.0.0.1"),
         port=int(os.getenv(f"{prefix}_PORT", "8765")),
-        auth_token=os.getenv(f"{prefix}_TOKEN"),
+        auth_token=os.getenv(EASYCAT_SERVE_TOKEN_ENV),
         max_sessions=int(os.getenv(f"{prefix}_MAX_SESSIONS", "10")),
         drain_timeout_s=float(os.getenv(f"{prefix}_DRAIN_TIMEOUT_S", str(SERVER_DRAIN_TIMEOUT_S))),
         force_shutdown_timeout_s=float(
@@ -336,6 +338,29 @@ class WebSocketTransport(_WebSocketProtocolMixin, ServerTransportBase):
         self._audio_format = self._config.audio_format
         self._outbound_rate: int | None = None
         self._connection_epoch: Epoch[ServerConnection | None] = Epoch(None)
+
+    @staticmethod
+    def from_starlette(
+        socket: Any, config: WebSocketTransportConfig | None = None
+    ) -> WebSocketConnectionTransport:
+        """Return a transport for one caller of a FastAPI or Starlette app of yours.
+
+        ``socket`` is the ``WebSocket`` that your route gets::
+
+            @web.websocket("/talk")
+            async def talk(socket: WebSocket) -> None:
+                session = app.session(WebSocketTransport.from_starlette(socket))
+                await session.run()
+
+        Your route decides who may talk to the bot: check the headers first, and call
+        ``socket.close()`` to turn somebody away. The socket is accepted when the session
+        starts, if your route has not done that.
+        """
+        from easycat.transports._starlette_socket import StarletteSocket
+
+        return WebSocketConnectionTransport(
+            cast(ServerConnection, StarletteSocket(socket)), config
+        )
 
     # ── Transport protocol ────────────────────────────────────────
 
@@ -580,7 +605,10 @@ class WebSocketConnectionTransport(_WebSocketProtocolMixin):
             await self._reap_receive_task_for_disconnect(receive_task)
             if ws is not None:
                 try:
-                    await ws.close()
+                    if self._socket_consumed:
+                        await ws.close()
+                    else:  # The session failed before it got to connect.
+                        await ws.close(CloseCode.INTERNAL_ERROR)
                 except Exception as exc:
                     logger.exception("Error closing WebSocket connection")
                     cleanup_error = exc

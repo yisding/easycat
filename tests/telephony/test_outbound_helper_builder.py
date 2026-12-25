@@ -8,14 +8,8 @@ from unittest.mock import AsyncMock, Mock, call, patch
 
 import pytest
 
-from easycat._dtmf_tones import DTMFToneConfig
-from easycat.config import OutboundCallConfig, _outbound_helpers
-from easycat.config._outbound_helpers import (
-    _IVRCallbackCoordinator,
-    build_outbound_helpers,
-    resolve_ivr_dtmf_delivery,
-)
-from easycat.config._telephony_config import VoicemailDetectionConfig
+from easycat.audio.dtmf_tones import DTMFToneConfig
+from easycat.config import OutboundCallConfig
 from easycat.events import (
     CallAnswered,
     CallEnded,
@@ -28,7 +22,14 @@ from easycat.events import (
     STTPartial,
     VoicemailDetected,
 )
+from easycat.telephony import _outbound_helpers
+from easycat.telephony._outbound_helpers import (
+    _IVRCallbackCoordinator,
+    build_outbound_helpers,
+    resolve_ivr_dtmf_delivery,
+)
 from easycat.telephony.call_state import OutboundCallState
+from easycat.telephony.config import VoicemailDetectionConfig
 from easycat.telephony.ivr import DTMFDelivery, InBandDTMFDelivery, IVRNavigator
 from easycat.telephony.outbound import OutboundCallManager, TelnyxOutboundClient
 from easycat.telephony.screening import CallScreeningDetector, ScreeningState
@@ -66,7 +67,6 @@ def test_builder_preserves_default_helper_order_and_shared_patterns() -> None:
         "CallDispositionTracker",
         "OutboundCallStateMachine",
         "CallScreeningDetector",
-        "VoicemailPolicyHandler",
         "NumberHealthMonitor",
     )
     assert built.state_machine is built.helpers[3]
@@ -82,6 +82,7 @@ def _build_telnyx_manager(voicemail_detection: VoicemailDetectionConfig) -> Outb
             provider="telnyx",
             telnyx_api_key="KEY_x",
             telnyx_connection_id="conn-1",
+            telnyx_stream_url="wss://media.example",
             voicemail_detection=voicemail_detection,
         ),
         manager_cls=OutboundCallManager,
@@ -156,7 +157,6 @@ def test_builder_omits_disabled_optional_helpers() -> None:
         "STTAMDFusionClassifier",
         "PostScreeningVoicemailDetector",
         "OutboundCallStateMachine",
-        "VoicemailPolicyHandler",
     )
     assert built.screening_detector is None
 
@@ -447,7 +447,7 @@ def test_auto_mode_swaps_stock_twilio_delivery_for_per_session_in_band(
     shared = DTMFDelivery(twilio_client=Mock(), call_sid="")
     config = _ivr_config(ivr_dtmf_delivery=shared, ivr_dtmf_tones=tones)
 
-    with caplog.at_level(logging.INFO, logger="easycat.config"):
+    with caplog.at_level(logging.INFO, logger="easycat.telephony._outbound_helpers"):
         first, first_nav, first_coordinator = _build(config)
         second, _nav, _coordinator = _build(config)
 
@@ -491,6 +491,7 @@ def test_telnyx_auto_mode_leaves_delivery_unchanged() -> None:
             provider="telnyx",
             telnyx_api_key="key",
             telnyx_connection_id="conn",
+            telnyx_stream_url="wss://media.example",
             ivr_dtmf_delivery=shared,
         )
     )

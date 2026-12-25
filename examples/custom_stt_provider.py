@@ -23,11 +23,13 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator
 
-from easycat import EasyConfig, require_env, run
-from easycat.audio_format import AudioChunk
+from easycat import require_env
+from easycat.audio import AudioChunk
+from easycat.config import EasyConfig
 from easycat.events import STTEvent
+from easycat.helpers import run
 from easycat.providers import STTProvider
-from easycat.stt.openai_realtime_provider import OpenAIRealtimeSTT, OpenAIRealtimeSTTConfig
+from easycat.stt.openai_realtime import OpenAIRealtimeSTT, OpenAIRealtimeSTTConfig
 
 
 class LoggingSTT:
@@ -58,9 +60,6 @@ class LoggingSTT:
             text = getattr(event, "text", "") or ""
             print(f"[stt] {event.type.name:<8} {text[:80]}")
             yield event
-
-    def version_info(self) -> dict[str, str]:
-        return {**self._inner.version_info(), "wrapper": "logging"}
 
 
 def main() -> None:

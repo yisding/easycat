@@ -106,12 +106,10 @@ already covered by `quickstart`: it includes `local`, `openai`,
 | Capability | Repository install |
 | --- | --- |
 | Local audio | `uv sync --extra local --group dev` |
-| WebRTC browser transport | `uv sync --extra webrtc --group dev` |
+| Browser (WebRTC) | `uv sync --extra browser --group dev` |
 | WebTransport | `uv sync --extra webtransport --group dev` |
-| Twilio SDK/media streams | `uv sync --extra telephony --group dev` |
-| Telnyx media streams ([setup guide](reference/telnyx-setup.md)) | `uv sync --extra telnyx --group dev` |
-| FastAPI/uvicorn telephony server | `uv sync --extra telephony-fastapi --group dev` |
-| Telnyx Call Control/webhooks | `uv sync --extra telnyx --group dev` |
+| Twilio phone calls | `uv sync --extra twilio --group dev` |
+| Telnyx phone calls ([setup guide](reference/telnyx-setup.md)) | `uv sync --extra telnyx --group dev` |
 | OpenAI Agents SDK | `uv sync --extra openai-agents --group dev` |
 | PydanticAI stable v1 | `uv sync --extra pydantic-ai --group dev` |
 | PydanticAI stable v2 | `uv sync --extra pydantic-ai-v2 --group dev` |
@@ -137,12 +135,6 @@ providers talk to their own WebSocket/HTTP APIs through the core `websockets` /
 markers so tooling such as `easycat doctor` can enumerate the provider surface
 uniformly; naming one is harmless and makes intent explicit, but do not expect
 `uv sync --extra deepgram --group dev` to change your lockfile.
-
-Krisp is supplied outside the optional-dependency table:
-
-```bash
-uv pip install krisp_audio
-```
 
 Deepgram, ElevenLabs, and Cartesia use EasyCat's core WebSocket/HTTP stack, so
 their extras are install markers and do not add vendor SDKs. The `langchain`
@@ -199,11 +191,9 @@ separate from DNS/TLS/endpoint reachability.
 ## Runtime notes
 
 - SoXR is a core dependency because transports and providers cross sample-rate
-  boundaries. A dependency-free filtered resampler remains a fallback if the
-  native backend fails.
-- Cartesia and ElevenLabs WebSocket TTS keep one context-multiplexed socket per
-  voice session by default and warm it during startup. Set
-  `persistent_ws=False` to use one socket per utterance.
+  boundaries.
+- Cartesia, Deepgram, and ElevenLabs TTS keep one socket per voice session and
+  warm it during startup.
 - Python 3.11 through 3.15 are supported. onnxruntime does not publish
   Python 3.15 wheels yet, so the extras that need it (`quickstart`,
   `silero-vad`, `smart-turn`, `ten-vad`, `funasr-vad`, and `all`) install on

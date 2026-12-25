@@ -7,16 +7,16 @@ import json
 from collections.abc import AsyncIterator, Callable, Iterable, Sequence
 from typing import Any
 
-from easycat import EasyConfig, create_session
-from easycat.audio_format import PCM16_MONO_16K, AudioChunk
-from easycat.echo_cancellation import PassthroughAEC
+from easycat.audio.echo_cancellation import PassthroughAEC
+from easycat.audio.format import PCM16_MONO_16K, AudioChunk
+from easycat.config import EasyConfig, create_session
 from easycat.events import AgentFinal, STTEvent, STTEventType, TTSEvent, TTSEventType
-from easycat.stt.openai_provider import OpenAISTTConfig
+from easycat.session.turn_manager import TurnTakingConfig
+from easycat.stt.openai import OpenAISTTConfig
 from easycat.tts.input import TTSInput, coerce_tts_input
-from easycat.tts.openai_tts import OpenAITTSConfig
-from easycat.turn_manager import TurnManagerConfig
+from easycat.tts.openai import OpenAITTSConfig
 
-FAST_TURN_CONFIG = TurnManagerConfig(end_of_turn_silence_ms=1)
+FAST_TURN_CONFIG = TurnTakingConfig(end_of_turn_silence_ms=1)
 
 
 def make_chunk(n_bytes: int = 640) -> AudioChunk:
@@ -377,19 +377,19 @@ def patch_provider_factories(
     noise_reducer: Any | None = None,
     echo_canceller: Any | None = None,
 ) -> None:
-    # ``create_session`` resolves these provider factories from its own module
-    # globals (``easycat.config._factory``), so the patch must land there.
-    import easycat.config._factory as factory_module
+    # The builder resolves these provider factories from its own module globals,
+    # so the patch must land there.
+    import easycat.session._build as factory_module
 
     monkeypatch.setattr(
         factory_module,
-        "create_stt_provider_from_config",
-        lambda config, event_bus: stt,
+        "create_stt",
+        lambda config: stt,
     )
     monkeypatch.setattr(
         factory_module,
-        "create_tts_provider_from_config",
-        lambda config, event_bus: tts,
+        "create_tts",
+        lambda config: tts,
     )
     monkeypatch.setattr(factory_module, "create_vad", lambda config: vad)
     monkeypatch.setattr(
@@ -409,7 +409,7 @@ def make_test_config(
     transport: Any,
     agent: Any,
     telephony: Any | None = None,
-    turn_taking: TurnManagerConfig | None = None,
+    turn_taking: TurnTakingConfig | None = None,
 ) -> EasyConfig:
     return EasyConfig(
         stt=OpenAISTTConfig(api_key="test-key"),

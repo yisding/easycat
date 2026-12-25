@@ -8,9 +8,9 @@ from typing import Any
 
 import pytest
 
-from easycat._epoch import Lease
-from easycat._turn_context import TurnContext
+from easycat._internal.epoch import Lease
 from easycat.session._session import Session
+from easycat.session._turn_context import TurnContext
 from easycat.session.actions import SessionAction, SessionActionResult
 from tests.session._session_core_helpers import (
     FakeSTT,
@@ -82,14 +82,6 @@ class _OrderingJournal(TrackingJournal):
     def close(self) -> None:
         self._record("journal.close")
         super().close()
-
-
-class _OrderingHealthChecker:
-    def __init__(self, record: Callable[[str], None]) -> None:
-        self._record = record
-
-    async def stop(self) -> None:
-        self._record("health.stop")
 
 
 class _OrderingTurnLifecycle:
@@ -282,20 +274,19 @@ async def test_stop_preserves_reviewed_partial_order(  # noqa: C901, PLR0915
     monkeypatch.setattr(session._outbound_queue, "close", close_queue)
     monkeypatch.setattr(session._turn_manager, "shutdown", shutdown_manager)
     monkeypatch.setattr(session, "_mark_closed", mark_closed)
-    session._health_checkers = [_OrderingHealthChecker(record)]  # type: ignore[list-item]
     session._turn_lifecycle = _OrderingTurnLifecycle(session._turn_lifecycle, record)  # type: ignore[assignment]
 
     await session.stop(force=force)
 
     branch_edges: tuple[tuple[str, str], ...]
-    health_edges: tuple[tuple[str, str], ...]
+    helper_edges: tuple[tuple[str, str], ...]
     if force:
         branch_edges = (
             ("scope.signal", "stt.cancel"),
             ("stt.cancel", "scope.drain.all"),
             ("scope.drain.all", "ingress.stop"),
         )
-        health_edges = (("health.stop", "helpers.stop"),)
+        helper_edges = (("ingress.stop", "helpers.stop"),)
     else:
         branch_edges = (
             ("scope.drain.barge_in_cleanup", "greeting.cancel"),
@@ -303,13 +294,12 @@ async def test_stop_preserves_reviewed_partial_order(  # noqa: C901, PLR0915
             ("stt.cancel", "tts.cancel"),
             ("tts.cancel", "ingress.stop"),
         )
-        health_edges = (
-            ("health.stop", "scope.drain.supervisor-streams"),
+        helper_edges = (
+            ("ingress.stop", "scope.drain.supervisor-streams"),
             ("scope.drain.supervisor-streams", "helpers.stop"),
         )
 
     common_edges = (
-        ("ingress.stop", "health.stop"),
         ("helpers.stop", "queue.close"),
         ("queue.close", "outbound.stop"),
         ("outbound.stop", "scope.drain.pipeline_heartbeat"),
@@ -320,7 +310,7 @@ async def test_stop_preserves_reviewed_partial_order(  # noqa: C901, PLR0915
         ("journal.finalize", "journal.close"),
         ("journal.close", "session.closed"),
     )
-    for first, second in (*branch_edges, *health_edges, *common_edges):
+    for first, second in (*branch_edges, *helper_edges, *common_edges):
         _assert_before(events, first, second)
 
     # Audio-provider siblings share one finalizer node. Their internal order
@@ -374,10 +364,9 @@ class _FailingCloseAgent:
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("force", [False, True])
-async def test_stop_closes_registered_action_executor_once(force: bool) -> None:
+async def test_stop_closes_an_action_executor_once(force: bool) -> None:
     executor = _RecordingExecutor(lambda name: None)
-    session = Session(_full_config())
-    session.register_action_executor(executor)
+    session = Session(_full_config(action_executors=[executor]))
 
     await session.stop(force=force)
 
@@ -387,8 +376,7 @@ async def test_stop_closes_registered_action_executor_once(force: bool) -> None:
 @pytest.mark.asyncio
 async def test_agent_close_failure_does_not_skip_executor_close() -> None:
     executor = _RecordingExecutor(lambda name: None)
-    session = Session(_full_config(agent=_FailingCloseAgent()))
-    session.register_action_executor(executor)
+    session = Session(_full_config(agent=_FailingCloseAgent(), action_executors=[executor]))
 
     with pytest.raises(RuntimeError, match="agent close boom"):
         await session.stop()
@@ -400,9 +388,7 @@ async def test_agent_close_failure_does_not_skip_executor_close() -> None:
 async def test_first_executor_close_failure_still_closes_remaining_executors() -> None:
     failing = _RecordingExecutor(lambda name: None, close_error=RuntimeError("boom"))
     healthy = _RecordingExecutor(lambda name: None)
-    session = Session(_full_config())
-    session.register_action_executor(failing)
-    session.register_action_executor(healthy)
+    session = Session(_full_config(action_executors=[failing, healthy]))
 
     with pytest.raises(RuntimeError, match="boom"):
         await session.stop()
@@ -414,8 +400,7 @@ async def test_first_executor_close_failure_still_closes_remaining_executors() -
 @pytest.mark.asyncio
 async def test_both_agent_and_executor_close_failures_are_preserved() -> None:
     failing = _RecordingExecutor(lambda name: None, close_error=RuntimeError("executor boom"))
-    session = Session(_full_config(agent=_FailingCloseAgent()))
-    session.register_action_executor(failing)
+    session = Session(_full_config(agent=_FailingCloseAgent(), action_executors=[failing]))
 
     with pytest.raises(ExceptionGroup, match="runtime resource cleanup") as excinfo:
         await session.stop()

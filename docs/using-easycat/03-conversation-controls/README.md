@@ -70,8 +70,8 @@ longer shortens it.
 So VAD answers "did the sound stop?", and smart turn answers "did that sound finished?"
 You always need the first, and the second makes it cheaper to be patient.
 
-`smart_turn_sensitivity` moves the threshold. At the default 0.5 the model has to be at
-least 50 percent sure that you are done. At 0.7, as in `fast`, 30 percent is enough,
+`SmartTurnConfig(threshold=...)` moves the threshold. At the default 0.5 the model has to be
+more than 50 percent sure that you are done. At 0.3, as in `fast`, 30 percent is enough,
 which is why `fast` answers in the "unsure" column and `balanced` waits.
 
 Two things are missing from the table, and both add to what a caller feels. VAD needs
@@ -99,21 +99,22 @@ uv run --env-file .env python docs/using-easycat/03-conversation-controls/main.p
 |---|---|---|---|---|---|
 | `balanced` | on | 500 ms | on | off | EasyCat's defaults for a local microphone |
 | `vad-only` | off | 700 ms | on | off | what a plain clock feels like |
-| `fast` | on, sensitivity 0.7 | 400 ms | on | off | a bot that is eager to answer |
-| `clean` | on, sensitivity 0.6 | 500 ms | on | on | whether cleaning helps in your room |
+| `fast` | on, threshold 0.3 | 400 ms | on | off | a bot that is eager to answer |
+| `clean` | on, threshold 0.4 | 500 ms | on | on | whether cleaning helps in your room |
 | `raw` | off | 700 ms | off | off | an untouched microphone. Wear headphones |
 
-These settings belong to the audio pipeline, so they go on an `EasyConfig`, which you
-hand to the same `VoiceApp`:
+All of them are settings of the same `VoiceApp`:
 
 ```python
-config = EasyConfig.mic(
-    agent=agent,
-    smart_turn=True,
-    smart_turn_sensitivity=0.7,
-    turn_taking=TurnManagerConfig(end_of_turn_silence_ms=400),
+from easycat import TurnTakingConfig, VoiceApp
+from easycat.smart_turn import SmartTurnConfig
+
+app = VoiceApp(
+    agent,
+    smart_turn=SmartTurnConfig(threshold=0.3),
+    turn_taking=TurnTakingConfig(end_of_turn_silence_ms=400),
 )
-VoiceApp(config=config).run("local")
+app.run("local")
 ```
 
 They are starting points. Your room, your language, and your callers decide what is
@@ -138,10 +139,10 @@ further back. Keep `pre_roll_ms` at least 150 ms above `min_speech_duration_ms`;
 logs a warning when it is not:
 
 ```python
-EasyConfig.mic(
-    agent=agent,
+VoiceApp(
+    agent,
     vad=VADConfig(min_speech_duration_ms=400),
-    turn_taking=TurnManagerConfig(pre_roll_ms=600),
+    turn_taking=TurnTakingConfig(pre_roll_ms=600),
 )
 ```
 
@@ -246,9 +247,10 @@ down and up, and pauses mean nothing.
 uv run python docs/using-easycat/03-conversation-controls/push_to_talk.py
 ```
 
-Press Enter to start, speak, and press Enter again to finish. The script uses
-`create_session` because something has to call those two methods on the session. Smart
-turn is off in it, since the button already says when you are done.
+Press Enter to start, speak, and press Enter again to finish. `app.run("local")` lets the
+Enter key call those two methods. In an app of your own, make the session with
+`app.session()` and call them when your button moves. Smart turn is off in the script,
+since the button already says when you are done.
 
 It works well in loud places, for radio-style tools, and for people who need a long time
 to finish a sentence. The price is one more thing to learn and hold.
@@ -257,7 +259,7 @@ to finish a sentence. The price is one more thing to learn and hold.
 
 | You hear | Likely reason | Try |
 |---|---|---|
-| It answers in the middle of my sentence | the clock is too short, or smart turn too eager | raise `end_of_turn_silence_ms`; lower `smart_turn_sensitivity` |
+| It answers in the middle of my sentence | the clock is too short, or smart turn too eager | raise `end_of_turn_silence_ms`, or the smart-turn `threshold` |
 | It is slow after every sentence | the clock runs out every time | turn smart turn on. First check with `easycat latency` ([chapter 2](../02-providers-and-voices/)) that this is the slow part |
 | It stops by itself, or answers itself | it hears its own voice | echo cancellation, or headphones |
 | It stops when I cough or say "uh-huh" | 250 ms of any speech-like sound counts | raise `min_speech_duration_ms`, and `pre_roll_ms` with it |
@@ -270,18 +272,18 @@ Change one setting at a time, and test it with sentences that contain a pause.
 
 ## Pin your backends before you ship
 
-`enable_noise_reduction=True` means "use the best one you can find". If none is
+`noise_reduction=True` means "use the best one you can find". If none is
 installed, EasyCat logs a warning and passes the audio through unchanged, so your bot
 runs with noise reduction switched on and doing nothing. VAD also takes the first
-backend it finds (Silero, FunASR, TEN, then Krisp), which may differ between your laptop
+backend it finds (Silero, FunASR, then TEN), which may differ between your laptop
 and your server. Name what you tested, and a missing package becomes an error at
 startup:
 
 ```python
-from easycat.noise_reduction import NoiseReducerConfig
+from easycat.audio.noise_reduction import NoiseReducerConfig
 
-EasyConfig.mic(
-    agent=agent,
+VoiceApp(
+    agent,
     vad=VADConfig(backend="silero"),
     noise_reduction=NoiseReducerConfig(backend="rnnoise", fallback_policy="error"),
 )
@@ -291,8 +293,8 @@ Silero comes with the `quickstart` extra, and RNNoise with `--extra rnnoise`. Th
 [install guide](../../install.md) lists the rest, and the
 [EasyConfig reference](../../reference/easyconfig.md) lists every field.
 
-In the source, `turn_manager.py` makes the decisions in this chapter, `smart_turn/` runs
-the model, and `session/_cancel_orchestrator.py` stops everything after an interruption.
+In the source, `session/turn_manager.py` makes the decisions in this chapter, `smart_turn/` runs
+the model, and `session/_session.py` stops everything after an interruption.
 
 Continue with [the exercises](./EXERCISES.md).
 

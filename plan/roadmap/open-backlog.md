@@ -5,14 +5,14 @@ Date: 2026-08-03. Every evidence line below was re-verified against the working
 tree at `958b0c18` by reading the cited file, grepping the cited symbol, or
 executing the cited expression. Claims that could not be confirmed are marked.
 
-This is the single consolidated queue for work **outside** the bug-resistant
-refactor program. That program has its own backlog in
-[2026-08-02-bug-resistant-refactor-plan.md](2026-08-02-bug-resistant-refactor-plan.md);
-separable feature work lives in [../peripherals/README.md](../peripherals/README.md).
+This is the main queue. Separable feature work lives in
+[../peripherals/README.md](../peripherals/README.md). The bug-resistant
+refactor program that some items cite as `WS…` is archived:
+[../archive/2026-08-02-bug-resistant-refactor-plan.md](../archive/2026-08-02-bug-resistant-refactor-plan.md).
 Items here are not tier-gated and can be picked up independently, but several
 carry a stated sequencing constraint — honour it.
 
-Nothing in `../archive/` or `../critique/` is a queue. Where an item originated
+Nothing in `../archive/` is a queue. Where an item originated
 there, the origin is cited so the rationale can be read, not re-executed.
 
 2026-09-05 addition: [§8](#8-next-level-developer-experience) sequences the next
@@ -23,13 +23,6 @@ work. This addition does not reclassify old findings as still open.
 ---
 
 ## 1. Security and privacy, now
-
-The highest-severity live leak is **not** in this file: WS5.2 in the refactor
-plan covers `WebTransportTransportConfig.auth_token`
-(`src/easycat/transports/webtransport.py:372` declares
-`auth_token: str | None = None` with no `repr=False`, against ~60 `repr=False`
-sites elsewhere in `src/`). It is marked "immediately, independent of the peer
-decision". Do that first.
 
 ### 1.1 Harden `journal promote` against committing production data
 
@@ -102,7 +95,7 @@ pointless until the runtime can select a drain mode.
 `src/easycat/session/interruption.py:59-61` swallows every exception into
 `logger.debug` and returns `False` — the user gets no journal record and no
 diagnostic. No `shallow` reference exists anywhere in `src/easycat/cli/`, so
-`doctor` cannot warn either. Work: a `ControlSignalRecord` on downgrade plus a
+`doctor` cannot warn either. Work: a `CONTROL` journal record on downgrade plus a
 doctor warning.
 
 ### 2.4 A real MCP round-trip test
@@ -158,7 +151,7 @@ is even allowed to contain.
 
 ## 4. Critique residue (API-DX and packaging)
 
-From [../critique/2026-07-26-full-critique.md](../critique/2026-07-26-full-critique.md).
+From [../archive/2026-07-26-full-critique.md](../archive/2026-07-26-full-critique.md).
 Nineteen of its twenty HIGH findings are closed; these are the survivors, each
 re-verified today.
 
@@ -172,7 +165,7 @@ re-verified today.
 | 4.6 | ONNX weights ship in the base wheel | `pyproject.toml:203-204` source-excludes `plan`/`plan/**` but not `src/easycat/models`, which holds `silero_vad.onnx` (2.3 MB), `smart-turn-v3.2-cpu.onnx` (8.3 MB), and `funasr_fsmn_vad/model.onnx` (1.7 MB) in a 13 MB tree — measured with `du`, regardless of extras. |
 | 4.7 | No bridge capability matrix | `ls docs/extending/` → `README.md`, `agent-bridge.md`, `stt.md`, `transport.md`, `tts.md`, `vad.md`. None documents how the six bridges differ on tool visibility, structured output, or tool-call identity, so users cannot choose on evidence. |
 | 4.8 | The release path has never run | `git tag` is empty and `pyproject.toml` is at `0.1.0`, so `release.yml`, `release-validation.yml`, and `scripts/check_release_tag.py` have never executed against a real tag. This also moots the "missing migration guide" cross-referenced from four retired workstream files: there is no released version to migrate from. |
-| 4.9 | `src/easycat/validation` ships to users | 5,541 LOC (`find … \| xargs wc -l`), absent from the `pyproject.toml` source-exclude list. `validation/provider_reports.py:122` hard-codes `live_pytest_target="tests/stt/test_stt_openai.py::test_live_openai_stt"` and the lane shells out to `uv run pytest` in an installed user's cwd. |
+| 4.9 | Closed. | The wheel no longer contains `src/easycat/validation`. The lanes are `pytest` markers and `just` recipes. |
 | 4.10 | The bind guard is not a primitive | `src/easycat/transports/webrtc.py:301` and `src/easycat/transports/twilio_media.py:1212` each hand-roll `is_loopback_host`; `enforce_bind_guard` appears only in `server/{webrtc_routes,websocket,voice_server,auth}.py` and `transports/webtransport.py`. A new transport can still open a socket without passing the check. **Overlaps WS5.1** — reconcile, do not execute blind. |
 | 4.11 | No audio-path benchmark | `perf/` holds 14 benches; none references `resample`. soxr is a base dependency and spectral alias tests exist, so only the benchmark half of the T2 fix is untouched. |
 | 4.12 | No published latency numbers | **Narrowed after verification.** `docs/latency.md:61-105` already carries the comparison method, dispatch boundaries, the runnable `perf/bench_framework_latency.py` command, and explicit positioning against LiveKit Agents and Pipecat. The survey's "no comparative positioning" claim is false. Only committed result numbers are missing. |
@@ -202,9 +195,8 @@ the slice before starting so the work is not done twice or in conflict.
 | # | Item | Verified evidence | Cross-reference |
 |---|---|---|---|
 | 5.1 | Shared `ConnectionPolicy` for transports (origin, path, token, max payload, compression, ping/close timeouts) | `grep -rn ConnectionPolicy src/` → zero hits | Overlaps WS5.1 `authorized_bind` and item 4.10 |
-| 5.2 | `record_schema_version` on `JournalRecord`; promote control-signal fields to first-class record fields | `grep -rn record_schema_version src/` → zero hits | The journal is the declared single source of truth for observability, so an unversioned record schema is a durability gap |
+| 5.2 | `record_schema_version` on `JournalRecord` | `grep -rn record_schema_version src/` → zero hits | The journal is the declared single source of truth for observability, so an unversioned record schema is a durability gap |
 | 5.3 | Shared `JournalSlice` helper; collapse parallel journal serialization into one module | `grep -rn 'class JournalSlice' src/` → zero hits; `src/easycat/runtime/serialization.py` does not exist. `JournalView` and `RunBundle` still slice independently | Touches the same code as 1.1 and 1.2 |
-| 5.4 | Reduce stage boilerplate — eight handwritten wrappers repeating `snapshot_state`/`execute`/`handle_upstream`/`replay` | `cat src/easycat/stages/*.py \| wc -l` = **2,853** against the audit's 1,573; the cost grew 81% since it was flagged. `stages/base.py` alone is 793 lines. Includes removing or inlining `src/easycat/runtime/nondeterministic.py`, which still exists | Overlaps WS3 |
 | 5.5 | Unify `easycat.debug` and `easycat.debugger` into one product namespace | No `src/easycat/inspect` module or package exists; both namespaces remain, with low-level code mixed into the user-facing surface | — |
 | 5.6 | Normalize public provider config field names: `model_id` → `model`, `ws_url` → `base_url` | `model_id` at `tts/elevenlabs_tts.py:82` and `tts/cartesia_tts.py:55`; `ws_url` at `stt/openai_realtime_provider.py:78` and `stt/elevenlabs_provider.py:68`. The `MODEL_FIELD` workaround in the TTS factory can be deleted once done | Breaking change; sequence with 4.8 |
 | 5.7 | Shared `EventTranslator` base; PydanticAI tool deltas must retain tool names | `grep -rn 'class .*EventTranslator' src/` → zero hits. Interleaved tool-call journals stay unreadable without pending-call tracking | — |
@@ -215,54 +207,30 @@ the slice before starting so the work is not done twice or in conflict.
 
 ---
 
-## 6. Validation and guard residue
+## 6. Test-coverage residue
 
-### 6.1 Close the provider-surface cassette gap and build the schema registry
+### 6.1 Close the provider-surface cassette gap
 
 `tests/contracts/provider_surface_matrix.py` has exactly **3** rows at
 `cassette_status="required"` against **22** at `"deferred"`, and
 `tests/cassettes` holds exactly 3 files
 (`http/openai-stt.json`, `sse/remote-responses-api.json`,
-`ws/openai-realtime-stt.json`). `tests/contracts/schema_fingerprints.py` is a
-comparison helper, not a provider-keyed registry — every rule is constructed
-inline in the test file. The cassette JSON format and the schema-registry design
-travel with this item; they were carried out of the retired validation reference
-and now sit alongside the shipped vocabulary in
-[../../docs/reference/validation-vocabulary.md](../../docs/reference/validation-vocabulary.md).
+`ws/openai-realtime-stt.json`). [../../CONTRIBUTING.md](../../CONTRIBUTING.md)
+describes how to refresh one.
 
 ### 6.2 Automate browser-driven WebRTC validation
 
 Zero `playwright`/`puppeteer`/`selenium` references across `pyproject.toml`,
 `.github/`, `scripts/`, and `tests/`. The consuming half exists and is unfed: the
-stats env var at `validation/_slice_runner.py:271` and the artifact path at
-`transports/_webrtc_stats.py:77`. The WebRTC stats capture protocol is the spec
-for the missing driver.
+artifact path at `transports/_webrtc_stats.py:77`. The WebRTC stats capture
+protocol is the spec for the missing driver.
 
-### 6.3 Make `release-validation.yml` call `easycat validate release`
+### 6.3 to 6.5 Closed
 
-`release-validation.yml:130,138,152,161` invoke `quick`, `stress`, `live`, and
-`latency` individually and never call `validate release`, while
-`src/easycat/validation/_release_runner.py:40` defines
-`RELEASE_SLICES = ("quick", "guard", "stress", "contracts")`. The workflow
-therefore silently skips the **guard** and **contracts** gates. Two
-implementations of one gate that can drift — collapse to one.
-
-### 6.4 Resolve Open Decision 6: should `easycat validate unit` exist?
-
-No `unit` command exists in `src/easycat/cli/validate.py`, which ships
-`quick`/`socket`/`stress`/`contracts`/`latency`/`live`/`release`/`report`. The
-other five open decisions in the retired validation reference are all resolved in
-code; this is the only survivor. The deliverable is a decision, not necessarily a
-command.
-
-### 6.5 Make `tests/cli/test_json_schema.py` walk the command registry
-
-The file is **32** hand-written per-command test functions with zero iteration
-over the Typer command registry (`grep -c 'registered_commands\|for cmd in'` → 0).
-Adding a `--json` command therefore produces no envelope assertion and nothing
-fails. Origin: TEST-5 in
-[../archive/neo-plan-review.md](../archive/neo-plan-review.md), recorded nowhere
-else in the repo.
+6.3 and 6.4 were about the `easycat validate` command, which is gone: each job in
+`.github/workflows/release-validation.yml` runs plain commands. 6.5 is
+`test_every_json_command_has_an_envelope_assertion` in
+`tests/cli/test_json_schema.py`.
 
 ### 6.6 Guard source and docs citations of `plan/` filenames
 
@@ -306,21 +274,20 @@ slices: shared configuration resolution, selected-app diagnostics, tests of the
 generated application, narrower session interfaces, portable failure-to-test
 workflows, the external provider journey, and contributor feedback.
 
-Start with DX1–DX3. The plan supplies source evidence, dependencies, PR
+DX1–DX3 landed. The plan supplies source evidence, dependencies, PR
 boundaries, acceptance criteria, compatibility constraints, and focused checks.
-Its references to sections 1–6 and the bug-resistant program schedule existing
-work under its original owner; they do not replace those specifications or
-bypass their structural prerequisites. Keep this entry as the intake route
+Its references to sections 1–6 schedule existing work under its original
+owner; they do not replace those specifications. Keep this entry as the intake route
 and update delivery status in the linked plan.
 
 ## Where the rest went
 
 | Looking for | Now in |
 |---|---|
-| The active refactor slices and structural prerequisites | [2026-08-02-bug-resistant-refactor-plan.md](2026-08-02-bug-resistant-refactor-plan.md) |
+| The bug-resistant refactor slices | [../archive/2026-08-02-bug-resistant-refactor-plan.md](../archive/2026-08-02-bug-resistant-refactor-plan.md) |
 | The peer-set decision and its twelve obligation rows | [2026-08-03-peer-set-adr.md](2026-08-03-peer-set-adr.md) |
-| Outcome-observation definitions and the frozen cohorts | [../metrics/README.md](../metrics/README.md) and [../metrics/refactor-families.json](../metrics/refactor-families.json) |
+| Outcome-observation definitions and the frozen cohorts | [../archive/metrics/README.md](../archive/metrics/README.md) and [../archive/metrics/refactor-families.json](../archive/metrics/refactor-families.json) |
 | Separable feature work (mu-law, Smart Turn, evals UI, CLI flags) | [../peripherals/README.md](../peripherals/README.md) |
 | Per-platform deployment runbooks | [../peripherals/peripheral-deployment.md](../peripherals/peripheral-deployment.md) |
-| The 2026-07-26 audit in full, including [T5 on the meta-layer](../critique/2026-07-26-full-critique.md#t5-—-the-meta-layer-became-a-second-product-competing-for-the-same-maintenance-budget) | [../critique/2026-07-26-full-critique.md](../critique/2026-07-26-full-critique.md) |
+| The 2026-07-26 audit in full, including [T5 on the meta-layer](../archive/2026-07-26-full-critique.md#t5-—-the-meta-layer-became-a-second-product-competing-for-the-same-maintenance-budget) | [../archive/2026-07-26-full-critique.md](../archive/2026-07-26-full-critique.md) |
 | Why a retired plan said what it said | [../archive/](../archive/) — historical only, never a queue |

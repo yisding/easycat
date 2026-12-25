@@ -46,12 +46,11 @@ environment/check rows.
 Change it when another process owns that port, and keep `TWILIO_STREAM_URL`
 pointing at the public tunnel for the same listener.
 
-The generated `/twiml` route adds a signed, one-time stream token and the
+The generated `/twiml` route adds a one-time stream token and the
 WebSocket transport consumes it during Twilio's `start` event. The built-in
 token store is in-memory and fits a single app process; for multiple workers or
 replicas, route TwiML and WebSocket traffic to the same process or replace the
-validator with shared storage. `TWILIO_STREAM_TOKEN_SECRET` optionally pins the
-signing secret for the local store.
+validator with shared storage.
 
 For local testing, expose the WebSocket port with a tunnel such as ngrok and
 point `TWILIO_STREAM_URL` at the public `wss://` forwarding URL. The `/twiml`
@@ -122,20 +121,11 @@ uv run pytest
   turns, or replayable debug bundles beyond `run(...)`, follow the
   from-EasyConfig-to-Session guide:
   <https://github.com/yisding/easycat/blob/main/docs/from-easyconfig-to-session.md>.
-- **Explore docs and routes:** run `uv run easycat docs` to find learning,
-  maintenance, validation, and operations routes. Use
-  `uv run easycat docs --audience app-builders` to narrow the map to
-  app-building routes; add `--json`
-  (`uv run easycat docs --audience app-builders --json`,
-  `uv run easycat docs --json`) when automation needs the route map with
-  command hints and audience labels.
+- **Read the docs:** <https://yisding.github.io/easycat/>.
   If this is not the right starter, run `uv run easycat init --list-templates`; use
   `uv run easycat init --list-templates --json` when automation needs the
   template catalog. Replace uppercase or angle-bracket placeholders such as
   `PATH` or `<session_id>` before running those hints.
   Coding agent? Use this generated project's `AGENTS.md` for local coding
-  rules; use EasyCat's
-  [llms.txt](https://github.com/yisding/easycat/blob/main/llms.txt) for
-  machine-readable docs route discovery or run
-  `uv run easycat explain json-schema` for the JSON envelope and field
-  contract.
+  rules, and `uv run easycat explain json-schema` for the JSON envelope and
+  field contract.

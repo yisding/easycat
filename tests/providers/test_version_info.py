@@ -2,16 +2,16 @@
 
 from __future__ import annotations
 
-from easycat._provider_helpers import get_package_version
+from easycat._internal.extras import get_package_version
 from easycat.stt.base import STTBase
-from easycat.stt.deepgram_provider import DeepgramSTT, DeepgramSTTConfig
-from easycat.stt.elevenlabs_provider import ElevenLabsSTT, ElevenLabsSTTConfig
-from easycat.stt.openai_provider import OpenAISTT, OpenAISTTConfig
-from easycat.stt.openai_realtime_provider import OpenAIRealtimeSTT, OpenAIRealtimeSTTConfig
-from easycat.transports._base import AudioQueueMixin, make_version_info
+from easycat.stt.deepgram import DeepgramSTT, DeepgramSTTConfig
+from easycat.stt.elevenlabs import ElevenLabsSTT, ElevenLabsSTTConfig
+from easycat.stt.openai import OpenAISTT, OpenAISTTConfig
+from easycat.stt.openai_realtime import OpenAIRealtimeSTT, OpenAIRealtimeSTTConfig
+from easycat.transports.base import AudioQueueMixin, make_version_info
 from easycat.transports.local import LocalTransport
-from easycat.transports.telnyx_media import TelnyxConnectionTransport, TelnyxTransport
-from easycat.transports.twilio_media import TwilioConnectionTransport, TwilioTransport
+from easycat.transports.telnyx import TelnyxConnectionTransport, TelnyxTransport
+from easycat.transports.twilio import TwilioConnectionTransport, TwilioTransport
 from easycat.transports.webrtc import WebRTCTransport
 from easycat.transports.websocket import WebSocketConnectionTransport, WebSocketTransport
 from easycat.transports.webtransport import (
@@ -19,9 +19,9 @@ from easycat.transports.webtransport import (
     WebTransportTransport,
 )
 from easycat.tts.base import TTSBase
-from easycat.tts.deepgram_tts import DeepgramTTS, DeepgramTTSConfig
-from easycat.tts.elevenlabs_tts import ElevenLabsTTS, ElevenLabsTTSConfig
-from easycat.tts.openai_tts import OpenAITTS, OpenAITTSConfig
+from easycat.tts.deepgram import DeepgramTTS, DeepgramTTSConfig
+from easycat.tts.elevenlabs import ElevenLabsTTS, ElevenLabsTTSConfig
+from easycat.tts.openai import OpenAITTS, OpenAITTSConfig
 
 EXPECTED_KEYS = {"provider", "model", "api_version", "sdk_version"}
 
@@ -30,10 +30,12 @@ class TestBaseClassesHaveVersionInfo:
     def test_stt_base(self):
         info = STTBase().version_info()
         assert set(info.keys()) == EXPECTED_KEYS
+        assert info["provider"] == "STTBase"
 
     def test_tts_base(self):
         info = TTSBase().version_info()
         assert set(info.keys()) == EXPECTED_KEYS
+        assert info["provider"] == "TTSBase"
 
     def test_transport_base(self):
         # AudioQueueMixin isn't instantiated directly, but check the method exists.
@@ -152,7 +154,7 @@ class TestTransportVersionInfo:
 
 
 class TestVersionInfoHelpers:
-    """Unit coverage for the shared ``_base`` version helpers."""
+    """Unit coverage for the shared ``base`` version helpers."""
 
     def test_sdk_version_unknown_for_missing_package(self):
         assert get_package_version("definitely-not-a-real-pkg") == "unknown"

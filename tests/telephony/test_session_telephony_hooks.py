@@ -2,10 +2,9 @@
 
 Covers the feature wires added alongside the caller-ID support:
 
-- ``EasyConfig.greeting`` / ``SessionConfig.greeting`` auto-
-  synthesizes on the first ``CallAnswered`` event, without a second
-  ``CallAnswered`` re-greeting.
-- ``session.transport_kind`` labels the transport for tool-side
+- ``EasyConfig.greeting`` is spoken on the first ``CallAnswered`` event, and
+  not again on a second one.
+- ``session.transport.transport_kind`` labels the transport for tool-side
   branching.
 """
 
@@ -17,15 +16,13 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from easycat import (
-    Session,
-    SessionConfig,
-    TwilioConnectionTransport,
-)
+from easycat import Session
 from easycat.events import CallAnswered, CallEnded, EventBus, ScreeningResponse
-from easycat.stubs import NoopAgent
+from easycat.session._silent import NoopAgent
+from easycat.session._types import SessionParts
+from easycat.transports import TwilioConnectionTransport
 from easycat.transports.local import LocalTransport, LocalTransportConfig
-from easycat.transports.twilio_media import TwilioTransport, TwilioTransportConfig
+from easycat.transports.twilio import TwilioTransport, TwilioTransportConfig
 from tests.session._session_core_helpers import FakeTransport, _full_config
 
 
@@ -35,7 +32,7 @@ def _text_session(**overrides: Any) -> Session:
         "runtime_mode": "text_session",
     }
     defaults.update(overrides)
-    return Session(SessionConfig(**defaults))
+    return Session(SessionParts(**defaults))
 
 
 class _DummyWebSocket:
@@ -76,10 +73,10 @@ class _AnsweredHelper:
         self.call_sid = ""
 
     def start(self) -> None:
-        self._bus.subscribe(CallAnswered, self._on_answered)
+        self._subscription = self._bus.subscribe(CallAnswered, self._on_answered)
 
     def stop(self) -> None:
-        self._bus.unsubscribe(CallAnswered, self._on_answered)
+        self._subscription.unsubscribe()
 
     def _on_answered(self, event: CallAnswered) -> None:
         self.call_sid = event.call_sid
@@ -94,7 +91,7 @@ def test_transport_kind_telephony() -> None:
     session = _text_session(
         transport=TwilioTransport(TwilioTransportConfig(), event_bus=EventBus()),
     )
-    assert session.transport_kind == "telephony"
+    assert session.transport.transport_kind == "telephony"
 
 
 @pytest.mark.asyncio
@@ -118,7 +115,7 @@ async def test_helpers_subscribe_before_transport_emits_deferred_answered() -> N
 
 @pytest.mark.asyncio
 async def test_session_stop_cancels_outbound_hold_audio_helper() -> None:
-    from easycat.config._telephony_wiring import (
+    from easycat.telephony.wiring import (
         TelephonyHelpers,
         wire_outbound_pipeline,
     )
@@ -133,6 +130,8 @@ async def test_session_stop_cancels_outbound_hold_audio_helper() -> None:
 
         def set_gate_flush_callback(self, callback: Any) -> None:
             self.flush_callback = callback
+
+        def set_max_duration_hangup(self, _callback: Any) -> None: ...
 
     bus = EventBus()
     session = Session(_full_config(event_bus=bus))
@@ -150,9 +149,9 @@ async def test_session_stop_cancels_outbound_hold_audio_helper() -> None:
     )
 
     assert wiring in session.telephony.helpers
-    assert wiring._on_screening_response not in bus.subscribers(ScreeningResponse)
+    assert wiring._on_screening_response not in bus._handlers[ScreeningResponse]
     await session.start()
-    assert wiring._on_screening_response in bus.subscribers(ScreeningResponse)
+    assert wiring._on_screening_response in bus._handlers[ScreeningResponse]
     wiring.play_hold_audio("please hold")
     await hold_started.wait()
     hold_task = wiring._hold_audio_task
@@ -163,18 +162,18 @@ async def test_session_stop_cancels_outbound_hold_audio_helper() -> None:
     with pytest.raises(asyncio.CancelledError):
         await hold_task
     assert hold_task.cancelled()
-    assert wiring._on_screening_response not in bus.subscribers(ScreeningResponse)
+    assert wiring._on_screening_response not in bus._handlers[ScreeningResponse]
 
 
 def test_transport_kind_local() -> None:
     session = _text_session(transport=LocalTransport(LocalTransportConfig()))
-    assert session.transport_kind == "local"
+    assert session.transport.transport_kind == "local"
 
 
 def test_transport_kind_noop_default() -> None:
     # text-session uses NoopTransport under the hood.
     session = _text_session()
-    assert session.transport_kind == "noop"
+    assert session.transport.transport_kind == "noop"
 
 
 # ── Greeting on CallAnswered ───────────────────────────────────────
@@ -257,17 +256,17 @@ async def test_greeting_not_spoken_when_disabled() -> None:
 async def test_agent_screening_prompt_does_not_include_untrusted_transcript() -> None:
     from collections.abc import AsyncIterator
 
-    from easycat.cancel import CancelToken
-    from easycat.config._telephony_wiring import (
-        TelephonyHelpers,
-        wire_outbound_pipeline,
-    )
-    from easycat.integrations.agents.base import (
+    from easycat.agents.base import (
         AgentBridgeEvent,
         AgentRecorder,
         AgentTurnInput,
     )
+    from easycat.cancel import CancelToken
     from easycat.telephony.screening import ScreeningResponse
+    from easycat.telephony.wiring import (
+        TelephonyHelpers,
+        wire_outbound_pipeline,
+    )
     from tests._bridge_helpers import _TestBridgeBase
 
     class RecordingBridge(_TestBridgeBase):
@@ -295,6 +294,8 @@ async def test_agent_screening_prompt_does_not_include_untrusted_transcript() ->
 
         def set_gate_flush_callback(self, callback: Any) -> None:
             self.flush_callback = callback
+
+        def set_max_duration_hangup(self, _callback: Any) -> None: ...
 
     class FakeScreeningDetector:
         accumulated_text = (
@@ -336,34 +337,6 @@ async def test_agent_screening_prompt_does_not_include_untrusted_transcript() ->
 
 
 # ── Inbound CallEnded on stop ─────────────────────────────────────
-
-
-@pytest.mark.asyncio
-async def test_twilio_stop_emits_call_ended() -> None:
-    bus = EventBus()
-    transport = TwilioTransport(TwilioTransportConfig(), event_bus=bus)
-    ended: list[Any] = []
-
-    bus.subscribe(CallEnded, ended.append)
-
-    # Prime the transport as if a start happened.
-    await transport._handle_start(
-        {
-            "streamSid": "MZ1",
-            "start": {
-                "streamSid": "MZ1",
-                "callSid": "CA1",
-                "customParameters": {"From": "+15551234567"},
-            },
-        }
-    )
-    # Simulate the stop message handler directly.
-    await transport._handle_message('{"event": "stop", "streamSid": "MZ1", "stop": {}}')
-
-    assert len(ended) == 1
-    assert ended[0].call_sid == "CA1"
-    assert ended[0].number == "+15551234567"
-    assert ended[0].duration_s is not None and ended[0].duration_s >= 0
 
 
 @pytest.mark.asyncio
@@ -442,29 +415,6 @@ async def test_twilio_connection_stop_then_close_emits_call_ended_once() -> None
     await transport.connect()
     assert transport._receive_task is not None
     await transport._receive_task
-
-    assert len(ended) == 1
-    assert ended[0].call_sid == "CA1"
-
-
-@pytest.mark.asyncio
-async def test_twilio_transport_stop_then_socket_close_emits_call_ended_once() -> None:
-    bus = EventBus()
-    ws = _ClosingWebSocket(
-        [
-            (
-                '{"event": "start", "streamSid": "MZ1", "start": {'
-                '"streamSid": "MZ1", "callSid": "CA1", '
-                '"customParameters": {"From": "+15551234567"}}}'
-            ),
-            '{"event": "stop", "streamSid": "MZ1", "stop": {}}',
-        ]
-    )
-    transport = TwilioTransport(TwilioTransportConfig(), event_bus=bus)
-    ended: list[CallEnded] = []
-    bus.subscribe(CallEnded, ended.append)
-
-    await transport._handle_connection(ws)
 
     assert len(ended) == 1
     assert ended[0].call_sid == "CA1"

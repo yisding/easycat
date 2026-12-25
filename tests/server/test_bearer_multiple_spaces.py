@@ -9,7 +9,7 @@ Both bearer parsers in EasyCat split the header with ``partition(" ")`` and
 keep everything after the first space as the credential, so the extra space
 becomes part of the compared value and a correct token is rejected:
 
-- :class:`easycat.server.auth.BearerTokenAuth` (WebSocket, WebRTC,
+- :class:`easycat._internal.auth.BearerTokenAuth` (WebSocket, WebRTC,
   WebTransport, and the server routes) reports it as ``"invalid"``.
 - :func:`easycat.telephony.bearer_token_matches` (the Twilio call API) returns
   ``False``.
@@ -22,7 +22,7 @@ from __future__ import annotations
 
 import pytest
 
-from easycat.server.auth import (
+from easycat._internal.auth import (
     BearerTokenAuth,
     from_aiohttp_request,
     from_h3_headers,

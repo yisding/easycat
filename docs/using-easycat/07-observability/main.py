@@ -28,15 +28,17 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, cast
 
-from easycat import (
-    PCM16_MONO_16K,
-    AudioChunk,
-    RunBundle,
-    create_session,
-    create_text_session,
+from easycat import AudioChunk, RunBundle
+from easycat.audio import PCM16_MONO_16K
+from easycat.config import create_session, create_text_session
+from easycat.events import BotStoppedSpeaking, Error
+from easycat.session.turn_manager import TurnTakingConfig
+from easycat.testing.scripted import (
+    ScriptedTransport,
+    ScriptedTTS,
+    ScriptedVAD,
+    scripted_turn_config,
 )
-from easycat.stubs import ScriptedTransport, ScriptedTTS, ScriptedVAD, scripted_turn_config
-from easycat.turn_manager import TurnManagerConfig
 
 Mode = Literal["incidents", "read", "pair", "record"]
 Variant = Literal["baseline", "candidate"]
@@ -161,11 +163,11 @@ async def record_call(path: Path, call: Call) -> None:
     config.transport = PhoneLine()
     config.vad = ScriptedVAD(start_chunk=1, stop_chunk=50)
     config.tts = Voice([tone()] * 50)
-    config.turn_taking = TurnManagerConfig()  # the normal wait: 500 ms of silence
+    config.turn_taking = TurnTakingConfig()  # the normal wait: 500 ms of silence
 
     session = create_session(config)
     over = asyncio.Event()
-    session.on(bot_stopped_speaking=over.set, error=lambda _exc, _stage: over.set())
+    session.on((BotStoppedSpeaking, Error), lambda _event: over.set())
     async with session:
         await asyncio.wait_for(over.wait(), timeout=15)
     session.export_debug_bundle(str(path), overwrite=True)

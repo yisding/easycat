@@ -2,8 +2,8 @@
 
 EasyCat's test suite is part of its architecture. Unit tests protect local
 algorithms, contract suites protect extension semantics, integration tests
-protect collaborator ordering, documentation guards protect maintained
-routes, and validation lanes choose an evidence set for a kind of change.
+protect collaborator ordering, and documentation tests keep reference pages
+and links in step with the code.
 Running “some tests” is not proof unless those tests cover the changed
 contract.
 
@@ -14,7 +14,7 @@ From the repository root:
 ```bash
 uv sync --group dev
 just
-just validate-quick
+just test-fast
 ```
 
 `uv` owns the environment and lockfile behavior. `just` recipes are the
@@ -26,8 +26,8 @@ tools:
 
 ```bash
 uv sync --group dev --extra openai
-uv sync --group dev --extra webrtc
-uv sync --group dev --extra telephony
+uv sync --group dev --extra browser
+uv sync --group dev --extra twilio
 ```
 
 Run `uv run easycat doctor` before credentialed examples. If keys are in a
@@ -60,7 +60,7 @@ Useful searches:
 rg "class TurnManager|def on_vad_event" src/easycat tests
 rg "STT_FINAL_RECORD_NAME|stt_final" src/easycat tests docs
 rg "register_stt_provider|ProviderSpec" src/easycat tests
-rg "PUBLIC_API_SNAPSHOT|LAZY_EXPORTS" src/easycat tests docs
+rg "PUBLIC_API_SNAPSHOT|lazy_exports" src/easycat tests docs
 ```
 
 Do not begin with a global replacement. Read the owner, then its immediate
@@ -76,15 +76,15 @@ flowchart TD
     SESSION["session/"]
     PROVIDERS["stt/ tts/ vad/"]
     TRANSPORTS["transports/ server/ telephony/"]
-    RUNTIME["runtime/ debug/ debugger/"]
-    AGENTS["integrations/agents/"]
+    RUNTIME["journal/ bundles/ debugger/"]
+    AGENTS["agents/"]
 
     TESTS["tests"]
-    TS["session/ turns/ integration/"]
+    TS["session/ integration/"]
     TP["stt/ tts/ vad/ providers/ contracts/"]
-    TT["transports/ server/ telephony/ websocket/"]
-    TR["runtime/ debug/ debugger/ observability/ cli/"]
-    TA["integrations/agents/ contracts/"]
+    TT["transports/ server/ telephony/"]
+    TR["journal/ bundles/ debugger/ observability/ cli/"]
+    TA["agents/ contracts/"]
 
     SRC --> SESSION --> TS
     SRC --> PROVIDERS --> TP
@@ -96,11 +96,12 @@ flowchart TD
 Some behavior belongs at a boundary rather than in one mirrored directory:
 
 - full turns and failure paths live in `tests/integration/`;
-- turn state policy lives in `tests/turns/`;
+- turn state policy lives in `tests/session/test_turn_manager.py`;
 - public import contracts live in `tests/test_public_api.py`;
 - provider/bridge semantics live in `tests/contracts/`;
-- prose and route guards live in `tests/docs/` and other guard modules; and
-- generated teaching/feature ladders have dedicated suites.
+- reference pages and links are checked in `tests/docs/` and
+  `tests/test_markdown_links.py`; and
+- the teaching and feature ladders have dedicated suites.
 
 ## 8.4 The Evidence Ladder
 
@@ -112,18 +113,17 @@ flowchart TD
     COLLAB["collaborator test\nfake providers + ordering"]
     CONTRACT["offline contract/cassette"]
     INTEGRATION["local integration\nfull pipeline or sockets"]
-    VALIDATE["validation lane"]
     LIVE["explicit live canary"]
 
-    UNIT --> COLLAB --> CONTRACT --> INTEGRATION --> VALIDATE --> LIVE
+    UNIT --> COLLAB --> CONTRACT --> INTEGRATION --> LIVE
 ```
 
 Not every change needs the top rung. A sentence-splitting fix needs focused
-streaming tests and quick validation, not a paid provider call. A provider
+streaming tests, not a paid provider call. A provider
 wire-protocol change needs unit/cassette/contract evidence and likely a
 separate live canary.
 
-For agent logic, [`easycat.debug.testing`](../../src/easycat/debug/testing.py)
+For agent logic, [`easycat.testing`](../../src/easycat/testing/turns.py)
 provides a similar product-level ladder:
 
 1. load a checked-in bundle and assert records;
@@ -146,15 +146,11 @@ Markers are strict and defined in
 | `contract` | provider/protocol/bridge contract |
 | `latency` | latency measurement/SLO |
 | `stress` | load, soak, saturation |
-| `release` | installed-wheel release gate |
 | `slow` | intentionally long |
-| `flaky` | quarantined with issue, owner, and review date |
-| `guard` | prose/generated/docs overlay, not product runtime |
 | `allow_task_leak` | explicit exceptional async-task policy |
 
-Provider-scoped contract/live/latency tests must carry both a provider marker
-and a surface marker. [`tests/_marker_lint.py`](../../tests/_marker_lint.py)
-enforces the matrix at collection time.
+Give provider-scoped contract, live and latency tests both a provider marker
+and a surface marker. The nightly live jobs select tests by those markers.
 
 `integration_live`, `integration_external`, and `serial` are excluded from
 bare pytest. The full `just test` recipe adds the serial slice back without
@@ -208,7 +204,7 @@ During implementation:
 
 ```bash
 uv run pytest tests/session/test_audio_router.py
-uv run pytest tests/turns/test_turn_manager.py::test_vad_stop_transitions_to_user_paused
+uv run pytest tests/session/test_turn_manager.py::test_vad_stop_transitions_to_user_paused
 uv run ruff check .
 uv run ruff format --check .
 ```
@@ -226,118 +222,46 @@ just typecheck
 ```
 
 The full recipe uses `--dist loadscope` because it includes socket tests. The
-fast and quick recipes exclude those tests and use `--dist load` so large
+fast recipe excludes those tests and uses `--dist load` so large
 modules can be balanced across workers. `-n auto` is capped at eight workers
 unless `PYTEST_XDIST_AUTO_NUM_WORKERS` is set. Follow the canonical recipe in
 the `justfile`; tests that need fixed ports belong in the serial socket lane,
 and direct-fork tests use the dedicated `serial` marker.
 
-## 8.8 Validation Lanes
+## 8.8 Which Tests to Run
 
-Validation lanes are change-shaped:
-
-| Changed surface | Primary lane |
+| Changed surface | Command |
 | --- | --- |
-| most deterministic code/docs/CLI | `uv run easycat validate quick` |
-| WebSocket/WebRTC/local sockets | `uv run easycat validate socket` |
-| provider/bridge protocols and cassettes | `uv run easycat validate contracts` |
-| queues, saturation, reliability | `uv run easycat validate stress` |
-| live timing | `uv run easycat validate latency --smoke` |
-| live provider behavior | `uv run easycat validate live --provider openai` |
-| packaging/release | `uv run easycat validate release` |
+| most code, docs, and the CLI | `just test-fast` |
+| WebSocket, WebRTC, and other local sockets | `just test-socket` |
+| provider/bridge protocols and cassettes | `just test-contracts` |
+| queues, saturation, reliability | `uv run pytest -m stress` |
+| live provider behavior and timing | `just test-live` |
 
-```mermaid
-flowchart LR
-    CHANGE["change"]
-    SELECT["select lane by contract"]
-    RUN["run"]
-    REPORT[".easycat/validation/runs/<id>/report.json"]
-    INSPECT["easycat validate report"]
-
-    CHANGE --> SELECT --> RUN --> REPORT --> INSPECT
-```
-
-Every lane writes a report. JSON variants use the standard CLI envelope:
-
-```bash
-uv run easycat validate quick --json
-uv run easycat validate report .easycat/validation/latest.json --json
-```
-
-The workflow and exact marker selections are maintained in
-[`docs/validation.md`](../validation.md), not in copied scripts.
+CI runs the same recipes. `just check` runs everything that needs no
+credentials.
 
 ## 8.9 Documentation as a Maintained Surface
 
-The documentation route registry lives in
-[`cli/docs.py`](../../src/easycat/cli/docs.py). It powers:
-
-- `easycat docs`;
-- audience-filtered human and JSON output;
-- `easycat explain json-schema` for the standard machine-readable envelope;
-- [`llms.txt`](../../llms.txt); and
-- [`llms-full.txt`](../../llms-full.txt).
-
-```mermaid
-flowchart LR
-    ROUTES["one docs route table"]
-    CLI["easycat docs"]
-    JSON["easycat docs --json"]
-    SCRIPT["scripts/regen_llms_txt.py"]
-    SHORT["llms.txt"]
-    FULL["llms-full.txt"]
-
-    ROUTES --> CLI
-    ROUTES --> JSON
-    ROUTES --> SCRIPT --> SHORT
-    SCRIPT --> FULL
-```
-
-The field contract for the JSON envelopes behind `easycat docs --json` is
-documented by `uv run easycat explain json-schema`.
-
-After editing the route map:
-
-```bash
-uv run python scripts/regen_llms_txt.py
-uv run python scripts/regen_llms_txt.py --check
-just guard-docs
-```
+The navigation lives in [`mkdocs.yml`](../../mkdocs.yml), and
+[`llms.txt`](../../llms.txt) is a short hand-written index for language models.
+`just docs` builds the site and fails on warnings.
 
 Local Markdown links and anchors are checked by
 [`tests/test_markdown_links.py`](../../tests/test_markdown_links.py). Generated
 blocks have one source and one regeneration script. Never patch generated
 outputs in isolation.
 
-The guard recipes are generated from the `justfile` by
-`uv run python scripts/regen_guard_commands.py`:
-
-<!-- BEGIN auto:guard-commands format=just-bash -->
-```bash
-just guard-docs          # root onboarding docs, install guidance, docs routes, public API docs, CLI JSON envelopes, and maintained Markdown links and anchors
-just guard-teaching      # teaching ladder chapters, generated README blocks, and learner route hints
-just guard-examples      # examples README, support files, script smoke checks, docs-route hints, and scaffold templates, init flows, catalog output, generated project smoke, and secret/artifact hygiene
-just guard-contributing  # contributor guidance, agent guide contracts, validation state, and route hints
-just guard-validation    # validation workflow docs, validation reference docs, and validate CLI behavior
-just guard-contracts     # provider contract docs, offline contract suite, contract kit, and provider wiring matrix
-just guard-ops           # operator docs, deployment guide, observability docs, journal CLI, and durability
-```
-<!-- END auto:guard-commands -->
-
-Use the one that owns the changed surface, then run the appropriate product
-validation lane.
-
 ## 8.10 Public API Work
 
-Top-level exports are data in
-[`_public_api.py`](../../src/easycat/_public_api.py), loaded lazily by
-[`__init__.py`](../../src/easycat/__init__.py), documented in
+Top-level exports are one table in
+[`__init__.py`](../../src/easycat/__init__.py), loaded lazily, documented in
 [`docs/public-api.md`](../public-api.md), and snapshotted in
 [`tests/test_public_api.py`](../../tests/test_public_api.py).
 
 ```mermaid
 flowchart LR
-    REG["LAZY_EXPORTS"]
+    REG["table in easycat/__init__.py"]
     INIT["easycat.__getattr__ / __all__"]
     DOC["public API allowlist docs"]
     TEST["snapshot + lazy-import tests"]
@@ -353,7 +277,7 @@ export requires deprecation and migration even before 1.0 under the accepted
 architecture policy.
 
 Submodule extension surfaces such as `easycat.transports`,
-`easycat.integrations.agents`, and `easycat.testing` are documented contracts
+`easycat.agents`, and `easycat.testing` are documented contracts
 even when their names are not top-level exports.
 
 ## 8.11 Dependencies and Extras
@@ -379,16 +303,16 @@ simple import smoke test will not prove.
 
 | Change | Focused evidence | Broader evidence |
 | --- | --- | --- |
-| turn timing/state | `tests/turns/`, committer/runner tests | quick; stress if saturation-sensitive |
-| audio format/resampling/AEC | `tests/audio/`, router tests | quick; relevant external/live audio lane |
-| bridge behavior | bridge-specific tests + agent contract | contracts |
-| provider adapter | unit + cassette + contract | contracts; explicit live canary |
-| session lifecycle | lifecycle teardown + integration lifecycle | quick; socket if server-connected |
-| server auth/admission | `tests/server/`, transport tests | socket |
-| journal schema/replay | runtime/debug tests | quick; ops guard |
-| public export | public API test + docs | docs guard + quick |
-| docs route | route/docs/link tests + regeneration check | docs guard |
-| package/extras | dependency policy/install tests | release |
+| turn timing/state | `tests/session/test_turn_manager.py`, committer/runner tests | `just test-fast`; stress if saturation-sensitive |
+| audio format/resampling/AEC | `tests/audio/`, router tests | `just test-fast`; relevant external/live tests |
+| bridge behavior | bridge-specific tests + agent contract | `just test-contracts` |
+| provider adapter | unit + cassette + contract | `just test-contracts`; explicit live canary |
+| session lifecycle | lifecycle teardown + integration lifecycle | `just test-fast`; `just test-socket` if server-connected |
+| server auth/admission | `tests/server/`, transport tests | `just test-socket` |
+| journal schema/replay | `tests/journal/`, `tests/bundles/` | `just test-fast` |
+| public export | public API test + docs | `just test-fast` |
+| docs page | `tests/docs/`, link tests | `just docs` |
+| package/extras | dependency policy tests | CI's package and minimum-dependency jobs |
 
 The matrix is a starting point. Inspect what the selected test actually
 asserts before using it as evidence for a broader claim.
@@ -416,9 +340,9 @@ asserts before using it as evidence for a broader claim.
 1. What three artifacts should you locate before editing?
 2. When is a live provider test warranted?
 3. Why does provider/surface marker pairing matter?
-4. Why do the quick and socket lanes use different xdist scheduling policies?
+4. Why do `just test-fast` and `just test-socket` schedule tests differently?
 5. Which files must agree when adding a top-level import?
-6. Why is a green quick lane insufficient for a socket-only bug?
+6. Why is a green `just test-fast` insufficient for a socket-only bug?
 
 Previous: [Chapter 7 — Transports and Production Servers](07-transports-and-production.md).
 Next: [Chapter 9 — Decisions and Pitfalls](09-decisions-and-pitfalls.md).

@@ -19,8 +19,8 @@ differences before your users find them.
 ## Prerequisites
 
 - Python 3.11+ and the app from [chapter 0](../00-first-voice-app/).
-- `uv sync --extra quickstart --extra webrtc --extra telephony --group dev` from the
-  repository root. `webrtc` adds browser mode and `telephony` adds Twilio.
+- `uv sync --extra quickstart --extra browser --extra twilio --group dev` from the
+  repository root. `browser` adds browser mode and `twilio` adds Twilio.
 - `OPENAI_API_KEY`. Check it with `uv run easycat doctor`, or
   `uv run easycat doctor --env-file .env` if it lives in `.env`; in that case also
   add `--env-file .env` after `uv run` in the commands below.
@@ -40,16 +40,16 @@ uv run python docs/using-easycat/01-runtime-modes/main.py inspect
 ```
 
 ```text
-mode       speech made at   EasyCat echo cancellation   smart turn
-local      24 kHz           on                          on
-browser    16 kHz           on                          off
-websocket  16 kHz           off                         off
-twilio     8 kHz            off                         off
-telnyx     16 kHz           off                         off
+mode       voice                               EasyCat echo cancellation   smart turn
+local      openai/gpt-4o-mini-tts at 24 kHz    on                          on
+browser    openai/gpt-4o-mini-tts at 16 kHz    on                          off
+websocket  openai/gpt-4o-mini-tts at 16 kHz    off                         off
+twilio     openai/gpt-4o-mini-tts at 8 kHz     off                         off
+telnyx     openai/gpt-4o-mini-tts at 16 kHz    off                         off
 ```
 
-- **Speech made at** is the sample rate EasyCat asks the TTS provider for, so that the
-  voice fits the place it will be played. More samples per second keep more of the high
+- **Voice** is the TTS model and the sample rate EasyCat asks it for, so that the voice
+  fits the place it will be played. More samples per second keep more of the high
   frequencies, and the voice sounds clearer.
 - **Echo cancellation** removes the bot's own voice from the microphone. It is off for a
   WebSocket because the client has to do it, and off for phones because EasyCat leaves
@@ -60,9 +60,9 @@ telnyx     16 kHz           off                         off
   [Chapter 3](../03-conversation-controls/) explains the difference and how to change
   it.
 
-The settings come from `app.resolve_config("browser")`, which returns the `EasyConfig`
-that mode would use. Call it in your own app when you want to know what you are about to
-run.
+The settings come from `app.check("browser")`. Put `print(app.check("browser"))` in your
+own app when you want to know what you are about to run. It also lists every key, extra and
+setting that is still missing.
 
 ### Which mode should I use?
 
@@ -161,19 +161,25 @@ that is already running, such as an open STT connection or an agent that remembe
 last caller, cannot be shared. Two callers would end up in one conversation, so
 `VoiceApp` refuses such objects in the server modes.
 
-When you do need a new object per caller, or a setting that `VoiceApp` does not take
-directly, give it a function that builds the configuration for one connection:
+When you do need a new object per caller, give `VoiceApp` a function that makes one, or
+its class:
 
 ```python
-def config_factory(transport):
-    return EasyConfig.browser(
-        transport=transport,
-        agent=make_agent(),  # a new agent for this caller
-        smart_turn=True,  # off by default in browser mode
-    )
+app = VoiceApp(
+    make_agent,  # called once for each caller
+    smart_turn=True,  # off by default in browser mode
+)
+```
+
+When a caller needs different settings, decide that in `per_session`. It gets the app and
+the caller's transport, and returns the app to use:
+
+```python
+def per_session(app, transport):
+    return app.replace(greeting="Welcome back!")
 
 
-app = VoiceApp(config_factory=config_factory)
+app.run("browser", per_session=per_session)
 ```
 
 ## `run()` versus `serve()`

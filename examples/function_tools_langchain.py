@@ -35,7 +35,8 @@ except ImportError as exc:
         "uv sync --extra quickstart --extra langchain-v0 --group dev"
     ) from exc
 
-from easycat import EasyConfig, run
+from easycat.config import EasyConfig
+from easycat.helpers import run
 
 
 @tool

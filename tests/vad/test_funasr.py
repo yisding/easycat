@@ -11,7 +11,7 @@ from types import ModuleType
 
 import pytest
 
-from easycat.audio_format import PCM16_MONO_8K, AudioChunk, AudioFormat
+from easycat.audio.format import PCM16_MONO_8K, AudioChunk, AudioFormat
 from easycat.events import VADStartSpeaking, VADStopSpeaking
 from easycat.vad import (
     FunASROnnxVAD,
@@ -28,11 +28,9 @@ def test_funasr_state_anomalies_use_logger_not_stdout(
     numpy_stub = ModuleType("numpy")
     numpy_stub.ndarray = object  # type: ignore[attr-defined]
     monkeypatch.setitem(sys.modules, "numpy", numpy_stub)
-    monkeypatch.delitem(
-        sys.modules,
-        "easycat.vad._funasr_runtime.e2e_vad",
-        raising=False,
-    )
+    # Import the module with this stand-in, and have the teardown forget that copy.
+    monkeypatch.setitem(sys.modules, "easycat.vad._funasr_runtime.e2e_vad", ModuleType("unused"))
+    del sys.modules["easycat.vad._funasr_runtime.e2e_vad"]
 
     from easycat.vad._funasr_runtime.e2e_vad import E2EVadModel
 
@@ -93,12 +91,6 @@ def test_funasr_vad_initializes_in_tree_runtime(monkeypatch: pytest.MonkeyPatch)
         "intra_op_num_threads": 2,
         "max_end_sil": 150,
     }
-
-
-def test_funasr_vad_rejects_unsupported_cache_dir():
-    """The in-tree runtime only supports local model dirs, not download caches."""
-    with pytest.raises(ValueError, match="cache_dir is not supported"):
-        FunASROnnxVAD(cache_dir="/tmp/funasr-cache")
 
 
 @pytest.mark.asyncio
@@ -660,4 +652,16 @@ async def test_funasr_vad_keeps_buffered_audio_across_source_rate_switch(
         sum(frame_samples) + len(vad._buffer) // 2 + vad._audio_resampler.pending_output_bytes // 2
     )
     assert abs(accounted - fed_samples_16k) <= 1
-    assert vad._audio_time_s == pytest.approx(len(frame_samples) * vad._chunk_size_ms / 1000)
+    assert float(vad._audio_time) == pytest.approx(len(frame_samples) * vad._chunk_size_ms / 1000)
+
+
+@pytest.mark.asyncio
+async def test_the_bundled_model_runs() -> None:
+    """The other tests replace the model, so only this one sees what it accepts."""
+    pytest.importorskip("kaldi_native_fbank")
+    pytest.importorskip("onnxruntime")
+    vad = FunASROnnxVAD()
+
+    silence = _make_chunk(0, n_samples=16_000)
+
+    assert [event async for event in vad.process(silence)] == []

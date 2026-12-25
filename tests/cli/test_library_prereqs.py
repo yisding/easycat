@@ -2,7 +2,7 @@
 
 The CLI's scaffolded templates assume that:
 
-* ``easycat.run(config)`` exists, calls ``create_session``,
+* ``helpers.run(config)`` exists, calls ``create_session``,
   enters the session async context, and wires signal handlers.
 * ``easycat.helpers.run_session(session)`` gives preconfigured sessions the
   same lifecycle/signal wrapper without rebuilding them.
@@ -22,25 +22,17 @@ from unittest.mock import patch
 
 import pytest
 
-import easycat
-from easycat import EasyConfig
+from easycat import helpers
+from easycat.config import EasyConfig
 from easycat.errors import EasyCatError
-from easycat.stt.deepgram_provider import DeepgramSTTConfig
+from easycat.stt.deepgram import DeepgramSTTConfig
 from easycat.stt.factory import parse_stt_string
-from easycat.stt.openai_realtime_provider import OpenAIRealtimeSTTConfig
-from easycat.tts.elevenlabs_tts import ElevenLabsTTSConfig
+from easycat.stt.openai_realtime import OpenAIRealtimeSTTConfig
+from easycat.tts.elevenlabs import ElevenLabsTTSConfig
 from easycat.tts.factory import parse_tts_string
-from easycat.tts.openai_tts import OpenAITTSConfig
+from easycat.tts.openai import OpenAITTSConfig
 
-# ── Plan 14: easycat.run() lifecycle ─────────────────────────────
-
-
-def test_run_is_exposed_publicly() -> None:
-    assert callable(easycat.run)
-    # Library consumers should be able to import it as a top-level name.
-    from easycat import run as _
-
-    assert _ is easycat.run
+# ── Plan 14: helpers.run() lifecycle ─────────────────────────────
 
 
 def test_run_session_is_exposed_publicly() -> None:
@@ -50,7 +42,7 @@ def test_run_session_is_exposed_publicly() -> None:
 
 
 def test_run_docstring_teaches_public_context_lifecycle() -> None:
-    doc = easycat.run.__doc__ or ""
+    doc = helpers.run.__doc__ or ""
 
     assert "async with session:" in doc
     assert "stop(force=True)" in doc
@@ -76,7 +68,7 @@ class _StubSession:
         self.events.append(f"stop(force={force})")
         self.closed.set()
 
-    async def wait_closed(self) -> None:
+    async def wait_ended(self) -> None:
         await self.closed.wait()
 
     async def __aenter__(self) -> Self:
@@ -86,7 +78,7 @@ class _StubSession:
     async def __aexit__(self, *exc) -> None:
         await self.stop(force=True)
 
-    def subscribe_event(self, *a, **kw) -> None:
+    def on(self, *a, **kw) -> None:
         self.events.append("subscribe")
 
 
@@ -117,7 +109,7 @@ def test_run_uses_session_async_context(monkeypatch: pytest.MonkeyPatch) -> None
     monkeypatch.setenv("PYTEST_CURRENT_TEST", "yes")
     installs = _install_immediate_shutdown(monkeypatch)
 
-    easycat.run(EasyConfig(openai_api_key="stub"))
+    helpers.run(EasyConfig(openai_api_key="stub"))
     assert installs == ["install", "restore"]
     assert "start" in session.events
     assert "stop(force=True)" in session.events
@@ -197,7 +189,7 @@ def test_run_does_not_attach_feedback_under_pytest(
 
     with patch("easycat.helpers.attach_runtime_feedback") as attach:
         _install_immediate_shutdown(monkeypatch)
-        easycat.run(EasyConfig(openai_api_key="stub"))
+        helpers.run(EasyConfig(openai_api_key="stub"))
 
     attach.assert_not_called()
 
@@ -256,14 +248,11 @@ def test_parse_stt_missing_api_key(monkeypatch: pytest.MonkeyPatch) -> None:
     assert "DEEPGRAM_API_KEY" in excinfo.value.message
 
 
-def test_parse_tts_elevenlabs_uses_model_id(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """ElevenLabs names its field ``model_id`` — we bridge the name."""
+def test_parse_tts_elevenlabs_sets_the_model(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("ELEVENLABS_API_KEY", "el-test")
     cfg = parse_tts_string("elevenlabs/eleven_flash_v2_5")
     assert isinstance(cfg, ElevenLabsTTSConfig)
-    assert cfg.model_id == "eleven_flash_v2_5"
+    assert cfg.model == "eleven_flash_v2_5"
 
 
 def test_parse_tts_openai(monkeypatch: pytest.MonkeyPatch) -> None:

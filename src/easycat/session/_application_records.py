@@ -6,7 +6,7 @@ import math
 from collections.abc import Iterable
 from typing import Any, cast
 
-from easycat.runtime.record_contracts import BUILTIN_JOURNAL_RECORD_CONTRACTS
+from easycat.journal.record_contracts import BUILTIN_JOURNAL_RECORD_CONTRACTS
 
 
 def validate_application_record_name(name: str) -> None:

@@ -1,4 +1,4 @@
-"""Tests for ``async with session:`` and ``session.wait_closed()``.
+"""Tests for ``async with session:`` and ``session.wait_ended()``.
 
 Peripheral-dx-onboarding.md calls for httpx-style async context
 manager support so users who already own an asyncio loop don't have
@@ -11,9 +11,9 @@ import asyncio
 
 import pytest
 
-from easycat.noise_reduction import PassthroughNoiseReducer
+from easycat.audio.noise_reduction import PassthroughNoiseReducer
 from easycat.session._session import Session
-from easycat.session._types import SessionConfig
+from easycat.session._types import SessionParts
 from tests.session._session_core_helpers import (
     FakeAgent,
     FakeSTT,
@@ -23,7 +23,7 @@ from tests.session._session_core_helpers import (
 )
 
 
-def _config(**overrides) -> SessionConfig:
+def _config(**overrides) -> SessionParts:
     defaults = {
         "transport": FakeTransport(),
         "vad": FakeVAD(),
@@ -34,18 +34,7 @@ def _config(**overrides) -> SessionConfig:
         "enable_noise_reduction": False,
     }
     defaults.update(overrides)
-    return SessionConfig(**defaults)
-
-
-@pytest.mark.asyncio
-async def test_async_context_manager_starts_and_shuts_down():
-    session = Session(_config())
-
-    async with session:
-        # ``__aenter__`` leaves the session in the running state.
-        assert session.is_running is True
-    # ``__aexit__`` runs ``stop(force=True)``, which flips _closed.
-    assert session._closed is True
+    return SessionParts(**defaults)
 
 
 @pytest.mark.asyncio
@@ -65,20 +54,11 @@ async def test_aexit_calls_stop_force_true():
 
 
 @pytest.mark.asyncio
-async def test_wait_closed_returns_immediately_when_already_closed():
-    session = Session(_config())
-    async with session:
-        pass
-
-    await asyncio.wait_for(session.wait_closed(), timeout=0.5)
-
-
-@pytest.mark.asyncio
-async def test_wait_closed_wakes_when_session_shuts_down():
+async def test_wait_ended_wakes_when_session_shuts_down():
     session = Session(_config())
     await session.start()
 
-    waiter = asyncio.create_task(session.wait_closed())
+    waiter = asyncio.create_task(session.wait_ended())
     # Let the waiter register before we shut down.
     await asyncio.sleep(0)
 

@@ -17,7 +17,6 @@ uv run --env-file .env uvicorn server:create_app --factory --host 0.0.0.0 --port
 uv run pytest                                 # Offline tests (no API keys needed)
 uv run ruff check agent.py server.py tools.py       # Lint
 uv run ruff check --fix agent.py server.py tools.py # Auto-fix lint findings
-uv run easycat docs                           # Maintained docs routes
 ```
 
 ## Testing and evals
@@ -31,7 +30,7 @@ run means the app is wired and the pipeline is healthy.
 
 It says nothing about live model quality — an offline stub cannot decide
 which tool a model calls. Build on it with the helpers in
-`easycat.debug.testing`:
+`easycat.testing`:
 
 - `run_text_turn(agent_or_config, "...")` drives one real text turn
   and returns a journal-backed `TurnResult`.

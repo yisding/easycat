@@ -23,11 +23,13 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator
 
-from easycat import EasyConfig, require_env, run
+from easycat import require_env
+from easycat.config import EasyConfig
 from easycat.events import TTSEvent
+from easycat.helpers import run
 from easycat.providers import TTSProvider
 from easycat.tts.input import TTSInput
-from easycat.tts.openai_tts import OpenAITTS, OpenAITTSConfig
+from easycat.tts.openai import OpenAITTS, OpenAITTSConfig
 
 
 class LoggingTTS:
@@ -53,9 +55,6 @@ class LoggingTTS:
 
     async def cancel(self) -> None:
         await self._inner.cancel()
-
-    def version_info(self) -> dict[str, str]:
-        return {**self._inner.version_info(), "wrapper": "logging"}
 
 
 def main() -> None:

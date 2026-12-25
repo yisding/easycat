@@ -25,20 +25,11 @@ from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from typing import Literal, cast
 
-from easycat import (
-    AgentFinal,
-    AgentRequestStarted,
-    BotStoppedSpeaking,
-    EasyConfig,
-    TTSAudio,
-    VoiceApp,
-    auto_adapt_agent,
-    create_session,
-    require_env,
-)
-from easycat.events import Event
-from easycat.integrations.agents import AgentRunner, GenericWorkflowBridge
-from easycat.stubs import scripted_turn_config
+from easycat import VoiceApp
+from easycat.agents import AgentRunner, GenericWorkflowBridge, auto_adapt_agent
+from easycat.config import create_session
+from easycat.events import AgentFinal, AgentRequestStarted, BotStoppedSpeaking, Event, TTSAudio
+from easycat.testing.scripted import scripted_turn_config
 
 Mode = Literal["latency", "matrix", "run"]
 
@@ -149,9 +140,8 @@ async def time_one_answer(workflow: object) -> tuple[int, int]:
     def note(event: Event) -> None:
         seen.setdefault(type(event), event.timestamp)
 
-    for event_type in (AgentRequestStarted, TTSAudio, AgentFinal):
-        session.subscribe_event(event_type, note)
-    session.subscribe_event(BotStoppedSpeaking, lambda _event: finished.set())
+    session.on((AgentRequestStarted, TTSAudio, AgentFinal), note)
+    session.on(BotStoppedSpeaking, lambda _event: finished.set())
     async with session:
         await finished.wait()
 
@@ -173,9 +163,7 @@ async def print_latency() -> None:
 
 
 def build_live_app() -> VoiceApp:
-    require_env("OPENAI_API_KEY")
-    config = EasyConfig.mic(agent=SupportWorkflow())
-    return VoiceApp(config=config)
+    return VoiceApp(SupportWorkflow())
 
 
 def main() -> None:

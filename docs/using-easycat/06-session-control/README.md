@@ -73,34 +73,25 @@ The caller can interrupt until `BotStoppedSpeaking`. If they do, you get `Interr
 A "speaking" light that you switch on at `BotStartedSpeaking` therefore has to go out at either one.
 [Scratch chapter 9](../../teaching/09-interruption/) builds interruption step by step.
 
-## Choose the event subscription surface
+## Listen to events
 
-There are two ways to listen. `session.on(...)` takes plain callbacks and passes each one only the
-useful value. Use it for a screen or a quick script:
-
-```python
-session.on(
-    user_transcript=lambda text: show("you", text),
-    agent_response=lambda text: show("bot", text),
-    interruption=lambda: show("bot", "(interrupted)"),
-    error=lambda exc, stage: log.error("%s failed: %s", stage, exc),
-)
-```
-
-`session.subscribe_event(EventType, handler)` passes the whole event, with its turn id and
-timestamp. Use it when you store or correlate events:
+`session.on(EventType, handler)` calls your handler with every event of that type. The event carries
+its values, a turn id and a timestamp:
 
 ```python
-from easycat import STTFinal
+from easycat.events import AgentFinal, Error, Interruption, STTFinal
 
-subscription = session.subscribe_event(STTFinal, lambda event: save(event.turn_id, event.text))
-subscription.unsubscribe()
+session.on(STTFinal, lambda event: show("you", event.text))
+session.on(AgentFinal, lambda event: show("bot", event.text))
+session.on(Interruption, lambda event: show("bot", "(interrupted)"))
+session.on(Error, lambda event: log.error("%s failed: %s", event.stage.value, event.exception))
 ```
 
-`stop()` removes callbacks added with `on(...)`. A `subscribe_event` subscription stays until you
-unsubscribe it. The [event catalog](../../reference/events.md) lists every type.
+Give it a tuple of types to use one handler for several, or `Event` to hear everything. `on` returns
+a subscription, and `subscription.unsubscribe()` ends it. The
+[event catalog](../../reference/events.md) lists every type.
 
-Connect `error` early. When the agent raises an exception the caller hears nothing at all, unless you
+Connect `Error` early. When the agent raises an exception the caller hears nothing at all, unless you
 set `on_agent_failure=` ([chapter 4](../04-tools-actions/)).
 
 **Keep handlers short.** They run on the same event loop that moves the audio, so a handler that
@@ -198,20 +189,30 @@ played. EasyCat includes that wait when it decides that a reply has been heard.
 
 ### Who calls stop?
 
-In a script, `run_session(session)` starts the session, waits for Ctrl+C and then ends it at once. In
-your own async code, use the context manager:
+In a script, `run_session(session)` starts the session, waits until the conversation is over or you
+press Ctrl+C, and then ends it at once. In your own async code, one line does it all:
 
 ```python
 session = create_session(config)
+await session.run()
+```
+
+`run()` starts the session and returns when the conversation is over: the caller left, the agent called
+`end_call()`, or another part of your program called `stop()`. Then it stops the session, and does so
+gently. If you cancel the task that runs it, the last sentence is still finished.
+
+When you want to do something yourself during the call, use the context manager:
+
+```python
 async with session:
-    await session.wait_closed()
+    await session.prompt_agent("Greet the caller.")
+    await session.wait_ended()
 ```
 
 Entering starts a voice session. Leaving calls `stop(force=True)`, so an exception cannot leave a
 microphone or a provider connection open. If you leave the block while the bot is talking, it is cut
-off: call `await session.stop()` inside the block first when the last reply matters. `wait_closed()`
-returns when anything ends the session: your `stop()`, the agent's `end_call()`, or a dropped
-connection.
+off: call `await session.stop()` inside the block first when the last reply matters. `wait_ended()`
+returns when the conversation is over, as `run()` does.
 
 Try it live, with headphones on:
 

@@ -8,9 +8,9 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
-from easycat._audio_utils import resample_backend
-from easycat.runtime.capabilities import warmup_if_supported, warmupable
-from easycat.runtime.records import JournalRecordKind
+from easycat.audio.convert import load_resampler
+from easycat.journal.records import JournalRecordKind
+from easycat.providers import warmup_if_supported, warmupable
 
 
 class JournalSink(Protocol):
@@ -30,10 +30,10 @@ WarmupComponent = tuple[str, Any]
 
 
 class AudioResamplingWarmup:
-    """Resolve optional numeric audio dependencies off the live audio path."""
+    """Load the audio resampler off the live audio path."""
 
     async def warmup(self) -> None:
-        await asyncio.to_thread(resample_backend)
+        await asyncio.to_thread(load_resampler)
 
 
 @dataclass(frozen=True, slots=True)
@@ -87,8 +87,8 @@ class WarmupRunner:
             await _cancel_tasks(tasks)
             raise
         # Fail fast: once one warmup raises, cancel siblings still running so a
-        # slow or hung provider can no longer hold ``Session.start()`` behind an
-        # already-known failure (the previous serial path aborted immediately).
+        # slow or hung provider cannot hold ``Session.start()`` behind an
+        # already-known failure.
         if pending:
             await _cancel_tasks(pending)
 

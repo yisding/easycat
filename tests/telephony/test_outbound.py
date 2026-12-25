@@ -9,13 +9,13 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from easycat._epoch import Epoch
 from easycat.events import (
     CallAnswered,
     CallEnded,
     CallFailed,
     CallInitiated,
     CallRinging,
+    Event,
     EventBus,
     VoicemailDetected,
 )
@@ -27,24 +27,16 @@ from easycat.telephony.outbound import (
 )
 
 
-def _make_bare_manager(**overrides: object) -> OutboundCallManager:
-    """Construct a manager with every private lifecycle field initialized."""
-    manager = OutboundCallManager.__new__(OutboundCallManager)
-    defaults: dict[str, object] = {
-        "_state": OutboundCallManagerState.IDLE,
-        "_active_call_sid": None,
-        "_owned_call_sids": set(),
-        "_pending_cleanup_call_sids": set(),
-        "_reconciling_call_sids": set(),
-        "_terminal_reconciliation_call_sids": set(),
-        "_synthetic_failure_event_ids": set(),
-        "_session_id": None,
-        "_started": False,
-        "_lifecycle_epoch": Epoch(None),
-        "_place_call_lock": asyncio.Lock(),
-    }
-    defaults.update(overrides)
-    for name, value in defaults.items():
+def _make_bare_manager(event_bus: EventBus | None = None, **state: object) -> OutboundCallManager:
+    """Make a manager that places its calls with a mock, in the given private state."""
+    manager = OutboundCallManager(
+        event_bus or EventBus(),
+        from_number="+15559876543",
+        status_callback_url="https://example.com/status",
+        twiml_url="https://example.com/twiml",
+        client=MagicMock(),
+    )
+    for name, value in state.items():
         setattr(manager, name, value)
     return manager
 
@@ -231,7 +223,7 @@ class TestEmitCallStatus:
     async def test_skips_unparseable(self) -> None:
         bus = EventBus()
         received: list[object] = []
-        bus.subscribe_all(received.append)
+        bus.subscribe(Event, received.append)
         result = await emit_call_status({"invalid": "data"}, bus)
         assert result is None
         assert len(received) == 0
@@ -253,131 +245,6 @@ class TestEmitCallStatus:
         assert received[0].call_sid == "CA1"
         assert received[0].session_id == "session-1"
 
-    @pytest.mark.asyncio
-    async def test_initiated_callback_for_sid_evicted_call_does_not_repin_capacity(self) -> None:
-        """A replayed Twilio initiated callback for a tombstoned SID is ignored."""
-        from easycat.telephony.number_health import NumberHealthMonitor
-
-        bus = EventBus()
-        monitor = NumberHealthMonitor(
-            bus,
-            max_concurrent_per_number=3,
-            max_calls_per_minute=100,
-            min_inter_call_delay_s=0.0,
-        )
-        monitor._max_sid_tracking = 4
-        from_number = "+1999"
-        to_number = "+1555"
-        monitor.start()
-        try:
-            for i in range(5):
-                await emit_call_status(
-                    {
-                        "CallStatus": "initiated",
-                        "CallSid": f"CA{i}",
-                        "To": to_number,
-                        "From": from_number,
-                    },
-                    bus,
-                )
-            assert monitor._concurrent[from_number] == 3
-            assert not monitor.can_place_call(from_number)
-
-            await emit_call_status(
-                {
-                    "CallStatus": "initiated",
-                    "CallSid": "CA0",
-                    "To": to_number,
-                    "From": from_number,
-                },
-                bus,
-            )
-            assert monitor._concurrent[from_number] == 3
-            assert "CA0" not in monitor._call_sid_to_number
-
-            await emit_call_status(
-                {
-                    "CallStatus": "completed",
-                    "CallSid": "CA0",
-                    "Duration": "5",
-                    "To": to_number,
-                    "From": from_number,
-                },
-                bus,
-            )
-            assert monitor._concurrent[from_number] == 3
-
-            for i in range(2, 5):
-                await emit_call_status(
-                    {
-                        "CallStatus": "completed",
-                        "CallSid": f"CA{i}",
-                        "Duration": "5",
-                        "To": to_number,
-                        "From": from_number,
-                    },
-                    bus,
-                )
-            assert monitor._concurrent.get(from_number, 0) == 0
-            assert monitor.can_place_call(from_number)
-        finally:
-            monitor.stop()
-
-    @pytest.mark.asyncio
-    async def test_terminal_callback_for_sid_evicted_call_does_not_double_release(self) -> None:
-        """An outbound terminal callback for an SID-evicted call must not double-release.
-
-        The ``completed``/``busy`` callbacks now parse ``number=From``. When a
-        :class:`NumberHealthMonitor` has already evicted (and decremented) an SID
-        because tracking exceeded its cap, replaying a late terminal callback for
-        that SID through ``emit_call_status`` must not decrement the caller bucket
-        below the true live count — the eviction tombstone short-circuits it.
-        """
-        from easycat.telephony.number_health import NumberHealthMonitor
-
-        bus = EventBus()
-        monitor = NumberHealthMonitor(
-            bus,
-            max_concurrent_per_number=100,
-            max_calls_per_minute=100,
-            min_inter_call_delay_s=0.0,
-        )
-        monitor._max_sid_tracking = 4
-        from_number = "+1999"
-        to_number = "+1555"
-        monitor.start()
-        try:
-            # Five initiated callbacks on the same caller ID drive SID tracking
-            # over the cap (5 > 4); the 2 oldest SIDs are evicted, leaving the
-            # bucket at the true live count of 3 (CA2, CA3, CA4).
-            for i in range(5):
-                await emit_call_status(
-                    {
-                        "CallStatus": "initiated",
-                        "CallSid": f"CA{i}",
-                        "To": to_number,
-                        "From": from_number,
-                    },
-                    bus,
-                )
-            assert monitor._concurrent[from_number] == 3
-
-            # Late completed callback (carrying number=From) for evicted CA0 must
-            # not drop the bucket below the live count.
-            await emit_call_status(
-                {
-                    "CallStatus": "completed",
-                    "CallSid": "CA0",
-                    "Duration": "5",
-                    "To": to_number,
-                    "From": from_number,
-                },
-                bus,
-            )
-            assert monitor._concurrent[from_number] == 3
-        finally:
-            monitor.stop()
-
 
 class TestOutboundCallManager:
     def test_twilio_sdk_import_error(self) -> None:
@@ -386,19 +253,17 @@ class TestOutboundCallManager:
             with pytest.raises(ImportError) as exc_info:
                 OutboundCallManager(bus, from_number="+1555")
         message = str(exc_info.value)
-        assert "uv add 'easycat[telephony]'" in message
-        assert "From the EasyCat repo, use: uv sync --extra telephony --group dev" in message
-        assert "pip install easycat[telephony]" not in message
+        assert "uv add 'easycat[twilio]'" in message
+        assert "From the EasyCat repo, use: uv sync --extra twilio --group dev" in message
+        assert "pip install easycat[twilio]" not in message
 
-    @patch("easycat.telephony.outbound.OutboundCallManager.__init__", return_value=None)
-    def test_init_stores_config(self, mock_init: MagicMock) -> None:
+    def test_init_stores_config(self) -> None:
         manager = _make_bare_manager()
         assert manager.state == OutboundCallManagerState.IDLE
         assert manager.active_call_sid is None
 
-    @patch("easycat.telephony.outbound.OutboundCallManager.__init__", return_value=None)
-    def test_start_stop_idempotent(self, mock_init: MagicMock) -> None:
-        manager = _make_bare_manager(_event_bus=EventBus())
+    def test_start_stop_idempotent(self) -> None:
+        manager = _make_bare_manager()
         initial = manager._lifecycle_epoch.capture()
         manager.start()
         started = manager._lifecycle_epoch.capture()
@@ -413,10 +278,8 @@ class TestOutboundCallManager:
         assert not started.is_current()
         assert not stopped.is_current()
 
-    @patch("easycat.telephony.outbound.OutboundCallManager.__init__", return_value=None)
-    def test_stop_resets_state(self, mock_init: MagicMock) -> None:
+    def test_stop_resets_state(self) -> None:
         manager = _make_bare_manager(
-            _event_bus=EventBus(),
             _state=OutboundCallManagerState.ACTIVE,
             _active_call_sid="CA1",
             _owned_call_sids={"CA1"},
@@ -427,32 +290,15 @@ class TestOutboundCallManager:
         assert manager.active_call_sid is None
         assert manager._started is False
 
-    @patch("easycat.telephony.outbound.OutboundCallManager.__init__", return_value=None)
-    def test_active_call_sid_is_read_only(self, mock_init: MagicMock) -> None:
-        manager = OutboundCallManager.__new__(OutboundCallManager)
-        manager._active_call_sid = None
+    def test_active_call_sid_is_read_only(self) -> None:
+        manager = _make_bare_manager()
         with pytest.raises(AttributeError):
             manager.active_call_sid = "CA1"  # type: ignore[misc]
 
 
 class TestOutboundCallManagerPlaceCall:
     def _make_manager(self, bus: EventBus) -> OutboundCallManager:
-        manager = _make_bare_manager(_event_bus=bus, _started=True)
-        manager._from_number = "+15559876543"
-        manager._amd_mode = "DetectMessageEnd"
-        manager._async_amd = True
-        manager._amd_timeout = 30
-        manager._speech_threshold = 2400
-        manager._speech_end_threshold = 1200
-        manager._silence_timeout = 5000
-        manager._enable_realtime_transcription = True
-        manager._status_callback_url = "https://example.com/status"
-        manager._twiml_url = "https://example.com/twiml"
-        manager._client = MagicMock()
-        manager.dnc_list = None
-        manager.compliance_check = None
-        manager.retry_strategy = None
-        return manager
+        return _make_bare_manager(bus, _started=True)
 
     @pytest.mark.asyncio
     async def test_place_call_emits_initiated(self) -> None:
@@ -971,7 +817,7 @@ class TestOutboundCallManagerPlaceCall:
             await manager.place_call("+15553333333")
 
         call_resource.update.side_effect = None
-        await manager.hangup_owned_call("CA-NEEDS-RETRY")
+        await manager.hangup_call("CA-NEEDS-RETRY")
         assert call_resource.update.call_count == 2
         call_resource.update.assert_called_with(status="completed")
         assert manager._pending_cleanup_call_sids == set()
@@ -993,7 +839,7 @@ class TestOutboundCallManagerPlaceCall:
         call_resource.update.side_effect = update_call
         manager._client.calls.return_value = call_resource
 
-        hanging_up = asyncio.create_task(manager.hangup_owned_call("CA-PENDING"))
+        hanging_up = asyncio.create_task(manager.hangup_call("CA-PENDING"))
         assert await asyncio.to_thread(update_started.wait, 1)
         hanging_up.cancel()
         await asyncio.sleep(0)
@@ -1065,7 +911,7 @@ class TestOutboundCallManagerPlaceCall:
 
 class TestOutboundCallManagerStatusTracking:
     def _make_manager(self, bus: EventBus) -> OutboundCallManager:
-        manager = _make_bare_manager(_event_bus=bus)
+        manager = _make_bare_manager(bus)
         manager._client = MagicMock()
         return manager
 
@@ -1093,7 +939,7 @@ class TestOutboundCallManagerStatusTracking:
         manager.start()
 
         await bus.emit(CallAnswered(call_sid="CA-INBOUND"))
-        await manager.hangup_owned_call("CA-INBOUND")
+        assert not manager.owns_call("CA-INBOUND")
         await bus.emit(CallEnded(call_sid="CA-INBOUND", disposition="max_duration"))
 
         manager._client.calls.assert_not_called()

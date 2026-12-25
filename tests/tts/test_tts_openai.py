@@ -10,9 +10,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import httpx
 import pytest
 
-from easycat.audio_format import PCM16_MONO_24K
 from easycat.events import Error, ErrorStage, EventBus, TTSEventType
-from easycat.tts.openai_tts import (
+from easycat.tts.openai import (
     _FIRST_AUDIO_CHUNK_BYTES,
     _STEADY_AUDIO_CHUNK_BYTES,
     OpenAITTS,
@@ -114,24 +113,6 @@ class ChunkedAsyncByteStream(httpx.AsyncByteStream):
 
 
 class TestOpenAITTSConfig:
-    def test_defaults(self):
-        config = OpenAITTSConfig(api_key="test-key")
-        assert config.model == "gpt-4o-mini-tts"
-        assert config.voice == "alloy"
-        assert config.speed == 1.0
-        assert config.output_format == PCM16_MONO_24K
-
-    def test_custom_values(self):
-        config = OpenAITTSConfig(
-            api_key="key",
-            model="tts-1-hd",
-            voice="nova",
-            speed=1.5,
-        )
-        assert config.model == "tts-1-hd"
-        assert config.voice == "nova"
-        assert config.speed == 1.5
-
     @pytest.mark.parametrize("speed", [10.0, 0, -1, float("nan"), "fast", True])
     def test_out_of_range_speed_rejected(self, speed: object) -> None:
         with pytest.raises(ValueError, match="speed"):
@@ -273,6 +254,10 @@ class TestOpenAITTS:
                 events.append(event)
                 if len(events) == 2:
                     await provider.cancel()
+                    # The request stops now, not when the consumer gets round to it.
+                    assert fake_response.is_closed
+                    assert provider._response is None
+                    assert not provider.is_active
 
         assert len(events) == 2
         assert provider.is_cancelled

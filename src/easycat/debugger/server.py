@@ -20,7 +20,7 @@ Routes:
 - ``GET  /api/audio/waveform/<turn>`` — greyscale waveform PNG (``?track=tts|mic&w=&h=``)
 - ``GET  /api/aec/<turn>``            — AEC diagnostics (ERLE / double-talk / self-echo / tracks)
 - ``POST /api/aec/<turn>/vad-whatif`` — re-run VAD at an alternate threshold (bundle only)
-- ``POST /api/replay``                — run replay against the source
+- ``POST /api/replay``                — read the bundle's records back in order
 - ``POST /api/export``                — export the source as a bundle ZIP (``?turn=`` slices one)
 - ``POST /api/annotate``              — persist a per-turn verdict sidecar (bundle only)
 - ``GET  /api/annotations``           — read the per-turn verdict sidecar map (bundle only)
@@ -36,7 +36,7 @@ import webbrowser
 from pathlib import Path
 from typing import Any
 
-from easycat.debug.bundle import RunBundle
+from easycat.bundles.bundle import RunBundle
 from easycat.debugger._aec_routes import AecRoutes
 from easycat.debugger._audio_routes import AudioRoutes
 from easycat.debugger._bundle_routes import BundleRoutes
@@ -277,7 +277,7 @@ def _probe_bind(host: str, port: int) -> None:
     ``serve_session(..., in_thread=True)`` runs ``web.run_app`` on a daemon
     thread, so a port-already-in-use ``OSError`` would otherwise fire *after*
     ``serve_session`` has already returned — an unhandled exception in a
-    background thread that the autolaunch try/except can never catch, and a
+    background thread that the caller can never catch, and a
     browser tab that was already opened. Probing the bind synchronously before
     the server thread starts (and before any ``webbrowser.open``) lets the
     failure propagate to the caller. There is an inherent TOCTOU window between
@@ -361,37 +361,8 @@ def _serve(
     web.run_app(app, host=host, port=port, print=None, handle_signals=handle_signals)
 
 
-# ── Async-friendly variant for callers already inside an event loop ─
-
-
-async def run_app_async(
-    source: DebuggerSource,
-    *,
-    host: str = "127.0.0.1",
-    port: int = 8765,
-    allow_remote: bool = False,
-) -> Any:
-    """Start the debugger app inside an existing asyncio loop.
-
-    Returns the ``aiohttp`` ``AppRunner`` so the caller can ``cleanup``
-    it during shutdown.  Useful for unit tests that need to drive the
-    server from inside a pytest-asyncio test.
-    """
-    _ensure_aiohttp()
-    from aiohttp import web
-
-    _check_host(host, allow_remote)
-    app = _make_app(source, allow_remote=allow_remote)
-    runner = web.AppRunner(app)
-    await runner.setup()
-    site = web.TCPSite(runner, host=host, port=port)
-    await site.start()
-    return runner
-
-
 __all__ = [
     "DebuggerSource",
-    "run_app_async",
     "serve_bundle",
     "serve_dev_registry",
     "serve_run_bundle",

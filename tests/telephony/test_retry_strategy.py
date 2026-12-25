@@ -114,12 +114,22 @@ class TestRetryStrategy:
         # Jitter must actually randomize (not always the same value).
         assert len(delays) > 1
 
-    def test_backoff_overflow_caps_at_max_delay(self) -> None:
+    @pytest.mark.parametrize(
+        ("base_delay_s", "backoff_factor"),
+        [
+            pytest.param(1.0, 1e308, id="float"),
+            # An int power never overflows by itself; it only fails when it meets a float.
+            pytest.param(1, 10**308, id="int"),
+        ],
+    )
+    def test_backoff_overflow_caps_at_max_delay(
+        self, base_delay_s: float, backoff_factor: float
+    ) -> None:
         config = RetryStrategyConfig(
             max_retries=5,
             sms_fallback_after=5,
-            base_delay_s=1.0,
-            backoff_factor=1e308,
+            base_delay_s=base_delay_s,
+            backoff_factor=backoff_factor,
             max_delay_s=10.0,
             jitter_fraction=0.0,
         )
@@ -128,6 +138,18 @@ class TestRetryStrategy:
             strategy.record_attempt("+1555", "other")
 
         assert strategy.get_delay("+1555") == 10.0
+
+    def test_last_attempt_suggests_sms_and_exhausts_the_number(self) -> None:
+        strategy = RetryStrategy(RetryStrategyConfig(max_retries=3, sms_fallback_after=2))
+
+        decisions = [strategy.record_attempt("+1555", "no-answer") for _ in range(3)]
+
+        assert decisions == [
+            RetryDecision.RETRY,
+            RetryDecision.SMS_FALLBACK,
+            RetryDecision.SMS_FALLBACK,
+        ]
+        assert strategy.get_state("+1555").exhausted
 
     def test_busy_shorter_delay_respects_max_delay(self) -> None:
         config = RetryStrategyConfig(

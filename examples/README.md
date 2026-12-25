@@ -4,16 +4,14 @@ Use this directory as a runnable map after reading the top-level
 [README](../README.md) or the [teaching ladder](../docs/teaching/). Each row
 below names what the example teaches, the command to run, the extras or
 third-party packages it expects, and the environment variables that must be set.
-Run `uv run easycat docs` for the maintained docs map and
-`uv run easycat doctor` for first-run environment checks.
-Coding agent? Use the root [AGENTS.md](../AGENTS.md) for repository coding
-rules; use [llms.txt](../llms.txt) for machine-readable docs route discovery or
-run `uv run easycat explain json-schema` (`uv run easycat doctor --json` and
+Run `uv run easycat doctor` for first-run environment checks
+(`uv run easycat doctor --json` and
 `uv run easycat doctor --env-file .env --json` emit the same checks as
-parseable rows).
+parseable rows). Coding agent? Use the root [AGENTS.md](../AGENTS.md) for
+repository coding rules.
 To scaffold a fresh app instead of running an example in-place, compare
 templates with `uv run easycat init --list-templates`; the list includes
-copyable create/preflight/check/fix/docs/json-schema/run commands for local mic, browser
+copyable create/preflight/check/fix/json-schema/run commands for local mic, browser
 WebRTC, Twilio, Telnyx, and text-chat starting points. Then create the default local
 voice starter with `uv run easycat init my-agent`. Use
 `uv run easycat init --list-templates --json` when automation needs the same
@@ -35,19 +33,13 @@ uv run easycat doctor --env-file .env
 uv run --env-file .env python examples/openai_agents_voice.py
 ```
 
-After changing an example or using one as a starting point, run
-`uv run easycat validate quick` and inspect
-`uv run easycat validate report .easycat/validation/latest.json`. Each also
-takes `--json` (`uv run easycat validate quick --json`,
-`uv run easycat validate report .easycat/validation/latest.json --json`) to
-emit the run or saved report inside the standard CLI envelope.
+After changing an example, run `uv run pytest tests/examples`.
 
 `quickstart` includes local audio, OpenAI providers, the OpenAI Agents SDK,
 NumPy, ONNX Runtime, and LiveKit AEC3 echo cancellation. RNNoise is opt-in
 through the `rnnoise` extra. It does not install every framework/provider
 variant. Install cells start with a complete repo-local `uv sync` command.
-After a semicolon, `--extra <name>` snippets extend that sync command; packages
-such as `krisp_audio` are installed in the same environment with `uv pip install`.
+After a semicolon, `--extra <name>` snippets extend that sync command.
 
 ## Choose An Example
 
@@ -64,8 +56,8 @@ such as `krisp_audio` are installed in the same environment with `uv pip install
 
 | Example | Use When | Run | Install | Env |
 | --- | --- | --- | --- | --- |
-| [voice_app.py](voice_app.py) | App-first VoiceApp with one-word mode switching (browser/local/websocket/twilio). | `uv run python examples/voice_app.py` | `uv sync --extra quickstart --extra webrtc --group dev` | `OPENAI_API_KEY` |
-| [voice_app_twilio.py](voice_app_twilio.py) | App-first Twilio phone bot via `VoiceApp.run("twilio")` and the reusable `easycat.telephony.server` helper. | `uv run python examples/voice_app_twilio.py` | `uv sync --extra openai --extra telephony --extra openai-agents --group dev` | `OPENAI_API_KEY`, `TWILIO_STREAM_URL`, `TWILIO_AUTH_TOKEN`; optional `TWILIO_STREAM_TOKEN_SECRET`, `TRUST_PROXY_HEADERS`, `TWILIO_PUBLIC_TWIML_URL` |
+| [voice_app.py](voice_app.py) | One `VoiceApp` for the browser, your microphone, a WebSocket server or the phone; one word says which. | `uv run python examples/voice_app.py` | `uv sync --extra quickstart --extra browser --group dev` | `OPENAI_API_KEY` |
+| [voice_app_twilio.py](voice_app_twilio.py) | App-first Twilio phone bot via `VoiceApp.run("twilio")` and the reusable `easycat.telephony.twilio_server` helper. | `uv run python examples/voice_app_twilio.py` | `uv sync --extra openai --extra twilio --extra openai-agents --group dev` | `OPENAI_API_KEY`, `TWILIO_STREAM_URL`, `TWILIO_AUTH_TOKEN`; optional `TRUST_PROXY_HEADERS`, `TWILIO_PUBLIC_TWIML_URL` |
 | [voice_app_telnyx.py](voice_app_telnyx.py) | App-first Telnyx phone bot via `VoiceApp.run("telnyx")` and the reusable `easycat.telephony.telnyx_server` helper. | `uv run python examples/voice_app_telnyx.py` | `uv sync --extra openai --extra telnyx --extra openai-agents --group dev` | `OPENAI_API_KEY`, `TELNYX_STREAM_URL`, `TELNYX_API_KEY`, `TELNYX_PUBLIC_KEY` |
 | [openai_agents_voice.py](openai_agents_voice.py) | First local mic/speaker bot with OpenAI Agents SDK. | `uv run python examples/openai_agents_voice.py` | `uv sync --extra quickstart --group dev` | `OPENAI_API_KEY` |
 | [pydantic_ai_voice.py](pydantic_ai_voice.py) | Single-agent PydanticAI voice bot. | `uv run python examples/pydantic_ai_voice.py` | `uv sync --extra quickstart --extra pydantic-ai --group dev` | `OPENAI_API_KEY` |
@@ -100,16 +92,16 @@ such as `krisp_audio` are installed in the same environment with `uv pip install
 
 | Example | Use When | Run | Install | Env |
 | --- | --- | --- | --- | --- |
-| [ws_server.py](ws_server.py) | Multi-session WebSocket server for raw PCM clients. | `uv run python examples/ws_server.py` | `uv sync --extra openai --extra openai-agents --group dev` | `OPENAI_API_KEY`; optional `EASYCAT_WS_TOKEN`, `EASYCAT_WS_ALLOW_QUERY_TOKEN` |
+| [ws_server.py](ws_server.py) | Multi-session WebSocket server for raw PCM clients. | `uv run python examples/ws_server.py` | `uv sync --extra openai --extra openai-agents --group dev` | `OPENAI_API_KEY`; optional `EASYCAT_SERVE_TOKEN`, `EASYCAT_WS_ALLOW_QUERY_TOKEN` |
 | [ws_browser_example.py](ws_browser_example.py) | Browser mic/speaker over WebSocket with local static serving. | `uv run python examples/ws_browser_example.py` | `uv sync --extra openai --extra openai-agents --group dev` | `OPENAI_API_KEY` |
 | [ws_supervisor_server.py](ws_supervisor_server.py) | Browser caller plus passive supervisor listen-in. | `uv run python examples/ws_supervisor_server.py` | `uv sync --extra openai --extra openai-agents --group dev` | `OPENAI_API_KEY`, `EASYCAT_SUPERVISOR_TOKEN`; optional `EASYCAT_WS_CALLER_HOST`, `EASYCAT_WS_SUPERVISOR_HOST` |
 | [reconnecting_ws_client.py](reconnecting_ws_client.py) | Reconnecting client against `ws_server.py`. | `uv run python examples/reconnecting_ws_client.py` | `uv sync --extra openai --extra openai-agents --group dev`; run `ws_server.py` separately | None for client; `OPENAI_API_KEY` for paired `ws_server.py` |
-| [webrtc_server.py](webrtc_server.py) | Multi-client WebRTC voice chat with bundled browser client. | `uv run python examples/webrtc_server.py` | `uv sync --extra openai --extra openai-agents --extra webrtc --group dev` | `OPENAI_API_KEY`; optional `TURN_SERVER_URL`, `TURN_USERNAME`, `TURN_CREDENTIAL`, `WEBRTC_EXPOSE_ICE_CREDENTIALS`, `WEBRTC_SIGNALING_TOKEN`, `WEBRTC_MAX_SESSIONS`, `SIGNALING_HOST`, `SIGNALING_PORT` |
-| [webrtc_observability_server.py](webrtc_observability_server.py) | WebRTC plus debugger UI in one browser page. | `uv run python examples/webrtc_observability_server.py` | `uv sync --extra openai --extra openai-agents --extra webrtc --extra debugger --group dev` | `OPENAI_API_KEY`; optional `TURN_SERVER_URL`, `TURN_USERNAME`, `TURN_CREDENTIAL`, `WEBRTC_EXPOSE_ICE_CREDENTIALS`, `WEBRTC_SIGNALING_TOKEN`, `SIGNALING_HOST`, `SIGNALING_PORT`, `DASHBOARD_HOST`, `DASHBOARD_PORT` |
+| [webrtc_server.py](webrtc_server.py) | Multi-client WebRTC voice chat with bundled browser client. | `uv run python examples/webrtc_server.py` | `uv sync --extra openai --extra openai-agents --extra browser --group dev` | `OPENAI_API_KEY`; optional `TURN_SERVER_URL`, `TURN_USERNAME`, `TURN_CREDENTIAL`, `WEBRTC_EXPOSE_ICE_CREDENTIALS`, `EASYCAT_SERVE_TOKEN`, `WEBRTC_MAX_SESSIONS`, `SIGNALING_HOST`, `SIGNALING_PORT` |
+| [webrtc_observability_server.py](webrtc_observability_server.py) | WebRTC plus debugger UI in one browser page. | `uv run python examples/webrtc_observability_server.py` | `uv sync --extra openai --extra openai-agents --extra browser --extra debugger --group dev` | `OPENAI_API_KEY`; optional `TURN_SERVER_URL`, `TURN_USERNAME`, `TURN_CREDENTIAL`, `WEBRTC_EXPOSE_ICE_CREDENTIALS`, `EASYCAT_SERVE_TOKEN`, `SIGNALING_HOST`, `SIGNALING_PORT`, `DASHBOARD_HOST`, `DASHBOARD_PORT` |
 | [webtransport_server.py](webtransport_server.py) | Multi-client WebTransport server. | `uv run python examples/webtransport_server.py --cert cert.pem --key key.pem` | `uv sync --extra openai --extra openai-agents --extra webtransport --group dev` | `OPENAI_API_KEY`; optional `EASYCAT_SERVE_TOKEN`; local TLS cert/key files |
-| [twilio_app.py](twilio_app.py) | Lower-level FastAPI Twilio Media Streams reference (outbound calls, status callbacks, SMS); the reusable two-listener helper now lives in `easycat.telephony.server`. | `uv run uvicorn examples.twilio_app:create_app --factory --host 0.0.0.0` | `uv sync --extra openai --extra telephony --extra telephony-fastapi --extra openai-agents --group dev` | `OPENAI_API_KEY`, `TWILIO_STREAM_URL`, `TWILIO_AUTH_TOKEN`; optional `TWILIO_ACCOUNT_SID`, `TWILIO_VOICE_FROM`, `TWILIO_TWIML_URL`, `TWILIO_STATUS_CALLBACK_URL`, `TWILIO_CALL_API_TOKEN`, `TWILIO_SMS_FROM`, `TWILIO_STREAM_TOKEN_SECRET`, `TWILIO_MAX_SESSIONS`, `TWILIO_DRAIN_TIMEOUT_S`, `TWILIO_FORCE_SHUTDOWN_TIMEOUT_S` |
-| [telnyx_voice.py](telnyx_voice.py) | App-first Telnyx phone bot via `VoiceApp.run("telnyx")` with Ed25519-verified webhooks and one-time stream tokens. | `uv run python examples/telnyx_voice.py` | `uv sync --extra openai --extra telnyx --extra openai-agents --group dev` | `OPENAI_API_KEY`, `TELNYX_STREAM_URL`, `TELNYX_API_KEY`, `TELNYX_PUBLIC_KEY`; optional `TELNYX_STREAM_TOKEN_SECRET`, `TELNYX_WS_PORT`, `TELNYX_MAX_SESSIONS` |
-| [telnyx_app.py](telnyx_app.py) | Lower-level FastAPI Telnyx Call Control reference (Ed25519-verified webhook, outbound calls, status callbacks); the reusable two-listener helper lives in `easycat.telephony.telnyx_server`. | `uv run uvicorn examples.telnyx_app:create_app --factory --host 0.0.0.0` | `uv sync --extra openai --extra telnyx --extra telephony-fastapi --extra openai-agents --group dev` | `OPENAI_API_KEY`, `TELNYX_STREAM_URL`, `TELNYX_API_KEY`, `TELNYX_PUBLIC_KEY`; optional `TELNYX_CONNECTION_ID`, `TELNYX_VOICE_FROM`, `TELNYX_WEBHOOK_URL`, `TELNYX_CALL_API_TOKEN`, `TELNYX_STREAM_TOKEN_SECRET`, `TELNYX_MAX_SESSIONS`, `TELNYX_WS_PORT`, `TELNYX_START_TIMEOUT_S`, `TELNYX_DRAIN_TIMEOUT_S`, `TELNYX_FORCE_SHUTDOWN_TIMEOUT_S` |
+| [twilio_app.py](twilio_app.py) | Lower-level FastAPI Twilio Media Streams reference (outbound calls, status callbacks, SMS); the reusable two-listener helper now lives in `easycat.telephony.twilio_server`. | `uv run uvicorn examples.twilio_app:create_app --factory --host 0.0.0.0` | `uv sync --extra openai --extra twilio --extra openai-agents --group dev` | `OPENAI_API_KEY`, `TWILIO_STREAM_URL`, `TWILIO_AUTH_TOKEN`; optional `TWILIO_ACCOUNT_SID`, `TWILIO_VOICE_FROM`, `TWILIO_TWIML_URL`, `TWILIO_STATUS_CALLBACK_URL`, `EASYCAT_SERVE_TOKEN`, `TWILIO_SMS_FROM`, `TWILIO_MAX_SESSIONS`, `TWILIO_DRAIN_TIMEOUT_S`, `TWILIO_FORCE_SHUTDOWN_TIMEOUT_S` |
+| [telnyx_voice.py](telnyx_voice.py) | App-first Telnyx phone bot via `VoiceApp.run("telnyx")` with Ed25519-verified webhooks and one-time stream tokens. | `uv run python examples/telnyx_voice.py` | `uv sync --extra openai --extra telnyx --extra openai-agents --group dev` | `OPENAI_API_KEY`, `TELNYX_STREAM_URL`, `TELNYX_API_KEY`, `TELNYX_PUBLIC_KEY`; optional `TELNYX_WS_PORT`, `TELNYX_MAX_SESSIONS` |
+| [telnyx_app.py](telnyx_app.py) | Phone bot in a FastAPI app of your own, for calls in both directions, several at once. `telnyx_voice.py` is shorter, and only answers. | `uv run uvicorn examples.telnyx_app:create_app --factory --host 0.0.0.0` | `uv sync --extra openai --extra telnyx --extra openai-agents --group dev` | `OPENAI_API_KEY`, `TELNYX_STREAM_URL`, `TELNYX_API_KEY`, `TELNYX_PUBLIC_KEY`; optional `TELNYX_CONNECTION_ID`, `TELNYX_VOICE_FROM`, `EASYCAT_SERVE_TOKEN`, `TELNYX_MAX_SESSIONS`, `TELNYX_WS_PORT`, `TELNYX_START_TIMEOUT_S`, `TELNYX_DRAIN_TIMEOUT_S`, `TELNYX_FORCE_SHUTDOWN_TIMEOUT_S` |
 
 Support files:
 
@@ -137,8 +129,8 @@ Support files:
 | --- | --- | --- | --- | --- |
 | [push_to_talk.py](push_to_talk.py) | Manually call `start_turn()` / `end_turn()` instead of VAD. | `uv run python examples/push_to_talk.py` | `uv sync --extra quickstart --group dev` | `OPENAI_API_KEY` |
 | [smart_turn_demo.py](smart_turn_demo.py) | ONNX endpoint classifier for faster turn completion. | `uv run python examples/smart_turn_demo.py` | `uv sync --extra quickstart --group dev` | `OPENAI_API_KEY` |
-| [vad_backends.py](vad_backends.py) | Pin VAD backend (`silero`, `funasr`, `ten`, `krisp`, or `auto`). | `uv run python examples/vad_backends.py --backend silero` | `uv sync --extra quickstart --group dev`; `--extra funasr-vad`, `--extra ten-vad`, or `uv pip install krisp_audio` for those backends | `OPENAI_API_KEY` |
-| [noise_reduction_backends.py](noise_reduction_backends.py) | Pin noise-reduction backend (`rnnoise`, `krisp`, or `auto`). | `uv run python examples/noise_reduction_backends.py --backend rnnoise` | `uv sync --extra quickstart --extra rnnoise --group dev`; `uv pip install krisp_audio` for Krisp | `OPENAI_API_KEY` |
+| [vad_backends.py](vad_backends.py) | Pin VAD backend (`silero`, `funasr`, `ten`, or `auto`). | `uv run python examples/vad_backends.py --backend silero` | `uv sync --extra quickstart --group dev`; `--extra funasr-vad` or `--extra ten-vad` for those backends | `OPENAI_API_KEY` |
+| [noise_reduction_backends.py](noise_reduction_backends.py) | Pin noise-reduction backend (`rnnoise` or `auto`). | `uv run python examples/noise_reduction_backends.py --backend rnnoise` | `uv sync --extra quickstart --extra rnnoise --group dev` | `OPENAI_API_KEY` |
 | [echo_cancellation.py](echo_cancellation.py) | Enable LiveKit AEC3 on local mic/speaker. | `uv run python examples/echo_cancellation.py` | `uv sync --extra quickstart --group dev` | `OPENAI_API_KEY` |
 | [output_processors.py](output_processors.py) | Pre-TTS pronunciation and pacing processors. | `uv run python examples/output_processors.py` | `uv sync --extra quickstart --group dev` | `OPENAI_API_KEY` |
 

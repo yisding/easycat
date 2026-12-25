@@ -16,7 +16,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from easycat.session.text import (
+from easycat.text.sentences import (
     _split_first_phrase,
     split_at_sentence_boundaries,
     split_first_clause,

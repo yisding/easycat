@@ -41,8 +41,8 @@ follows from everything a transport brings along besides the sound.
 
 - [Chapter 12](../12-evals-and-latency/), for reading latency numbers.
 - `uv sync --extra quickstart --extra deepgram --extra elevenlabs --group dev`. Leave out the last
-  two extras if you only want the OpenAI mix. Add `--extra webrtc` for the browser or
-  `--extra telephony` for the phone.
+  two extras if you only want the OpenAI mix. Add `--extra browser` for the browser or
+  `--extra twilio` for the phone.
 - `OPENAI_API_KEY`, and for the second mix `DEEPGRAM_API_KEY` and `ELEVENLABS_API_KEY`. Check them
   with `uv run easycat doctor`, or `uv run easycat doctor --env-file .env` if they live in `.env`;
   in that case also add `--env-file .env` after `uv run` in the commands below. A script can read
@@ -180,7 +180,7 @@ down as a `Protocol` in `src/easycat/providers.py`, and any class that has them 
 not it has ever heard of EasyCat:
 
 ```python
-class STTProvider(VersionedProvider, Protocol):
+class STTProvider(Protocol):
     async def start_stream(self) -> None: ...
     async def send_audio(self, chunk: AudioChunk) -> None: ...
     async def commit_segment(self) -> bool: ...  # "that was a sentence, settle it"
@@ -221,7 +221,7 @@ a way of handling lost packets, and an answer to who removes the echo.
 | On the wire | nothing, just the sound card | Opus, usually over UDP | mu-law over a WebSocket (TCP) |
 | Rate on the wire | 24 kHz | 48 kHz | 8 kHz |
 | Rate inside the session | 24 kHz | 16 kHz | 16 kHz in, 8 kHz out |
-| Who cancels the echo | EasyCat | the browser | usually the phone; EasyCat's is off |
+| Who cancels the echo | EasyCat | the browser, and then EasyCat | usually the phone; EasyCat's is off |
 | Smart Turn by default | on | off | off |
 | On barge-in, unplayed speech waits | in this process | in this process | at Twilio, which must be told to drop it |
 
@@ -266,7 +266,7 @@ uv run python docs/teaching/13-swap-providers-and-transports/matrix_probe.py
 ```text
                         vad_used_for        smart_turn  echo_cancellation  speech_sent_at_hz
 openai-local            turns and barge-in  true        true               24000
-openai-webrtc           turns and barge-in  false       false              16000
+openai-webrtc           turns and barge-in  false       true               16000
 openai-twilio           turns and barge-in  false       false               8000
 deepgram/flux-local     barge-in only       false       true               24000
 ```
@@ -345,15 +345,15 @@ look.
 
 | You built | In chapter | EasyCat | What the real one adds |
 |---|---|---|---|
-| `MiniTurnDetector` | 4 to 10 | `TurnManager` in `turn_manager.py` | five states, the endpoint timer, barge-in detection |
+| `MiniTurnDetector` | 4 to 10 | `TurnManager` in `session/turn_manager.py` | five states, the endpoint timer, barge-in detection |
 | `run_turn` | 5 to 8 | `TurnRunner` in `session/_turn_runner.py` | timeouts, failures, turns that overlap |
 | `finish_stt_turn` | 9, 10 | `STTCommitter` in `session/_stt_committer.py` | several finals in one turn, a final that never comes |
 | `stream_sentences_to_tts` | 6, 8 | `_SentenceStreamBuffer` in `session/_streaming.py` | abbreviations, decimals, markdown, text without punctuation |
 | `drain_to_speaker` | 9, 10 | `TTSScheduler` in `session/_tts_scheduler.py` | output processors, timeouts, a queue with a limit |
-| `route_barge_in` | 9, 10 | `TurnManager._handle_barge_in`, then `Session._begin_barge_in` in `session/_session.py` | first asks `CancelOrchestrator` whether a queued hang-up forbids the interruption, then stops agent, TTS and playback together |
+| `route_barge_in` | 9, 10 | `TurnManager._handle_barge_in`, then `Session._begin_barge_in` in `session/_session.py` | first checks whether a queued hang-up forbids the interruption, then stops agent, TTS and playback together |
 | `TurnLedger` | 9, 10 | `session/interruption.py` | uses confirmations from the far end when there are any |
-| `clean_audio_pipeline` | 10 | `AudioStage` in `stages/audio.py`, `AudioRouter` in `session/_audio_router.py` | feeds the canceller what was really played |
-| the journal | 11 | `SessionJournalSink` in `session/_journal_sink.py`, `runtime/` | redaction, storage on disk |
+| `clean_audio_pipeline` | 10 | `AudioStage` in `session/_stages/audio.py`, `AudioRouter` in `session/_audio_router.py` | feeds the canceller what was really played |
+| the journal | 11 | `SessionJournalSink` in `session/_journal_sink.py`, `journal/` | redaction, storage on disk |
 
 Between them runs an event bus. A provider reports "final text", the turn manager reports "turn
 ended", and the next part reacts without knowing who sent it. That is why you can replace one part

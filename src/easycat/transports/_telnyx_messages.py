@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING
 from easycat.transports._telephony_media import parse_call_direction
 
 if TYPE_CHECKING:
-    from easycat.transports.telnyx_media import TelnyxTransportConfig
+    from easycat.transports.telnyx import TelnyxTransportConfig
 
 import base64
 import json
@@ -18,14 +18,14 @@ from urllib.parse import parse_qs, urlsplit
 
 from websockets.asyncio.server import ServerConnection
 
-from easycat.telephony._stream_tokens import StreamTokenContext
+from easycat.telephony.call_identity import CallIdentity
 from easycat.telephony.dtmf import VALID_DTMF_DIGITS
-from easycat.transports._telephony_media import parse_wire_int as _parse_telnyx_int
-from easycat.transports._telephony_media import run_stream_token_validation
+from easycat.telephony.stream_tokens import StreamTokenContext
+from easycat.transports._telephony_media import parse_wire_int, run_stream_token_validation
 
 logger = logging.getLogger(__name__)
 
-_DEGRADED_TELNYX_SEQUENCE_GAP = "telnyx_sequence_gap"
+_DEGRADED_TELNYX_MEDIA_GAP = "telnyx_media_gap"
 
 # Outbound media coalescing bounds. Telnyx rate-limits tiny sends (error
 # 100005), and huge sends defeat ``clear``-based barge-in, so frames are
@@ -45,9 +45,8 @@ def _codec_bytes_per_ms(encoding: str, sample_rate: int, channels: int) -> int:
 def handshake_stream_token(ws: ServerConnection | None, *, parameter: str) -> str | None:
     """Extract the one-time stream token from the handshake query string.
 
-    Telnyx does not sign the media WebSocket handshake; the answer/dial
-    command embeds the one-time token in the ``stream_url`` it dials, so the
-    upgrade request's query string is the only transport for it.
+    The answer/dial command embeds the one-time token in the ``stream_url``, so
+    it arrives in the query string of the upgrade request.
     """
     request = getattr(ws, "request", None) if ws is not None else None
     raw_path = getattr(request, "path", None)
@@ -117,15 +116,13 @@ def _parse_telnyx_start_identity(
     start: dict[str, Any],
     call_control_id: str | None,
     client_state_fields: Mapping[str, str],
-) -> tuple[Any, str, str]:
+) -> CallIdentity:
     """Build a :class:`CallIdentity` from a Telnyx ``start`` frame.
 
     Caller/called numbers come from the start frame; direction comes from the
     ``client_state`` blob embedded by our answer/dial commands (defaulting to
     inbound). Remaining client-state fields survive as custom fields.
     """
-    from easycat.session._types import CallIdentity
-
     fields = dict(client_state_fields)
     direction = parse_call_direction(str(fields.pop("direction", "")))
     caller = _clean_telnyx_number(start.get("from")) or fields.pop("from_", "")
@@ -141,23 +138,7 @@ def _parse_telnyx_start_identity(
         call_sid=call_control_id,
         custom_fields=fields,
     )
-    return identity, caller, called
-
-
-def _telnyx_sequence_number(
-    message: Mapping[str, Any],
-    nested: Mapping[str, Any] | None = None,
-) -> int | None:
-    """Return a frame's ``sequence_number``, top-level first.
-
-    Telnyx carries ``sequence_number`` beside ``event`` on the message itself
-    (like Twilio's ``sequenceNumber``); the nested payload is accepted as a
-    fallback so either placement drives gap detection.
-    """
-    sequence = _parse_telnyx_int(message.get("sequence_number"))
-    if sequence is None and nested is not None:
-        sequence = _parse_telnyx_int(nested.get("sequence_number"))
-    return sequence
+    return identity
 
 
 def _telnyx_stream_id(
@@ -179,42 +160,34 @@ def _telnyx_stream_id(
 
 
 class _TelnyxStreamDiagnostics:
-    """Sequence-gap detection across the negotiated stream.
+    """Reports audio that got lost on the way.
 
-    Gaps are reported as degraded events but audio is never re-requested or
-    buffered for replay. This is intentional: in real-time voice, stale media
-    is worthless by the time it could be recovered, and holding the pipeline
-    to resync would add latency that compounds with every subsequent gap.
-    Downstream consumers (session metrics, journaling) decide whether a gap
-    rate warrants operator attention.
+    It counts the ``chunk`` number of the media messages. Telnyx says that
+    ``sequence_number`` can skip and repeat, so that one proves nothing. Lost audio is
+    never asked for again: it would come too late to be of use.
     """
 
     def __init__(self, emit_degraded: Callable[..., None]) -> None:
         self._emit_degraded = emit_degraded
-        self._last_sequence_number: int | None = None
+        self._last_chunk: int | None = None
 
     def reset(self) -> None:
-        self._last_sequence_number = None
+        self._last_chunk = None
 
-    def start(self, message: Mapping[str, Any], nested: Mapping[str, Any] | None = None) -> None:
-        self.reset()
-        self._last_sequence_number = _telnyx_sequence_number(message, nested)
-
-    def observe(
-        self,
-        message: Mapping[str, Any],
-        nested: Mapping[str, Any] | None = None,
-    ) -> None:
-        sequence = _telnyx_sequence_number(message, nested)
-        if sequence is None:
+    def observe_media(self, message: Mapping[str, Any]) -> None:
+        media = message.get("media")
+        if not isinstance(media, Mapping):
             return
-        previous = self._last_sequence_number
-        if previous is not None and sequence != previous + 1:
+        chunk = parse_wire_int(media.get("chunk"))
+        if chunk is None:
+            return
+        previous = self._last_chunk
+        if previous is not None and chunk > previous + 1:
             self._emit_degraded(
-                _DEGRADED_TELNYX_SEQUENCE_GAP,
-                f"expected sequence_number {previous + 1}, got {sequence}",
+                _DEGRADED_TELNYX_MEDIA_GAP,
+                f"expected media chunk {previous + 1}, got {chunk}",
             )
-        self._last_sequence_number = sequence
+        self._last_chunk = chunk
 
 
 def _accepted_telnyx_media(

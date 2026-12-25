@@ -6,19 +6,15 @@ guarantees. Reach for the wrong one and you will either lose data, leak PII, or
 accidentally couple your application logic to a diagnostic sink.
 
 This guide is the "which layer do I use when" map.
-From this repository, run `uv run easycat docs --audience operators` to see
-the full operator-facing route slice, including deployment, observability, and
-journal durability. Use `uv run easycat docs --audience operators --json` when
-automation needs that same operator map with command hints.
 
 ## The four layers
 
 | Layer | What it is | Use it for | Guarantees |
 | --- | --- | --- | --- |
 | **A — stdlib logging** | `logging.getLogger("easycat")`, controlled by `EASYCAT_LOG_LEVEL` | Human, ad-hoc diagnostics while developing or tailing a process | Lossy. Off by default in library mode. |
-| **B — EventBus** | `easycat.events`, `session.subscribe_event(...)` | Driving application behavior in reaction to session events | Live, in-process. Not a durable record. |
-| **C — ExecutionJournal** | `runtime/`, `session.journal.read()`, `export_debug_bundle()`, the `easycat` CLI | Structured record of a session | Full mode is durable and replay-complete. Light mode is bounded, omits per-frame spans, and reports any eviction. PII-bearing by design. |
-| **D — OpenTelemetry facade** | `easycat._observability` | Production metrics and traces | PII-scrubbed, low-cardinality. No-op without an SDK. |
+| **B — EventBus** | `easycat.events`, `session.on(...)` | Driving application behavior in reaction to session events | Live, in-process. Not a durable record. |
+| **C — ExecutionJournal** | `journal/`, `session.journal.read()`, `export_debug_bundle()`, the `easycat` CLI | Structured record of a session | Full mode is durable and replay-complete. Light mode is bounded, omits per-frame spans, and reports any eviction. PII-bearing by design. |
+| **D — OpenTelemetry facade** | `easycat._internal.telemetry` | Production metrics and traces | PII-scrubbed, low-cardinality. No-op without an SDK. |
 
 ### A — stdlib logging
 
@@ -42,19 +38,19 @@ Standard Python logging on the `easycat` logger. All module loggers are
 
 ### B — EventBus
 
-`easycat.events` defines the event types; `session.subscribe_event(...)` lets you
+`easycat.events` defines the event types; `session.on(...)` lets you
 react to them. The EventBus **drives application behavior** — it is how your app
 learns that the user started speaking, a turn ended, the bot produced audio, etc.
 
 - It is **not an observability sink.** Subscribing to events to "log" things is
   fine for app logic, but the bus is live and in-process; it is not a durable
   record and it is not replayable.
-- `session.subscribe_event(...)` and `EventBus.subscribe(...)` return an
+- `session.on(...)` and `EventBus.subscribe(...)` return an
   idempotent subscription token. Keep that token when a component owns a
   callback lifecycle and call `token.unsubscribe()` during teardown.
 - Event handlers run inline in subscription order. By default, handler
-  exceptions are logged, counted on the bus, and do not stop later handlers from
-  running. Set `EasyConfig(handler_error_policy="raise")` (or the equivalent
+  exceptions are logged and do not stop later handlers from running. Set
+  `EasyConfig(handler_error_policy="raise")` (or the equivalent
   `TextSessionConfig` / `create_text_session` option) in tests or strict app
   code when a handler failure should abort dispatch and propagate to the
   emitter. Direct `EventBus` construction accepts the same option.
@@ -69,7 +65,7 @@ learns that the user started speaking, a turn ended, the bot produced audio, etc
 
 ### C — ExecutionJournal
 
-The journal (`runtime/`) is the durable, structured, replayable record of a
+The journal (`journal/`) is the durable, structured, replayable record of a
 session. Read it live with `session.journal.read()`, export a self-contained
 bundle with `export_debug_bundle()`, or inspect a bundle with the `easycat` CLI.
 
@@ -78,7 +74,7 @@ bundle with `export_debug_bundle()`, or inspect a bundle with the `easycat` CLI.
   and control history while omitting per-frame Audio/VAD/STT spans and their
   artifacts.
 - It is **PII-bearing by design**: it records transcripts, agent output, and tool
-  arguments so a session can be faithfully replayed and debugged.
+  arguments so a session can be read back and debugged.
 - `journal_redaction="secrets"` (the default) preserves that replay content
   while removing credentials. Set `journal_redaction="pii"` to irreversibly
   redact phone numbers, URLs, request IDs, home paths, prompts, transcripts,
@@ -101,7 +97,8 @@ event and always join the tail task during teardown:
 ```python
 import asyncio
 
-from easycat import EasyConfig, JournalRecordKind, create_session
+from easycat.config import EasyConfig, create_session
+from easycat.journal import JournalRecordKind
 
 
 async def tail(session, stop_tailing: asyncio.Event) -> None:
@@ -115,7 +112,7 @@ async def run_and_tail(config: EasyConfig) -> None:
         stop_tailing = asyncio.Event()
         tail_task = asyncio.create_task(tail(session, stop_tailing))
         try:
-            await session.wait_closed()
+            await session.wait_ended()
         finally:
             stop_tailing.set()
             await tail_task
@@ -190,7 +187,8 @@ copies it no longer owns.
   over a journal or bundle, `easycat journal follow <path>` live-tails a SQLite
   journal as it grows (redacting every line), and
   `easycat journal promote <path> TURN_ID --out FILE` saves one turn as a
-  replayable, self-contained regression bundle.
+  self-contained bundle and prints a test that checks the recording. It does
+  not run your agent.
   `easycat tail <path>` is the short alias for `easycat journal follow <path>`.
 - Optional debugger UI:
   install the extra with `uv sync --extra debugger --group dev` from this repo,
@@ -225,16 +223,16 @@ copies it no longer owns.
   opt in to dev mode instead of launching the debugger by hand:
 
   ```bash
-  EASYCAT_DEV=1 easycat serve
+  EASYCAT_DEV=1 easycat serve bot.py
   ```
 
   ```python
   from easycat import VoiceApp
 
-  VoiceApp(agent=agent, dev=True).run("browser")
+  VoiceApp(agent).run("browser", dev=True)
   ```
 
-  Dev mode (`EASYCAT_DEV=1` / `VoiceApp(dev=True)`) defaults to durable
+  Dev mode (`EASYCAT_DEV=1` / `app.run(dev=True)`) defaults to durable
   debugging when you have not set `debug=` explicitly, registers every live
   session in a process-local registry, and launches ONE loopback debugger UI per
   process. Registration flows through the single `create_session` funnel, so
@@ -253,23 +251,22 @@ copies it no longer owns.
   second dev process — the UI scans the next few loopback ports automatically
   (override with `EASYCAT_DEV_DEBUGGER_PORT`).
 
-  Dev mode is **purely additive** over the autolaunch guard: it is a separate,
-  explicit opt-in. `debug="full"` on its own still keeps a durable journal and
-  never opens a browser tab — durable journaling and UI autolaunch remain
-  distinct concepts. Dev mode also never opens a tab in CI / non-interactive
-  shells (same loopback + interactive-terminal guards as the autolaunch path).
+  Dev mode is an explicit opt-in. `debug="full"` on its own keeps a durable
+  journal and never binds a port or opens a browser tab. Dev mode never opens a
+  tab in CI or in a non-interactive shell. Set `EASYCAT_DEBUGGER_DISABLE=1` to
+  keep the UI off, or `EASYCAT_DEBUGGER_OPEN_BROWSER=0` to start it without
+  opening a tab.
 
 ### D: OpenTelemetry facade
 
-`easycat._observability` is a thin facade over the OpenTelemetry API for
+`easycat._internal.telemetry` is a thin facade over the OpenTelemetry API for
 production **metrics and traces**.
 
 - It is a **no-op without an SDK**: if `opentelemetry-api` is absent or no SDK is
   configured, every span/metric call does nothing. OTel is an *optional*
   dependency; EasyCat never pulls it in as a hard dependency.
 - It is **PII-safe and low-cardinality**: span and metric attributes are
-  validated against an explicit allow-list (`easycat.*` and a small set of
-  `gen_ai.*` keys). Any attribute that is on the forbidden list, or whose name
+  validated against an explicit allow-list of `easycat.*` keys. Any attribute that is on the forbidden list, or whose name
   *contains* a high-risk substring (`transcript`, `prompt`, `content`, `text`,
   `body`, `secret`, `token`), is rejected with a `ValueError`. This is
   defense-in-depth so a new PII-bearing attribute cannot silently leak into
@@ -278,14 +275,22 @@ production **metrics and traces**.
   attributes — they are logging-only correlation (see below) and would also be
   high-cardinality span attributes.
 
-> **`easycat.server.*` server metrics are registered and emitted (M8).** The
-> `easycat.server` process layer registers its five metric names
+EasyCat records these metrics besides the `easycat.server.*` ones below:
+
+| Kind | Names |
+|---|---|
+| Histogram, in seconds | `easycat.turn.latency`, `easycat.stage.latency`, `easycat.journal.append.latency`, `easycat.event_loop.lag`, `easycat.interruption.cutoff_latency` |
+| Counter | `easycat.turns.total`, `easycat.audio.bytes.total`, `easycat.audio.frames.total`, `easycat.provider.errors.total`, `easycat.session.errors.total`, `easycat.transport.disconnects.total`, `easycat.queue.dropped.total`, `easycat.interruption.total` |
+| Gauge | `easycat.sessions.active`, `easycat.queue.depth`, `easycat.journal.degraded` |
+
+> **The browser, WebSocket, and phone servers emit `easycat.server.*` metrics.**
+> There are five metric names
 > (`easycat.server.requests.total`, `easycat.server.request.duration`,
 > `easycat.server.sessions.rejected.total`, `easycat.server.connections.active`,
-> `easycat.server.draining`) in `METRIC_DEFINITIONS` and its three new labels
+> `easycat.server.draining`) in `METRIC_DEFINITIONS` and three labels
 > (`easycat.route`, `easycat.server_state`, `easycat.auth_result`) in
-> `LOW_CARDINALITY_ATTRIBUTE_KEYS` — in the SAME change that first emits them,
-> because emitting an unregistered name/key raises `ValueError`. Emission lives
+> `LOW_CARDINALITY_ATTRIBUTE_KEYS`; emitting an unregistered name or key raises
+> `ValueError`. Emission lives
 > in `easycat.server.metrics` and routes through the same `sanitize_attributes`
 > path (no bypass); it is a no-op without an SDK but still validates the
 > names/labels. `easycat.route` is constrained to an **enumerated set of route
@@ -353,8 +358,8 @@ There are three independent knobs, and they control different things:
   Audio/VAD/STT spans and artifacts. Opt into `"full"` for replay-complete,
   crash-survivable on-disk stage detail; set `debug="off"` to skip recording
   entirely.
-  Debugger UI launch is an independent opt-in controlled by
-  `debugger_autolaunch=True`. `debug=` is **orthogonal to log level**:
+  It never opens the debugger UI; use `easycat debugger serve` or dev mode for
+  that. `debug=` is **orthogonal to log level**:
   `EASYCAT_LOG_LEVEL` decides how verbose the human console log is. Turning
   one up does not turn the other up.
 
@@ -400,11 +405,6 @@ ids, but EasyCat avoids that boundary.
   `elapsed_ms` to the journal, and each turn emits a `turn_total_latency_ms`
   (voice, once first TTS audio is available) or `text_turn_latency_ms` (text)
   metric record. EasyCat does not reject or alert on slow turns at runtime; use
-  the OTel latency histograms (D), the `easycat latency` bundle summary, and the
-  `easycat validate latency` regression lane to observe real numbers and catch
-  regressions in CI.
-- **`gen_ai.*` attributes are development status.** The committed
-  `gen_ai.operation.name`, `gen_ai.request.model`, and `gen_ai.system` span keys
-  track the OpenTelemetry GenAI semantic conventions, which are themselves still
-  evolving. Treat them as subject to change; do not build durable dashboards that
-  assume their stability.
+  the OTel latency histograms (D) and the `easycat latency` bundle summary to
+  observe real numbers, and `assert_latency` from `easycat.testing` to
+  catch regressions in CI.

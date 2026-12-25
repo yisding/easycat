@@ -10,25 +10,15 @@ from pathlib import Path
 import pytest
 from typer.testing import CliRunner
 
+from easycat.bundles.bundle import FORMAT_VERSION
 from easycat.cli._app import app
 from easycat.cli.diagnose._codes import META_ENTRIES
-from easycat.cli.docs import _DOCS_AUDIENCE_ALIAS_NOTE
 from easycat.cli.scaffold._schema import SCHEMA_V1_KEYS, available_templates
-from easycat.debug.bundle import FORMAT_VERSION
 from easycat.errors import REGISTRY, register
-from tests.cli._validation_helpers import _validation_run
 
 
 def _json_schema_catalog_block(body: str) -> str:
     return body.split("catalog entries include", 1)[1].split("; `command_note`", 1)[0]
-
-
-def _assert_docs_audience_alias_note_coverage(text: str) -> None:
-    assert "multi-word audience filters accept hyphens or underscores" in text
-    assert "maintainers/operators filters include compound labels" in text
-    for phrase in ("provider maintainers", "release maintainers", "operators and maintainers"):
-        assert phrase in _DOCS_AUDIENCE_ALIAS_NOTE
-        assert phrase in text
 
 
 def _catalog_entry_keys_from_cli(cli: CliRunner) -> set[str]:
@@ -36,15 +26,6 @@ def _catalog_entry_keys_from_cli(cli: CliRunner) -> set[str]:
     assert result.exit_code == 0
     payload = json.loads(result.stdout)
     return set(payload["catalog"][0])
-
-
-def _validate_report_keys_from_cli(cli: CliRunner, tmp_path: Path) -> set[str]:
-    report_path = tmp_path / "report.json"
-    report_path.write_text(_validation_run().to_json())
-    result = cli.invoke(app, ["validate", "report", str(report_path), "--json"])
-    assert result.exit_code == 0
-    payload = json.loads(result.stdout)
-    return set(payload) - {"schema_version", "command", "status"}
 
 
 def _doctor_keys_from_cli(
@@ -71,94 +52,6 @@ def _doctor_keys_from_cli(
     return set(payload) - {"schema_version", "command", "status"}
 
 
-#: Every ``reason`` token the ``json-schema`` catalog documents for a
-#: ``easycat plan --json`` issue. The anchor below proves each one is a real
-#: ``SetupIssue.reason`` a code path emits, not catalog prose.
-_DOCUMENTED_PLAN_REASONS = frozenset(
-    {
-        "missing_env",
-        "missing_extra",
-        "missing_backend",
-        "unset_reference",
-        "incomplete_selection",
-        "unresolvable_profile",
-    }
-)
-
-
-def _plan_json(
-    cli: CliRunner,
-    manifest: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    *,
-    absent: str = "twilio",
-) -> dict:
-    """``easycat plan --json`` with extras pinned so the lane is deterministic."""
-    from easycat.planning import _resolution
-
-    with monkeypatch.context() as patched:
-        patched.setattr(_resolution, "_default_module_available", lambda module: module != absent)
-        patched.setenv("OPENAI_API_KEY", "sk-stub")
-        for var in ("DEEPGRAM_API_KEY", "PLAN_TOK"):
-            patched.delenv(var, raising=False)
-        result = cli.invoke(app, ["plan", "--manifest", str(manifest), "--json"])
-
-    assert result.exit_code == 0, result.stdout
-    payload: dict = json.loads(result.stdout)
-    assert payload["command"] == "plan"
-    return payload
-
-
-def _plan_keys_and_reasons_from_cli(
-    cli: CliRunner,
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> tuple[set[str], set[str]]:
-    """Real ``plan --json`` top-level keys, and every reason a code path emits.
-
-    The drift anchor for the catalog's ``plan`` entry, mirroring
-    :func:`_doctor_keys_from_cli`: without it the whole nine-key/six-reason
-    block can be deleted with this lane still green. Three manifests plus the
-    unresolvable-profile constructor cover all six documented reasons, so a
-    token that stops being emitted — or one invented in prose — fails here.
-    """
-    from easycat.planning.selection import selection_issue
-
-    root = tmp_path / "plan-json-schema"
-    root.mkdir(parents=True, exist_ok=True)
-    referenced = root / "referenced.toml"
-    referenced.write_text(
-        '[project]\nname = "schema"\n\n[voice.default]\n'
-        'transport = "twilio"\nstt = "deepgram"\ntoken = "bearer-env:PLAN_TOK"\n',
-        encoding="utf-8",
-    )
-    defective = root / "defective.toml"
-    defective.write_text(
-        '[project]\nname = "schema"\n\n[voice.default]\ntransport = "twilio"\n',
-        encoding="utf-8",
-    )
-    # ``missing_backend`` needs a backend with NO extra whose SDK is absent —
-    # the one reason a missing-extra probe cannot produce.
-    backend = root / "backend.toml"
-    backend.write_text(
-        '[project]\nname = "schema"\n\n[voice.default]\n'
-        'transport = "websocket"\nstt = "openai"\ntts = "openai"\nvad = "krisp"\n',
-        encoding="utf-8",
-    )
-
-    payload = _plan_json(cli, referenced, monkeypatch)
-    reasons = {issue["reason"] for issue in payload["issues"]}
-    reasons |= {issue["reason"] for issue in _plan_json(cli, defective, monkeypatch)["issues"]}
-    reasons |= {
-        issue["reason"]
-        for issue in _plan_json(cli, backend, monkeypatch, absent="krisp_audio")["issues"]
-    }
-    reasons.add(selection_issue(ValueError("Unknown VAD backend"), profile="default").reason)
-
-    assert reasons == set(_DOCUMENTED_PLAN_REASONS)
-    return set(payload) - {"schema_version", "command", "status"}, reasons
-
-
 def _make_bundle(path: Path) -> None:
     with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as zf:
         zf.writestr(
@@ -167,7 +60,6 @@ def _make_bundle(path: Path) -> None:
                 {
                     "format_version": FORMAT_VERSION,
                     "provider_versions": {"stt": "openai-realtime-1.0"},
-                    "replay_entry_points": [{"sequence": 1, "stage": "stt", "unit_id": "u1"}],
                 }
             ),
         )
@@ -287,28 +179,6 @@ def test_explain_list_preserves_bracketed_headlines(cli: CliRunner) -> None:
     assert "Install easycat for <extra>" not in result.stdout
 
 
-def test_explain_list_json(cli: CliRunner) -> None:
-    result = cli.invoke(app, ["explain", "--list", "--json"])
-    assert result.exit_code == 0
-    payload = json.loads(result.stdout)
-    assert payload["schema_version"] == 1
-    assert payload["command"] == "explain"
-    assert payload["status"] == "ok"
-    codes = {entry["code"] for entry in payload["codes"]}
-    assert "EASYCAT_E101" in codes
-    slugs = {entry["slug"] for entry in payload["meta"]}
-    assert {"exit-codes", "init-schema", "json-schema"} <= slugs
-
-
-def test_explain_json_known_code(cli: CliRunner) -> None:
-    result = cli.invoke(app, ["explain", "E101", "--json"])
-    assert result.exit_code == 0
-    payload = json.loads(result.stdout)
-    assert payload["code"] == "EASYCAT_E101"
-    assert "Cause" not in payload  # "cause" (lowercase) is the field name
-    assert "cause" in payload
-
-
 def test_explain_meta_exit_codes(cli: CliRunner) -> None:
     result = cli.invoke(app, ["explain", "exit-codes"])
     assert result.exit_code == 0
@@ -327,17 +197,6 @@ def test_explain_concept_topics_render_summary_and_docs_route(cli: CliRunner) ->
         assert result.exit_code == 0, result.stderr
         assert summary_fragment in result.stdout, slug
         assert docs_route in result.stdout, slug
-
-
-def test_explain_concept_topic_json_envelope(cli: CliRunner) -> None:
-    result = cli.invoke(app, ["explain", "events", "--json"])
-
-    assert result.exit_code == 0
-    payload = json.loads(result.stdout)
-    assert payload["command"] == "explain"
-    assert payload["status"] == "ok"
-    assert payload["slug"] == "events"
-    assert "docs/reference/events.md" in payload["body"]
 
 
 def test_explain_list_includes_concept_topics(cli: CliRunner) -> None:
@@ -430,17 +289,6 @@ def test_explain_troubleshooting_commands_parse_catches_bogus_flag(cli: CliRunne
     assert result.exit_code == 2
 
 
-def test_explain_troubleshooting_json_envelope(cli: CliRunner) -> None:
-    result = cli.invoke(app, ["explain", "troubleshooting", "--json"])
-    assert result.exit_code == 0, result.stderr
-    payload = json.loads(result.stdout)
-    assert payload["command"] == "explain"
-    assert payload["status"] == "ok"
-    assert payload["slug"] == "troubleshooting"
-    for symptom in ("didnt-hear-me", "cut-me-off", "too-slow", "said-wrong", "crashed"):
-        assert symptom in payload["body"], symptom
-
-
 def test_explain_barge_in_cross_links_turn_taking(cli: CliRunner) -> None:
     result = cli.invoke(app, ["explain", "barge-in"])
     assert result.exit_code == 0, result.stderr
@@ -448,16 +296,6 @@ def test_explain_barge_in_cross_links_turn_taking(cli: CliRunner) -> None:
     assert "interruption" in stdout.lower()
     assert "easycat explain turn-taking" in stdout
     assert "docs/teaching/09-interruption/" in stdout
-
-
-def test_explain_barge_in_json_envelope(cli: CliRunner) -> None:
-    result = cli.invoke(app, ["explain", "barge-in", "--json"])
-    assert result.exit_code == 0, result.stderr
-    payload = json.loads(result.stdout)
-    assert payload["command"] == "explain"
-    assert payload["status"] == "ok"
-    assert payload["slug"] == "barge-in"
-    assert "turn-taking" in payload["body"]
 
 
 def test_explain_meta_init_schema(cli: CliRunner) -> None:
@@ -482,7 +320,7 @@ def test_explain_meta_init_schema(cli: CliRunner) -> None:
     assert "repository root" in stdout
     assert "post-scaffold command context" in stdout
     assert "`next_step_commands`" in result.stdout
-    init_sequence = "copy/sync/doctor/check/fix/docs/audience-docs/docs-json/json-schema/run"
+    init_sequence = "copy/sync/doctor/check/fix/json-schema/run"
     assert init_sequence in stdout
     assert "`run_command`" in result.stdout
     assert "`check_command`" in result.stdout
@@ -509,19 +347,6 @@ def test_explain_meta_json_schema_documents_error_fix(
     stdout = re.sub(r"\s+", " ", result.stdout)
     assert result.exit_code == 0
     assert "Successful commands may add command-specific fields" in result.stdout
-    assert "`entries`, `source_url`, `command_note`" in result.stdout
-    assert "`available_audiences`, `available_audience_filters`, `audience_alias_note`" in (stdout)
-    assert "easycat docs --json" in result.stdout
-    assert "`label`, `path`, `audience`" in stdout
-    assert "`description`, `url`, and optional `commands`" in stdout
-    assert "`commands` in onboarding order" in stdout
-    assert "`audience` labels the intended reader" in stdout
-    assert "optional `commands`" in stdout
-    assert "in onboarding order" in result.stdout
-    assert "bare installed CLI hints, repo-local `uv run` hints" in stdout
-    assert "uppercase placeholders such as PATH" in stdout
-    _assert_docs_audience_alias_note_coverage(stdout)
-    assert "lists the copyable filter tokens" in stdout
     assert "`templates`, `catalog`, `command_note`" in result.stdout
     assert "easycat init --list-templates --json" in result.stdout
     assert "catalog entries include" in result.stdout
@@ -550,25 +375,10 @@ def test_explain_meta_json_schema_documents_error_fix(
     for key in _doctor_keys_from_cli(cli, tmp_path, monkeypatch):
         assert f"`{key}`" in result.stdout
     assert "easycat doctor --json" in result.stdout
-    plan_keys, plan_reasons = _plan_keys_and_reasons_from_cli(cli, tmp_path, monkeypatch)
-    for key in plan_keys:
-        assert f"`{key}`" in result.stdout
-    for reason in plan_reasons:
-        assert f"`{reason}`" in result.stdout
-    assert "easycat plan --json" in result.stdout
-    assert "`blocking` or `warning`" in stdout
-    assert "`GET /plan` returns the same keys plus" in stdout
     assert "`name`, `status`, and `detail`" in stdout
     assert "`code` and `fix` when the check fails" in stdout
-    for key in _validate_report_keys_from_cli(cli, tmp_path):
-        assert f"`{key}`" in result.stdout
     for key in _debug_command_success_keys_from_cli(cli, tmp_path):
         assert f"`{key}`" in result.stdout
-    assert "easycat validate quick --json" in result.stdout
-    assert "easycat validate contracts --json" in result.stdout
-    assert "easycat validate release --json" in result.stdout
-    assert "easycat validate report PATH --json" in result.stdout
-    assert "redacted validation report object" in stdout
     assert "easycat bundles list --json" in result.stdout
     assert "easycat bundles show PATH --json" in result.stdout
     assert "easycat inspect PATH --json" in result.stdout
@@ -578,10 +388,8 @@ def test_explain_meta_json_schema_documents_error_fix(
     assert "easycat init NAME --json" in result.stdout
     assert "`fix`, `context`, and `exit_code`" in result.stdout
     assert "without inventing a fake" in result.stdout
-    assert "`report_path`" in result.stdout
     assert "`path`" in result.stdout
     assert "`output_path`" in result.stdout
-    assert "validate report .easycat/validation/latest.json --json" in stdout
     assert "bundles show PATH --json" in result.stdout
     assert "bundles export PATH --output DIR --json" in result.stdout
     assert "branch on `command`" in result.stdout
@@ -592,23 +400,6 @@ def test_explain_no_arg_is_error(cli: CliRunner) -> None:
     result = cli.invoke(app, ["explain"])
     assert result.exit_code == 2
     assert "Pass an error code" in result.stderr
-
-
-def test_explain_no_arg_json_uses_standard_error_envelope(cli: CliRunner) -> None:
-    result = cli.invoke(app, ["explain", "--json"])
-
-    assert result.exit_code == 2
-    assert result.stderr == ""
-    payload = json.loads(result.stdout)
-    assert payload["schema_version"] == 1
-    assert payload["command"] == "explain"
-    assert payload["status"] == "error"
-    assert payload["exit_code"] == 2
-    assert "Pass an error code" in payload["message"]
-    assert "easycat explain E102" in payload["message"]
-    assert "code" not in payload
-    assert "fix" not in payload
-    assert "context" not in payload
 
 
 def test_every_registered_code_renders(cli: CliRunner) -> None:

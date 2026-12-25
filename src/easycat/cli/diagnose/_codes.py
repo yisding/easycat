@@ -51,8 +51,8 @@ parsing CLI output.
   2  - Bad usage (unknown flag, missing argument, unknown template)
   3  - Missing credentials
   4  - Missing optional extra, or bad --config JSON
-  5  - Bundle missing, corrupt, or too new for this EasyCat
-  6  - Replay failed or side effects were blocked
+  5  - Bundle or journal missing, corrupt, or in another format version
+  6  - A promoted turn did not load back
   101 - Target directory exists (`init` without `--force`)
   130 - SIGINT hard exit (second Ctrl-C)
 
@@ -115,7 +115,7 @@ context. Each `catalog` row includes:
 Successful `easycat init NAME --json` also includes
 `easycat_source`, `easycat_git`, and `easycat_git_rev` so automation can
 verify the rendered dependency source, plus `next_step_commands`, an ordered
-copy/sync/doctor/check/fix/docs/audience-docs/docs-json/json-schema/run
+copy/sync/doctor/check/fix/json-schema/run
 normal-path sequence from the human success footer, plus `fix_command` for
 Ruff-fixable lint findings.
 Bump `schema_version` when the accepted `--config` input shape changes;
@@ -140,28 +140,6 @@ EASYCAT_Exxx code.
 Successful commands may add command-specific fields. Common automation
 entry points include:
 
-  `entries`, `source_url`, `command_note`, `audience_filter`,
-                            `available_audiences`,
-                            `available_audience_filters`,
-                            `audience_alias_note` - `easycat docs --json`
-                            and `easycat docs --audience learners --json`;
-                            each docs entry has `label`, `path`, `audience`,
-                            `description`, `url`, and optional `commands`
-                            in onboarding order, plus a `diataxis` label
-                            (tutorial, how-to, reference, or explanation);
-                            `audience`
-                            labels the intended reader, and `command_note`
-                            explains bare installed CLI hints, repo-local
-                            `uv run` hints, and uppercase placeholders such
-                            as PATH; `audience_alias_note` explains that
-                            multi-word audience filters accept hyphens or
-                            underscores and that the maintainers/operators
-                            filters include compound labels such as provider
-                            maintainers, release maintainers, and operators
-                            and maintainers; `available_audience_filters`
-                            lists the copyable filter tokens; `diataxis`
-                            labels each entry as tutorial, how-to,
-                            reference, or explanation
   `templates`, `catalog`, `command_note` -
                          `easycat init --list-templates --json`;
                          catalog entries include `name`, `mode`, `transport`,
@@ -185,46 +163,18 @@ entry points include:
                          `filesystem` = touches local disk; `hardware` =
                          touches audio hardware; `network` = one bounded
                          unauthenticated probe), and may include `code`
-                         and `fix` when the check fails, `field` naming the
-                         env var, install extra, `role:provider` backend, or
-                         manifest path the row is
-                         about, and `role` when the row belongs to a selected
-                         pipeline role; a row's `code`, `field`, and `role`
-                         match the `easycat plan --json` issue for the same
-                         cause;
-                         `selection` appears when a scaffold table or
-                         `--manifest`/`--profile` scopes the run to one app;
+                         and `fix` when the check fails, and `field` naming
+                         the env var the row is about;
+                         `selection` says what scopes the run: `target` and
+                         `where` for a bot file, or in a generated project
+                         `template`, `required_env`, and `optional_env`;
                          `probes` reports which probe classes ran; `fixes`
                          appears with `--fix`
-  `profile`, `selected`, `missing_env`, `missing_extras`, `missing_backends`,
-  `warnings`, `blocking_errors`, `has_blocking_errors`, `issues` -
-                         `easycat plan --json`; `missing_backends` names a
-                         selected backend whose SDK is absent even though it
-                         declares no pip extra, as `role:provider`; each issue
-                         has `code`,
-                         `reason` (`missing_env`, `missing_extra`,
-                         `missing_backend`, `unset_reference`,
-                         `incomplete_selection`, or
-                         `unresolvable_profile`), `severity`
-                         (`blocking` or `warning`), and any of `field`,
-                         `role`, `detail`, `fix`; a `missing_backend` issue is
-                         coded `EASYCAT_E211` and its `field` is the same
-                         `role:provider` entry, so it joins to the
-                         `missing_backend:<role>:<provider>` blocking reason;
-                         the server's authenticated
-                         `GET /plan` returns the same keys plus
-                         `manifest_loaded`
-  `validation`, `report_path`, `exit_code` -
-                         `easycat validate quick --json`,
-                         `easycat validate contracts --json`,
-                         `easycat validate release --json`, and
-                         `easycat validate report PATH --json`; `validation`
-                         contains the redacted validation report object
   `bundles`, `scanned` - `easycat bundles list --json`
   `path`, `session_id`, `turn_count`, `turns`, `issues`, `errors`,
   `error_type`, `failing_turn_id`, `tool_calls`, `records`, `duration_ms`,
   `annotations`, `provider_versions`, `journal_dropped_records`, `artifact_count`,
-  `replay_entry_points`, `format_version` -
+  `format_version` -
                          `easycat bundles show PATH --json` and
                          `easycat inspect PATH --json`; `turns` is the
                          per-turn latency waterfall — each entry has
@@ -241,16 +191,12 @@ entry points include:
   `source_path`, `output_path`, `target`, `files`, `records`, `artifacts`,
   `format_version`, `summary`, `redaction` -
                          `easycat bundles export PATH --output DIR --json`
-  `path`, `fidelity_requested`, `fidelity_effective`, `frames`, `stages`,
-  `stage_replays`, `side_effecting`, `tool_policy`, `allowed_tool_calls`,
-  `executed_tool_calls`, `blocked_tool_calls`, `stubbed_tool_calls`,
-  `from_sequence`, `to_sequence`, `stage_filter`, `force`, `timing` -
+  `path`, `frames`, `stages`, `from_sequence`, `to_sequence`, `stage_filter` -
                          `easycat replay PATH --json`
 
 When an error is about a file or directory, commands include the
 relevant path field when it helps automation recover:
 
-  `report_path` - `easycat validate report .easycat/validation/latest.json --json`
   `path`        - `easycat bundles show PATH --json` and `easycat replay PATH --json`
   `output_path` - `easycat bundles export PATH --output DIR --json`
 
@@ -278,7 +224,7 @@ EasyCat-level events are emitted on the session EventBus: audio
 (`TTSAudio`/`TTSMarkers`), turn lifecycle (`TurnStarted`, `TurnEnded`,
 `BotStartedSpeaking`, `BotStoppedSpeaking`, `Interruption`), telephony
 (`CallAnswered`, `CallEnded`, `CallFailed`), supervisor taps, and
-`Error`. Subscribe with `session.subscribe_event(STTFinal, handler)`;
+`Error`. Subscribe with `session.on(STTFinal, handler)`;
 every event carries `session_id` / `turn_id` correlation fields.
 
 Provider-scoped events (`STTEvent`, `TTSEvent`) are produced by STT/TTS
@@ -289,12 +235,11 @@ directly.
 The EventBus drives behavior — it is not an observability sink. Use the
 journal (`easycat explain journal`) for durable records.
 
-Docs route: docs/reference/events.md (`easycat docs --audience
-app-builders`, label "Events reference").
+Docs route: docs/reference/events.md.
 """
 
 _TURN_TAKING_BODY = """\
-Turn-taking is a 5-state finite state machine in `turn_manager.py`:
+Turn-taking is a 5-state finite state machine in `session/turn_manager.py`:
 
   IDLE -> USER_SPEAKING -> USER_PAUSED -> PROCESSING -> BOT_SPEAKING
 
@@ -307,31 +252,32 @@ audio, the turn manager raises an interruption (barge-in): pending TTS
 is cancelled cooperatively via CancelToken and the journal records what
 the user actually heard.
 
-Tune it with `EasyConfig(turn_taking=TurnManagerConfig(...))` and the direct
+Tune it with `VoiceApp(..., turn_taking=TurnTakingConfig(...))` and the direct
 `smart_turn` / `smart_turn_sensitivity` fields.
 
-Docs route: docs/architecture.md (`easycat docs --audience maintainers`,
-label "Architecture"); hands-on chapters: docs/teaching/04-vad-preroll/,
-docs/teaching/08-smart-turn/, docs/teaching/09-interruption/.
+Docs route: docs/architecture.md; hands-on chapters:
+docs/teaching/04-vad-preroll/, docs/teaching/08-smart-turn/,
+docs/teaching/09-interruption/.
 """
 
 _JOURNAL_BODY = """\
 The execution journal is EasyCat's single source of truth for
-observability. With `EasyConfig(debug="light")` or `debug="full"` every
-session records events, spans, and metrics (and, in full mode, audio
-artifacts) into an SQLite-backed journal under `.easycat/journals/`.
+observability: events, stage records, and metrics, plus the audio they
+point at. `VoiceApp(..., debug="light")`, the default, keeps the newest
+records in memory. `debug="full"` writes every record to an SQLite file
+under `.easycat/journals/`. `debug="off"` records nothing.
 
 It is debug-first: `session.journal.read()` works during the session and
 keeps working after a clean `session.stop()` through a preserved
 read-only postmortem view. Export a replayable bundle with
 `session.export_debug_bundle(path)` or automatically on every stop via
-`EasyConfig(record_to=...)`, then inspect it with `easycat bundles show
+`VoiceApp(..., record_to=...)`, then inspect it with `easycat bundles show
 PATH`, `easycat inspect PATH`, `easycat replay PATH`, or the debugger
 UI.
 
 Record catalog: docs/reference/journal-records.md; lifecycle and postmortem
-access: docs/reference/session-lifecycle.md (`easycat docs --audience
-app-builders`); operator tooling: docs/observability.md.
+access: docs/reference/session-lifecycle.md; operator tooling:
+docs/observability.md.
 """
 
 _TROUBLESHOOTING_BODY = """\
@@ -364,10 +310,10 @@ said-wrong — the bot answered, but the answer was wrong.
 
 green-doctor-wont-start — `easycat doctor` is green but the app will
 not start.
-  Run:   easycat doctor --manifest easycat.toml --profile <name>
-         easycat plan --manifest easycat.toml
+  Run:   easycat doctor --env-file .env
+         easycat explain <Exxx>      (decode the code the app printed)
   Read:  docs/cli.md
-  Topic: easycat explain E602
+  Topic: easycat explain E202
 
 crashed — the session errored or the agent raised.
   Run:   easycat inspect PATH --issues

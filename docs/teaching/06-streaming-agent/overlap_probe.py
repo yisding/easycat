@@ -22,7 +22,7 @@ import types
 from types import SimpleNamespace
 
 from easycat.events import TTSEventType
-from easycat.runtime import InMemoryRingBuffer
+from easycat.journal import InMemoryRingBuffer
 
 FIRST_TOKEN_MS = 400  # the model reads the prompt and thinks
 TOKEN_MS = 20  # then writes 50 tokens per second

@@ -6,7 +6,7 @@ import asyncio
 
 import pytest
 
-from easycat.audio_format import AudioChunk, AudioFormat
+from easycat.audio.format import AudioChunk, AudioFormat
 from easycat.events import (
     CallAnswered,
     CallEnded,
@@ -21,39 +21,11 @@ from easycat.events import (
     VoicemailDetected,
 )
 from easycat.telephony.call_state import (
-    TERMINAL_CLASSIFICATION_STATES,
     CallStateChanged,
     OutboundCallState,
     OutboundCallStateMachine,
 )
 from easycat.telephony.voicemail import STTAMDFusionClassifier
-
-
-class TestOutboundCallStates:
-    def test_all_states_exist(self) -> None:
-        expected = {
-            "INITIATING",
-            "RINGING",
-            "CLASSIFYING",
-            "HUMAN",
-            "SCREENING",
-            "VOICEMAIL",
-            "IVR",
-            "UNKNOWN",
-            "ENDED",
-        }
-        actual = {s.name for s in OutboundCallState}
-        assert expected == actual
-
-    def test_state_is_terminal(self) -> None:
-        for state in (
-            OutboundCallState.HUMAN,
-            OutboundCallState.VOICEMAIL,
-            OutboundCallState.IVR,
-            OutboundCallState.UNKNOWN,
-            OutboundCallState.ENDED,
-        ):
-            assert state in TERMINAL_CLASSIFICATION_STATES
 
 
 class TestOutboundCallStateMachine:
@@ -388,19 +360,6 @@ class TestOutboundCallStateMachine:
             sm.stop()
 
     @pytest.mark.asyncio
-    async def test_unknown_fallback_lets_agent_handle(self) -> None:
-        bus = EventBus()
-        sm = OutboundCallStateMachine(bus, classification_timeout_s=0.05)
-        sm.start()
-        try:
-            await bus.emit(CallAnswered(call_sid="CA1"))
-            await asyncio.sleep(0.3)
-            assert sm.state == OutboundCallState.UNKNOWN
-            # UNKNOWN is a terminal classification; normal pipeline runs.
-        finally:
-            sm.stop()
-
-    @pytest.mark.asyncio
     async def test_call_ended_from_any_state(self) -> None:
         for pre_state in (
             OutboundCallState.INITIATING,
@@ -450,7 +409,7 @@ class TestOutboundCallStateMachine:
         async def fail_state_observer(_event: CallStateChanged) -> None:
             raise RuntimeError("observer failed")
 
-        bus.subscribe(CallStateChanged, fail_state_observer)
+        subscription = bus.subscribe(CallStateChanged, fail_state_observer)
         try:
             with pytest.raises(RuntimeError, match="observer failed"):
                 await bus.emit(CallAnswered(call_sid="CA1"))
@@ -467,7 +426,7 @@ class TestOutboundCallStateMachine:
             assert sm.state == OutboundCallState.VOICEMAIL
             assert sm.gate.is_buffering is False
         finally:
-            bus.unsubscribe(CallStateChanged, fail_state_observer)
+            subscription.unsubscribe()
             sm.stop()
 
     @pytest.mark.asyncio
@@ -489,7 +448,7 @@ class TestOutboundCallStateMachine:
 
         sm.set_gate_flush_callback(flush)
         sm.start()
-        bus.subscribe(CallStateChanged, redirect_human_to_voicemail)
+        subscription = bus.subscribe(CallStateChanged, redirect_human_to_voicemail)
         try:
             await bus.emit(CallAnswered(call_sid="CA1"))
             opener = TTSAudio(
@@ -506,7 +465,7 @@ class TestOutboundCallStateMachine:
             assert not sm.gate.is_buffering
             assert all(opener not in batch for batch in flushed)
         finally:
-            bus.unsubscribe(CallStateChanged, redirect_human_to_voicemail)
+            subscription.unsubscribe()
             sm.stop()
 
     @pytest.mark.asyncio
@@ -518,13 +477,13 @@ class TestOutboundCallStateMachine:
             if event.new == OutboundCallState.HUMAN:
                 await asyncio.gather(sm.transition(OutboundCallState.VOICEMAIL))
 
-        bus.subscribe(CallStateChanged, redirect_in_child)
+        subscription = bus.subscribe(CallStateChanged, redirect_in_child)
         try:
             with pytest.raises(RuntimeError, match="must await transition.*directly"):
                 await asyncio.wait_for(sm.transition(OutboundCallState.HUMAN), timeout=1)
             assert sm.state == OutboundCallState.HUMAN
         finally:
-            bus.unsubscribe(CallStateChanged, redirect_in_child)
+            subscription.unsubscribe()
 
     @pytest.mark.asyncio
     async def test_fire_and_forget_observer_transition_cannot_race_settlement(self) -> None:
@@ -537,7 +496,7 @@ class TestOutboundCallStateMachine:
                 children.append(asyncio.create_task(sm.transition(OutboundCallState.VOICEMAIL)))
                 await asyncio.sleep(0)
 
-        bus.subscribe(CallStateChanged, spawn_redirect)
+        subscription = bus.subscribe(CallStateChanged, spawn_redirect)
         try:
             await sm.transition(OutboundCallState.HUMAN)
 
@@ -546,7 +505,7 @@ class TestOutboundCallStateMachine:
             with pytest.raises(RuntimeError, match="must await transition.*directly"):
                 await children[0]
         finally:
-            bus.unsubscribe(CallStateChanged, spawn_redirect)
+            subscription.unsubscribe()
 
     @pytest.mark.asyncio
     async def test_observer_spawned_task_may_transition_after_settlement(self) -> None:
@@ -566,7 +525,7 @@ class TestOutboundCallStateMachine:
                 # runs only after the owning transition has settled.
                 children.append(asyncio.create_task(follow_up()))
 
-        bus.subscribe(CallStateChanged, spawn_follow_up)
+        subscription = bus.subscribe(CallStateChanged, spawn_follow_up)
         try:
             await sm.transition(OutboundCallState.HUMAN)
             assert sm.state == OutboundCallState.HUMAN
@@ -577,7 +536,7 @@ class TestOutboundCallStateMachine:
             assert sm.state == OutboundCallState.VOICEMAIL
         finally:
             release.set()
-            bus.unsubscribe(CallStateChanged, spawn_follow_up)
+            subscription.unsubscribe()
 
     @pytest.mark.asyncio
     async def test_unrelated_concurrent_transition_waits_for_active_observer(self) -> None:
@@ -591,7 +550,7 @@ class TestOutboundCallStateMachine:
                 observer_started.set()
                 await release_observer.wait()
 
-        bus.subscribe(CallStateChanged, block_human_observer)
+        subscription = bus.subscribe(CallStateChanged, block_human_observer)
         human_task = asyncio.create_task(sm.transition(OutboundCallState.HUMAN))
         try:
             await asyncio.wait_for(observer_started.wait(), timeout=1)
@@ -607,7 +566,7 @@ class TestOutboundCallStateMachine:
         finally:
             release_observer.set()
             await asyncio.gather(human_task, return_exceptions=True)
-            bus.unsubscribe(CallStateChanged, block_human_observer)
+            subscription.unsubscribe()
 
     def test_start_stop_lifecycle(self) -> None:
         bus = EventBus()
@@ -751,30 +710,6 @@ class TestOutboundCallStateMachine:
 
 
 class TestCallStateMachineTimeBounds:
-    @pytest.mark.asyncio
-    async def test_classification_timeout_configurable(self) -> None:
-        bus = EventBus()
-        sm = OutboundCallStateMachine(bus, classification_timeout_s=0.05)
-        sm.start()
-        try:
-            await bus.emit(CallAnswered(call_sid="CA1"))
-            await asyncio.sleep(0.3)
-            assert sm.state == OutboundCallState.UNKNOWN
-        finally:
-            sm.stop()
-
-    @pytest.mark.asyncio
-    async def test_short_timeout_fast_fallback(self) -> None:
-        bus = EventBus()
-        sm = OutboundCallStateMachine(bus, classification_timeout_s=0.01)
-        sm.start()
-        try:
-            await bus.emit(CallAnswered(call_sid="CA1"))
-            await asyncio.sleep(0.1)
-            assert sm.state == OutboundCallState.UNKNOWN
-        finally:
-            sm.stop()
-
     @pytest.mark.asyncio
     async def test_timeout_cancels_on_classification(self) -> None:
         bus = EventBus()

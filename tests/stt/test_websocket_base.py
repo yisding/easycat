@@ -9,12 +9,12 @@ from typing import Any
 import pytest
 import websockets
 
-from easycat._concurrency import RuntimeSupervisor
-from easycat.audio_format import AudioChunk, AudioFormat
+from easycat._internal.concurrency import RuntimeSupervisor
+from easycat._internal.task_scope import RuntimeScope
+from easycat.audio.format import AudioChunk, AudioFormat
 from easycat.events import Error, ErrorStage, EventBus
 from easycat.reconnecting_ws import ReconnectConfig
-from easycat.runtime.scope import RuntimeScope
-from easycat.stt.websocket_base import WebSocketSTTBase, _noop_reconnect
+from easycat.stt._websocket_base import WebSocketSTTBase, _noop_reconnect
 
 
 class _Probe(WebSocketSTTBase):
@@ -117,7 +117,7 @@ async def test_failed_partial_connect_closes_published_socket_before_retry(monke
     second = _FakeWrapper(block_connect=False)
     wrappers = iter([first, second])
     monkeypatch.setattr(
-        "easycat.stt.websocket_base.ReconnectingWebSocket",
+        "easycat.stt._websocket_base.ReconnectingWebSocket",
         lambda *args, **kwargs: next(wrappers),
     )
 
@@ -175,7 +175,7 @@ async def test_failed_start_retains_socket_when_close_fails_then_retries(monkeyp
     second = _FakeWrapper()
     wrappers = iter([first, second])
     monkeypatch.setattr(
-        "easycat.stt.websocket_base.ReconnectingWebSocket",
+        "easycat.stt._websocket_base.ReconnectingWebSocket",
         lambda *args, **kwargs: next(wrappers),
     )
 
@@ -243,7 +243,7 @@ async def test_failed_end_retains_exact_socket_and_retries_without_refinalizing(
     second = _FakeWrapper()
     wrappers = iter([first, second])
     monkeypatch.setattr(
-        "easycat.stt.websocket_base.ReconnectingWebSocket",
+        "easycat.stt._websocket_base.ReconnectingWebSocket",
         lambda *args, **kwargs: next(wrappers),
     )
 
@@ -322,7 +322,7 @@ async def test_failed_start_error_observer_can_close_after_resource_cleanup() ->
     assert socket.close_calls == 2
     assert probe._ws is None
     assert probe._failed_start_cleanup_pending is False
-    assert probe._emit_tasks == set()
+    assert not probe._event_tasks.tasks()
     assert probe._lifecycle_lock.locked() is False
 
 
@@ -376,7 +376,7 @@ async def test_failed_end_error_observer_can_close_and_retry_exact_cleanup() -> 
     assert probe._ws is None
     assert probe._failed_end_cleanup_pending is False
     assert probe._failed_end_cleanup_error is None
-    assert probe._emit_tasks == set()
+    assert not probe._event_tasks.tasks()
     assert probe._lifecycle_lock.locked() is False
 
 
@@ -493,7 +493,7 @@ async def test_receive_loop_emits_error_on_abnormal_death():
     probe._ws = _FakeAbnormalWS(died_abnormally=True, attempts=3)  # type: ignore[assignment]
 
     await probe._receive_loop()
-    await asyncio.gather(*list(probe._emit_tasks))
+    await asyncio.gather(*probe._event_tasks.tasks())
 
     errors = [e for e in bus.events if isinstance(e, Error)]
     assert errors, "expected an Error event on abnormal WS death"
@@ -576,7 +576,7 @@ async def test_connect_websocket_emits_e304_then_e305_when_retries_exhausted(mon
             extra_headers=kwargs["extra_headers"],
         )
 
-    monkeypatch.setattr("easycat.stt.websocket_base.ReconnectConfig", reconnect_config)
+    monkeypatch.setattr("easycat.stt._websocket_base.ReconnectConfig", reconnect_config)
 
     probe = _Probe()
     bus = _RecordingBus()
@@ -619,7 +619,7 @@ async def test_receive_loop_no_error_on_clean_end():
     probe._ws = _FakeAbnormalWS(died_abnormally=False)  # type: ignore[assignment]
 
     await probe._receive_loop()
-    await asyncio.gather(*list(probe._emit_tasks))
+    await asyncio.gather(*probe._event_tasks.tasks())
 
     assert bus.events == []
     assert probe._event_queue.get_nowait() is None
@@ -681,7 +681,7 @@ async def test_connect_websocket_defaults_to_present_on_reconnect(monkeypatch):
         async def connect(self) -> None:
             pass
 
-    monkeypatch.setattr("easycat.stt.websocket_base.ReconnectingWebSocket", _FakeWS)
+    monkeypatch.setattr("easycat.stt._websocket_base.ReconnectingWebSocket", _FakeWS)
 
     probe = _Probe()
 
@@ -706,12 +706,12 @@ async def test_emit_provider_error_tracks_task_until_complete():
     probe._emit_provider_error(RuntimeError("boom"), code=42)
 
     # Task is tracked while pending.
-    assert len(probe._emit_tasks) == 1
+    assert len(probe._event_tasks.tasks()) == 1
     # Let it run to completion; the event must have been emitted.
-    await asyncio.gather(*list(probe._emit_tasks))
+    await asyncio.gather(*probe._event_tasks.tasks())
     assert len(bus.events) == 1
     # Done-callback discards the finished task.
-    assert probe._emit_tasks == set()
+    assert not probe._event_tasks.tasks()
 
 
 @pytest.mark.asyncio
@@ -719,7 +719,7 @@ async def test_emit_provider_error_noop_without_bus():
     probe = _Probe()
     probe._provider_event_bus = None
     probe._emit_provider_error(RuntimeError("boom"))
-    assert probe._emit_tasks == set()
+    assert not probe._event_tasks.tasks()
 
 
 @pytest.mark.asyncio
@@ -746,11 +746,11 @@ async def test_close_drains_pending_emit_tasks_after_websocket_cleanup():
     probe._receive_task = None
 
     probe._emit_provider_error(RuntimeError("boom"), code=7)
-    assert len(probe._emit_tasks) == 1  # scheduled, not yet awaited
+    assert len(probe._event_tasks.tasks()) == 1  # scheduled, not yet awaited
 
     await probe.close()
 
     # The emit task was awaited during teardown — nothing left pending.
-    assert probe._emit_tasks == set()
+    assert not probe._event_tasks.tasks()
     assert len(bus.events) == 1
     assert socket.close_calls == 1

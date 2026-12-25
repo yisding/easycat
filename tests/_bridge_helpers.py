@@ -1,6 +1,6 @@
 """Shared helpers for session/integration tests.
 
-``_TestBridgeBase`` is a mixin that satisfies the :class:`ExternalAgentBridge`
+``_TestBridgeBase`` is a mixin that satisfies the :class:`AgentBridge`
 protocol with minimal boilerplate.  Test classes subclass it and override
 ``invoke()`` with the event sequence they want Session to consume.
 """
@@ -10,23 +10,18 @@ from __future__ import annotations
 import asyncio
 from typing import Any
 
-from easycat.integrations.agents.base import (
-    CancellationMode,
-    CommitRule,
+from easycat.agents.base import (
     FrameworkStateSnapshot,
-    UnitKind,
 )
 
 
 class _TestBridgeBase:
-    """Minimal :class:`ExternalAgentBridge` mixin for tests.
+    """Minimal :class:`AgentBridge` mixin for tests.
 
     Subclasses define ``async def invoke(self, turn_input, recorder,
-    cancel_token=None)`` and are automatically :class:`ExternalAgentBridge`
+    cancel_token=None)`` and are automatically :class:`AgentBridge`
     instances thanks to Protocol structural typing.
     """
-
-    COMMITTABLE_BOUNDARIES = {UnitKind.AGENT: CommitRule.BETWEEN_TURNS}  # noqa: RUF012 test fake uses shared class fixture
 
     def __init__(self) -> None:
         self._history: list[dict[str, str]] = []
@@ -46,10 +41,16 @@ class _TestBridgeBase:
     def apply_interruption(
         self,
         delivered_text: str,
-        mode: CancellationMode,
+        *,
+        note: str | None = None,
         recorder: Any = None,
-        caused_by_signal_id: str | None = None,
     ) -> None:
+        if note is not None:
+            self._history.append({"role": "system", "content": note})
+            self.interruption_notified = True
+            self.interruption_mode = "message"
+            self.interruption_observed.set()
+            return
         replacement = delivered_text + "..." if delivered_text else "..."
         for i in range(len(self._history) - 1, -1, -1):
             if self._history[i].get("role") == "assistant":
@@ -65,12 +66,6 @@ class _TestBridgeBase:
             if entry.get("role") == "assistant":
                 entry["content"] = text
                 break
-
-    def append_interruption_note(self, note: str) -> None:
-        self._history.append({"role": "system", "content": note})
-        self.interruption_notified = True
-        self.interruption_mode = "message"
-        self.interruption_observed.set()
 
     def reset(self) -> None:
         self._history.clear()

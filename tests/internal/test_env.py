@@ -1,0 +1,41 @@
+"""Regression tests for the shared env-flag truthiness helper.
+
+All boolean opt-in env flags route their parse through
+:func:`easycat._internal.env.is_truthy` so ``"0"``/``"false"``/``"no"``/``"off"`` are
+consistently falsy and any other non-empty value is truthy. This asserts each
+independent reader agrees with the shared helper for the canonical value set —
+in particular ``EASYCAT_EMERGENCY_EXPORT``, which previously armed only on the
+exact string ``"1"`` and silently ignored ``"true"``/``"yes"``.
+"""
+
+from __future__ import annotations
+
+import pytest
+
+from easycat._internal.env import is_truthy
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("0", False),
+        ("false", False),
+        ("1", True),
+        ("true", True),
+        ("yes", True),
+    ],
+)
+def test_is_truthy_matches_across_flag_readers(
+    value: str, expected: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert is_truthy(value) is expected
+
+    from easycat import VoiceApp
+    from easycat.debugger import dev
+    from easycat.session._resolve import resolve
+
+    monkeypatch.setenv("EASYCAT_DEV", value)
+    assert dev.dev_mode_opted_in() is expected
+
+    environ = {"EASYCAT_EMERGENCY_EXPORT": value}
+    assert resolve(VoiceApp(None), "text", environ).debug.emergency_export is expected

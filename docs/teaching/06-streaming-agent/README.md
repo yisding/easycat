@@ -313,7 +313,7 @@ and compare the middle values.
 | This chapter | EasyCat | What that prevents |
 |---|---|---|
 | two tasks with a queue between them | the same two tasks, started by `TurnRunner.run_streaming_agent` in `session/_turn_runner.py`. Its queue holds at most 64 pieces | a model that writes far ahead of the voice and fills up memory |
-| every piece is a full sentence | the first piece may end at a comma, semicolon or colon once it has 12 characters (`split_first_clause` in `session/text.py`) | a long first sentence that delays the first word |
+| every piece is a full sentence | the first piece may end at a comma, semicolon or colon once it has 12 characters (`split_first_clause` in `text/sentences.py`) | a long first sentence that delays the first word |
 | a sentence without any comma is waited for | the first piece is also cut at a space after about 48 characters | the same, when there is no punctuation at all |
 | markdown is stripped piece by piece | with `strip_markdown=True`, a piece is held back until an open `**` has been closed | asterisks that get read out loud |
 | the drain sends sound as fast as it is made | on a microphone or WebRTC session, sound goes out at most about 5 seconds ahead of playback, and the rest waits in the session's own queue (`session/_audio_router.py`) | a long story with pieces missing |
@@ -403,7 +403,7 @@ After that, [chapter 8](../08-smart-turn/) shortens the wait before the transcri
 
  Dependencies:
      uv sync --extra quickstart --extra deepgram --group dev
-@@ -36,15 +37,18 @@
+@@ -35,16 +36,19 @@
  from easycat.events import (
      EventBus,
      STTEventType,
@@ -411,14 +411,15 @@ After that, [chapter 8](../08-smart-turn/) shortens the wait before the transcri
      VADStartSpeaking,
      VADStopSpeaking,
  )
+ from easycat.journal import InMemoryRingBuffer, JournalRecordKind
+ from easycat.providers import close_if_supported
 -from easycat.recipes import speak
- from easycat.runtime import InMemoryRingBuffer, JournalRecordKind
- from easycat.runtime.capabilities import close_if_supported
 +from easycat.session import split_at_sentence_boundaries
-+from easycat.strip_markdown import strip_markdown
- from easycat.stt.factory import STTProviderConfig, create_stt_provider
+ from easycat.stt.factory import create_stt
++from easycat.text.markdown import strip_markdown
+ from easycat.transports import LocalTransportConfig
  from easycat.transports.local import LocalTransport
- from easycat.tts.factory import TTSProviderConfig, create_tts_provider
+ from easycat.tts.factory import create_tts
 +from easycat.tts.input import TTSInput
  from easycat.vad import VADConfig
  from easycat.vad.factory import create_vad
@@ -727,8 +728,8 @@ After that, [chapter 8](../08-smart-turn/) shortens the wait before the transcri
 
 
  async def collect_turns(transport, detector, stt_factory, client, tts, journal) -> None:
-@@ -340,7 +359,7 @@
-             )
+@@ -332,7 +351,7 @@
+             tts = create_tts("openai")
              resources.push_async_callback(close_if_supported, tts)
 
 -            print("Ask something that needs a long answer. Count the silence.\n")

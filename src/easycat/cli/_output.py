@@ -15,7 +15,7 @@ from typing import Any
 from rich.console import Console
 from rich.markup import escape
 
-from easycat._console import color_enabled, feedback_console
+from easycat._internal.console import color_enabled, feedback_console
 
 SCHEMA_VERSION = 1
 
@@ -28,17 +28,11 @@ EXIT_CODES: dict[int, tuple[str, str]] = {
     2: ("bad_usage", "Bad usage (unknown flag, missing argument)"),
     3: ("missing_credentials", "Missing credentials"),
     4: ("missing_extra", "Missing optional extra, or bad --config JSON"),
-    5: ("bundle_corrupt", "Bundle missing, corrupt, or too new for this EasyCat"),
-    6: ("replay_failed", "Replay failed or side effects were blocked"),
+    5: ("bundle_corrupt", "Bundle or journal missing, corrupt, or in another format version"),
+    6: ("promote_failed", "A promoted turn did not load back"),
     101: ("target_exists", "Target directory exists (init without --force)"),
     130: ("sigint_hard_exit", "SIGINT hard exit (second Ctrl-C)"),
 }
-
-
-# Backwards-compatible alias: the color policy now lives in ``easycat._console``
-# (the single source of truth shared with the logging handler and runtime
-# feedback lines).  Kept under the original name for CLI modules that import it.
-_color_enabled = color_enabled
 
 
 # Primary output console (stdout; what scripts capture).

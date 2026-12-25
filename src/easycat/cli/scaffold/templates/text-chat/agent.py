@@ -3,7 +3,7 @@
 import asyncio
 
 from agents import Agent
-from easycat import create_text_session
+from easycat.config import create_text_session
 
 AGENT_NAME = "$AGENT_NAME"
 INSTRUCTIONS = "$AGENT_INSTRUCTIONS"

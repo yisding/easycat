@@ -6,54 +6,78 @@ LlamaAgents, Remote Responses API, or your own async workflow.
 
 ### Quickstart
 
-`VoiceApp` is the beginner and product-level entry point: give it your agent,
-then explicitly choose where it runs. The README, first example, and feature
-ladder all use this same shape; the default scaffold builds the same app inside
-an importable `make_app()` so its tests can import it without opening a
-microphone:
+Give `VoiceApp` your agent, then say where it runs:
 
 ```python
 from agents import Agent
 
 from easycat import VoiceApp
 
-app = VoiceApp(agent=Agent(name="assistant", instructions="You are a helpful voice assistant."))
-app.run("local")
+app = VoiceApp(Agent(name="assistant", instructions="You are a helpful voice assistant."))
+
+if __name__ == "__main__":
+    app.run()
 ```
 
-`local` uses your microphone and speakers. The same app can run in `browser`,
-`websocket`, `twilio`, or `telnyx` mode when you install that mode's extras and
-server requirements. See [examples/voice_app.py](examples/voice_app.py). The separate
-`easycat serve` command runs EasyCat's bundled playground (or an explicit
-server manifest); it does not import the `VoiceApp` in your Python file.
-
-Graduate to `EasyConfig` when you need explicit providers, turn taking,
-journaling, or a caller-owned session:
+That talks to you through your microphone and speakers. One word runs the same bot
+somewhere else:
 
 ```python
-from agents import Agent
+app.run("text")  # type to it in the terminal, without audio
+app.run("browser")  # talk to it from a web page
+app.run("websocket")  # connect a client of your own
+app.run("twilio")  # answer a phone number, or use "telnyx"
+```
 
-from easycat import EasyConfig, run
+Everything else about the bot is a setting of the app:
 
-run(
-    EasyConfig.mic(
-        agent=Agent(name="assistant", instructions="You are a helpful voice assistant.")
-    )
+```python
+app = VoiceApp(
+    agent,
+    greeting="Hi! How can I help?",
+    stt="deepgram/nova-3",
+    tts="elevenlabs",
+    debug="full",
 )
 ```
 
-Async application? Use `await arun(config)`. Calling `run(...)` from an active
-event loop fails before startup and points you to `arun(...)`.
+`print(app.check("browser"))` shows what the bot will use there, and which key, package or
+setting is missing. `easycat doctor bot.py browser` does the same from a terminal, and
+`easycat serve bot.py browser` runs the bot from there.
 
-The convenience helpers show live console feedback only on an interactive
-stderr. Use `feedback="off"` to keep a process quiet or `feedback="on"` to
-force first-run transcript/status output when stderr is redirected.
+To put a conversation into a program of your own, make the session yourself:
 
-> `VoiceApp(...).run("local")` and `EasyConfig.mic(...)` automatically wire
-> OpenAI Realtime STT (`gpt-realtime-whisper`) and OpenAI TTS from
-> `OPENAI_API_KEY` when you do not override `stt` or `tts`. This is provider
-> traffic and may incur charges. If you omit the key, supply STT and TTS
-> configs explicitly.
+```python
+async with app.session("text") as chat:
+    print(await chat.send_text("Hello!"))
+```
+
+A session also talks through a WebSocket route of your FastAPI or Starlette app:
+
+```python
+calls = SessionManager()
+
+
+@web.websocket("/talk")
+async def talk(socket: WebSocket) -> None:
+    await calls.run(app.session(WebSocketTransport.from_starlette(socket)))
+```
+
+[Production servers](docs/deployment/production-servers.md#inside-your-own-fastapi-or-starlette-app)
+has the whole program, with its imports and a check of who may connect.
+
+No key yet? These parts need none, on any server. The bot hears one "hello" in each call,
+whatever you say, and its answer "Echo: hello" is a moment of silence:
+
+```python
+from easycat.testing import ScriptedAgent, ScriptedSTT, ScriptedTTS, ScriptedVAD
+
+app = VoiceApp(ScriptedAgent, stt=ScriptedSTT, tts=ScriptedTTS, vad=ScriptedVAD)
+```
+
+> Unless you choose others, the bot uses OpenAI for speech to text
+> (`gpt-realtime-whisper`) and for the voice, with the key in `OPENAI_API_KEY`. That is
+> provider traffic, and it may cost money.
 
 ## Install
 
@@ -132,8 +156,8 @@ provider, agent-framework, and local-model installs.
 | Understand how voice agents work | [One-page overview](docs/teaching/how-voice-agents-work.md), then the [teaching ladder](docs/teaching/) | `uv run python docs/teaching/one_turn.py` shows a real session, with an interruption, and needs no mic or key |
 | Choose a runnable example | [Examples matrix](examples/README.md) | Use its chooser for no-key, browser, provider, or debugging examples |
 | Scaffold a new app | [CLI and scaffolds](#cli) | `uv run easycat init --list-templates` before `uv run easycat init my-agent` |
-| Contribute or validate a change | [Developer textbook](docs/development/) and [Contributing](CONTRIBUTING.md) | Read the system map, then use the [validation workflow](docs/validation.md) and run `uv run easycat validate quick` |
-| Maintain architecture, package boundaries, or coding-agent context | [Architecture map](CLAUDE.md) and [agent guide](AGENTS.md) | Review provider registries, session lifecycle, `uv run easycat docs --audience maintainers`, and `uv run easycat docs --audience coding-agents` |
+| Contribute or validate a change | [Developer textbook](docs/development/) and [Contributing](CONTRIBUTING.md) | Read the system map, then run `just check` |
+| Maintain architecture, package boundaries, or coding-agent context | [Architecture map](CLAUDE.md) and [agent guide](AGENTS.md) | Review provider registries and session lifecycle |
 | Operate or debug sessions | [Observability](docs/observability.md) and [Docker deployment](docs/deployment/docker.md) | Run `easycat bundles list`; add `uv sync --extra debugger --group dev` for the UI |
 
 ## Learn the pipeline from scratch
@@ -162,23 +186,20 @@ easycat console --voice-demo        # deterministic, keyless proof of life
 easycat init --list-templates       # compare application/provider scaffolds
 easycat doctor                      # inspect local readiness without changing it
 easycat doctor --env-file .env --json
-easycat serve                       # bundled browser playground on loopback
-easycat docs --audience app-builders
-easycat validate quick              # deterministic local validation
+easycat serve bot.py                # run the VoiceApp in bot.py in the browser
 easycat bundles list                # discover captured runs and journals
 ```
 
 `easycat init --list-templates` reports each scaffold's base `easycat[...]`
 package requirement and extras, required environment variables, optional
 environment knobs, generated files, and copyable
-create/preflight/check/fix/docs/json-schema/run commands. Add `--json` for the
+create/preflight/check/fix/json-schema/run commands. Add `--json` for the
 machine-readable catalog. A generated default app builds the
 same `VoiceApp(...).run("local")` shape as the quickstart, behind an importable
 `make_app()` and an `if __name__ == "__main__":` guard.
 
-Use the [CLI reference](docs/cli.md) for every command family, `easycat docs`
-for audience-specific routes, and `easycat explain json-schema` for the stable
-JSON envelope. Coding agents should start with [AGENTS.md](AGENTS.md) and
+Use the [CLI reference](docs/cli.md) for every command family and
+`easycat explain json-schema` for the stable JSON envelope. Coding agents should start with [AGENTS.md](AGENTS.md) and
 [llms.txt](llms.txt).
 
 ## Current capabilities
@@ -186,8 +207,8 @@ JSON envelope. Coding agents should start with [AGENTS.md](AGENTS.md) and
 - Session pipeline: noise reduction, echo cancellation, VAD, turn taking, STT,
   agent streaming, output processors, and TTS.
 - STT and TTS: OpenAI, Deepgram, ElevenLabs, and Cartesia.
-- VAD: Silero, FunASR, optional TEN VAD, and Krisp. Noise reduction: RNNoise,
-  Krisp, and a passthrough fallback.
+- VAD: Silero, FunASR, and optional TEN VAD. Noise reduction: RNNoise with a
+  passthrough fallback.
 - Transports: Local, WebSocket, WebRTC, WebTransport, Twilio Media Streams, and
   Telnyx Media Streams.
 - Agent/workflow adapters: `OpenAIAgentsBridge`, `PydanticAIBridge`,
@@ -221,12 +242,12 @@ Detailed routes:
   [agent bridges](docs/using-easycat/05-agent-bridges/).
 - [Telephony](docs/using-easycat/10-telephony/) and
   [production servers](docs/deployment/production-servers.md).
-- [Observability](docs/observability.md), [testing and evals](docs/testing-and-evals.md),
-  and the [validation workflow](docs/validation.md).
+- [Observability](docs/observability.md) and
+  [testing and evals](docs/testing-and-evals.md).
 - [Runnable examples](examples/README.md) with exact extras, environment
   variables, and commands.
 
-For the complete maintained map, run `uv run easycat docs` or open
-[docs/README.md](docs/README.md). Repository architecture lives in
+For every page, open [docs/README.md](docs/README.md) or the
+[documentation site](https://yisding.github.io/easycat/). Repository architecture lives in
 [CLAUDE.md](CLAUDE.md); contribution commands live in
 [CONTRIBUTING.md](CONTRIBUTING.md).

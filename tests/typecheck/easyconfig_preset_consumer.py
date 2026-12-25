@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-from easycat import EasyConfig
+from easycat.config import EasyConfig
 
 
 class ThirdPartyAgent:
@@ -48,7 +48,6 @@ def build_presets() -> tuple[EasyConfig, EasyConfig, EasyConfig]:
         echo_cancellation=ThirdPartyEchoCancellerConfig(),
         debug="full",
         handler_error_policy="raise",
-        journal_backend="sqlite",
         journal_redaction="pii",
         journal_retention="delete",
         capture_audio=capture_audio,

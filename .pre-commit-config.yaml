@@ -43,9 +43,9 @@ repos:
       # cassettes, rendered scaffolding, vendored model artifacts, perf-result
       # fixtures, the generated teaching chapters (docs.yml runs
       # `regen_teaching_chapters.py --check`), and archived planning notes.
-      exclude: ^(tests/cassettes/|src/easycat/cli/scaffold/templates/|src/easycat/models/|perf/|docs/teaching/|plan/)
+      exclude: ^(tests/cassettes/|src/easycat/cli/scaffold/templates/|src/easycat/(vad|smart_turn)/models/|perf/|docs/teaching/|plan/)
     - id: trailing-whitespace
-      exclude: ^(tests/cassettes/|src/easycat/cli/scaffold/templates/|src/easycat/models/|perf/|docs/teaching/|plan/)
+      exclude: ^(tests/cassettes/|src/easycat/cli/scaffold/templates/|src/easycat/(vad|smart_turn)/models/|perf/|docs/teaching/|plan/)
 
 - repo: https://github.com/codespell-project/codespell
   rev: v2.4.3
@@ -56,7 +56,7 @@ repos:
       # historical planning notes; *.csv are eval ground-truth datasets;
       # models/ are vendored numeric artifacts.
       args:
-        - --skip=*.lock,uv.lock,tests/cassettes/**,src/easycat/cli/scaffold/templates/**,.ruff_cache,.mypy_cache,.pytest_cache,.git,plan/**,*.csv,src/easycat/models/**
+        - --skip=*.lock,uv.lock,tests/cassettes/**,src/easycat/cli/scaffold/templates/**,.ruff_cache,.mypy_cache,.pytest_cache,.git,plan/**,*.csv,src/easycat/vad/models/**,src/easycat/smart_turn/models/**
         # crate/nin/assertin: prior allowances. The rest are intentional:
         # foreign-language robocall-screening phrases (raison/sie/nome/ist,
         # German/French/Portuguese), truncated test transcripts ("hel" for
@@ -70,7 +70,6 @@ repos:
     - id: actionlint
 
 - repo: https://github.com/woodruffw/zizmor-pre-commit
-  # Keep this pin aligned with the `uvx zizmor` CLI used by ci.yml's lint job.
   rev: v1.33.1
   hooks:
     - id: zizmor

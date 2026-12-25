@@ -9,8 +9,6 @@ Responsibilities:
 - Provide the single-shot :meth:`synthesize_bypass` path used by
   greeting announcements.
 - Track the in-flight synthesis task so cancellation can target it.
-- Reserve the future :meth:`_synthesize_sentences` private hook for
-  sentence-level pipelining.
 
 Outbound queue ownership note: the :class:`BoundedAudioQueue` that
 carries TTS audio out to the transport lives on :class:`Session`
@@ -28,26 +26,26 @@ from collections.abc import Callable
 from functools import partial
 from typing import TYPE_CHECKING, Any
 
-from easycat._bounded_queue import BoundedAudioQueue
-from easycat._tts_synthesizer import TTSSynthesizer, TTSSynthResult
+from easycat.audio.queue import BoundedAudioQueue
 from easycat.cancel import CancelToken
 from easycat.events import EventBus
-from easycat.llm_output_processing import (
+from easycat.session._journal_sink import SessionJournalSink
+from easycat.session._run_context import RunContext
+from easycat.session._stages.tts import TTSStage
+from easycat.session._tts_synthesizer import TTSSynthesizer, TTSSynthResult
+from easycat.session.interruption import RewrittenTTSInput
+from easycat.session.turn_manager import TurnManager, TurnManagerState
+from easycat.text.processors import (
     LLMOutputProcessor,
     apply_output_processors,
 )
-from easycat.runtime.context import RunContext
-from easycat.session._journal_sink import SessionJournalSink
-from easycat.session.interruption import RewrittenTTSInput
-from easycat.stages.tts import TTSStage
 from easycat.timeouts import TimeoutConfig
 from easycat.tts.input import TTSInput, resolve_tts_input_policy, strip_ssml_tags
-from easycat.turn_manager import TurnManager, TurnManagerState
 
 if TYPE_CHECKING:
-    from easycat._epoch import Lease
-    from easycat._turn_context import TurnContext
+    from easycat._internal.epoch import Lease
     from easycat.session._audio_router import AudioRouter
+    from easycat.session._turn_context import TurnContext
     from easycat.session._wiring import SessionWiringContext
 
 logger = logging.getLogger(__name__)
@@ -75,9 +73,7 @@ class TTSScheduler:
         strip_markdown_enabled: bool,
     ) -> None:
         self._tts_getter = wiring.tts
-        self._tts_stage = tts_stage
         self._turn_manager = turn_manager
-        self._event_bus = event_bus
         self._journal_sink = journal_sink
         self._run_ctx = run_ctx
         self._no_turn = no_turn
@@ -88,7 +84,6 @@ class TTSScheduler:
 
         self._current_turn = wiring.current_turn
         self._capture_identity = wiring.capture_identity
-        self._is_gated = wiring.is_gated
         self._session_actions = wiring.session_actions
         self._drain_session_actions = wiring.drain_session_actions
         self._clear_turn = wiring.clear_turn
@@ -352,22 +347,6 @@ class TTSScheduler:
 
         barrier.set()
         return task
-
-    async def _synthesize_sentences(
-        self,
-        payloads: object,
-        cancel_token: CancelToken | None,
-        turn: TurnContext,
-    ) -> object:
-        """Reserved private placeholder for sentence-level pipelining.
-
-        Not yet implemented — current behaviour is one-at-a-time synthesis
-        driven by ``TurnRunner._process_tts`` via ``synthesizer.synthesize``.
-        Kept private so the scheduler's public surface only advertises
-        implemented methods; the hook exists so the pipelining change is a
-        local one when it lands.
-        """
-        raise NotImplementedError("sentence-level TTS pipelining is not implemented yet")
 
     # ── Cancellation ───────────────────────────────────────────
 

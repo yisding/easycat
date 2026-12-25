@@ -252,6 +252,20 @@ class TestCallScreeningDetector:
         finally:
             detector.stop()
 
+    async def test_prompt_heard_before_the_answer_is_reported_after_it(self) -> None:
+        bus = EventBus()
+        received: list[CallScreening] = []
+        bus.subscribe(CallScreening, received.append)
+        detector = CallScreeningDetector(bus, call_sid="CA1", track_filter=None)
+        detector.start()
+        try:
+            await bus.emit(STTPartial(text="please record your name and reason for calling"))
+            assert received == []
+            await bus.emit(CallAnswered(call_sid="CA1"))
+            assert [(event.call_sid, event.platform) for event in received] == [("CA1", "ios")]
+        finally:
+            detector.stop()
+
     @pytest.mark.asyncio
     async def test_no_false_positive_on_human_greeting(self) -> None:
         bus = EventBus()
@@ -726,11 +740,13 @@ class TestScreeningStateMachine:
     @pytest.mark.asyncio
     async def test_declined_outcome(self) -> None:
         bus = EventBus()
-        detector = CallScreeningDetector(bus, track_filter=None)
+        detector = CallScreeningDetector(bus, call_sid="CA1", track_filter=None)
         detector.start()
         try:
-            await bus.emit(CallAnswered(call_sid=""))
+            await bus.emit(CallAnswered(call_sid="CA1"))
             await bus.emit(STTPartial(text="please record your name and reason for calling"))
+            assert detector.state == ScreeningState.SCREENING_DETECTED
+            await bus.emit(CallEnded(call_sid="CA2"))
             assert detector.state == ScreeningState.SCREENING_DETECTED
             await bus.emit(CallEnded(call_sid="CA1"))
             assert detector.state == ScreeningState.DECLINED

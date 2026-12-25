@@ -1,7 +1,7 @@
 """Plan 16 — wheel and sdist packaging ship clean release contents.
 
 Run with ``pytest -m integration_local tests/cli/test_packaging.py`` to select
-it directly. The marker lets validation lanes filter heavier wheel-build checks;
+it directly. The marker lets a run filter the heavier wheel-build checks;
 bare pytest still collects it unless the caller supplies a marker expression.
 
 See ``TEST_PLANS.md`` §16.

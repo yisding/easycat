@@ -14,7 +14,6 @@ import re
 import shlex
 import subprocess
 from dataclasses import dataclass
-from difflib import get_close_matches
 from importlib.resources import files
 from pathlib import Path
 from string import Template
@@ -25,7 +24,11 @@ import typer
 from rich.markup import escape
 from rich.prompt import Prompt
 
-from easycat._provider_registry import provider_env_vars, provider_extras
+from easycat._provider_registry import (
+    provider_env_vars,
+    provider_extras,
+    stt_tts_catalogs,
+)
 from easycat.cli._errors import cli_command
 from easycat.cli._output import (
     emit_command_error,
@@ -42,16 +45,13 @@ from easycat.cli.scaffold._schema import (
     available_templates,
     parse_config,
 )
-from easycat.config._validation import _VALID_MCP_SCHEMES
 from easycat.errors import (
     EASYCAT_E101,
     EASYCAT_E102,
     EASYCAT_E103,
-    EASYCAT_E104,
     EasyCatError,
 )
-from easycat.stt.factory import available_stt_providers
-from easycat.tts.factory import available_tts_providers
+from easycat.session._resolve import MCP_SCHEMES
 
 _SCAFFOLD_DEFAULTS: dict[str, str] = {
     "AGENT_NAME": "Support",
@@ -64,31 +64,6 @@ _SCAFFOLD_DEFAULTS: dict[str, str] = {
 # Files we'll run through ``string.Template`` before copying.  Anything
 # else is copied byte-for-byte.
 _TEMPLATED_SUFFIXES: frozenset[str] = frozenset({".py", ".toml", ".md", ".txt", ".example"})
-
-
-def _provider_to_extra() -> dict[str, str]:
-    """Provider name → optional extra that ships its SDK.
-
-    Used to keep the scaffolded ``pyproject.toml`` in sync with the
-    requested providers (e.g. ``stt="deepgram/flux"`` adds ``deepgram``
-    to the extras list).  Derived from the live STT/TTS provider catalogs
-    (entry-point discovery included) so new providers scaffold correctly
-    without touching this file.
-    """
-    return provider_extras()
-
-
-def _provider_to_env_var() -> dict[str, str]:
-    """Provider name → env var that holds its API key.
-
-    Used to extend the scaffolded ``.env.example`` so the developer sees
-    every key they need.  Derived from the live STT/TTS provider catalogs
-    (entry-point discovery included), so third-party providers registered
-    via ``register_stt_provider`` / ``register_tts_provider`` or the
-    ``easycat.stt_providers`` / ``easycat.tts_providers`` entry-point
-    groups surface here too.
-    """
-    return provider_env_vars()
 
 
 _FALLBACK_EASYCAT_VERSION_FLOOR = "0.1.0"
@@ -108,7 +83,6 @@ class _TemplateSpec:
     base_extras: tuple[str, ...]
     run_command: str = "uv run --env-file .env python agent.py"
     check_files: tuple[str, ...] = ("agent.py",)
-    docs_audience: str = "app-builders"
     expected_transport: str | None = None
     supports_audio_config: bool = False
 
@@ -200,7 +174,6 @@ _TEMPLATE_SPECS: dict[str, _TemplateSpec] = {
         required_env=("OPENAI_API_KEY", "TWILIO_STREAM_URL", "TWILIO_AUTH_TOKEN"),
         optional_env=(
             "TWILIO_WS_PORT",
-            "TWILIO_STREAM_TOKEN_SECRET",
             "TWILIO_MAX_SESSIONS",
             "TWILIO_START_TIMEOUT_S",
             "TWILIO_DRAIN_TIMEOUT_S",
@@ -209,7 +182,7 @@ _TEMPLATE_SPECS: dict[str, _TemplateSpec] = {
             "TRUST_PROXY_HEADERS",
         ),
         description="Phone-call voice agent with a Twilio WebSocket server.",
-        base_extras=("openai-agents", "telephony", "telephony-fastapi"),
+        base_extras=("openai-agents", "twilio"),
         run_command=(
             "uv run --env-file .env uvicorn server:create_app --factory --host 0.0.0.0 --port 8000"
         ),
@@ -230,14 +203,13 @@ _TEMPLATE_SPECS: dict[str, _TemplateSpec] = {
         ),
         optional_env=(
             "TELNYX_WS_PORT",
-            "TELNYX_STREAM_TOKEN_SECRET",
             "TELNYX_MAX_SESSIONS",
             "TELNYX_START_TIMEOUT_S",
             "TELNYX_DRAIN_TIMEOUT_S",
             "TELNYX_FORCE_SHUTDOWN_TIMEOUT_S",
         ),
         description="Phone-call voice agent with a Telnyx Call Control server.",
-        base_extras=("openai-agents", "telnyx", "telephony-fastapi"),
+        base_extras=("openai-agents", "telnyx"),
         run_command=(
             "uv run --env-file .env uvicorn server:create_app --factory --host 0.0.0.0 --port 8000"
         ),
@@ -253,7 +225,7 @@ _TEMPLATE_SPECS: dict[str, _TemplateSpec] = {
         required_env=("OPENAI_API_KEY",),
         optional_env=("TURN_SERVER_URL", "TURN_USERNAME", "TURN_CREDENTIAL"),
         description="Browser voice agent using WebRTC audio.",
-        base_extras=("openai-agents", "webrtc"),
+        base_extras=("openai-agents", "browser"),
         check_files=("agent.py", "tools.py"),
         expected_transport="webrtc",
         supports_audio_config=True,
@@ -268,7 +240,6 @@ _TEMPLATE_SPECS: dict[str, _TemplateSpec] = {
         description="External VAD provider package skeleton with conformance test and live demo.",
         base_extras=("openai-agents", "local"),
         check_files=("agent.py", "custom_vad.py", "test_custom_vad.py"),
-        docs_audience="provider-maintainers",
     ),
     "provider-stt": _TemplateSpec(
         mode="voice",
@@ -280,7 +251,6 @@ _TEMPLATE_SPECS: dict[str, _TemplateSpec] = {
         description="External STT provider skeleton with registration and offline contracts.",
         base_extras=("openai-agents", "local"),
         check_files=("agent.py", "custom_stt.py", "test_custom_stt.py"),
-        docs_audience="provider-maintainers",
     ),
     "provider-tts": _TemplateSpec(
         mode="voice",
@@ -292,7 +262,6 @@ _TEMPLATE_SPECS: dict[str, _TemplateSpec] = {
         description="External TTS provider skeleton with registration and offline contracts.",
         base_extras=("openai-agents", "local"),
         check_files=("agent.py", "custom_tts.py", "test_custom_tts.py"),
-        docs_audience="provider-maintainers",
     ),
 }
 _UNKNOWN_TEMPLATE_SPEC = _TemplateSpec(
@@ -313,16 +282,14 @@ _INIT_COMMAND_NOTE = (
 _INIT_HUMAN_COMMAND_NOTE = (
     "Command note: Create uses installed CLI form; Repo create runs from this repository root; "
     "JSON catalog next_step_commands previews the my-agent post-create sequence; "
-    "Doctor, Doctor JSON, Check, Fix, Docs, Audience docs, Audience docs JSON, "
-    "Docs JSON, JSON schema, and Run after cd are run inside the scaffolded project."
+    "Doctor, Doctor JSON, Check, Fix, JSON schema, and Run after cd are run inside the "
+    "scaffolded project."
 )
 _INIT_MACHINE_READABLE_HINT = (
     "Machine-readable template catalog: easycat init --list-templates --json"
 )
 _NEXT_STEP_DOCTOR_COMMAND = "uv run easycat doctor --env-file .env"
 _NEXT_STEP_DOCTOR_JSON_COMMAND = "uv run easycat doctor --env-file .env --json"
-_NEXT_STEP_DOCS_COMMAND = "uv run easycat docs"
-_NEXT_STEP_DOCS_JSON_COMMAND = "uv run easycat docs --json"
 _NEXT_STEP_EXPLAIN_JSON_SCHEMA_COMMAND = "uv run easycat explain json-schema"
 
 _TRANSPORT_ALIASES: dict[str, str] = {
@@ -631,7 +598,6 @@ def _format_template_catalog(catalog: list[_TemplateCatalogEntry]) -> str:
         )
         base_extras = ", ".join(entry["base_extras"]) or "none"
         generated_files = ", ".join(entry["files"]) or "none"
-        audience_docs, audience_docs_json = _next_step_audience_docs_commands(entry["name"])
         rows.append(
             f"[cyan]{escape(entry['name'])}[/]\n"
             f"  {escape(entry['description'])}\n"
@@ -648,10 +614,6 @@ def _format_template_catalog(catalog: list[_TemplateCatalogEntry]) -> str:
             f"  [dim]Doctor JSON after cd:[/] {escape(_NEXT_STEP_DOCTOR_JSON_COMMAND)}\n"
             f"  [dim]Check after cd:[/] {escape(entry['check_command'])}\n"
             f"  [dim]Fix if needed after cd:[/] {escape(entry['fix_command'])}\n"
-            f"  [dim]Docs after cd:[/] {escape(_NEXT_STEP_DOCS_COMMAND)}\n"
-            f"  [dim]Audience docs after cd:[/] {escape(audience_docs)}\n"
-            f"  [dim]Audience docs JSON after cd:[/] {escape(audience_docs_json)}\n"
-            f"  [dim]Docs JSON after cd:[/] {escape(_NEXT_STEP_DOCS_JSON_COMMAND)}\n"
             f"  [dim]JSON schema after cd:[/] {escape(_NEXT_STEP_EXPLAIN_JSON_SCHEMA_COMMAND)}\n"
             f"  [dim]Run after cd:[/] {escape(entry['run_command'])}"
         )
@@ -679,16 +641,8 @@ def _next_step_fix_command(template: str) -> str:
     return "uv run ruff check --fix " + " ".join(filenames)
 
 
-def _next_step_audience_docs_commands(template: str) -> tuple[str, str]:
-    """Return the human and JSON docs filters appropriate for a scaffold."""
-    audience = _TEMPLATE_SPECS.get(template, _UNKNOWN_TEMPLATE_SPEC).docs_audience
-    command = f"uv run easycat docs --audience {audience}"
-    return command, f"{command} --json"
-
-
 def _next_step_commands(target: Path, template: str) -> list[str]:
     """Return the ordered post-scaffold command sequence."""
-    audience_docs, audience_docs_json = _next_step_audience_docs_commands(template)
     return [
         f"cd {shlex.quote(str(target))}",
         "cp .env.example .env",
@@ -697,10 +651,6 @@ def _next_step_commands(target: Path, template: str) -> list[str]:
         _NEXT_STEP_DOCTOR_JSON_COMMAND,
         _next_step_check_command(template),
         _next_step_fix_command(template),
-        _NEXT_STEP_DOCS_COMMAND,
-        audience_docs,
-        audience_docs_json,
-        _NEXT_STEP_DOCS_JSON_COMMAND,
         _NEXT_STEP_EXPLAIN_JSON_SCHEMA_COMMAND,
         _next_step_run_command(template),
     ]
@@ -786,39 +736,21 @@ def _validate_for_template(cfg: InitConfig) -> None:
     # ``easycat init`` accepted.  Without this, a typo like
     # ``stt="deepgrm/flux"`` writes happily and explodes with
     # ``EASYCAT_E104`` only when the user runs ``python agent.py``.
+    stt_catalog, tts_catalog = stt_tts_catalogs()
     if cfg.stt:
-        _validate_provider_spec(cfg.stt, available_stt_providers(), kind="STT")
+        stt_catalog.validate_name(_provider_name(cfg.stt))
     if cfg.tts:
-        _validate_provider_spec(cfg.tts, available_tts_providers(), kind="TTS")
+        tts_catalog.validate_name(_provider_name(cfg.tts))
     if cfg.mcp_servers:
         for uri in cfg.mcp_servers:
-            if not any(uri.startswith(scheme) for scheme in _VALID_MCP_SCHEMES):
+            if not any(uri.startswith(scheme) for scheme in MCP_SCHEMES):
                 raise EASYCAT_E102(
                     problem=(
                         f"invalid MCP server URI {uri!r}. Must start with one "
-                        f"of {', '.join(_VALID_MCP_SCHEMES)} (e.g. "
+                        f"of {', '.join(MCP_SCHEMES)} (e.g. "
                         "'stdio://npx -y @modelcontextprotocol/server-filesystem')."
                     )
                 )
-
-
-def _validate_provider_spec(spec: str, available: list[str], *, kind: str) -> None:
-    """Ensure ``"provider/model"`` shortcuts use a known provider name.
-
-    Mirrors the registry/fuzzy-suggest behavior of ``parse_stt_string`` /
-    ``parse_tts_string`` without requiring an API key — which the user
-    typically has not exported yet at scaffold time.
-    """
-    provider = spec.partition("/")[0].strip().lower()
-    if provider in available:
-        return
-    suggestion = get_close_matches(provider, available, n=1, cutoff=0.5)
-    hint = f" Did you mean {suggestion[0]!r}?" if suggestion else ""
-    raise EASYCAT_E104(
-        provider=f"{provider} ({kind})",
-        available=", ".join(available),
-        hint=hint,
-    )
 
 
 def _config_extra_kwargs(cfg: InitConfig) -> str:
@@ -849,7 +781,7 @@ def _extras_for(cfg: InitConfig) -> str:
     for spec in (cfg.stt, cfg.tts):
         if not spec:
             continue
-        extra = _provider_to_extra().get(_provider_name(spec))
+        extra = provider_extras().get(_provider_name(spec))
         if extra and extra not in seen:
             extras.append(extra)
             seen.add(extra)
@@ -868,7 +800,7 @@ def _extra_env_vars(cfg: InitConfig) -> str:
     for spec in (cfg.stt, cfg.tts):
         if not spec:
             continue
-        var = _provider_to_env_var().get(_provider_name(spec))
+        var = provider_env_vars().get(_provider_name(spec))
         if var and var not in seen:
             extra.append(f"{var}=")
             seen.add(var)
@@ -884,7 +816,7 @@ def _required_env_for(cfg: InitConfig) -> tuple[str, ...]:
     for provider_spec in (cfg.stt, cfg.tts):
         if not provider_spec:
             continue
-        var = _provider_to_env_var().get(_provider_name(provider_spec))
+        var = provider_env_vars().get(_provider_name(provider_spec))
         if var and var not in seen:
             required.append(var)
             seen.add(var)
@@ -1096,7 +1028,7 @@ def init(
         "--list-templates",
         help=(
             "Show template guidance, base package requirements, extras, env vars, files, "
-            "and preflight/check/fix/docs/json-schema/run commands."
+            "and preflight/check/fix/json-schema/run commands."
         ),
     ),
     easycat_source: str | None = typer.Option(

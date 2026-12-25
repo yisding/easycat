@@ -137,6 +137,3 @@ uv run --env-file .env python docs/using-easycat/00-first-voice-app/main.py
 Later chapters list any extra packages and keys they need. Most have a command that runs
 without a key or a microphone; live runs send audio to your providers and may cost
 money.
-
-`uv run easycat docs --audience learners` lists these routes in the terminal, and
-`uv run easycat docs --audience learners --json` prints them for a script.

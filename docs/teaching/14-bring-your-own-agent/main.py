@@ -30,20 +30,15 @@ from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from easycat import (
-    EasyConfig,
-    LocalTransportConfig,
-    MarkdownStripProcessor,
-    attach_runtime_feedback,
-    create_session,
-    default_pronunciation_processors,
-    export_debug_bundle,
-    wait_for_shutdown_signal,
-)
+from easycat.agents.base import AgentRecorder
+from easycat.bundles import export_debug_bundle
 from easycat.cancel import CancelToken
-from easycat.integrations.agents.base import AgentRecorder, CancellationMode
-from easycat.llm_output_processing import LLMOutputProcessor
+from easycat.config import EasyConfig, create_session
+from easycat.helpers import attach_runtime_feedback, wait_for_shutdown_signal
 from easycat.session.actions import EndCallAction, SessionActions
+from easycat.text import MarkdownStripProcessor, default_pronunciation_processors
+from easycat.text.processors import LLMOutputProcessor
+from easycat.transports import LocalTransportConfig
 
 if TYPE_CHECKING:
     from openai import AsyncOpenAI
@@ -156,9 +151,9 @@ class MyWorkflow:
             if full:
                 self._history.append({"role": "assistant", "content": full})
 
-    def apply_interruption(self, delivered_text: str, mode: CancellationMode) -> None:
+    def apply_interruption(self, delivered_text: str) -> None:
         """EasyCat calls this after a barge-in with the text the caller heard."""
-        suffix = "..." if delivered_text and mode is CancellationMode.IMMEDIATE_STOP else ""
+        suffix = "..." if delivered_text else ""
         self.replace_last_assistant_text(f"{delivered_text}{suffix}")
 
     def replace_last_assistant_text(self, text: str) -> None:

@@ -25,7 +25,7 @@ from easycat.cli.debug._common import (
     _record_detail,
     redact_free_text_data,
 )
-from easycat.validation.redaction import redact_text, redact_value
+from easycat.redaction import redact_text, redact_value
 
 
 def _redact_grep_match(record: Mapping[str, Any]) -> dict[str, Any]:
@@ -133,7 +133,7 @@ def journal_grep(
     search box agree on what matches.  Every matched field is redacted before
     it is printed, so the output is safe to paste into a bug report.
     """
-    from easycat.debugger._records import _SEARCH_SCAN_LIMIT, _search_records
+    from easycat.debugger.records import _SEARCH_SCAN_LIMIT, _search_records
 
     if limit <= 0:
         emit_command_error(

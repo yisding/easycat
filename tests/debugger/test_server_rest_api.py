@@ -4,8 +4,8 @@ import pytest
 
 pytest.importorskip("aiohttp")
 
-from easycat import create_text_session
-from easycat.debug.bundle import RunBundle
+from easycat.bundles.bundle import RunBundle
+from easycat.config import create_text_session
 from easycat.debugger import _audio
 from easycat.debugger._audio import _coerce_frames_to_format
 from easycat.debugger._audio_routes import _collect_audio_frames, _collect_concat_pcm
@@ -19,15 +19,15 @@ async def test_turn_helper_force_stops_the_session_when_no_reply_arrives() -> No
     """A missed reply must not leave the started session (or its handler) behind."""
     import asyncio
 
+    from easycat.audio.noise_reduction import PassthroughNoiseReducer
     from easycat.events import BotStoppedSpeaking
-    from easycat.noise_reduction import PassthroughNoiseReducer
     from easycat.session._session import Session
-    from easycat.session._types import SessionConfig
+    from easycat.session._types import SessionParts
 
     from ._server_helpers import _DistinctiveTTS, _FakeAgent, _FakeSTT, _FakeTransport, _FakeVAD
 
     session = Session(
-        SessionConfig(
+        SessionParts(
             transport=_FakeTransport(chunks_in=[]),  # no caller audio, so no reply
             vad=_FakeVAD(),
             stt=_FakeSTT(),
@@ -44,7 +44,8 @@ async def test_turn_helper_force_stops_the_session_when_no_reply_arrives() -> No
 
     assert not session.is_running
     assert session.event_bus._handlers[BotStoppedSpeaking] == handlers_before
-    await asyncio.wait_for(session.wait_closed(), 5.0)
+    await asyncio.wait_for(session.wait_ended(), 5.0)
+    assert session._closed
 
 
 async def test_api_serves_text_session_records(tmp_path):
@@ -129,7 +130,7 @@ async def test_api_filters_records_by_stage_and_turn(tmp_path):
         assert tts_only["total"] < all_recs["total"]
         for r in tts_only["records"]:
             data = r.get("data") or {}
-            assert data.get("stage") == "tts" or data.get("observed_stage") == "tts"
+            assert data.get("stage") == "tts"
 
 
 async def test_api_records_full_text_search_filters(tmp_path):
@@ -1075,7 +1076,7 @@ def test_np_tomono_rounds_odd_sums_instead_of_flooring():
     # Then (3, 4): sum 7, true average 3.5 -> rounds to 4.
     # `>> 1` (arithmetic right shift, i.e. floor division by 2) wrongly yields
     # -1 and 3 -- it never rounds up, a systematic negative bias. Must agree
-    # with easycat.debug._pcm.decode_pcm_mono and
+    # with easycat.bundles.pcm.decode_pcm_mono and
     # easycat.debugger._waveform.decode_pcm_peaks, which round(sum/channels).
     stereo = struct.pack("<hhhh", 3, -4, 3, 4)
 

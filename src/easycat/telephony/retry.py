@@ -8,7 +8,7 @@ import time
 from dataclasses import dataclass, field
 from enum import Enum
 
-from easycat._numeric import is_finite_number, require_positive_int
+from easycat._internal.numeric import is_finite_number, require_positive_int
 from easycat.telephony.outbound import BLOCK_REASONS
 
 

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from easycat import create_text_session
+from easycat.config import create_text_session
 from tests.config._helpers import (
     _DummyAgent,
 )
@@ -34,7 +34,6 @@ def test_create_text_session_preserves_debug_snapshot_shape(tmp_path):
 
     assert vars(session._easycat_config) == {
         "debug": "off",
-        "journal_backend": "sqlite",
         "journal_capacity": 10_000,
         "journal_redaction": "secrets",
         "journal_retention": "delete",
@@ -120,7 +119,7 @@ def test_create_text_session_forwards_event_dispatch_config():
 def test_create_text_session_defaults_build_memory_journal(
     tmp_path, monkeypatch: pytest.MonkeyPatch
 ):
-    from easycat.runtime import InMemoryRingBuffer, SqliteJournal
+    from easycat.journal import InMemoryRingBuffer, SqliteJournal
 
     monkeypatch.setenv("EASYCAT_DATA_DIR", str(tmp_path))
     session = create_text_session(agent=_DummyAgent())

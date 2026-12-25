@@ -5,7 +5,8 @@ import contextlib
 import pathlib
 from collections.abc import AsyncIterator
 
-from easycat.audio_format import PCM16_MONO_16K, AudioChunk
+from easycat.audio.format import PCM16_MONO_16K, AudioChunk
+from easycat.audio.noise_reduction import PassthroughNoiseReducer
 from easycat.events import (
     BotStoppedSpeaking,
     Event,
@@ -16,12 +17,11 @@ from easycat.events import (
     VADStartSpeaking,
     VADStopSpeaking,
 )
-from easycat.noise_reduction import PassthroughNoiseReducer
-from easycat.runtime import InMemoryRingBuffer
-from easycat.runtime.artifacts import InMemoryArtifactStore
+from easycat.journal import InMemoryRingBuffer
+from easycat.journal.artifacts import InMemoryArtifactStore
 from easycat.session._session import Session
-from easycat.session._types import SessionConfig
-from easycat.turn_manager import TurnManagerConfig
+from easycat.session._types import SessionParts
+from easycat.session.turn_manager import TurnTakingConfig
 
 
 class _DeterministicAgent:
@@ -106,7 +106,7 @@ async def run_one_turn_then_stop(session: Session, *, timeout_s: float = 5.0) ->
     and raises instead of producing the bundle the test inspects.
     """
     reply_finished = asyncio.Event()
-    subscription = session.subscribe_event(BotStoppedSpeaking, lambda _event: reply_finished.set())
+    subscription = session.on(BotStoppedSpeaking, lambda _event: reply_finished.set())
     try:
         await session.start()
         await asyncio.wait_for(reply_finished.wait(), timeout_s)
@@ -127,7 +127,7 @@ async def _build_voice_bundle(tmp_path: pathlib.Path) -> pathlib.Path:
     journal = InMemoryRingBuffer(capacity=1024, artifact_store=artifact_store)
     transport = _FakeTransport(chunks_in=[_silent_chunk(), _silent_chunk()])
     session = Session(
-        SessionConfig(
+        SessionParts(
             transport=transport,
             vad=_FakeVAD(),
             stt=_FakeSTT(),
@@ -135,7 +135,7 @@ async def _build_voice_bundle(tmp_path: pathlib.Path) -> pathlib.Path:
             tts=_DistinctiveTTS(),
             noise_reducer=PassthroughNoiseReducer(),
             enable_noise_reduction=False,
-            turn_manager_config=TurnManagerConfig(end_of_turn_silence_ms=1),
+            turn_taking=TurnTakingConfig(end_of_turn_silence_ms=1),
             journal=journal,
             artifact_store=artifact_store,
             session_id="debug-ui-test",

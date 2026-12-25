@@ -19,8 +19,8 @@ import collections
 import logging
 from collections.abc import AsyncIterator
 
-from easycat import LocalTransportConfig
-from easycat.audio_format import AudioChunk
+from easycat.audio import AudioChunk
+from easycat.transports import LocalTransportConfig
 from easycat.transports.local import LocalTransport
 
 

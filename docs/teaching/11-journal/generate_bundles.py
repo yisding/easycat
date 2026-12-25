@@ -20,13 +20,13 @@ import argparse
 import types
 from pathlib import Path
 
-from easycat.debug.export import export_debug_bundle
-from easycat.runtime.journal_views import FrozenJournalSnapshot
-from easycat.runtime.record_contracts import (
+from easycat.bundles import export_debug_bundle
+from easycat.journal.record_contracts import (
     BUILTIN_JOURNAL_RECORD_CONTRACTS,
     validate_builtin_record,
 )
-from easycat.runtime.records import JournalRecord, TimingInfo
+from easycat.journal.records import JournalRecord, TimingInfo
+from easycat.journal.views import FrozenJournalSnapshot
 
 HERE = Path(__file__).parent
 RECORDED_AT_NS = 1_760_000_000_000_000_000  # one fixed moment, so rebuilding changes nothing

@@ -361,9 +361,8 @@ Chapter 6 comes first because it removes the biggest bar.
  
 +from openai import AsyncOpenAI
 +
- from easycat import LocalTransportConfig
- from easycat.audio_format import PCM16_MONO_24K, AudioChunk
- from easycat.debug.export import export_debug_bundle
+ from easycat.audio import PCM16_MONO_24K, AudioChunk
+ from easycat.bundles import export_debug_bundle
 -from easycat.events import EventBus, STTEventType, VADStartSpeaking, VADStopSpeaking
 +from easycat.events import (
 +    EventBus,
@@ -371,12 +370,13 @@ Chapter 6 comes first because it removes the biggest bar.
 +    VADStartSpeaking,
 +    VADStopSpeaking,
 +)
+ from easycat.journal import InMemoryRingBuffer, JournalRecordKind
+ from easycat.providers import close_if_supported
  from easycat.recipes import speak
- from easycat.runtime import InMemoryRingBuffer, JournalRecordKind
- from easycat.runtime.capabilities import close_if_supported
- from easycat.stt.factory import STTProviderConfig, create_stt_provider
+ from easycat.stt.factory import create_stt
+ from easycat.transports import LocalTransportConfig
  from easycat.transports.local import LocalTransport
-+from easycat.tts.factory import TTSProviderConfig, create_tts_provider
++from easycat.tts.factory import create_tts
  from easycat.vad import VADConfig
  from easycat.vad.factory import create_vad
  
@@ -679,7 +679,7 @@ Chapter 6 comes first because it removes the biggest bar.
      finally:
          if stt is not None:
              try:
-@@ -201,29 +305,8 @@
+@@ -201,27 +305,8 @@
  
  
  async def main() -> None:
@@ -697,9 +697,7 @@ Chapter 6 comes first because it removes the biggest bar.
 -    )
 -    args = parser.parse_args()
 -
--    oai_key = os.getenv("OPENAI_API_KEY")
--    dg_key = os.getenv("DEEPGRAM_API_KEY")
--    if not oai_key or not dg_key:
+-    if not os.getenv("OPENAI_API_KEY") or not os.getenv("DEEPGRAM_API_KEY"):
 -        raise SystemExit("Set OPENAI_API_KEY (TTS) and DEEPGRAM_API_KEY (STT).")
 -
 -    preroll = 0 if args.no_preroll else PREROLL_FRAMES
@@ -711,15 +709,9 @@ Chapter 6 comes first because it removes the biggest bar.
  
      journal = InMemoryRingBuffer(capacity=10_000)
      transport = LocalTransport(LocalTransportConfig(audio_format=PCM16_MONO_24K))
-@@ -232,29 +315,38 @@
-         return create_stt_provider(
-             STTProviderConfig(
-                 provider="deepgram",
--                api_key=dg_key,
-+                api_key=os.environ["DEEPGRAM_API_KEY"],
-                 params={"sample_rate": 24000, "event_bus": EventBus()},
-             )
-         )
+@@ -229,24 +314,31 @@
+     def stt_factory():
+         return create_stt("deepgram", sample_rate=24000, event_bus=EventBus())
  
 +    print("Wear headphones. Nothing here cancels echo yet, so on speakers the bot hears itself.")
      try:
@@ -732,6 +724,9 @@ Chapter 6 comes first because it removes the biggest bar.
              resources.push_async_callback(close_if_supported, vad)
 -            detector = MiniTurnDetector(
 -                vad, preroll_frames=preroll, silence_wait_ms=args.end_silence_ms
+-            )
+-
+-            print("Speak. The parrot answers when you stop. Ctrl-C to quit.")
 +            detector = MiniTurnDetector(vad)
 +
 +            client = AsyncOpenAI()
@@ -739,11 +734,7 @@ Chapter 6 comes first because it removes the biggest bar.
 +
 +            # One TTS provider for the whole call. Opening a new connection for
 +            # every reply would add its set-up time to every silence.
-+            tts = create_tts_provider(
-+                TTSProviderConfig(provider="openai", api_key=os.environ["OPENAI_API_KEY"])
-             )
--
--            print("Speak. The parrot answers when you stop. Ctrl-C to quit.")
++            tts = create_tts("openai")
 +            resources.push_async_callback(close_if_supported, tts)
 +
 +            print("Ask something that needs a long answer. Count the silence.\n")

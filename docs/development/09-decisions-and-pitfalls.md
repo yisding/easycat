@@ -94,11 +94,11 @@ flowchart TD
 - detaching cleanup to improve apparent cutoff latency.
 
 **Evidence.**
-[`session/_cancel_orchestrator.py`](../../src/easycat/session/_cancel_orchestrator.py),
+[`session/_session.py`](../../src/easycat/session/_session.py),
 [`session/interruption.py`](../../src/easycat/session/interruption.py),
 [`tests/session/test_session_streaming_barge_in.py`](../../tests/session/test_session_streaming_barge_in.py),
 and bridge cancellation suites under
-[`tests/integrations/agents/`](../../tests/integrations/agents).
+[`tests/agents/`](../../tests/agents).
 
 ## 9.4 Decision: Journal Detail, Privacy, and Retention Are Orthogonal
 
@@ -135,9 +135,9 @@ flowchart LR
 - hiding light-ring-buffer eviction; and
 - exporting a racing partial snapshot as complete.
 
-**Evidence.** [`runtime/`](../../src/easycat/runtime),
-[`validation/redaction.py`](../../src/easycat/validation/redaction.py),
-[`tests/runtime/`](../../tests/runtime), and
+**Evidence.** [`journal/`](../../src/easycat/journal),
+[`redaction.py`](../../src/easycat/redaction.py),
+[`tests/journal/`](../../tests/journal), and
 [`tests/cli/test_bundles.py`](../../tests/cli/test_bundles.py).
 
 ## 9.5 Decision: Protocols and Catalogs Are the Extension Boundary
@@ -171,7 +171,7 @@ flowchart TD
 - publishing application events from provider normal streams.
 
 **Evidence.** [`providers.py`](../../src/easycat/providers.py),
-[`_provider_catalog.py`](../../src/easycat/_provider_catalog.py),
+[`_internal/provider_catalog.py`](../../src/easycat/_internal/provider_catalog.py),
 [`tests/contracts/`](../../tests/contracts), and
 [`tests/testing/`](../../tests/testing).
 
@@ -204,8 +204,8 @@ flowchart LR
 - feeding AEC raw TTS output; and
 - timing media with event-loop sleeps.
 
-**Evidence.** [`audio_format.py`](../../src/easycat/audio_format.py),
-[`_audio_utils.py`](../../src/easycat/_audio_utils.py),
+**Evidence.** [`audio/format.py`](../../src/easycat/audio/format.py),
+[`audio/convert.py`](../../src/easycat/audio/convert.py),
 [`session/_audio_router.py`](../../src/easycat/session/_audio_router.py), and
 [`tests/audio/`](../../tests/audio).
 
@@ -228,41 +228,25 @@ Dependency majors have tested compatibility ranges.
 
 **Evidence.** [`pyproject.toml`](../../pyproject.toml),
 [`tests/test_dependency_policy.py`](../../tests/test_dependency_policy.py),
-install tests, and the release validation lane.
+and CI's `minimum-dependencies` and `package` jobs.
 
-## 9.8 Decision: Generated Navigation Has One Source
+## 9.8 Decision: Test the Docs by Running Them
 
-**Problem force.** Human docs, CLI route output, generated machine maps, and
-agent hints otherwise drift.
+**Problem force.** Docs drift from the code they describe.
 
-**Decision.** Explanations are authored prose. Route tables and generated
-blocks have one generator and checked-in outputs. Guards check behavior,
-links, anchors, schemas, and drift rather than freezing incidental sentences.
-
-```mermaid
-flowchart LR
-    PROSE["authored explanations"]
-    ROUTE["docs route table"]
-    GEN["generator"]
-    OUTPUT["generated maps/blocks"]
-    GUARD["drift + link + command guards"]
-
-    PROSE --> GUARD
-    ROUTE --> GEN --> OUTPUT --> GUARD
-```
+**Decision.** Explanations are authored prose. Generated blocks have one
+generator and checked-in outputs. Tests run the examples and chapter programs,
+and check links, anchors and reference tables against the code. They do not
+freeze sentences.
 
 **Watch out for:**
 
 - copying command tables into another hand-maintained file;
-- editing `llms.txt` directly;
-- exact-prose tests that make writing changes impossible;
-- classifying runtime tests as docs guards to speed up quick validation; and
+- exact-prose tests that make writing changes impossible; and
 - in-process tests that leave imported modules/globals replaced.
 
-**Evidence.** [`cli/docs.py`](../../src/easycat/cli/docs.py),
-[`scripts/regen_llms_txt.py`](../../scripts/regen_llms_txt.py),
-[`tests/docs/`](../../tests/docs), and
-[`tests/test_regen_guard_commands.py`](../../tests/test_regen_guard_commands.py).
+**Evidence.** [`tests/docs/`](../../tests/docs) and
+[`tests/test_markdown_links.py`](../../tests/test_markdown_links.py).
 
 ## 9.9 Decision: Public Ingress Is a Process Concern
 
@@ -270,14 +254,14 @@ flowchart LR
 and graceful shutdown must span every transport type.
 
 **Decision.** Authenticate and bound requests before allocation.
-`VoiceServer` and shared helpers own admission, startup rollback, draining,
-and shutdown. Queues are bounded, and hard shutdown deadlines terminate the
+The server modules and their shared helpers own admission, startup rollback,
+draining, and shutdown. Queues are bounded, and hard shutdown deadlines terminate the
 resource boundary when cooperative cancellation is insufficient.
 
 **Watch out for:**
 
 - authenticating after creating providers;
-- separate capacity counters for WebSocket and WebRTC;
+- a capacity counter next to `CapacityGate`, which the endpoints would not see;
 - publishing sessions during startup;
 - unbounded frame/event queues;
 - example-specific production server loops; and
@@ -372,7 +356,7 @@ Pause when a patch includes:
 - an event handler doing disk/network I/O inline;
 - an unbounded `asyncio.Queue`;
 - a new `close` method on session-like public objects;
-- a replay path that can invoke tools without an explicit policy;
+- a debug command that can invoke tools or providers;
 - a direct edit to generated docs;
 - a public config field inserted before existing fields; or
 - a test that proves only that no exception was raised.

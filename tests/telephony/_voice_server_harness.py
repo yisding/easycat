@@ -3,17 +3,18 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable, Callable, Coroutine
 from types import ModuleType
 from typing import Any
+from unittest.mock import Mock
 
 import pytest
 
+from easycat.app import VoiceApp
 from easycat.telephony import _voice_server as voice_server_module
 
 
 class FakeAiohttpWeb:
-    """Minimal aiohttp.web stand-in capturing routes and teardown calls."""
+    """Minimal aiohttp.web stand-in capturing POST routes and teardown calls."""
 
     def __init__(self) -> None:
         self.routes: dict[str, Any] = {}
@@ -34,12 +35,15 @@ class FakeAiohttpWeb:
                 self.status = status
 
         class _Router:
+            add_get = Mock()
+
             def add_post(self, path: str, handler: Any) -> None:
                 web.routes[path] = handler
 
         class Application:
             def __init__(self) -> None:
                 self.router = _Router()
+                self.middlewares: list[Any] = []
 
         class AppRunner:
             def __init__(self, app: Any) -> None:
@@ -65,6 +69,7 @@ class FakeAiohttpWeb:
         self.Application = Application
         self.AppRunner = AppRunner
         self.TCPSite = TCPSite
+        self.middleware = lambda handler: handler
 
 
 class FakeMediaServer:
@@ -80,22 +85,30 @@ class FakeMediaServer:
         return None
 
 
+class BotAgent:
+    """An agent of the simplest kind that EasyCat runs."""
+
+    async def run(self, text: str) -> str:
+        return text
+
+
+def install_every_extra(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Pass the check of an app without the extras, where the test replaces what they bring."""
+    for module in ("easycat.telephony._voice_server", "easycat.session._resolve"):
+        monkeypatch.setattr(f"{module}.is_installed", lambda _name: True)
+
+
 class ServerHarness:
     """Patches one carrier module's I/O seams and lets a test drive one lifecycle."""
 
-    def __init__(
-        self,
-        monkeypatch: pytest.MonkeyPatch,
-        carrier_module: ModuleType,
-        serve: Callable[[Any, Any], Awaitable[None]],
-    ) -> None:
+    def __init__(self, monkeypatch: pytest.MonkeyPatch, carrier_module: ModuleType) -> None:
         self.web = FakeAiohttpWeb()
         self.media_server = FakeMediaServer()
         self.media_handler: Any = None
         self.serve_kwargs: dict[str, Any] = {}
-        self._serve = serve
-        self._started = asyncio.Event()
-        self._shutdown = asyncio.Event()
+        self.started = asyncio.Event()
+        self.shutdown = asyncio.Event()
+        self._carrier_module = carrier_module
 
         async def _fake_serve_ws(
             handler: Any, host: str, port: int, **kwargs: Any
@@ -104,46 +117,40 @@ class ServerHarness:
             self.serve_kwargs = kwargs
             return self.media_server
 
-        def _fake_shutdown_event() -> asyncio.Event:
-            self._started.set()
-            return self._shutdown
-
         monkeypatch.setattr(carrier_module, "require_module", lambda *a, **k: self.web)
         monkeypatch.setattr(voice_server_module.websockets, "serve", _fake_serve_ws)
-        monkeypatch.setattr(voice_server_module, "create_shutdown_event", _fake_shutdown_event)
 
-    async def run(self, factory: Any, config: Any, body: Any) -> None:
+    async def serve(self, config: Any, per_session: Any = None) -> None:
+        """Serve until ``shutdown`` is set. ``started`` is set once calls can come in."""
+        await self._carrier_module.serve(
+            VoiceApp(BotAgent),
+            config,
+            per_session=per_session,
+            stop=self.shutdown,
+            on_ready=self.started.set,
+        )
+
+    async def run(self, config: Any, body: Any, per_session: Any = None) -> None:
         """Start the server, await readiness, run ``body``, then shut down."""
-        task = asyncio.ensure_future(self._serve(factory, config))
-        await self._started.wait()
+        task = asyncio.ensure_future(self.serve(config, per_session))
+        started = asyncio.ensure_future(self.started.wait())
+        await asyncio.wait({task, started}, return_when=asyncio.FIRST_COMPLETED)
+        started.cancel()
         try:
+            if task.done():
+                await task
             await body(self)
         finally:
-            self._shutdown.set()
+            self.shutdown.set()
             await task
 
 
-def capture_delegation(
-    monkeypatch: pytest.MonkeyPatch, carrier_module: ModuleType, serve_name: str
-) -> dict[str, Any]:
-    """Record the ``(factory, config)`` handed to *serve_name* by ``VoiceApp.run()``.
-
-    ``asyncio.run`` drives the fake coroutine on a private loop, so no socket opens.
-    """
+def capture_serve(monkeypatch: pytest.MonkeyPatch, carrier_module: ModuleType) -> dict[str, Any]:
+    """Record what ``VoiceApp.run()`` hands to the server of ``carrier_module``."""
     captured: dict[str, Any] = {}
 
-    async def _fake_serve(factory: Any, config: Any) -> None:
-        captured["factory"] = factory
-        captured["config"] = config
+    async def _fake_serve(app: Any, config: Any, **settings: Any) -> None:
+        captured.update(app=app, config=config, **settings)
 
-    def _fake_asyncio_run(coro: Coroutine[Any, Any, None]) -> None:
-        captured["asyncio_run_called"] = True
-        loop = asyncio.new_event_loop()
-        try:
-            loop.run_until_complete(coro)
-        finally:
-            loop.close()
-
-    monkeypatch.setattr(carrier_module, serve_name, _fake_serve)
-    monkeypatch.setattr("asyncio.run", _fake_asyncio_run)
+    monkeypatch.setattr(carrier_module, "serve", _fake_serve)
     return captured

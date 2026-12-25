@@ -29,17 +29,13 @@ import argparse
 from dataclasses import dataclass
 from typing import Literal, cast
 
-from easycat import (
-    EasyConfig,
-    STTPartial,
-    VoiceApp,
-    available_stt_providers,
-    available_tts_providers,
-    require_env,
-)
+from easycat import VoiceApp, require_env
+from easycat.events import STTPartial
 from easycat.helpers import run_session
-from easycat.tts.elevenlabs_tts import ElevenLabsTTSConfig
-from easycat.tts.openai_tts import OpenAITTSConfig
+from easycat.stt import available_stt_providers
+from easycat.tts import available_tts_providers
+from easycat.tts.elevenlabs import ElevenLabsTTSConfig
+from easycat.tts.openai import OpenAITTSConfig
 
 Profile = Literal["list", "openai", "deepgram-stt", "elevenlabs-voice"]
 PROFILES: tuple[Profile, ...] = ("list", "openai", "deepgram-stt", "elevenlabs-voice")
@@ -99,9 +95,7 @@ def build_app(options: Options) -> VoiceApp:
             name="feature-guide",
             instructions="Answer in one or two friendly sentences.",
         )
-        return VoiceApp(
-            config=EasyConfig.mic(agent=agent, stt=stt, tts=tts, record_to=options.record)
-        )
+        return VoiceApp(agent, stt=stt, tts=tts, record_to=options.record)
 
     openai_tts = OpenAITTSConfig(
         api_key=require_env("OPENAI_API_KEY"),
@@ -119,8 +113,8 @@ def build_app(options: Options) -> VoiceApp:
             stt="deepgram/nova-2",
             tts=ElevenLabsTTSConfig(
                 api_key=require_env("ELEVENLABS_API_KEY"),
-                model_id="eleven_flash_v2_5",
-                voice_id=options.voice or "EXAVITQu4vr4xnSDxMaL",
+                model="eleven_flash_v2_5",
+                voice=options.voice or "EXAVITQu4vr4xnSDxMaL",
             ),
         )
 
@@ -135,7 +129,7 @@ def main() -> None:
 
     session = build_app(options).session("local")
     if options.partials:
-        session.subscribe_event(STTPartial, lambda event: print(f"   ... {event.text}"))
+        session.on(STTPartial, lambda event: print(f"   ... {event.text}"))
     run_session(session)
 
 

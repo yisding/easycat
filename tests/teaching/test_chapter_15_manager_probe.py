@@ -26,7 +26,7 @@ def test_manager_probe_exercises_registry_and_failure_rollback() -> None:
         "active_together": True,
         "all_context_slots_released": True,
         "cancelled_start": {
-            "cancelled_stop_calls": 0,
+            "cancelled_stop_calls": 1,
             "error": "CancelledError",
             "replacement_start_calls": 1,
             "replacement_stop_calls": 1,
@@ -38,7 +38,7 @@ def test_manager_probe_exercises_registry_and_failure_rollback() -> None:
         "failed_slot_released": True,
         "failed_start_error": "failed start failed",
         "start_calls": {"alpha": 1, "beta": 1, "failed": 1},
-        "stop_calls": {"alpha": 1, "beta": 1, "failed": 0},
+        "stop_calls": {"alpha": 1, "beta": 1, "failed": 1},
         "stop_all": {
             "expected_error": "Failed to stop session sweep-failing: sweep-failing stop failed",
             "failed_slot_retained": True,

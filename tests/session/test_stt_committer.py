@@ -1,4 +1,4 @@
-"""Tests for ``STTCommitter`` extracted from Session in Phase 1."""
+"""Tests for ``STTCommitter``."""
 
 from __future__ import annotations
 
@@ -9,9 +9,9 @@ from typing import TypeVar
 
 import pytest
 
-from easycat._concurrency import RuntimeSupervisor
-from easycat._epoch import Epoch, Lease
-from easycat._turn_context import TurnContext
+from easycat._internal.concurrency import RuntimeSupervisor
+from easycat._internal.epoch import Epoch, Lease
+from easycat._internal.task_scope import RuntimeScope
 from easycat.cancel import CancelToken
 from easycat.events import (
     Error,
@@ -25,13 +25,13 @@ from easycat.events import (
     VADStopSpeaking,
     WordTimestamp,
 )
-from easycat.runtime import InMemoryRingBuffer
-from easycat.runtime.scope import RuntimeScope
+from easycat.journal import InMemoryRingBuffer
 from easycat.session import _stt_committer as stt_committer_module
 from easycat.session._journal_sink import SessionJournalSink
 from easycat.session._stt_committer import STTCommitter
+from easycat.session._turn_context import TurnContext
+from easycat.session.turn_manager import TurnManager, TurnManagerState, TurnTakingConfig
 from easycat.timeouts import STTTimeoutError, TimeoutConfig
-from easycat.turn_manager import TurnManager, TurnManagerConfig, TurnManagerState
 from tests.session._wiring_helpers import make_wiring
 
 _EventT = TypeVar("_EventT")
@@ -106,7 +106,7 @@ def _make_committer(
     capture_identity: Callable[[], Lease[TurnContext | None]] | None = None,
     on_speech_detection_reset=lambda: None,
     stt_track_label=lambda: None,
-    turn_config: TurnManagerConfig | None = None,
+    turn_config: TurnTakingConfig | None = None,
 ) -> tuple[STTCommitter, _RecordingSTT, _EmissionLog, TurnContext, TurnManager]:
     stt = stt or _RecordingSTT()
     journal = journal if journal is not None else InMemoryRingBuffer(capacity=64)
@@ -119,11 +119,10 @@ def _make_committer(
         emitted.append(event)
 
     no_turn = TurnContext("no-turn", CancelToken())
-    tm = TurnManager(bus, config=turn_config or TurnManagerConfig())
+    tm = TurnManager(bus, config=turn_config or TurnTakingConfig())
     sink = SessionJournalSink(
         event_bus=bus,
         journal=journal,
-        artifact_store=None,
         session_id="sess-1",
         current_turn_id=lambda turn_id=None: turn_id,
     )
@@ -138,7 +137,6 @@ def _make_committer(
             auto_turn_from_stt_final=lambda: auto_turn,
             stt_track_label=stt_track_label,
         ),
-        event_bus=bus,
         journal_sink=sink,
         runtime_scope=RuntimeScope.create_root(
             name="stt-committer-test",
@@ -180,7 +178,7 @@ async def _await_provider_error_notification_parked(committer: STTCommitter) -> 
 async def test_schedule_then_cancel_scheduled_cancels_task() -> None:
     committer, _stt, _emitted, _no_turn, tm = _make_committer(segment_silence_ms=200)
     committer.mark_active()
-    tm._state = TurnManagerState.USER_PAUSED
+    tm._transition(TurnManagerState.USER_PAUSED, reason="test", observe=False)
     turn = _new_turn()
 
     committer.schedule(VADStopSpeaking(), turn=turn)
@@ -203,7 +201,7 @@ async def test_schedule_resolves_current_turn_when_called_like_event_bus() -> No
         segment_silence_ms=200, current_turn=lambda: turn
     )
     committer.mark_active()
-    tm._state = TurnManagerState.USER_PAUSED
+    tm._transition(TurnManagerState.USER_PAUSED, reason="test", observe=False)
 
     committer.schedule(VADStopSpeaking())
 
@@ -219,7 +217,7 @@ async def test_schedule_runs_commit_and_emits_journal_records() -> None:
     journal = InMemoryRingBuffer(capacity=64)
     committer, stt, _emitted, _no_turn, tm = _make_committer(journal=journal, segment_silence_ms=0)
     committer.mark_active()
-    tm._state = TurnManagerState.USER_PAUSED
+    tm._transition(TurnManagerState.USER_PAUSED, reason="test", observe=False)
     turn = _new_turn()
 
     committer.schedule(VADStopSpeaking(), turn=turn)
@@ -250,10 +248,10 @@ async def test_commit_now_rejects_same_state_activity_republication() -> None:
     committer, stt, _emitted, _no_turn, manager = _make_committer()
     committer.mark_active()
     turn = _new_turn()
-    manager._state = TurnManagerState.USER_PAUSED
+    manager._transition(TurnManagerState.USER_PAUSED, reason="test", observe=False)
     activity = manager.capture_activity()
 
-    manager._state = TurnManagerState.USER_PAUSED
+    manager._transition(TurnManagerState.USER_PAUSED, reason="test", observe=False)
     await committer.commit_now(turn, activity=activity)
 
     assert stt.commit_calls == 0
@@ -332,7 +330,7 @@ async def test_failed_commit_does_not_reopen_audio_after_pause_republication() -
         capture_identity=identity.capture,
     )
     committer.mark_active()
-    manager._state = TurnManagerState.USER_PAUSED
+    manager._transition(TurnManagerState.USER_PAUSED, reason="test", observe=False)
     activity = manager.capture_activity()
     commit = asyncio.create_task(
         committer.commit_now(
@@ -343,7 +341,7 @@ async def test_failed_commit_does_not_reopen_audio_after_pause_republication() -
     )
     await stt.started.wait()
 
-    manager._state = TurnManagerState.USER_PAUSED
+    manager._transition(TurnManagerState.USER_PAUSED, reason="test", observe=False)
     stt.release.set()
     await commit
 
@@ -383,7 +381,6 @@ async def test_await_pending_returns_false_on_timeout_and_emits_error() -> None:
     sink = SessionJournalSink(
         event_bus=bus,
         journal=journal,
-        artifact_store=None,
         session_id="sess",
         current_turn_id=lambda turn_id=None: turn_id,
     )
@@ -392,10 +389,9 @@ async def test_await_pending_returns_false_on_timeout_and_emits_error() -> None:
         await bus.emit(event)
 
     no_turn = TurnContext("no-turn", CancelToken())
-    tm = TurnManager(bus, config=TurnManagerConfig())
+    tm = TurnManager(bus, config=TurnTakingConfig())
     committer = STTCommitter(
         wiring=make_wiring(stt=lambda: _RecordingSTT(), emit=_emit),
-        event_bus=bus,
         journal_sink=sink,
         runtime_scope=RuntimeScope(),
         timeout_config=TimeoutConfig(stt_timeout=0.05),
@@ -417,7 +413,7 @@ async def test_await_pending_returns_false_on_timeout_and_emits_error() -> None:
 
 @pytest.mark.asyncio
 async def test_await_pending_timeout_does_not_wait_for_resistant_error_subscriber() -> None:
-    committer, _stt, _emitted, _no_turn, _tm = _make_committer(
+    committer, _stt, _emitted, _no_turn, tm = _make_committer(
         timeout_config=TimeoutConfig(stt_timeout=0.01),
     )
     handler_started = asyncio.Event()
@@ -431,7 +427,7 @@ async def test_await_pending_timeout_does_not_wait_for_resistant_error_subscribe
             except asyncio.CancelledError:
                 pass
 
-    committer._event_bus.subscribe(Error, _resist_cancellation)
+    tm._event_bus.subscribe(Error, _resist_cancellation)
     turn = _new_turn("resistant-await-pending")
     turn.pending_stt_segment_futures.append(asyncio.get_running_loop().create_future())
 
@@ -459,7 +455,6 @@ async def test_await_pending_timeout_error_names_real_provider() -> None:
     sink = SessionJournalSink(
         event_bus=bus,
         journal=journal,
-        artifact_store=None,
         session_id="sess",
         current_turn_id=lambda turn_id=None: turn_id,
     )
@@ -468,10 +463,9 @@ async def test_await_pending_timeout_error_names_real_provider() -> None:
         await bus.emit(event)
 
     no_turn = TurnContext("no-turn", CancelToken())
-    tm = TurnManager(bus, config=TurnManagerConfig())
+    tm = TurnManager(bus, config=TurnTakingConfig())
     committer = STTCommitter(
         wiring=make_wiring(stt=lambda: _NamedSTT(), emit=_emit),
-        event_bus=bus,
         journal_sink=sink,
         runtime_scope=RuntimeScope(),
         timeout_config=TimeoutConfig(stt_timeout=0.05),
@@ -721,7 +715,7 @@ async def test_cancel_preserves_ordering_via_journal_records() -> None:
         journal=journal, segment_silence_ms=200
     )
     committer.mark_active()
-    tm._state = TurnManagerState.USER_PAUSED
+    tm._transition(TurnManagerState.USER_PAUSED, reason="test", observe=False)
     turn = _new_turn()
 
     committer.schedule(VADStopSpeaking(), turn=turn)
@@ -1007,7 +1001,7 @@ async def test_elevenlabs_reconnect_on_silent_fresh_socket_still_ends_native_tur
     so its server VAD never commits; the provider's bounded reconnect fallback
     must still deliver the cut-off transcript and end the turn.
     """
-    from easycat.stt.elevenlabs_provider import ElevenLabsSTT, ElevenLabsSTTConfig
+    from easycat.stt.elevenlabs import ElevenLabsSTT, ElevenLabsSTTConfig
 
     stt = ElevenLabsSTT(ElevenLabsSTTConfig(api_key="k", final_transcript_timeout_s=0.05))
     stt._running = True
@@ -1075,7 +1069,7 @@ async def test_delayed_final_cannot_shorten_a_later_pause() -> None:
     stt = _DeferredFinalSTT()
     committer, _stt, emitted, _no_turn, tm = _make_committer(
         stt=stt,
-        turn_config=TurnManagerConfig(
+        turn_config=TurnTakingConfig(
             end_of_turn_silence_ms=1_000,
             punctuated_end_of_turn_silence_ms=100,
         ),

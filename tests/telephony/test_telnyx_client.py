@@ -128,26 +128,59 @@ class TestCommandPaths:
         await client.dial({"to": "+15550001111"})
 
         assert session.calls[0].url == f"{BASE_URL}/calls"
+        # Telnyx ignores a second request with this ID, so it is safe to try again.
+        assert session.calls[0].payload.pop("command_id")
         assert session.calls[0].payload == {"to": "+15550001111"}
 
-    async def test_hangup_hits_hangup_path_and_includes_command_id(self) -> None:
+    async def test_hangup_is_tried_again_when_telnyx_has_a_problem(self) -> None:
+        client, session = make_client([_FakeResponse(500), _FakeResponse(200)])
+        client._retry_backoff_s = 0.0
+
+        await client.hangup("CC9")
+
+        first, second = session.calls
+        assert first.url == f"{BASE_URL}/calls/CC9/actions/hangup"
+        assert first.payload["command_id"] == second.payload["command_id"]
+
+    @pytest.mark.parametrize("status", [404, 422])
+    async def test_hangup_of_a_call_that_is_over_is_no_error(self, status: int) -> None:
+        client, _session = make_client([_FakeResponse(status)])
+
+        await client.hangup("CC9")
+
+    async def test_reject_tells_the_caller_that_the_line_is_busy(self) -> None:
         client, session = make_client()
 
-        await client.hangup("CC9", command_id="cmd-hangup")
+        await client.reject("CC9")
 
-        assert session.calls[0].url == f"{BASE_URL}/calls/CC9/actions/hangup"
-        assert session.calls[0].payload == {"command_id": "cmd-hangup"}
+        assert session.calls[0].url == f"{BASE_URL}/calls/CC9/actions/reject"
+        assert session.calls[0].payload["cause"] == "USER_BUSY"
 
-    async def test_transfer_includes_to_from_and_command_id(self) -> None:
+    async def test_a_request_that_takes_too_long_says_so(self) -> None:
+        client, session = make_client()
+        client._max_retries = 0
+
+        def time_out(*_args: Any, **_kwargs: Any) -> None:
+            raise TimeoutError
+
+        session.post = time_out  # type: ignore[method-assign]
+
+        with pytest.raises(TimeoutError, match="Telnyx did not answer within"):
+            await client.dial({"to": "+15550001111"})
+
+    async def test_transfer_sends_what_it_is_given(self) -> None:
         client, session = make_client()
 
-        await client.transfer("CC9", "+15550003333", from_="+15550002222", command_id="cmd-t")
+        await client.transfer(
+            "CC9", "+15550003333", from_="+15550002222", target_leg_client_state="c3RhdGU="
+        )
 
         assert session.calls[0].url == f"{BASE_URL}/calls/CC9/actions/transfer"
+        assert session.calls[0].payload.pop("command_id")
         assert session.calls[0].payload == {
             "to": "+15550003333",
             "from": "+15550002222",
-            "command_id": "cmd-t",
+            "target_leg_client_state": "c3RhdGU=",
         }
 
     async def test_transfer_omits_unset_optional_fields(self) -> None:
@@ -155,15 +188,15 @@ class TestCommandPaths:
 
         await client.transfer("CC9", "+15550003333")
 
-        assert session.calls[0].payload == {"to": "+15550003333"}
+        assert session.calls[0].payload.keys() == {"to", "command_id"}
 
     async def test_send_dtmf_hits_send_dtmf_path(self) -> None:
         client, session = make_client()
 
-        await client.send_dtmf("CC9", "1234", command_id="cmd-d")
+        await client.send_dtmf("CC9", "1234")
 
         assert session.calls[0].url == f"{BASE_URL}/calls/CC9/actions/send_dtmf"
-        assert session.calls[0].payload == {"digits": "1234", "command_id": "cmd-d"}
+        assert session.calls[0].payload["digits"] == "1234"
 
     async def test_send_sms_posts_messages_endpoint(self) -> None:
         client, session = make_client()
@@ -316,12 +349,12 @@ class TestRetryBackoff:
         assert excinfo.value.status == 400
         assert len(session.calls) == 1
 
-    async def test_no_command_id_does_not_retry_transient_errors(self) -> None:
+    async def test_a_text_message_is_not_sent_again_after_an_error(self) -> None:
+        """Telnyx cannot tell that two requests are the same message."""
         client, session = make_client([_FakeResponse(status=503), _FakeResponse(body={})])
-        client._retry_backoff_s = 0.0
 
         with pytest.raises(TelnyxApiError) as excinfo:
-            await client.answer("CC9", {})
+            await client.send_sms(to="+15550003333", from_="+15550002222", text="Hello")
 
         assert excinfo.value.status == 503
         assert len(session.calls) == 1

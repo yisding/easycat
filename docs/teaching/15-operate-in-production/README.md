@@ -106,9 +106,10 @@ async def handle_call(call_id, connection):
 ```
 
 The manager starts the session, keeps it under its key while the call lasts, and calls
-`session.stop()` at the end. If the start fails, the key is free again. If a *stop* fails, the key
-stays taken, so that you can see the session and try again. At shutdown, `stop_all()` stops everyone
-and reports which ones failed.
+`session.stop()` at the end. If the start fails, the session is stopped and the key is free
+again. If a *stop* fails, the key stays taken, so that you can see the session and try again. At
+shutdown, `stop_all()` stops everyone and reports which ones failed. When your server has nothing to do during a call but wait for its end,
+`await manager.run(session)` replaces the whole block, with the session's own id as the key.
 
 ## Everyone shares one loop
 
@@ -343,21 +344,22 @@ together with whoever is responsible for privacy where you work:
 
 ## How EasyCat does it
 
-You do not have to build the server parts of this chapter yourself. `VoiceServer` puts them around
-your agent for calls from a browser or over a WebSocket:
+You do not have to build the server parts of this chapter yourself. `VoiceApp` puts them around your
+agent, for calls from a browser (`app.run("browser")`), over a WebSocket (`"websocket"`) or from a phone
+(`"twilio"` or `"telnyx"`):
 
-| You need | In `VoiceServer` |
+| You need | In EasyCat |
 |---|---|
-| one session per call | a factory you provide, and a `SessionManager` inside |
-| to refuse callers early | `max_sessions`. The default of 64 is far too many for a small server, so set what you measured, for example 10 on one vCPU. Above it, a WebSocket is closed with code 1013 and a WebRTC offer gets a 503 |
+| one session per call | `app.session(transport)` for each caller, and a `SessionManager` inside |
+| to refuse callers early | `max_sessions`. Set what you measured, for example 10 on one vCPU. Above it, a WebSocket is closed with code 1013 and a WebRTC offer gets a 503 |
 | two health checks | `/health/live` and `/health/ready`; the second says `at_capacity` or `draining` |
-| to drain | `drain_mode="await_natural_end"` and a `drain_timeout_s` that fits your calls |
+| to drain | on `SIGTERM`, the server refuses new callers, lets each session finish the reply it is speaking, and stops what is left after `drain_timeout_s` |
 | metrics | `/metrics` counts sessions, requests and refusals as JSON; latencies and the loop lag go out through OpenTelemetry |
-| no open door | it does not listen beyond this machine without a login |
+| no open door | it does not listen beyond this machine without a token |
 
-Mind the default for draining. `drain_mode="stop_sessions"` does not wait for callers to finish: every
-call ends after the reply that is being spoken, or at once if there is none. And `drain_timeout_s` is 30
-seconds, less than most calls.
+Mind what draining means here. The server does not wait for callers to finish: every call ends after the
+reply that is being spoken, or at once if there is none. To let whole calls finish, take the server out of the
+load balancer, wait until `/metrics` counts no `active_sessions`, and send the signal then.
 
 The [multi-caller chapter](../../using-easycat/09-multi-caller/) shows the code, and
 [production operations](../../using-easycat/11-production-ops/) and
@@ -396,31 +398,23 @@ EasyCat — voice bot framework
     console     Try the keyless offline console (--live explicitly enables a provider)
     init        Scaffold a new project from a template
     doctor      Check local readiness, configured credentials, and provider network liveness
-    serve       Serve the browser playground or a manifest-backed VoiceServer
-    plan        Show the provider/capability plan for a manifest profile
+    serve       Run the VoiceApp in a Python file or module
 
   Debug with the journal
     bundles     List captured debug bundles and crash dumps
     debugger    Open the browser debugger for a captured call
     inspect     Summarise a debug bundle or SQLite journal
-    replay      Replay a debug bundle or SQLite journal
+    replay      Read a recording back in order; runs no provider, model, or tool
     latency     Summarise critical-path latency percentiles for a bundle
     diff        Diff two bundles turn-by-turn for milestone regressions
     journal     Search and tail captured journals and crash dumps
     tail        Live-tail a SQLite journal as it grows
     explain     Route a call problem by symptom, or look up an error code
 
-  Validation
-    validate    Run validation checks and inspect validation reports
-
-  Docs and guidance
-    docs        Show docs for learning, maintenance, validation, and operations
-
 Run easycat <command> --help for command-specific options.
-Run easycat docs for learning, maintenance, validation, and operations routes.
-Run easycat docs --json for machine-readable docs routes, audiences, and command hints.
 Run easycat explain <code> for errors.
 Run easycat explain json-schema for CLI JSON.
+Docs: https://yisding.github.io/easycat/
 ```
 
 - **`uv run easycat console`** — tries EasyCat in your terminal with no API
@@ -437,12 +431,11 @@ Run easycat explain json-schema for CLI JSON.
   you need to compare transports and agent frameworks; the list includes
   base `easycat[...]` package requirements and extras, required environment
   variables, optional environment knobs, generated files, and copyable
-  create/preflight/check/fix/docs/json-schema/run commands for each template
+  create/preflight/check/fix/json-schema/run commands for each template
   (`uv run easycat init --list-templates --json` emits the
   same template catalog and post-scaffold command previews).
 - **`uv run easycat doctor`** — reports Python/EasyCat versions, provider
-  credentials and reachability, optional `onnxruntime`, the audio resampling
-  backend, the dev-profile microphone, journal writability, and disk space
+  credentials and reachability, optional `onnxruntime`, the dev-profile microphone, journal writability, and disk space
   (`src/easycat/cli/diagnose/doctor.py`). Use
   `--environment production` to omit the local-microphone probe and
   `--provider <name>` to require and probe one provider. If a scaffolded app
@@ -450,41 +443,14 @@ Run easycat explain json-schema for CLI JSON.
   (`uv run easycat doctor --json`,
   `uv run easycat doctor --env-file .env --json`) for parseable first-run
   environment checks.
-- **`uv run easycat serve`** — serves the browser voice playground on
-  localhost (`src/easycat/cli/serve.py`): one command that wires
-  `EasyConfig.browser()` to the bundled WebRTC client and prints an
+- **`uv run easycat serve examples/voice_app.py`** — runs the `VoiceApp` in a
+  file or module on localhost (`src/easycat/cli/serve.py`): one command that
+  serves it with the bundled WebRTC client and prints an
   `Open http://localhost:8080` URL, with live transcript, interruption
-  indicator, and per-turn latency readout in the page. Needs an OpenAI
-  key; a non-loopback `--host` requires `--token` (or
-  `EASYCAT_SERVE_TOKEN`). Put a remote browser serve behind TLS and pass its
-  HTTPS origin with `--public-url` (or `EASYCAT_SERVE_PUBLIC_URL`); EasyCat
-  will not print a token-bearing direct-HTTP link.
-- **`uv run easycat plan`** — resolves an `easycat.toml` profile into its
-  provider/capability plan across all seven pipeline roles
-  (`src/easycat/cli/plan.py`), reporting the selected provider per role plus
-  any missing API keys or optional extras — without instantiating providers.
-  It is the side-effect-free, ahead-of-deploy counterpart to a server's
-  `/health/ready` check; add `--json` (`uv run easycat plan --json`) for the
-  standard machine-readable envelope, and `--profile` to plan a non-default
-  `[voice.<profile>]`. Roles the session does not build, such as a
-  `noise_reducer` nobody enabled, are reported as `off`, and their extras are
-  not counted as gaps. If the profile's STT ends turns itself, the `vad` role
-  is marked `barge_in_only`: without a VAD the session still runs, so a missing
-  extra is a warning there.
-- **`uv run easycat docs`** — prints the maintained docs map and route
-  descriptions so installed users can jump to quickstart, examples, teaching
-  chapters, architecture and maintenance guides, deployment, observability,
-  and validation reference material.
-  Use `uv run easycat docs --audience operators` for the production and
-  observability route set, or
-  `uv run easycat docs --audience operators --json` when automation needs
-  parseable operator-facing routes; `uv run easycat docs --json` emits the
-  same route map with command hints and audience labels. Replace uppercase or
-  angle-bracket placeholders such as `PATH` or `<session_id>` before running
-  those hints. Coding agent? Use the root
-  [AGENTS.md](../../../AGENTS.md) for repository coding rules; use
-  [llms.txt](../../../llms.txt) for machine-readable docs route discovery or
-  run `uv run easycat explain json-schema`.
+  indicator, and per-turn latency readout in the page. Add `local`,
+  `websocket`, `webtransport`, `twilio` or `telnyx` to run the same app
+  somewhere else. A non-loopback `--host` requires `EASYCAT_SERVE_TOKEN`;
+  put a remote browser server behind TLS.
 - **`uv run easycat explain <code>`** — looks up an error code in the
   registry (`src/easycat/cli/diagnose/explain.py`). When
   `EasyCatError` raises with `code="EASYCAT_E203"`, this is where
@@ -500,10 +466,9 @@ Run easycat explain json-schema for CLI JSON.
   that a coding agent can read without copying raw journal payloads.
 - **`uv run easycat inspect <path>`** — friendly alias for
   `uv run easycat bundles show <path>` for bundles and SQLite journals.
-- **`uv run easycat replay <path>`** — replay a debug bundle or SQLite
-  journal from the shell. It defaults to artifact fidelity and denies
-  recorded tool frames unless you choose `--tool-policy stub` or
-  `--tool-policy allow`; the CLI itself never invokes external tools.
+- **`uv run easycat replay <path>`** — read a debug bundle or SQLite
+  journal back in order and count its records. It runs nothing: no provider,
+  model, or tool is called.
 - **`uv run easycat latency <path>`** — summarise critical-path latency
   percentiles (p50/p90/p95/p99) for a bundle or SQLite journal, splitting the
   pipeline dispatch wait from the model's first-token time so you can tell a
@@ -514,35 +479,10 @@ Run easycat explain json-schema for CLI JSON.
 - **`uv run easycat journal grep <path> --query TEXT`** / **`uv run easycat journal
   follow <path>`** / **`uv run easycat journal promote <path> TURN_ID --out FILE`** —
   full-text search a journal or bundle, live-tail a SQLite journal as it grows,
-  or promote a single turn from either source into a replayable, self-contained
+  or promote a single turn from either source into a self-contained
   regression bundle. Every emitted line is redacted.
 - **`uv run easycat tail <path>`** — live-tail a SQLite journal as it grows; a
   short alias for `uv run easycat journal follow <path>`.
-- **`uv run easycat validate quick`** — deterministic local validation
-  for normal PR work. `uv run easycat validate quick --json` emits the
-  current quick validation run inside the
-  standard CLI envelope.
-- **`uv run easycat validate socket`** — localhost socket integration
-  validation.
-- **`uv run easycat validate stress`** — local stress validation and
-  saturation-signal capture.
-- **`uv run easycat validate contracts`** — offline provider,
-  protocol, and bridge contract validation. Use
-  `uv run easycat validate contracts --json` for a parseable contract run.
-- **`uv run easycat validate latency --smoke`** — low-cost live latency
-  probe; use `--sweep` for the broader condition matrix.
-- **`uv run easycat validate live`** — live provider canaries and
-  capability reports.
-- **`uv run easycat validate release`** — build the package, install the
-  wheel into a clean temporary venv, verify it outside the source tree, and
-  run the release validation gates through the installed package.
-  `uv run easycat validate release --json` emits the
-  installed-wheel validation result inside the standard CLI envelope.
-- **`uv run easycat validate report .easycat/validation/latest.json`** —
-  render a concise summary of the latest saved validation report;
-  `uv run easycat validate report .easycat/validation/latest.json --json`
-  re-emits the saved report inside that same envelope. Use
-  `.easycat/validation/runs/<run_id>/report.json` for a specific older run.
 
 `easycat debugger serve` is the offline operator surface for captured
 bundles and SQLite journals. Use `serve_session(...)` from Python when
@@ -623,7 +563,7 @@ Compared with chapter 14's `main.py`:
 
  Dependencies:
      uv sync --extra quickstart --group dev
-@@ -26,29 +20,19 @@
+@@ -26,24 +20,15 @@
  import os
  import shlex
  import time
@@ -631,22 +571,17 @@ Compared with chapter 14's `main.py`:
  from pathlib import Path
 -from typing import TYPE_CHECKING
 
- from easycat import (
-     EasyConfig,
-+    JournalRecordKind,
-     LocalTransportConfig,
--    MarkdownStripProcessor,
-+    SessionManager,
-     attach_runtime_feedback,
-     create_session,
--    default_pronunciation_processors,
-     export_debug_bundle,
-     wait_for_shutdown_signal,
- )
+-from easycat.agents.base import AgentRecorder
++from easycat import SessionManager
+ from easycat.bundles import export_debug_bundle
 -from easycat.cancel import CancelToken
--from easycat.integrations.agents.base import AgentRecorder, CancellationMode
--from easycat.llm_output_processing import LLMOutputProcessor
+ from easycat.config import EasyConfig, create_session
+ from easycat.helpers import attach_runtime_feedback, wait_for_shutdown_signal
 -from easycat.session.actions import EndCallAction, SessionActions
+-from easycat.text import MarkdownStripProcessor, default_pronunciation_processors
+-from easycat.text.processors import LLMOutputProcessor
++from easycat.journal import JournalRecordKind
+ from easycat.transports import LocalTransportConfig
 
 -if TYPE_CHECKING:
 -    from openai import AsyncOpenAI
@@ -655,7 +590,7 @@ Compared with chapter 14's `main.py`:
  RUNS_DIR = Path(__file__).parent / "runs"
 
 
-@@ -68,170 +52,83 @@
+@@ -63,170 +48,83 @@
      )
 
 
@@ -761,9 +696,9 @@ Compared with chapter 14's `main.py`:
 -            if full:
 -                self._history.append({"role": "assistant", "content": full})
 -
--    def apply_interruption(self, delivered_text: str, mode: CancellationMode) -> None:
+-    def apply_interruption(self, delivered_text: str) -> None:
 -        """EasyCat calls this after a barge-in with the text the caller heard."""
--        suffix = "..." if delivered_text and mode is CancellationMode.IMMEDIATE_STOP else ""
+-        suffix = "..." if delivered_text else ""
 -        self.replace_last_assistant_text(f"{delivered_text}{suffix}")
 -
 -    def replace_last_assistant_text(self, text: str) -> None:

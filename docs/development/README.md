@@ -34,7 +34,7 @@ After working through the chapters, you should be able to:
    without introducing a parallel source of truth;
 5. diagnose interruption, latency, audio-format, and shutdown bugs from code
    and journal evidence; and
-6. choose the smallest test and validation lanes that prove a change.
+6. choose the smallest set of tests that proves a change.
 
 ## The Central Mental Model
 
@@ -73,12 +73,12 @@ cancelling model generation has already stopped audible playback.
 
 | Chapter | Question it answers | Main code landmarks |
 | --- | --- | --- |
-| [1. System map](01-system-map.md) | What product and package am I looking at? | [`src/easycat`](../../src/easycat), [`_public_api.py`](../../src/easycat/_public_api.py) |
-| [2. Session construction and lifecycle](02-session-lifecycle.md) | Who builds and owns the runtime? | [`config/_factory.py`](../../src/easycat/config/_factory.py), [`session/`](../../src/easycat/session) |
-| [3. Audio and turn-taking](03-audio-and-turns.md) | How does a frame become a user turn? | [`audio_format.py`](../../src/easycat/audio_format.py), [`turn_manager.py`](../../src/easycat/turn_manager.py) |
-| [4. Agents, streaming, and interruption](04-agents-and-interruption.md) | How does a transcript become interruptible speech? | [`integrations/agents/`](../../src/easycat/integrations/agents), [`session/_turn_runner.py`](../../src/easycat/session/_turn_runner.py) |
-| [5. Providers, stages, and extensions](05-providers-and-extensions.md) | How do integrations plug in without hard coupling? | [`providers.py`](../../src/easycat/providers.py), [`stages/`](../../src/easycat/stages), [`_provider_catalog.py`](../../src/easycat/_provider_catalog.py) |
-| [6. Runtime, journals, and debugging](06-runtime-and-debugging.md) | What evidence exists after a failure? | [`runtime/`](../../src/easycat/runtime), [`debug/`](../../src/easycat/debug), [`debugger/`](../../src/easycat/debugger) |
+| [1. System map](01-system-map.md) | What product and package am I looking at? | [`src/easycat`](../../src/easycat), [`app.py`](../../src/easycat/app.py) |
+| [2. Session construction and lifecycle](02-session-lifecycle.md) | Who builds and owns the runtime? | [`session/_resolve.py`](../../src/easycat/session/_resolve.py), [`session/_build.py`](../../src/easycat/session/_build.py), [`session/`](../../src/easycat/session) |
+| [3. Audio and turn-taking](03-audio-and-turns.md) | How does a frame become a user turn? | [`audio/format.py`](../../src/easycat/audio/format.py), [`session/turn_manager.py`](../../src/easycat/session/turn_manager.py) |
+| [4. Agents, streaming, and interruption](04-agents-and-interruption.md) | How does a transcript become interruptible speech? | [`agents/`](../../src/easycat/agents), [`session/_turn_runner.py`](../../src/easycat/session/_turn_runner.py) |
+| [5. Providers, stages, and extensions](05-providers-and-extensions.md) | How do integrations plug in without hard coupling? | [`providers.py`](../../src/easycat/providers.py), [`session/_stages/`](../../src/easycat/session/_stages), [`_internal/provider_catalog.py`](../../src/easycat/_internal/provider_catalog.py) |
+| [6. Runtime, journals, and debugging](06-runtime-and-debugging.md) | What evidence exists after a failure? | [`journal/`](../../src/easycat/journal), [`bundles/`](../../src/easycat/bundles), [`debugger/`](../../src/easycat/debugger) |
 | [7. Transports and production servers](07-transports-and-production.md) | How does one session become a service? | [`transports/`](../../src/easycat/transports), [`server/`](../../src/easycat/server), [`telephony/`](../../src/easycat/telephony) |
 | [8. Development and testing](08-development-and-testing.md) | How do I change this repository safely? | [`tests/`](../../tests), [`justfile`](../../justfile), [`pyproject.toml`](../../pyproject.toml) |
 | [9. Decisions and pitfalls](09-decisions-and-pitfalls.md) | Which tempting shortcuts violate a contract? | [accepted decisions](../architecture.md#firm-architecture-decisions) |
@@ -105,7 +105,6 @@ Useful read-only commands include:
 
 ```bash
 rg "class Session|def create_session" src/easycat tests
-uv run easycat docs --audience maintainers
 uv run pytest tests/session/test_session_lifecycle_teardown.py
 ```
 
@@ -118,7 +117,7 @@ starting points.
 - Paths beginning with `src/easycat/` are library implementation.
 - Paths beginning with `tests/` are executable contract evidence.
 - “Provider” means a concrete integration behind a structural protocol.
-- “Stage” means EasyCat's journal/replay wrapper around a provider or
+- “Stage” means EasyCat's journaling wrapper around a provider or
   decision boundary.
 - “Session” means one conversation. Multi-client process ownership belongs
   above it.
@@ -133,12 +132,6 @@ the relevant contract tests, this textbook, and the compact
 [architecture reference](../architecture.md) in the same change. Then run:
 
 ```bash
-uv run python scripts/regen_llms_txt.py
-just guard-docs
-just guard-contributing
+uv run pytest tests/docs tests/test_markdown_links.py
+just docs
 ```
-
-The generated [`llms.txt`](../../llms.txt) and
-[`llms-full.txt`](../../llms-full.txt) files are route indexes, not substitute
-architecture prose. Edit the docs route map, regenerate them, and never patch
-their generated entries by hand.

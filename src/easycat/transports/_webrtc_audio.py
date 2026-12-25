@@ -11,12 +11,12 @@ from dataclasses import dataclass
 from typing import Any, ClassVar
 from weakref import ReferenceType, WeakKeyDictionary, ref
 
-from easycat._extras import require_module
-from easycat.audio_format import AudioChunk, AudioFormat
+from easycat._internal.event_tasks import RuntimeEventTaskScope
+from easycat._internal.extras import require_module
+from easycat._internal.task_scope import RuntimeScope
+from easycat._internal.teardown_budgets import WEBRTC_AUDIO_ACLOSE_TIMEOUT_S
+from easycat.audio.format import AudioChunk, AudioFormat
 from easycat.events import EventBus, TransportAudioDelivered
-from easycat.runtime._event_tasks import RuntimeEventTaskScope
-from easycat.runtime.scope import RuntimeScope
-from easycat.teardown_budgets import WEBRTC_AUDIO_ACLOSE_TIMEOUT_S
 
 logger = logging.getLogger(__name__)
 
@@ -179,7 +179,7 @@ class OutboundAudioSource:
     def create_track(self) -> Any:
         """Return an aiortc ``MediaStreamTrack`` wrapping this source."""
         transport_src = self
-        aiortc: Any = require_module("aiortc", extra="webrtc", purpose="WebRTC transport")
+        aiortc: Any = require_module("aiortc", extra="browser", purpose="WebRTC transport")
 
         class _Track(aiortc.MediaStreamTrack):
             kind = "audio"
@@ -234,7 +234,7 @@ class OutboundAudioSource:
 
     def _load_audio_frame_type(self) -> None:
         if self._AudioFrame is None:
-            av = require_module("av", extra="webrtc", purpose="WebRTC audio frames")
+            av = require_module("av", extra="browser", purpose="WebRTC audio frames")
             self._AudioFrame = av.AudioFrame
 
     async def _pace(self) -> None:

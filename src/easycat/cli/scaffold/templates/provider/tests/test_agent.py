@@ -16,14 +16,14 @@ import asyncio
 import re
 
 import pytest
-from easycat import available_vad_providers, create_vad
-from easycat.debug.testing import (
+from easycat.testing import (
     assert_latency,
     assert_no_error,
     assert_turn_completed,
     run_scripted_audio_turn,
     run_text_turns,
 )
+from easycat.vad import available_vad_providers, create_vad
 
 from custom_vad import EnergyVAD, register
 

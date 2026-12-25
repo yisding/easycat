@@ -29,9 +29,9 @@ from pathlib import Path
 import numpy as np
 import sounddevice as sd
 
-from easycat.debug.export import export_debug_bundle
+from easycat.bundles import export_debug_bundle
+from easycat.journal import InMemoryRingBuffer, JournalRecordKind
 from easycat.recipes import transcribe_file
-from easycat.runtime import InMemoryRingBuffer, JournalRecordKind
 
 SAMPLE_RATE = 16_000
 DURATION_S = 5

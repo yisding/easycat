@@ -70,9 +70,8 @@ EXPOSE 8765
 # docs/deployment/docker.md.
 VOLUME ["/app/.easycat"]
 
-# Probes EASYCAT_HEALTH_URL (an HTTP /health/ready endpoint) when set, else
-# falls back to a TCP connect against EASYCAT_WS_HOST/EASYCAT_WS_PORT — see
-# docker/healthcheck.py for why the fallback exists for the default CMD.
+# Asks GET /health/live on EASYCAT_WS_HOST/EASYCAT_WS_PORT, or the URL in
+# EASYCAT_HEALTH_URL when that is set.
 HEALTHCHECK --interval=30s --timeout=3s --start-period=10s --retries=3 \
     CMD ["python", "/usr/local/bin/healthcheck.py"]
 

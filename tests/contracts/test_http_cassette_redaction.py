@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from easycat.validation.redaction import contains_unredacted_sensitive_text
+from easycat.redaction import contains_unredacted_sensitive_text
 
 pytestmark = [pytest.mark.contract, pytest.mark.provider("cassette"), pytest.mark.surface_stt]
 REPO_ROOT = Path(__file__).resolve().parents[2]

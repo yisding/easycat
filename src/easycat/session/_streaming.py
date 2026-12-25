@@ -19,7 +19,7 @@ from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from typing import Any
 
-from easycat._turn_context import TurnContext
+from easycat.agents.text_stream import AgentTextStream, AgentTextUpdate
 from easycat.events import (
     AgentDelta,
     Error,
@@ -28,18 +28,18 @@ from easycat.events import (
     ToolCallResult,
     ToolCallStarted,
 )
-from easycat.integrations.agents._text_stream import AgentTextStream, AgentTextUpdate
-from easycat.session.text import (
+from easycat.session._turn_context import TurnContext
+from easycat.text.markdown import strip_markdown
+from easycat.text.open_markdown import markdown_open_state
+from easycat.text.sentences import (
     _FIRST_PHRASE_TARGET_CHARS,
     _SENTENCE_CLOSING_CHARS,
     _ends_with_held_address_separator,
     _ends_with_held_initial_period,
     _split_first_phrase,
-    markdown_open_state,
     split_at_sentence_boundaries,
     split_first_clause,
 )
-from easycat.strip_markdown import strip_markdown
 from easycat.tts.input import TTSInput
 
 logger = logging.getLogger(__name__)
@@ -291,9 +291,9 @@ class _SentenceStreamBuffer:
     Markdown mode keeps the *raw* markdown of the turn in ``_text`` and the
     stripped text already split off for TTS in ``_spoken``.  Every recheck
     strips the raw text once and speaks only what follows ``_spoken``; it
-    never strips text that was already stripped.  Re-stripping a stripped
-    remainder (the old design) read a URL's ``_a_`` or an escaped ``\\_b\\_``
-    as emphasis and lost a heading opener before its closer arrived.
+    never strips text that was already stripped.  Stripping a remainder
+    twice would read a URL's ``_a_`` or an escaped ``\\_b\\_`` as emphasis
+    and lose a heading opener before its closer arrives.
     """
 
     def __init__(
@@ -753,8 +753,7 @@ class _AgentStreamConsumer:
             logger.exception("Agent streaming error")
             await self._emit(Error(exception=exc, stage=ErrorStage.AGENT))
         finally:
-            await self._close_stream(stream)
-            await self._finish()
+            await self._finish(stream)
         return self.result
 
     # ── Phases ─────────────────────────────────────────────────────
@@ -942,55 +941,76 @@ class _AgentStreamConsumer:
             with contextlib.suppress(Exception):
                 await aclose()
 
-    async def _finish(self) -> None:
-        stream_succeeded = (
+    async def _finish(self, stream: AsyncIterator[Any] | None) -> None:
+        """Close the stream, queue the last text and stop the TTS consumer.
+
+        The consumer waits for the stop sentinel, so it is sent whichever step
+        fails or is cancelled.
+        """
+        succeeded = False
+        try:
+            await self._close_stream(stream)
+            if self._stream_succeeded():
+                self._resolve_first_tts_payload_gate(await self._buffer.flush())
+                succeeded = True
+        finally:
+            if not succeeded:
+                self._reject_first_tts_payload_gate()
+            await self._send_stop_sentinel(consumer_draining=succeeded)
+
+    def _stream_succeeded(self) -> bool:
+        return (
             self.result.error is None
             and (not self._cancel_token or not self._cancel_token.is_cancelled)
             and not (self._abort_event and self._abort_event.is_set())
             and self._is_active()
         )
-        if stream_succeeded:
-            queued = await self._buffer.flush()
-            self._resolve_first_tts_payload_gate(queued)
-        else:
-            gate = self._first_tts_payload_ready
-            if gate is not None and not gate.done():
-                gate.set_result(False)
-        # Sentinel to stop the TTS task.
-        #
-        # On a clean completion the consumer is still actively draining the
-        # bounded queue, so we must guarantee delivery of the sentinel: a
-        # non-blocking put could drop it while the consumer's final ``get()``
-        # blocks forever waiting for the stop signal.  Use a blocking ``put``
-        # here — backpressure resolves as the consumer drains.
-        #
-        # On cancellation / error the TTS task *may* have been cancelled
-        # alongside this producer (barge-in), leaving no consumer to make
-        # room.  A blocking put on a full queue would then hang in this
-        # finally block, so that case falls back to a non-blocking put and
-        # swallows ``QueueFull`` — the consumer is gone, so the sentinel is
-        # moot.
-        #
-        # But the agent-failure/timeout path cancels only this producer: the
-        # consumer is still alive and draining.  Dropping the sentinel there
-        # left it blocked on ``queue.get()`` forever — no BotStoppedSpeaking,
-        # no IDLE transition, and the turn never finalized on a quiet line
-        # (gh 1063).  So the fallback is used only when the consumer really
-        # is gone; otherwise the sentinel is delivered with the same blocking
-        # put the success branch uses, and backpressure resolves as the
-        # consumer drains.
-        if stream_succeeded or not self._consumer_is_gone():
-            await self._tts_queue.put(None)
+
+    async def _send_stop_sentinel(self, *, consumer_draining: bool) -> None:
+        """Tell the TTS consumer that no more text is coming.
+
+        A live consumer must get the sentinel, or it waits on ``queue.get()``
+        forever: no BotStoppedSpeaking, no IDLE transition, and the turn never
+        finalizes on a quiet line (gh 1063). So wait for room in the bounded
+        queue while the consumer drains it.
+
+        The agent timeout cancels only this producer, and that cancel can land
+        during the wait. The consumer still needs the sentinel then, so wait
+        again and pass the cancel on afterwards. A second cancel means the turn
+        itself is being torn down, which cancels the consumer too.
+
+        A barge-in cancels the consumer alongside this producer. Nobody makes
+        room any more and the sentinel is moot, so it is dropped if the queue
+        is full.
+        """
+        cancelled: asyncio.CancelledError | None = None
+        while consumer_draining or not self._consumer_is_gone():
+            try:
+                await self._tts_queue.put(None)
+                break
+            except asyncio.CancelledError as exc:
+                cancelled = exc
+                consumer_draining = False
+                task = asyncio.current_task()
+                if task is not None and task.cancelling() > 1:
+                    break
         else:
             try:
                 self._tts_queue.put_nowait(None)
             except asyncio.QueueFull:
                 logger.debug("tts_queue full; skipping stop sentinel (consumer already stopped)")
+        if cancelled is not None:
+            raise cancelled
 
     def _resolve_first_tts_payload_gate(self, queued: bool) -> None:
         gate = self._first_tts_payload_ready
         if queued and gate is not None and not gate.done():
             gate.set_result(True)
+
+    def _reject_first_tts_payload_gate(self) -> None:
+        gate = self._first_tts_payload_ready
+        if gate is not None and not gate.done():
+            gate.set_result(False)
 
     def _is_active(self) -> bool:
         callback = self._is_active_callback

@@ -2,29 +2,6 @@
 
 Use this page as the map for the maintained docs. Planning notes live under
 `plan/`; the files below are the current reader-facing documentation.
-From this repository, `uv run easycat docs` prints a compact index of route
-labels and audience filters; in an installed app environment, use
-`easycat docs`. Expand the full map with `--verbose`, or narrow it by audience:
-
-```bash
-uv run easycat docs --verbose                # every route and command hint
-uv run easycat docs --audience learners      # learning routes
-uv run easycat docs --audience app-builders  # scaffold/app-building routes
-uv run easycat docs --audience operators     # deployment/observability routes
-uv run easycat docs --audience maintainers   # architecture/maintenance routes
-uv run easycat docs --json                   # route map with command hints and audience labels
-```
-
-Coding agent? Use the root [AGENTS.md](../AGENTS.md) for repository coding
-rules; use [llms.txt](../llms.txt) for machine-readable docs route discovery or
-run `uv run easycat explain json-schema`. Replace uppercase or angle-bracket
-placeholders in command hints, such as `PATH` or `<session_id>`, before running
-them. Multi-word audience filters accept hyphens or underscores, so
-`uv run easycat docs --audience app-builders` is equivalent to
-`uv run easycat docs --audience "app builders"`. The `maintainers` and
-`operators` filters also include compound labels such as `provider maintainers`,
-`release maintainers`, and `operators and maintainers`.
-
 ## Choose Your Path
 
 - New to EasyCat: start with the
@@ -62,7 +39,7 @@ them. Multi-word audience filters accept hyphens or underscores, so
   `uv run easycat init --list-templates` to compare templates with best-fit
   guidance, base `easycat[...]` package requirements and extras, required
   environment variables, optional environment knobs, generated files, and
-  copyable create/preflight/check/fix/docs/json-schema/run commands
+  copyable create/preflight/check/fix/json-schema/run commands
   (`uv run easycat init --list-templates --json` emits the same template
   catalog and post-scaffold command previews), then use
   the compact CLI path in the [root README](../README.md#cli) and the
@@ -74,36 +51,21 @@ them. Multi-word audience filters accept hyphens or underscores, so
   bundles you can inspect with `uv run easycat replay PATH`.
 - Testing agents and running evals: climb the
   [testing and evals ladder](testing-and-evals.md) — bundle fixtures,
-  offline text turns through `easycat.debug.testing` (`run_text_turn`,
+  offline text turns through `easycat.testing` (`run_text_turn`,
   `run_text_turns` for a multi-turn scenario, `run_scripted_audio_turn`
   for one scripted pass through the audio pipeline, `assert_latency`,
   `assert_llm_judge`), teaching chapter 12 metrics, then
-  live audio with `uv run easycat validate latency --smoke`. Scaffolded
+  live audio. Scaffolded
   projects ship an offline `tests/test_agent.py` to start from.
-- Automating the CLI: use [llms.txt](../llms.txt) for machine-readable docs
-  route discovery, use
-  `uv run easycat docs --json` to inspect the docs
-  route map with command hints and audience labels, then use
+- Automating the CLI: use
   `uv run easycat explain json-schema` for the standard `--json` envelope,
   including command-specific success and error fields. Use
   `uv run easycat doctor --json` when automation needs first-run
   environment/check rows without Rich formatting; use
   `uv run easycat doctor --env-file .env --json` when those checks should load
-  a project `.env`. Use `uv run easycat validate quick --json`,
-  `uv run easycat validate contracts --json`,
-  `uv run easycat validate release --json`, or
-  `uv run easycat validate report .easycat/validation/latest.json --json` when
-  automation needs validation run/report payloads. Replace uppercase or
-  angle-bracket placeholders in command hints, such as `PATH` or `<session_id>`,
-  before running them. Each docs
-  route entry includes an `audience` label for choosing the right starting
-  point without scraping descriptions. The top-level `available_audience_filters`
-  lists copyable filter tokens such as `app-builders` and `coding-agents`;
-  the top-level `audience_alias_note` documents shell-friendly hyphen and
-  underscore aliases for multi-word audience filters and the broad
-  `maintainers` / `operators` role filters, including `provider maintainers`,
-  `release maintainers`, and `operators and maintainers`; the top-level `command_note`
-  distinguishes installed CLI hints from repo-local `uv run` hints.
+  a project `.env`. Replace uppercase or
+  angle-bracket placeholders in commands, such as `PATH` or `<session_id>`,
+  before running them.
 - Looking for runnable reference apps: use the
   [examples command matrix](../examples/README.md) for local mic, WebSocket,
   WebRTC, Twilio, provider swaps, tools, and debug-bundle examples.
@@ -125,29 +87,24 @@ them. Multi-word audience filters accept hyphens or underscores, so
   [Call Control setup guide](reference/telnyx-setup.md). Run
   `uv run easycat explain events`, `uv run easycat explain turn-taking`, or
   `uv run easycat explain journal` for terminal summaries that print the
-  matching docs route. Every `easycat docs --json` route entry also carries a
-  `diataxis` field (`tutorial`, `how-to`, `reference`, or `explanation`) so
-  automation can pick the right kind of page.
-- Talking to a bot in the browser: run `uv run easycat serve` and follow the
-  [browser playground guide](browser-playground.md) for the one-command
-  playground page (live transcript, interruption indicator, per-turn latency)
+  matching docs route.
+- Talking to a bot in the browser: run
+  `uv run easycat serve examples/voice_app.py` and follow the
+  [browser playground guide](browser-playground.md) for the bundled
+  page (live transcript, interruption indicator, per-turn latency)
   and the WebSocket/WebRTC wire protocol behind it.
 - Maintaining architecture or package boundaries: use the
   [architecture map](../CLAUDE.md) for the pipeline, key packages, provider
-  registries, session lifecycle, test layout, and maintainer command block,
-  including docs/onboarding guard recipes; the full architecture explanation
+  registries, session lifecycle, and test layout; the full architecture explanation
   lives in [docs/architecture.md](architecture.md), and the guided newcomer
   path lives in the [developer textbook](development/). Coding agents should also read the
   [repository agent guide](../AGENTS.md) for repo structure, development
-  commands, docs/onboarding guard recipes, validation commands, and PR
-  expectations.
+  commands, and PR expectations.
 - Maintaining public imports: review the
-  [public API contract](public-api.md) before changing `easycat.__all__`;
-  it points to the docs route map, focused public API test, and docs guard.
+  [public API contract](public-api.md) before changing `easycat.__all__`.
 - Maintaining provider and protocol contracts: review the
   [provider contract map](../tests/contracts/README.md) before changing
-  provider adapters, protocol cassettes, schema fingerprints, or bridge event
-  grammar. Run `just guard-contracts` for that focused maintenance surface.
+  provider adapters, protocol cassettes, or bridge event grammar. Run `just test-contracts` afterwards.
 - Building a custom provider or transport: follow the
   [extending guides](extending/) for the duck-typed STT, TTS, VAD, transport,
   and agent-bridge surfaces, complete out-of-tree examples, and conformance
@@ -156,13 +113,8 @@ them. Multi-word audience filters accept hyphens or underscores, so
   `uv run easycat init my-tts --template provider-tts`, or
   `uv run easycat init my-vad --template provider`.
 - Contributing code or tests: use the
-  [contributor guide](../CONTRIBUTING.md) for the development loop, validation
-  slices, docs/onboarding guard recipes (`just guard-docs`,
-  `just guard-teaching`, `just guard-examples`,
-  `just guard-contributing`, `just guard-validation`, `just guard-contracts`,
-  `just guard-ops`), marker taxonomy, cassettes, and
-  provider-addition checklist. If `just` is not installed, use its raw command
-  table for the equivalent `uv run pytest ...` commands.
+  [contributor guide](../CONTRIBUTING.md) for the development loop, marker
+  taxonomy, cassettes, and provider-addition checklist.
 - Operating sessions in production: read
   [deployment with Docker](deployment/docker.md), the
   [production multi-client server guide](deployment/production-servers.md), and
@@ -171,27 +123,13 @@ them. Multi-word audience filters accept hyphens or underscores, so
   `uv sync --extra debugger --group dev` when you need the UI. When a turn
   feels slow, use the [latency guide](latency.md) for the per-turn CLI
   waterfall and the table of latency-adding defaults. Then review the
-  [journal durability contract](../src/easycat/runtime/DURABILITY.md) for
-  persistence, recovery, and storage layout. Run `just guard-ops` when editing
-  these operator-facing pages.
+  [journal durability contract](../src/easycat/journal/DURABILITY.md) for
+  persistence, recovery, and storage layout.
 - Hardening a deployment or reporting a vulnerability: read the
   [security policy](../SECURITY.md) for private reporting, supported versions,
   and the index of security-relevant configuration (bearer-token auth and the
   non-loopback bind guard, per-caller isolation, telephony webhook trust, and
-  journal redaction). Use `uv run easycat docs --audience operators` (or
-  `--audience operators --json`) to list the operator routes it points at.
-- Validating a change: run `uv run easycat validate quick`, inspect
-  `uv run easycat validate report .easycat/validation/latest.json`, or use the
-  matching JSON lanes (`uv run easycat validate quick --json`,
-  `uv run easycat validate contracts --json`,
-  `uv run easycat validate release --json`, and
-  `uv run easycat validate report .easycat/validation/latest.json --json`) when
-  automation needs validation output inside the standard CLI
-  envelope. Then use the
-  [validation workflow](validation.md) and the
-  [validation reference](reference/validation-vocabulary.md) for provider and
-  report vocabulary. Run `just guard-validation` when editing these
-  validation-facing docs or the validate CLI behavior they describe.
+  journal redaction).
 
 ## Maintainer Notes
 

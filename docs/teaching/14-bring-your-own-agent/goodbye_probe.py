@@ -18,10 +18,10 @@ from types import SimpleNamespace
 
 import main as chapter
 
-from easycat import create_session
-from easycat.integrations.agents import GenericWorkflowBridge
+from easycat.agents import GenericWorkflowBridge
+from easycat.config import create_session
 from easycat.session.actions import SessionActions
-from easycat.stubs import ScriptedTransport, ScriptedTTS, scripted_turn_config
+from easycat.testing.scripted import ScriptedTransport, ScriptedTTS, scripted_turn_config
 
 STEPS = (
     "stt_final",
@@ -63,7 +63,7 @@ async def probe() -> dict[str, object]:
     session = create_session(config)
     async with session:
         # Nobody calls stop() here. The action ends the session.
-        await asyncio.wait_for(session.wait_closed(), timeout=20)
+        await asyncio.wait_for(session.wait_ended(), timeout=20)
 
     steps = []
     records = [record for record in session.journal.read() if record.name in STEPS]

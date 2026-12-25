@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from easycat.audio_format import AudioChunk
+from easycat.audio.format import AudioChunk
 
 
 class _DummyAgent:
@@ -64,7 +64,7 @@ def _stub_audio_backends(monkeypatch: pytest.MonkeyPatch) -> None:
         async def process(self, chunk):
             return chunk
 
-    monkeypatch.setattr("easycat.config._factory.create_vad", lambda *_a, **_k: _VAD())
+    monkeypatch.setattr("easycat.session._build.create_vad", lambda *_a, **_k: _VAD())
     monkeypatch.setattr(
-        "easycat.config._factory.create_noise_reducer", lambda *_a, **_k: _NoiseReducer()
+        "easycat.session._build.create_noise_reducer", lambda *_a, **_k: _NoiseReducer()
     )

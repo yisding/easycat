@@ -8,8 +8,8 @@ from dataclasses import dataclass, field
 from decimal import Decimal
 from typing import Any, Literal, get_args
 
-from easycat._dtmf_tones import DTMFToneConfig, dtmf_sequence_duration_ms
-from easycat._numeric import is_finite_number, is_finite_real
+from easycat._internal.numeric import is_finite_number, is_finite_real
+from easycat.audio.dtmf_tones import DTMFToneConfig, dtmf_sequence_duration_ms
 from easycat.session.actions import (
     MAX_DTMF_INTER_DIGIT_DELAY_MS,
     EndCallAction,
@@ -21,6 +21,7 @@ from easycat.session.actions import (
     TransferCallAction,
 )
 from easycat.telephony._install import TELEPHONY_INSTALL_HINT
+from easycat.telephony.telnyx_webhooks import transfer_client_state
 from easycat.telephony.twiml import twiml_dial_number, twiml_play_digits
 
 logger = logging.getLogger(__name__)
@@ -352,6 +353,7 @@ class TelnyxSessionActionExecutor(SessionActionExecutor):
     def __init__(self, config: TelnyxSessionActionConfig) -> None:
         self._config = config
         self._client = config.client
+        self._call_without_bot = ""
 
     def supports(self, action: SessionAction) -> bool:
         return isinstance(
@@ -362,11 +364,15 @@ class TelnyxSessionActionExecutor(SessionActionExecutor):
     async def execute(self, session: Any, action: SessionAction) -> SessionActionResult:
         call_control_id = _call_control_id_from(session)
         if not call_control_id:
+            if isinstance(action, EndCallAction):
+                # The phone still rings. It stops when the session does.
+                return SessionActionResult(stop_session=True)
             raise RuntimeError("Telnyx session actions require an active call_control_id")
 
         client = self._get_client()
         if isinstance(action, EndCallAction):
             await client.hangup(call_control_id)
+            self._call_without_bot = call_control_id
             return SessionActionResult(
                 stop_session=True,
                 metadata={"call_control_id": call_control_id},
@@ -377,7 +383,9 @@ class TelnyxSessionActionExecutor(SessionActionExecutor):
                 call_control_id,
                 action.target,
                 from_=action.plan.caller_id or None,
+                target_leg_client_state=transfer_client_state(call_control_id),
             )
+            self._call_without_bot = call_control_id
             return SessionActionResult(
                 stop_session=True,
                 metadata={"call_control_id": call_control_id, "target": action.target},
@@ -407,6 +415,20 @@ class TelnyxSessionActionExecutor(SessionActionExecutor):
             )
 
         raise RuntimeError(f"Unsupported Telnyx session action: {action.type}")
+
+    async def leave_call(self, session: Any) -> None:
+        """Hang up when the session stops before the call does.
+
+        Telnyx keeps a call open when its audio stream closes, so without this the other
+        person hears silence and you pay for it. A call that was transferred goes on.
+        """
+        call_control_id = _call_control_id_from(session) or _latest_call_id(session)
+        if not call_control_id or call_control_id == self._call_without_bot:
+            return
+        if call_control_id == getattr(session.transport, "ended_call_id", None):
+            return
+        await self._get_client().hangup(call_control_id)
+        self._call_without_bot = call_control_id
 
     def _get_client(self) -> Any:
         if self._client is not None:
@@ -442,6 +464,13 @@ def _call_control_id_from(session: Any) -> str | None:
         if isinstance(value, str) and value:
             return value
     return None
+
+
+def _latest_call_id(session: Any) -> str:
+    """Return the call that rang last, also when its audio stream is already gone."""
+    caller_id = getattr(session, "_caller_id", None)
+    identity = getattr(caller_id, "private_identity", None)
+    return (identity.call_sid or "") if identity is not None else ""
 
 
 def _sms_message_id(message: Any) -> str:

@@ -7,9 +7,7 @@ surfaces through every WS1 / WS2 / WS3 / WS4 seam:
 - the bundle carries the journal and artifact blobs WS1 produced,
 - ``RunBundle.load()`` rebuilds the same records without talking to a
   live Session,
-- ``bundle.replay(ReplaySpec(fidelity=ARTIFACT, timing='fast'))`` walks
-  every record through ``ReplayRunner`` with ``REPLAY_IGNORE_FIELDS``
-  masked, and
+- ``bundle.replay()`` walks every record, and
 - ``bundle.replay_audio()`` reconstructs the outbound TTS byte stream
   byte-for-byte from the captured ``tts_frame`` records.
 """
@@ -21,16 +19,15 @@ from typing import Any
 
 import pytest
 
-from easycat.audio_format import PCM16_MONO_16K, AudioChunk
-from easycat.debug.bundle import RunBundle
-from easycat.debug.export import export_debug_bundle
+from easycat.audio.format import PCM16_MONO_16K, AudioChunk
+from easycat.bundles.bundle import RunBundle
+from easycat.bundles.export import export_debug_bundle
 from easycat.events import STTEvent, STTEventType, TTSEvent, TTSEventType
-from easycat.runtime import InMemoryRingBuffer
-from easycat.runtime.artifacts import InMemoryArtifactStore
-from easycat.runtime.replay import ReplayFidelity, ReplaySpec
+from easycat.journal import InMemoryRingBuffer
+from easycat.journal.artifacts import InMemoryArtifactStore
 from easycat.session._session import Session
-from easycat.session._types import SessionConfig
-from easycat.turn_manager import TurnManagerConfig
+from easycat.session._types import SessionParts
+from easycat.session.turn_manager import TurnTakingConfig
 
 
 def _chunk(data: bytes = b"\x01\x02\x03\x04") -> AudioChunk:
@@ -109,18 +106,18 @@ def _build_session(
     journal = InMemoryRingBuffer(capacity=512)
     artifact_store = InMemoryArtifactStore()
     session = Session(
-        SessionConfig(
+        SessionParts(
             stt=_StubSTT(),
             tts=_ScriptedTTS(),
             transport=_StubTransport(),
             agent=agent if agent is not None else _EchoAgent(),
             journal=journal,
             artifact_store=artifact_store,
-            turn_manager_config=TurnManagerConfig(end_of_turn_silence_ms=1),
+            turn_taking=TurnTakingConfig(end_of_turn_silence_ms=1),
             enable_vad=False,
         )
     )
-    session.begin_turn("turn-rt")
+    session._begin_turn("turn-rt")
     return session, journal, artifact_store
 
 
@@ -145,30 +142,16 @@ async def test_ws4_cross_workstream_round_trip(tmp_path):
     loaded_seqs = {int(r.get("sequence") or 0) for r in bundle.records()}
     assert live_seqs and live_seqs.issubset(loaded_seqs)
 
-    # 2) ReplayRunner walks the records end-to-end under ARTIFACT
-    # fidelity with fast timing; no side effects, no raises.
-    result = bundle.replay(ReplaySpec(fidelity=ReplayFidelity.ARTIFACT, timing="fast"))
-    assert result.fidelity_label is ReplayFidelity.ARTIFACT
-    assert not result.side_effecting
-    assert result.frames, "replay produced no frames"
+    # 2) Replay walks the records end-to-end.
+    assert bundle.replay(), "replay produced no frames"
 
-    # 3) TTSStage.replay over the loaded cassette reproduces the
-    # outbound byte stream byte-for-byte.
-    tts_cassette = bundle.cassette_for_stage("tts")
-    from easycat.stages.tts import TTSStage
-
-    replay_bytes = TTSStage(_ScriptedTTS()).replay(
-        ReplaySpec(fidelity=ReplayFidelity.ARTIFACT), tts_cassette
-    )
-    assert replay_bytes == _ScriptedTTS.CHUNK_A + _ScriptedTTS.CHUNK_B
-
-    # 4) ``bundle.replay_audio`` is the high-level variant of the same
-    # reconstruction and must agree.
+    # 3) ``bundle.replay_audio`` reproduces the outbound byte stream
+    # byte-for-byte.
     audio_chunks = bundle.replay_audio()
     concatenated = b"".join(chunk.data for chunk in audio_chunks)
     assert concatenated == _ScriptedTTS.CHUNK_A + _ScriptedTTS.CHUNK_B
 
-    # 5) Manifest provider versions include the transport (which
+    # 4) Manifest provider versions include the transport (which
     # implements ``version_info``) — this is the WS1 hook surviving
     # through WS4 export.
     assert "transport" in bundle.manifest.provider_versions
@@ -182,15 +165,12 @@ class _MultiSentenceAgent:
 
 
 @pytest.mark.asyncio
-async def test_tts_live_replay_returns_every_chunk_of_a_session_turn(tmp_path):
-    """LIVE TTS replay of a multi-sentence turn returns the whole reply.
+async def test_bundle_holds_every_tts_chunk_of_a_session_turn(tmp_path):
+    """A multi-sentence turn keeps all of its synthesized text and audio.
 
     The session synthesizes a reply one sentence chunk at a time, so the
-    turn's TTS cassette holds several ``stage_start`` records.  LIVE replay
-    used to read only the last one and silently drop earlier sentences.
+    turn has several TTS ``stage_start`` records.
     """
-    from easycat.stages.tts import TTSStage
-
     session, journal, _artifact_store = _build_session(_MultiSentenceAgent())
     await session._turn_runner.run_streaming_agent("hello", token=None)
 
@@ -202,13 +182,7 @@ async def test_tts_live_replay_returns_every_chunk_of_a_session_turn(tmp_path):
     bundle_path = tmp_path / "multi_chunk.zip"
     export_debug_bundle(session, str(bundle_path))
     bundle = RunBundle.load(bundle_path)
-    tts_cassette = bundle.cassette_for_stage("tts")
-
-    stage = TTSStage(_ScriptedTTS())
-    assert (
-        stage.replay(ReplaySpec(fidelity=ReplayFidelity.LIVE), tts_cassette)
-        == _MultiSentenceAgent.REPLY
-    )
-    assert stage.replay(ReplaySpec(fidelity=ReplayFidelity.ARTIFACT), tts_cassette) == (
-        (_ScriptedTTS.CHUNK_A + _ScriptedTTS.CHUNK_B) * len(starts)
-    )
+    spoken = [f.data["input"] for f in bundle.replay(stages=["tts"]) if f.name == "stage_start"]
+    assert "".join(spoken) == _MultiSentenceAgent.REPLY
+    audio = b"".join(chunk.data for chunk in bundle.replay_audio())
+    assert audio == (_ScriptedTTS.CHUNK_A + _ScriptedTTS.CHUNK_B) * len(starts)

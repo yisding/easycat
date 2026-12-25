@@ -244,7 +244,7 @@ EasyCat never passes bare bytes around. Every piece of audio is an `AudioChunk`,
 `AudioFormat`, so the label from a WAV header travels with each 20 ms:
 
 ```python
-from easycat.audio_format import PCM16_MONO_16K, AudioChunk
+from easycat.audio import PCM16_MONO_16K, AudioChunk
 
 chunk = AudioChunk(data=bytes(640), format=PCM16_MONO_16K)
 print(chunk.duration_ms)  # 20.0
@@ -253,7 +253,7 @@ print(chunk.duration_ms)  # 20.0
 | This chapter | EasyCat | What it prevents |
 |---|---|---|
 | You remember that the recording is 16,000 Hz | `AudioChunk.format` says so | chipmunk voices when a 24,000 Hz voice meets an 8,000 Hz phone line |
-| `keep_below(...)`, then skip samples | `PCM16StreamResampler` in `_audio_utils.py` filters and converts, and remembers the end of the previous chunk | aliasing, and a click every 20 ms where two separately converted chunks meet |
+| `keep_below(...)`, then skip samples | `PCM16StreamResampler` in `audio/convert.py` filters and converts, and remembers the end of the previous chunk | aliasing, and a click every 20 ms where two separately converted chunks meet |
 | The whole recording is in one buffer, so no byte goes missing | `AudioFrameAligner` holds back an incomplete frame until the rest arrives | the roar from a slipped byte |
 
 One call may use several rates at once: 8,000 on the phone line, 16,000 for the recognizer, 24,000

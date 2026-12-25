@@ -9,14 +9,15 @@ from typing import Any
 
 import pytest
 
-from easycat import AgentFinal, EasyConfig, Error, create_session, create_text_session
-from easycat.config import TextSessionConfig
-from easycat.debug.testing import run_text_turn
+from easycat.agents import AgentRunner, AgentRunnerConfig
+from easycat.agents.runner import _DefaultTimeout
+from easycat.config import EasyConfig, TextSessionConfig, create_session, create_text_session
 from easycat.errors import EasyConfigError
-from easycat.integrations.agents import AgentRunner, AgentRunnerConfig
-from easycat.integrations.agents._agent_runner import _DefaultTimeout
-from easycat.session import Session, SessionConfig
-from easycat.stubs import scripted_turn_config
+from easycat.events import AgentFinal, Error
+from easycat.session import Session
+from easycat.session._types import SessionParts
+from easycat.testing.scripted import scripted_turn_config
+from easycat.testing.turns import run_text_turn
 from easycat.timeouts import AgentTimeoutError, TimeoutConfig
 
 _DEFAULT_S = 0.05
@@ -59,8 +60,8 @@ async def _voice_turn(config: EasyConfig) -> AgentFinal | Error:
         if not outcome.done():
             outcome.set_result(event)
 
-    session.subscribe_event(AgentFinal, settle)
-    session.subscribe_event(Error, settle)
+    session.on(AgentFinal, settle)
+    session.on(Error, settle)
     async with session:
         return await asyncio.wait_for(outcome, timeout=10)
 
@@ -159,7 +160,7 @@ def test_runner_config_default_is_unchanged_without_a_session() -> None:
             _voice_config(timeouts=timeouts, agent=AgentRunner(_SlowAgent()))
         ),
         lambda timeouts: Session(
-            SessionConfig(agent=_SlowAgent(), timeout_config=timeouts, runtime_mode="text_session")
+            SessionParts(agent=_SlowAgent(), timeout_config=timeouts, runtime_mode="text_session")
         ),
     ],
     ids=["unwrapped-by-easyconfig", "caller-built-runner", "raw-session"],
@@ -181,7 +182,5 @@ def test_agent_swapped_into_a_session_follows_agent_timeout() -> None:
 
 
 def test_text_session_rejects_a_bad_timeouts_value() -> None:
-    config = TextSessionConfig(agent=_SlowAgent(), timeouts=60)  # type: ignore[arg-type]
-
     with pytest.raises(EasyConfigError, match="timeouts must be a TimeoutConfig"):
-        create_text_session(config)
+        TextSessionConfig(agent=_SlowAgent(), timeouts=60)  # type: ignore[arg-type]

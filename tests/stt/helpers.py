@@ -6,7 +6,7 @@ import asyncio
 import math
 import struct
 
-from easycat.audio_format import PCM16_MONO_16K, AudioChunk, AudioFormat
+from easycat.audio.format import PCM16_MONO_16K, AudioChunk, AudioFormat
 from easycat.events import STTEvent
 
 
@@ -72,9 +72,8 @@ async def collect_stt_events(
 ) -> list[STTEvent]:
     """Feed audio through an STT provider and collect all emitted events.
 
-    Test harness that works with both
-    streaming providers (Deepgram, ElevenLabs realtime) and turn-based
-    providers (OpenAI, ElevenLabs batch).
+    Works with streaming providers (Deepgram, ElevenLabs) and with
+    turn-based ones (OpenAI).
     """
     collected: list[STTEvent] = []
 

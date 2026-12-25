@@ -1,4 +1,4 @@
-"""Tests for in-band DTMF tone synthesis (``easycat._dtmf_tones``)."""
+"""Tests for in-band DTMF tone synthesis (``easycat.audio.dtmf_tones``)."""
 
 from __future__ import annotations
 
@@ -11,10 +11,10 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
-import easycat._dtmf_tones as dtmf_tones
 from easycat import telephony
-from easycat._audio_utils import resample
-from easycat._dtmf_tones import (
+from easycat.audio import dtmf_tones
+from easycat.audio.convert import resample
+from easycat.audio.dtmf_tones import (
     DTMF_FREQUENCIES,
     DTMF_PAUSES_MS,
     DTMF_SAMPLE_RATE,
@@ -29,9 +29,9 @@ from easycat._dtmf_tones import (
     render_dtmf_pcm16,
     render_dtmf_pcm16_async,
 )
+from easycat.audio.g711 import mulaw_to_pcm16, pcm16_to_mulaw
 from easycat.session import actions as session_actions
 from easycat.telephony.dtmf import VALID_DTMF_DIGITS, VALID_DTMF_OUTPUT_CHARS
-from easycat.transports._g711 import mulaw_to_pcm16, pcm16_to_mulaw
 from tests.telephony._dtmf_decoder import EXPECTED_Q23_PAIRS, decode_dtmf, decode_segments
 
 ALL_KEYS = "123A456B789C*0#D"

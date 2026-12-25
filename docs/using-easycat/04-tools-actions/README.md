@@ -94,7 +94,7 @@ For that, EasyCat gives the agent a queue called `SessionActions`:
 actions = SessionActions()
 
 bridge = OpenAIAgentsBridge(agent=agent, context=actions)
-config = EasyConfig.mic(agent=bridge, session_actions=actions)
+app = VoiceApp(bridge, session_actions=actions)
 ```
 
 Inside the tool, `ctx.context.end_call(reason=...)` puts a request into the queue. At
@@ -120,13 +120,11 @@ number to a do-not-call list. [Chapter 10](../10-telephony/) uses those.
 
 ## Tool events observe; they do not act
 
-The `[tool started]` lines come from two callbacks:
+The `[tool started]` and `[tool result]` lines come from two event handlers:
 
 ```python
-session.on(
-    tool_started=lambda tool_name, call_id: print(tool_name, call_id),
-    tool_result=lambda call_id, result: print(call_id, result),
-)
+session.on(ToolCallStarted, lambda event: print(event.tool_name, event.call_id))
+session.on(ToolCallResult, lambda event: print(event.call_id, event.result))
 ```
 
 Use them for logs, timing, or a "looking it up…" message on a screen. They cannot change
@@ -191,8 +189,8 @@ By default, a crash in the agent is silence as well: an `Error` event for you, n
 for the caller. Give EasyCat a line to say:
 
 ```python
-EasyConfig.mic(
-    agent=agent,
+VoiceApp(
+    agent,
     on_agent_failure="Sorry, something went wrong. Could you say that again?",
 )
 ```
@@ -208,7 +206,7 @@ stays, so most apps lower it:
 ```python
 from easycat.timeouts import TimeoutConfig
 
-EasyConfig.mic(agent=agent, timeouts=TimeoutConfig(agent_timeout=8), on_agent_failure="...")
+VoiceApp(agent, timeouts=TimeoutConfig(agent_timeout=8), on_agent_failure="...")
 ```
 
 The agent's limit covers the whole run, tools included. If one of your tools really needs
@@ -217,7 +215,7 @@ longer than 30 seconds, raise the same setting.
 ## Tools on an MCP server
 
 Some tools live on a server that speaks MCP, the Model Context Protocol.
-`EasyConfig(mcp_servers=["https://tools.example/mcp"])` adds that server's tools to the
+`VoiceApp(agent, mcp_servers=["https://tools.example/mcp"])` adds that server's tools to the
 ones your agent already has. This works with OpenAI Agents SDK agents, such as the one in
 this chapter, and with PydanticAI agents. LangChain, LangGraph, LlamaAgents, and Remote
 Responses agents ignore the setting; give them their MCP tools in the framework.
@@ -229,7 +227,7 @@ that turn, and the caller hears your `on_agent_failure` line. The next turn trie
 The [EasyConfig reference](../../reference/easyconfig.md#mcp-servers) lists the accepted
 addresses and shows what to do when a server needs a header or a key.
 
-In the source, `session/actions.py` holds the queue and `llm_output_processing.py` holds
+In the source, `session/actions.py` holds the queue and `text/processors.py` holds
 the processors.
 
 Continue with [the exercises](./EXERCISES.md).

@@ -262,10 +262,10 @@ def test_dev_registry_ui_arms_registration_even_under_pytest(monkeypatch: pytest
 
 def test_create_session_registers_after_dev_registry_ui_arms(monkeypatch: pytest.MonkeyPatch):
     """Server-mode sessions built downstream through create_session populate the selector."""
-    from easycat import EasyConfig, create_session
+    from easycat.config import EasyConfig, create_session
     from easycat.debugger import dev as dev_mod
     from easycat.debugger.session_registry import list_sessions
-    from easycat.stubs import (
+    from easycat.testing.scripted import (
         ScriptedAgent,
         ScriptedSTT,
         ScriptedTransport,
@@ -294,9 +294,9 @@ async def test_arm_dev_session_unregisters_on_close(monkeypatch: pytest.MonkeyPa
     """With a running loop, the watcher drops the session the moment it closes."""
     import asyncio
 
+    from easycat._internal.task_scope import RuntimeScope
     from easycat.debugger import dev as dev_mod
     from easycat.debugger.session_registry import list_sessions
-    from easycat.runtime.scope import RuntimeScope
 
     monkeypatch.setenv("EASYCAT_DEV", "1")
 
@@ -306,7 +306,7 @@ async def test_arm_dev_session_unregisters_on_close(monkeypatch: pytest.MonkeyPa
             self._evt = asyncio.Event()
             self._runtime_scope = RuntimeScope(name="debugger-test-session")
 
-        async def wait_closed(self) -> None:
+        async def wait_ended(self) -> None:
             await self._evt.wait()
 
         def close(self) -> None:
@@ -520,7 +520,7 @@ async def test_dev_overview_empty_is_200():
 
 async def test_dev_routes_absent_for_plain_source(tmp_path):
     """A non-dev (bundle) app mounts none of the dev registry routes."""
-    from easycat.debug.bundle import RunBundle
+    from easycat.bundles.bundle import RunBundle
     from easycat.debugger.server import _bundle_source, _make_app
 
     from ._server_helpers import _build_voice_bundle

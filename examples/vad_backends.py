@@ -1,8 +1,8 @@
 """Pin a specific VAD backend instead of letting ``create_vad`` auto-select.
 
 ``VADConfig.backend`` accepts ``"silero"``, ``"funasr"``, ``"ten"``,
-``"krisp"``, or ``"auto"`` (default).  The auto chain tries Silero →
-FunASR → TEN → Krisp in order.  Pin a backend when you want deterministic
+or ``"auto"`` (default).  The auto chain tries Silero → FunASR → TEN in
+order.  Pin a backend when you want deterministic
 behavior across machines (e.g. forcing a single backend in CI), or when a
 specific backend is known to work better for your audio.
 
@@ -14,7 +14,6 @@ Setup:
   uv sync --extra quickstart --group dev                  # bundled Silero ONNX
   uv sync --extra quickstart --extra funasr-vad --group dev  # bundled FunASR ONNX
   uv sync --extra quickstart --extra ten-vad --group dev  # separate TEN VAD license
-  uv pip install krisp_audio                              # Krisp SDK
   uv run easycat doctor
   uv run easycat doctor --env-file .env  # if keys live in .env
   uv run easycat doctor --env-file .env --json  # for parseable checks
@@ -33,10 +32,11 @@ try:
 except ImportError:
     Agent = None  # type: ignore[assignment]
 
-from easycat import EasyConfig, run
+from easycat.config import EasyConfig
+from easycat.helpers import run
 from easycat.vad import VADBackend, VADConfig, create_vad
 
-BACKENDS: tuple[VADBackend, ...] = ("auto", "silero", "funasr", "ten", "krisp")
+BACKENDS: tuple[VADBackend, ...] = ("auto", "silero", "funasr", "ten")
 
 
 def main(backend: VADBackend) -> None:

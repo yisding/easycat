@@ -9,7 +9,7 @@ make those two problems explicit.
 ## 4.1 One Bridge Protocol
 
 Every agent path reaches
-[`ExternalAgentBridge`](../../src/easycat/integrations/agents/base.py):
+[`AgentBridge`](../../src/easycat/agents/base.py):
 
 ```python
 def invoke(
@@ -62,7 +62,7 @@ define observable bridge semantics.
 
 ## 4.2 Agent Adaptation
 
-[`auto_adapt_agent`](../../src/easycat/integrations/agents/_factory.py)
+[`auto_adapt_agent`](../../src/easycat/agents/factory.py)
 recognizes supported framework objects in a policy-sensitive order. The order
 is not cosmetic: a compiled LangGraph may also satisfy LangChain's `Runnable`,
 so LangGraph detection must happen first.
@@ -72,7 +72,7 @@ flowchart TD
     INPUT["agent input"]
     URL{"URL string?"}
     RUNNER{"AgentRunner?"}
-    BRIDGE{"already ExternalAgentBridge?"}
+    BRIDGE{"already AgentBridge?"}
     CUSTOM{"custom detector?"}
     BUILTIN{"ordered built-in adapter?"}
     PLAIN["plain async run(text)"]
@@ -99,7 +99,7 @@ a detector predicate never sees URL-shaped input. Custom detectors take
 precedence over the built-in framework adapters only.
 
 Plain `async run(text) -> str` objects are wrapped by
-[`AgentRunner`](../../src/easycat/integrations/agents/_agent_runner.py), which
+[`AgentRunner`](../../src/easycat/agents/runner.py), which
 adds bridge semantics such as timeout, history, cancellation, and optional
 preemptive response preparation. `Session` contains a final safety wrapper so
 the downstream stack always sees the bridge interface.
@@ -107,7 +107,7 @@ the downstream stack always sees the bridge interface.
 Do not detect frameworks by class-name substring alone. Detection must be
 cheap, ordered, testable, and fail with actionable input errors for shapes
 that require explicit configuration. See
-[`tests/integrations/agents/test_factory.py`](../../tests/integrations/agents/test_factory.py).
+[`tests/agents/test_factory.py`](../../tests/agents/test_factory.py).
 
 Bridge cleanup must remain owned even when an SDK exposes a synchronous reset
 hook. `LlamaAgentsBridge` starts paused-handler reset work in a named task
@@ -117,12 +117,11 @@ cancel path back into an unbounded shutdown wait.
 Llama and Remote Responses also run each cancel-token-versus-next-item race in
 a short-lived named scope. Both sides are cancelled and joined before the
 iterator closes; Llama still lets cancellation win immediately, while Remote
-Responses still drains an in-flight tool lifecycle when its commit rule
-requires that behavior.
+Responses first lets an in-flight tool call finish.
 
 ## 4.3 The Agent Stage
 
-[`AgentStage`](../../src/easycat/stages/agent.py) is the recordable execution
+[`AgentStage`](../../src/easycat/session/_stages/agent.py) is the recordable execution
 boundary. It:
 
 - adapts or validates its provider;
@@ -209,11 +208,11 @@ Two of the wrappers are more than `asyncio.wait_for`:
   never does still times out.
 
 Consumers are `session/_stt_committer.py`, `_turn_runner.py`,
-`_tts_scheduler.py`, `_tts_synthesizer.py`,
-`integrations/agents/_agent_runner.py`, and `config/easy.py` (which surfaces
+`_tts_scheduler.py`, `session/_tts_synthesizer.py`,
+`agents/runner.py`, and `config/easy.py` (which surfaces
 `timeouts=` on `EasyConfig`). These are *stage* budgets and are distinct from
 the teardown budgets in
-[`teardown_budgets.py`](../../src/easycat/teardown_budgets.py) discussed in
+[`_internal/teardown_budgets.py`](../../src/easycat/_internal/teardown_budgets.py) discussed in
 §2.6 — one bounds how long a stage may take to answer, the other bounds how
 long teardown may take to give up.
 
@@ -288,9 +287,9 @@ place. After final output processing succeeds, the bridge's last assistant
 history is replaced with the cleaned final form so the next model turn does
 not condition on raw Markdown or unspoken markup.
 
-[`_tts_synthesizer.py`](../../src/easycat/_tts_synthesizer.py) drives provider
+[`session/_tts_synthesizer.py`](../../src/easycat/session/_tts_synthesizer.py) drives provider
 events and enforces first-audio and cancellation barriers. Its focused tests
-are in [`tests/tts/test_tts_synthesizer.py`](../../tests/tts/test_tts_synthesizer.py).
+are in [`tests/session/test_tts_synthesizer.py`](../../tests/session/test_tts_synthesizer.py).
 
 ## 4.7 Tools and Session Actions
 
@@ -336,7 +335,7 @@ sequenceDiagram
     participant S as Session
     participant TTS as TTS + outbound queue
     participant X as Transport
-    participant C as CancelOrchestrator
+    participant E as EventBus
     participant R as TurnRunner
     participant A as Agent bridge
 
@@ -344,19 +343,18 @@ sequenceDiagram
     S->>TTS: cancel generation + flush queued audio
     S->>X: clear retractable playback
     S-->>TM: audible cutoff established
-    S->>C: propagate InterruptSignal
+    S->>E: emit Interruption
     R->>A: on token cancel, estimate delivered text and apply interruption
     Note over R,A: cleanup may continue in owned scoped task
     TM->>TM: start successor user turn
 ```
 
 The first responsibility is audible cutoff. Model generation and tool cleanup
-can be slower. [`CancelOrchestrator`](../../src/easycat/session/_cancel_orchestrator.py)
-fans out the observable signal, holds the interruption-mode policy, and
-journals the outcome; `TurnRunner` applies the history change through
+can be slower. `Session._begin_barge_in` does the cutoff and emits the
+`Interruption` event, which the journal records once. `TurnRunner` holds the
+interruption-mode policy: it applies the history change through
 [`session/interruption.py`](../../src/easycat/session/interruption.py) when the
-cancelled streaming turn unwinds. Stage `handle_upstream()` methods record the
-signal but do not perform teardown.
+cancelled streaming turn unwinds, and journals the outcome.
 
 The old-turn cleanup task remains owned by `RuntimeScope` while the new user
 turn begins. Graceful session stop drains that cleanup before closing its
@@ -385,8 +383,8 @@ flowchart TD
     EVIDENCE["playback acks / accepted delivery estimate"]
     DELIVERED["delivered text prefix"]
     MODE{"interruption_mode"}
-    TRUNC["replace last assistant text"]
-    NOTE["append interruption note"]
+    TRUNC["apply_interruption(delivered_text)"]
+    NOTE["apply_interruption(delivered_text, note=...)"]
 
     FULL --> CHUNKS
     CHUNKS --> DELIVERED
@@ -395,6 +393,10 @@ flowchart TD
     MODE -->|truncate| TRUNC
     MODE -->|message| NOTE
 ```
+
+`apply_interruption` is the only interruption method a bridge has. Without a
+`note` it rewrites the last assistant reply to what was heard; with one it
+leaves the reply alone and adds the note.
 
 The user's current request remains in history. Undelivered assistant output
 does not. See the property and timing tests in
@@ -408,20 +410,19 @@ Conversation history is not the only state a framework may hold. Graph
 checkpoints, workflow cursors, tool state, and model response ids can also
 change on interruption.
 
-The shared helper in
-[`integrations/agents/base.py`](../../src/easycat/integrations/agents/base.py)
-uses four-step ordering:
+Every bridge makes its change through `journal_interruption` in
+[`agents/_interruption.py`](../../src/easycat/agents/_interruption.py),
+which fixes the order:
 
-1. plan a mutation and persist its pre-state;
-2. write `FrameworkStateCommitted`;
-3. apply the planned mutation; and
-4. persist post-state plus a cancellation boundary, or record
-   `InterruptionApplyFailed`.
+1. persist the state before the change;
+2. write `state_committed`, which announces the change;
+3. make the change; and
+4. persist the new state plus a `cancellation_boundary`, or record
+   `interruption_apply_failed`.
 
-If the journal is already degraded before the mutation commit record, the
-bridge skips the mutation and falls back rather than creating unrecorded state
-change. Tests live in
-[`tests/integrations/agents/test_apply_standard_interruption.py`](../../tests/integrations/agents/test_apply_standard_interruption.py).
+If the journal cannot take the announcement, the bridge skips the change, so
+no state changes without a record. Tests live in
+[`tests/agents/test_journal_interruption.py`](../../tests/agents/test_journal_interruption.py).
 
 ## 4.11 Agent and Interruption Pitfalls
 

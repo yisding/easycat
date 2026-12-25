@@ -34,6 +34,7 @@ classifiers = [
 ]
 dependencies = [
     "httpx>=0.27",
+    "numpy>=1.24.0",
     "rich>=13.8",
     "sentencesplit>=0.1.0",
     "soxr>=1.0.0",
@@ -51,7 +52,7 @@ Issues = "https://github.com/yisding/easycat/issues"
 Repository = "https://github.com/yisding/easycat"
 
 [project.entry-points.pytest11]
-easycat = "easycat.debug._pytest_plugin"
+easycat = "easycat.testing._pytest_plugin"
 
 [project.optional-dependencies]
 openai-agents = ["openai-agents>=0.19.4"]
@@ -88,29 +89,27 @@ openai = ["openai>=2.53.0"]
 deepgram = []
 elevenlabs = []
 cartesia = []
-telephony = [
+# Each phone extra covers both ways to take calls: ``VoiceApp.run("twilio")``,
+# which needs only aiohttp, and a FastAPI app of your own, which is what
+# ``easycat init`` generates. phonenumberslite puts dialed numbers in E.164 form.
+twilio = [
     # 3.13.3 fixes the request parsing and resource-exhaustion advisories
     # published for every aiohttp release through 3.13.2.
     "aiohttp>=3.13.3",
+    "fastapi>=0.141.1",
     "phonenumberslite>=9.0.36",
+    # FastAPI reads Twilio's form-encoded webhooks with it.
+    "python-multipart>=0.0.29",
     "twilio>=9.0.0",
+    "uvicorn>=0.52.1",
 ]
-# Self-contained Telnyx Call Control support (media transport + webhooks +
-# REST client). Shares no SDK with ``telephony``: aiohttp carries the REST
-# surface and Ed25519 webhook verification comes from ``cryptography`` (also
-# an indirect dep of the webrtc extra). phonenumberslite covers E.164
-# normalization for outbound dialing.
+# Telnyx needs no SDK: aiohttp calls its REST API, and cryptography checks the
+# Ed25519 signature on its webhooks.
 telnyx = [
     "aiohttp>=3.13.3",
-    "phonenumberslite>=9.0.36",
     "cryptography>=42",
-]
-# The bundled lower-level reference app and twilio-phone scaffold use FastAPI
-# and uvicorn; the reusable telephony library itself does not. FastAPI form
-# handling also requires python-multipart for Twilio webhook endpoints.
-telephony-fastapi = [
     "fastapi>=0.141.1",
-    "python-multipart>=0.0.29",
+    "phonenumberslite>=9.0.36",
     "uvicorn>=0.52.1",
 ]
 aec = ["livekit>=1.1.14"]
@@ -130,7 +129,7 @@ smart-turn = ["numpy>=1.24.0", "onnxruntime>=1.28.0"]
 debugger = [
     "aiohttp>=3.13.3",
 ]
-webrtc = ["aiortc>=1.15.0", "aiohttp>=3.13.3"]
+browser = ["aiortc>=1.15.0", "aiohttp>=3.13.3"]
 webtransport = ["aioquic>=1.3.0,<2"]
 quickstart = [
     "sounddevice>=0.4.6",
@@ -205,8 +204,6 @@ source-exclude = [
     ".hypothesis/**",
     ".mypy_cache",
     ".mypy_cache/**",
-    ".mutmut-cache",
-    ".mutmut-cache/**",
     ".pipecat-bench",
     ".pipecat-bench/**",
     ".pytest_cache",
@@ -226,8 +223,6 @@ source-exclude = [
     "docs/**",
     "htmlcov",
     "htmlcov/**",
-    "mutants",
-    "mutants/**",
     "plan",
     "plan/**",
     "runs",
@@ -278,10 +273,8 @@ docs = [
     "pymdown-extensions==12.3",
 ]
 dev = [
-    "diff-cover>=10.4.1",
     "hypothesis>=6.165.2",
     "import-linter>=2",
-    "mutmut>=3.7.0",
     "mypy>=2.3.0",
     # NumPy 2.5+ requires Python 3.12 and uses 3.12-only syntax in its stubs.
     # Keep the dev environment compatible with mypy's Python 3.11 target. NumPy
@@ -341,7 +334,7 @@ ignore = ["ASYNC109"]
 extend-immutable-calls = ["typer.Option", "typer.Argument"]
 
 [tool.ruff.lint.flake8-tidy-imports.banned-api]
-"asyncio.Task.uncancel" = { msg = "Use easycat._concurrency cancellation accounting instead." }
+"asyncio.Task.uncancel" = { msg = "Use easycat._internal.concurrency cancellation accounting instead." }
 
 [tool.ruff.lint.per-file-ignores]
 "__init__.py" = ["F401"]
@@ -356,10 +349,8 @@ extend-immutable-calls = ["typer.Option", "typer.Argument"]
 # modules outside this list must route diagnostics through logging.
 "src/easycat/cli/__init__.py" = ["T201"]
 "src/easycat/helpers.py" = ["T201"]
-"src/easycat/server/webrtc_routes.py" = ["T201"]
-"src/easycat/server/websocket.py" = ["T201"]
-"src/easycat/server/webtransport.py" = ["T201"]
-"src/easycat/validation/runner.py" = ["T201"]
+"src/easycat/config/servers.py" = ["T201"]
+"src/easycat/_launch/terminal.py" = ["T201"]
 # ── Complexity-lint grandfather list (M4) ─────────────────────────
 # Pre-existing C901/PLR0912/PLR0915 offenders at the time the rules were
 # enabled.  Fix a file → delete its line.  Do not add new entries.
@@ -370,27 +361,25 @@ extend-immutable-calls = ["typer.Option", "typer.Argument"]
 "scripts/extras_smoke.py" = ["C901", "PLR0912"]
 "src/easycat/cli/debug/diff.py" = ["B904"]
 "src/easycat/cli/scaffold/init.py" = ["C901", "PLR0912", "PLR0915"]
-"src/easycat/config/easy.py" = ["C901"]
 # Landed in a concurrent wave-4 item, grandfathered at integration time.
-"src/easycat/debug/_turn_timeline.py" = ["C901", "PLR0912", "PLR0915", "B007"]
-"src/easycat/debugger/_records.py" = ["C901", "PLR0912"]
-"src/easycat/integrations/agents/_agent_runner.py" = ["B904"]
-"src/easycat/integrations/agents/generic_workflow.py" = ["C901"]
-"src/easycat/integrations/agents/langchain.py" = ["C901", "PLR0912"]
-"src/easycat/integrations/agents/langgraph.py" = ["C901", "PLR0912"]
-"src/easycat/integrations/agents/llama_agents.py" = ["C901", "PLR0912", "PLR0915"]
-"src/easycat/integrations/agents/openai_agents.py" = ["C901", "PLR0912", "PLR0915", "B905"]
-"src/easycat/integrations/agents/pydantic_ai.py" = ["C901", "PLR0912", "PLR0915", "B905"]
-"src/easycat/integrations/agents/responses_api.py" = ["C901", "PLR0912", "PLR0915"]
+"src/easycat/bundles/turn_timeline.py" = ["C901", "PLR0912", "PLR0915", "B007"]
+"src/easycat/debugger/records.py" = ["C901", "PLR0912"]
+"src/easycat/agents/runner.py" = ["B904"]
+"src/easycat/agents/workflow.py" = ["C901"]
+"src/easycat/agents/langchain.py" = ["C901", "PLR0912"]
+"src/easycat/agents/langgraph.py" = ["C901", "PLR0912"]
+"src/easycat/agents/llama_agents.py" = ["C901", "PLR0912", "PLR0915"]
+"src/easycat/agents/openai_agents.py" = ["C901", "PLR0912", "PLR0915", "B905"]
+"src/easycat/agents/pydantic_ai.py" = ["C901", "PLR0912", "PLR0915", "B905"]
+"src/easycat/agents/responses_api.py" = ["C901", "PLR0912", "PLR0915"]
 "src/easycat/session/_audio_router.py" = ["C901"]
 "src/easycat/session/_session.py" = ["C901", "PLR0912", "PLR0915"]
 "src/easycat/session/_stt_committer.py" = ["C901", "PLR0912"]
-"src/easycat/session/text.py" = ["C901", "PLR0912"]
-"src/easycat/smart_turn/_onnx.py" = ["C901"]
-"src/easycat/stages/agent.py" = ["C901", "PLR0912", "PLR0915"]
-"src/easycat/stt/openai_realtime_provider.py" = ["C901", "PLR0912"]
+"src/easycat/smart_turn/onnx.py" = ["C901"]
+"src/easycat/session/_stages/agent.py" = ["C901", "PLR0912", "PLR0915"]
+"src/easycat/stt/openai_realtime.py" = ["C901", "PLR0912"]
+"src/easycat/text/open_markdown.py" = ["C901", "PLR0912"]
 "src/easycat/transports/webrtc.py" = ["C901", "PLR0915"]
-"tests/_command_hints.py" = ["C901"]
 "tests/cli/test_explain.py" = ["PLR0915"]
 "tests/cli/test_templates.py" = ["C901", "PLR0912"]
 "tests/e2e/test_plan_1_baseline_voice_roundtrip.py" = ["PLR0915"]
@@ -401,30 +390,23 @@ extend-immutable-calls = ["typer.Option", "typer.Argument"]
 "tests/integration/test_ws_transport_e2e.py" = ["PLR0915"]
 "tests/session/test_session_smoke.py" = ["PLR0915"]
 "tests/teaching/test_diagrams.py" = ["C901", "PLR0912"]
-"tests/teaching/test_ladder_index.py" = ["PLR0915"]
 # ── flake8-async / flake8-bugbear grandfather list (QW9) ──────────
 # Pre-existing ASYNC/B offenders at the time ASYNC/B/RUF006 were enabled.
 # Fix a file → delete its line; never add. RUF006 and B023 have zero hits
 # (free forward guards, no seeding needed).
-"src/easycat/debug/_issues.py" = ["B007"]
-"src/easycat/project/manifest.py" = ["B904"]
+"src/easycat/bundles/issues.py" = ["B007"]
 "tests/audio/test_noise_reduction.py" = ["B905"]
-"tests/integrations/agents/examples/test_example_pydantic_ai_agent.py" = ["B904"]
-"tests/integrations/agents/examples/test_example_pydantic_ai_graph.py" = ["B904"]
-"tests/integrations/agents/test_bridge_transitions.py" = ["B904"]
-"tests/integrations/agents/test_responses_api_bridge.py" = ["B007"]
+"tests/agents/examples/test_example_pydantic_ai_agent.py" = ["B904"]
+"tests/agents/examples/test_example_pydantic_ai_graph.py" = ["B904"]
+"tests/agents/test_bridge_transitions.py" = ["B904"]
+"tests/agents/test_responses_api_bridge.py" = ["B007"]
 "tests/integration/test_session_lifecycle_e2e.py" = ["ASYNC110"]
-"tests/planning/test_provider_plan.py" = ["B017"]
-"tests/runtime/test_replay.py" = ["B017", "B018"]
-"tests/runtime/test_scope.py" = ["ASYNC110"]
-"tests/server/test_capacity_counter.py" = ["ASYNC110"]
-"tests/server/test_shutdown_draining.py" = ["ASYNC110"]
+"tests/internal/test_task_scope.py" = ["ASYNC110"]
 "tests/server/test_webrtc_routes.py" = ["ASYNC240"]
 "tests/stt/test_stt_openai_realtime.py" = ["ASYNC110"]
 "tests/transports/test_twilio_transport.py" = ["B905"]
 "tests/tts/test_tts_cancellation.py" = ["B007"]
 "tests/tts/test_tts_elevenlabs.py" = ["B017"]
-"tests/validation/test_reliability.py" = ["ASYNC251"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
@@ -463,11 +445,8 @@ markers = [
     "slow: long-running end-to-end tests; opt in with '-m slow'",
     "contract: provider, protocol, or bridge contract tests",
     "latency: latency measurement or latency SLO tests",
-    "stress: load, soak, or high-volume validation tests",
-    "release: release-gate validation tests",
-    "flaky: quarantined intermittent test; requires linked issue, owner, and review date",
+    "stress: load, soak, or high-volume tests",
     "allow_task_leak: async test intentionally leaves background tasks beyond the test body",
-    "guard: docs/onboarding/prose guard test — scans Markdown, docstrings, routes, or generated blocks rather than exercising product runtime; excluded from the fast dev loop but always run in `just test`/`check` and in the guard-* lanes.",
     "provider_openai: OpenAI provider coverage",
     "provider_deepgram: Deepgram provider coverage",
     "provider_elevenlabs: ElevenLabs provider coverage",
@@ -513,19 +492,19 @@ ignore_errors = true
 # --- check_untyped_defs / warn_unused_ignores. The whole-repo pass gates CI
 # --- (`just typecheck`); grow this list as packages are ratcheted stricter.
 # --- NOTE: deliberately NOT enabling warn_return_any here - it surfaces
-# --- a no-any-return error in debug/bundle.py:205 and would turn the
+# --- a no-any-return error in bundles/bundle.py and would turn the
 # --- gate RED. Add it (and fix the return) in a later ratchet.
 [[tool.mypy.overrides]]
 module = [
-    "easycat.debug.*",
-    "easycat.runtime.*",
-    "easycat.stages.*",
+    "easycat._internal.*",
+    "easycat.agents.*",
+    "easycat.audio.*",
+    "easycat.bundles.*",
+    "easycat.journal.*",
     "easycat.session.*",
-    "easycat.integrations.*",
-    "easycat.planning.*",
-    "easycat.validation._lane_harness.*",
-    "easycat.validation._live_runner.*",
-    "easycat.debugger._records.*",
+    "easycat.testing.*",
+    "easycat.text.*",
+    "easycat.debugger.records.*",
     "easycat.debugger._sources.*",
     "easycat.debugger._aec_routes.*",
     "easycat.debugger._core_routes.*",
@@ -539,7 +518,8 @@ source = ["src/easycat"]
 branch = true
 # coverage.py reads these tables, not pytest, so strict_config is unaffected.
 omit = [
-    "src/easycat/stubs.py",
+    "src/easycat/session/_silent.py",
+    "src/easycat/testing/scripted.py",
     "src/easycat/__main__.py",
     "src/easycat/cli/__main__.py",
     "src/easycat/cli/scaffold/templates/*",
@@ -558,182 +538,38 @@ exclude_lines = [
     "if __name__ == .__main__.:",
 ]
 
-[tool.mutmut]
-# OPT-IN mutation testing. Run manually/nightly, NEVER per-PR:
-#   uv run --group dev mutmut run
-#   uv run --group dev mutmut results
-# Scope is deliberately a handful of PURE-LOGIC modules with strong,
-# fast unit tests -- mutation testing on async/IO/provider code is
-# slow and noisy. Expand `paths_to_mutate` only as targeted coverage grows.
-# NOTE: the key MUST be `paths_to_mutate` -- mutmut 3.x silently ignores any
-# unknown key and falls back to guessing (which mutates the whole src/ tree).
-paths_to_mutate = [
-    "src/easycat/session/text.py",
-    "src/easycat/session/interruption.py",
-    "src/easycat/_audio_utils.py",
-    "src/easycat/strip_markdown.py",
-]
-# Only run the focused unit tests that actually exercise the modules
-# above, so each mutant is checked in seconds, not against the full
-# tests. `-p no:cacheprovider` keeps the copied mutants/ tree clean.
-pytest_add_cli_args_test_selection = [
-    "tests/core/test_strip_markdown_utils.py",
-    "tests/audio/test_audio_utils.py",
-    "tests/session/test_session_helpers.py",
-    "tests/session/test_session_streaming_segmentation.py",
-]
-# mutmut copies source + the selected tests into a mutants/ tree and
-# re-runs pytest there. The selected tests import tests-package support
-# modules through conftest.py, so these must be copied too or every
-# mutant errors on import and is miscounted.
-also_copy = [
-    "tests/__init__.py",
-    "tests/conftest.py",
-    "tests/_marker_lint.py",
-]
-# Disable the global 60s timeout (mutmut applies its own per-mutant
-# timeout) and silence collection-cache noise inside the mutants copy.
-pytest_add_cli_args = [
-    "-o",
-    "timeout=0",
-    "-p",
-    "no:cacheprovider",
-]
-
-# Import Linter (`uv run lint-imports`) turns the package's layering prose into
-# machine-enforced contracts. Wired into `just lint`, ci.yml's lint job, and a
-# repo-local pre-commit hook so the contracts are enforced everywhere at once.
-# `exclude_type_checking_imports` keeps `if TYPE_CHECKING:` edges out of scope.
+# Import Linter (`uv run lint-imports`) checks the direction of imports. `just
+# lint` and a repo-local pre-commit hook run it. Imports made only for type
+# checking do not count.
 [tool.importlinter]
 root_package = "easycat"
 exclude_type_checking_imports = true
 
-# Configuration (construction) and planning (preview) are peers, not layers:
-# ``easycat.planning`` must not import ``easycat.config`` (importing
-# ``easycat.config`` pulls ``_factory`` and therefore ``Session``, which would
-# make the side-effect-free planner drag the whole construction path in), and
-# ``easycat.config`` must not import ``easycat.planning`` (the planner is the
-# diagnostic projection *over* configuration). The pure decisions both make live
-# in the stdlib-only leaf ``easycat._pipeline_decisions``, below both.
+# Read it from the top: a package imports only from the lines below its own.
+# Packages on one line sit beside each other and may share code.
+#
+# telephony/ is left out on purpose. Its voice servers sit above server/, while
+# its wire helpers (stream tokens, DTMF, call identity) sit below transports/.
+# config/ is left out because EasyConfig names every package.
 [[tool.importlinter.contracts]]
-name = "Configuration and planning do not import each other"
-type = "independence"
-modules = [
-    "easycat.config",
-    "easycat.planning",
-]
-# `easycat.planning.selection` (the shared load -> plan -> coded-issue boundary
-# `easycat plan` / `easycat doctor` / `VoiceServer` share) legitimately loads a
-# manifest, and `ProjectManifest.to_easyconfig` holds a function-local
-# `easycat.config` import so a manifest can be turned into a session config.
-# That edge belongs to the PROJECT layer, not to planning: nothing on the
-# planning path calls `to_easyconfig` (the planner reads a `VoiceProfile`
-# directly, precisely so it never constructs an `EasyConfig`), and
-# `tests/planning/test_boundary.py` proves at runtime that importing
-# `easycat.planning` pulls no `easycat.config._factory`. Ignore the single
-# manifest -> config edge rather than the planning -> project one, so a DIRECT
-# planning -> config import is still a broken contract.
-ignore_imports = [
-    "easycat.project.manifest -> easycat.config",
+name = "Imports point down: server, session, providers, audio, plumbing"
+type = "layers"
+layers = [
+    "easycat.cli : easycat.testing",
+    "easycat.server",
+    "easycat.session : easycat.debugger",
+    "easycat.bundles",
+    "easycat.agents : easycat.smart_turn : easycat.stt : easycat.text : easycat.transports : easycat.tts : easycat.vad",
+    "easycat.journal",
+    "easycat.audio",
+    "easycat._internal",
 ]
 
-# STT / TTS / VAD are independent provider families with no direct cross-imports.
-# transports/telephony are DELIBERATELY excluded: they are genuinely
-# bidirectionally coupled (twilio_media.py <-> telephony.dtmf), so an
-# independence contract over them would fail on real, intended coupling.
 [[tool.importlinter.contracts]]
-name = "STT / TTS / VAD provider families stay independent"
+name = "STT, TTS and VAD providers do not import each other"
 type = "independence"
 modules = [
     "easycat.stt",
     "easycat.tts",
     "easycat.vad",
-]
-# The WebRTC transport is a leaf: server / cli / debugger must not DIRECTLY
-# depend on it. `allow_indirect_imports` scopes the contract to direct imports,
-# so legitimate lower-layer coupling (config wiring transports) does not red the
-# build. Each `ignore_imports` entry is a real current direct edge grandfathered
-# so the contract lands green; shrink this list as QS6's convergence removes
-# edges — never grow it (mirrors the C901 grandfather convention).
-[[tool.importlinter.contracts]]
-name = "server / cli / debugger do not depend on transports.webrtc"
-type = "forbidden"
-source_modules = [
-    "easycat.server",
-    "easycat.cli",
-    "easycat.debugger",
-]
-forbidden_modules = [
-    "easycat.transports.webrtc",
-]
-allow_indirect_imports = true
-ignore_imports = [
-    # Per-offer routes legitimately construct the peer transport lazily.
-    "easycat.server.webrtc_routes -> easycat.transports.webrtc",
-]
-
-# Orchestration direction: SessionManager owns the Sessions that drive the
-# pipeline, which in turn wraps the transport providers, so the transport layer
-# must never import back up into SessionManager. Standalone multi-session server
-# helpers live in easycat.server and leave provider modules focused on transport
-# mechanics. (A fuller Session -> Stages
-# spine is deliberately NOT modelled here: `events` and `config` both import
-# `session.actions` as a shared leaf, which is intentional, permanent
-# architecture rather than a ratchetable violation.)
-[[tool.importlinter.contracts]]
-name = "Transport providers do not import the SessionManager orchestrator"
-type = "layers"
-layers = [
-    "easycat.session_manager",
-    "easycat.transports",
-]
-
-[[tool.importlinter.contracts]]
-name = "Bundle archive loader does not import the bundle facade"
-type = "forbidden"
-source_modules = [
-    "easycat.debug._bundle_loader",
-]
-forbidden_modules = [
-    "easycat.debug.bundle",
-]
-
-# `validation.latency` is the documented outward-facing facade. Internal
-# validation code imports focused domain leaves directly so the facade cannot
-# regress into a god module or create cycles between policy and orchestration.
-[[tool.importlinter.contracts]]
-name = "Validation internals do not depend on the public latency facade"
-type = "forbidden"
-source_modules = [
-    "easycat.validation._environment",
-    "easycat.validation._failure_classification",
-    "easycat.validation._lane_harness",
-    "easycat.validation._latency_artifacts",
-    "easycat.validation._latency_baseline",
-    "easycat.validation._latency_budgets",
-    "easycat.validation._latency_models",
-    "easycat.validation._latency_runner",
-    "easycat.validation._latency_selectors",
-    "easycat.validation._live_runner",
-    "easycat.validation._release_runner",
-    "easycat.validation._reliability_policy",
-    "easycat.validation._runner_support",
-    "easycat.validation._slice_runner",
-    "easycat.validation.reliability",
-]
-forbidden_modules = [
-    "easycat.validation.latency",
-]
-
-# The app composer owns optional-dependency loading and route assembly. Route
-# leaves depend on source/domain helpers directly and must not reach back into
-# the server facade, which would recreate the monolithic dependency direction.
-[[tool.importlinter.contracts]]
-name = "Debugger route leaves do not import the server facade"
-type = "forbidden"
-source_modules = [
-    "easycat.debugger._core_routes",
-]
-forbidden_modules = [
-    "easycat.debugger.server",
 ]

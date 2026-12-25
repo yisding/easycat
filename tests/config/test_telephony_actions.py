@@ -2,11 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from easycat import (
-    EasyConfig,
-    create_session,
-)
-from easycat.config import TelephonyConfig
+from easycat.config import EasyConfig, TelephonyConfig, create_session
 from easycat.events import DTMFAggregated
 from easycat.telephony.dtmf import emit_twilio_dtmf
 from easycat.telephony.session_actions import (
@@ -111,7 +107,7 @@ def test_telnyx_actions_requires_config_instance():
 
 
 def test_both_action_executors_wire_together():
-    from easycat.config._telephony_wiring import create_action_executors
+    from easycat.telephony.wiring import create_action_executors
 
     executors = create_action_executors(
         TelephonyConfig(
@@ -129,7 +125,7 @@ def test_create_session_binds_in_band_ivr_delivery_to_the_session(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from easycat.config import OutboundCallConfig
-    from easycat.session._media_output import SessionMediaOutput
+    from easycat.session.media_output import SessionMediaOutput
     from easycat.telephony.ivr import DTMFDelivery, InBandDTMFDelivery, IVRNavigator
 
     async def press_one(_context: dict[str, object]) -> dict[str, str]:
@@ -142,7 +138,6 @@ def test_create_session_binds_in_band_ivr_delivery_to_the_session(
         openai_api_key="test-key",
         agent=_DummyAgent(),
         telephony=TelephonyConfig(
-            enable_outbound_call_manager=True,
             outbound=OutboundCallConfig(
                 from_number="+15550000002",
                 ivr_agent_callback=press_one,

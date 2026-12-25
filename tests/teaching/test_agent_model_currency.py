@@ -6,8 +6,8 @@ import ast
 import inspect
 from pathlib import Path
 
-from easycat.cli import console, serve
-from easycat.debug.testing import assert_llm_judge
+from easycat.cli import console
+from easycat.testing.turns import assert_llm_judge
 
 ROOT = Path(__file__).resolve().parents[2]
 EXPECTED_MODEL = "gpt-5.6-luna"
@@ -42,7 +42,6 @@ def _model_assignments(path: Path) -> set[str]:
 
 def test_latency_sensitive_agent_defaults_share_current_model_tier() -> None:
     assert console._LIVE_AGENT_MODEL == EXPECTED_MODEL
-    assert serve._DEFAULT_AGENT_MODEL == EXPECTED_MODEL
     assert inspect.signature(assert_llm_judge).parameters["model"].default == EXPECTED_MODEL
 
     for relative_path in TEACHING_MODEL_SOURCES:

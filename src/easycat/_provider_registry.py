@@ -1,13 +1,12 @@
-"""Cross-family aggregation for EasyCat's audio-provider catalogs.
+"""Every provider family's catalog in one place, for the CLI and error messages.
 
-Provider-family modules import only :mod:`easycat._provider_catalog`, which
-contains the registration primitive. Consumers that need a global view use
-this module so STT, TTS, and VAD remain independent import families.
+The provider packages do not know about each other. This is the one module that
+imports them all, so it sits at the package root, above every one of them.
 """
 
 from __future__ import annotations
 
-from easycat._provider_catalog import ProviderCatalog
+from easycat._internal.provider_catalog import ProviderCatalog, ProviderSpec
 
 
 def stt_tts_catalogs() -> tuple[ProviderCatalog, ProviderCatalog]:
@@ -22,8 +21,8 @@ def stt_tts_catalogs() -> tuple[ProviderCatalog, ProviderCatalog]:
 
 def provider_catalogs() -> tuple[ProviderCatalog, ...]:
     """Return every discovered provider catalog across the audio pipeline."""
-    from easycat.echo_cancellation import _CATALOG as echo_canceller_catalog
-    from easycat.noise_reduction import _CATALOG as noise_reducer_catalog
+    from easycat.audio.echo_cancellation import _CATALOG as echo_canceller_catalog
+    from easycat.audio.noise_reduction import _CATALOG as noise_reducer_catalog
     from easycat.vad.factory import _CATALOG as vad_catalog
 
     catalogs = (
@@ -37,71 +36,43 @@ def provider_catalogs() -> tuple[ProviderCatalog, ...]:
     return catalogs
 
 
-def provider_names() -> frozenset[str]:
-    """Every registered provider name, merged across audio-pipeline catalogs."""
-    return frozenset(name for catalog in provider_catalogs() for name in catalog.providers)
-
-
-def _provider_metadata_catalogs() -> tuple[ProviderCatalog, ...]:
-    """Order catalogs so speech-provider metadata wins name collisions."""
-    catalogs = provider_catalogs()
-    audio_stages = tuple(catalog for catalog in catalogs if catalog.kind not in {"STT", "TTS"})
-    speech = tuple(catalog for catalog in catalogs if catalog.kind in {"STT", "TTS"})
-    return (*audio_stages, *speech)
+def _provider_specs() -> dict[str, ProviderSpec]:
+    """Provider name → spec, where an STT/TTS name wins over an audio-stage one."""
+    stt, tts, *audio_stages = provider_catalogs()
+    specs: dict[str, ProviderSpec] = {}
+    for catalog in (*audio_stages, stt, tts):
+        specs.update(catalog.specs)
+    return specs
 
 
 def provider_env_vars() -> dict[str, str]:
-    """Credentialed provider → env var, with STT/TTS names authoritative."""
-    return {
-        name: env_var
-        for catalog in _provider_metadata_catalogs()
-        for name, env_var in catalog.env_vars.items()
-        if env_var is not None
-    }
+    """Provider → the environment variable holding its API key."""
+    return {name: spec.env_var for name, spec in _provider_specs().items() if spec.env_var}
 
 
 def provider_extras() -> dict[str, str]:
-    """Provider → install extra, with STT/TTS names authoritative."""
-    return {
-        name: extra
-        for catalog in _provider_metadata_catalogs()
-        for name, extra in catalog.extras.items()
-    }
+    """Provider → install extra."""
+    return {name: spec.extra for name, spec in _provider_specs().items() if spec.extra}
+
+
+def provider_probe_urls() -> dict[str, str]:
+    """Provider → URL that ``easycat doctor`` requests to check the network."""
+    return {name: spec.probe_url for name, spec in _provider_specs().items() if spec.probe_url}
 
 
 def provider_probe_modules() -> dict[str, str]:
-    """Install extra → explicit import probe declared by a provider."""
+    """Install extra → module to look for when checking that it is installed."""
     return {
-        extra: probe_module
+        spec.extra: spec.probe_module
         for catalog in provider_catalogs()
-        for name, extra in catalog.extras.items()
-        if extra and (probe_module := catalog.probe_modules.get(name)) is not None
+        for spec in catalog.specs.values()
+        if spec.extra and spec.probe_module
     }
 
 
 def credential_env_vars() -> dict[str, str]:
-    """Provider → env var, deduplicated by credential."""
-    merged = provider_env_vars()
-    deduped: dict[str, str] = {}
-    claimed_vars: set[str] = set()
-    for provider in sorted(merged):
-        env_var = merged[provider]
-        if env_var in claimed_vars:
-            continue
-        deduped[provider] = env_var
-        claimed_vars.add(env_var)
-    return deduped
-
-
-def sensitive_api_domains() -> tuple[str, ...]:
-    """Sorted union of every provider API domain, for URL redaction."""
-    return tuple(
-        sorted(
-            {
-                domain
-                for catalog in provider_catalogs()
-                for domains in catalog.api_domains.values()
-                for domain in domains
-            }
-        )
-    )
+    """Provider → environment variable, one provider per variable."""
+    by_variable: dict[str, str] = {}
+    for provider, env_var in sorted(provider_env_vars().items()):
+        by_variable.setdefault(env_var, provider)
+    return {provider: env_var for env_var, provider in by_variable.items()}

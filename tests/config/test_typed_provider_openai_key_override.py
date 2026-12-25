@@ -1,11 +1,7 @@
 """Typed STT/TTS configs honor a programmatic ``EasyConfig.openai_api_key``.
 
-Regression: a keyless typed config such as ``OpenAISTTConfig()`` only fell back
-to the ``OPENAI_API_KEY`` environment variable, so
-``EasyConfig(openai_api_key=k, stt=OpenAISTTConfig())`` raised "openai STT
-requires an API key" even though string specs and named wrappers picked up the
-explicit key.  The programmatic key must override ``OPENAI_API_KEY`` for typed
-configs too, and only for providers whose catalog env var is ``OPENAI_API_KEY``.
+The programmatic key overrides ``OPENAI_API_KEY`` for typed configs as it does for
+string specs, and only for providers whose catalog env var is ``OPENAI_API_KEY``.
 """
 
 from __future__ import annotations
@@ -14,12 +10,13 @@ from typing import Any
 
 import pytest
 
-from easycat import EasyConfig
-from easycat.stt.deepgram_provider import DeepgramSTTConfig
-from easycat.stt.openai_provider import OpenAISTTConfig
-from easycat.stt.openai_realtime_provider import OpenAIRealtimeSTTConfig
-from easycat.tts.elevenlabs_tts import ElevenLabsTTSConfig
-from easycat.tts.openai_tts import OpenAITTSConfig
+from easycat.config import EasyConfig
+from easycat.errors import EasyCatError
+from easycat.stt.deepgram import DeepgramSTTConfig
+from easycat.stt.openai import OpenAISTTConfig
+from easycat.stt.openai_realtime import OpenAIRealtimeSTTConfig
+from easycat.tts.elevenlabs import ElevenLabsTTSConfig
+from easycat.tts.openai import OpenAITTSConfig
 
 
 @pytest.mark.parametrize(
@@ -92,7 +89,7 @@ def test_programmatic_openai_key_is_not_given_to_deepgram_stt(
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
     monkeypatch.delenv("DEEPGRAM_API_KEY", raising=False)
 
-    with pytest.raises(ValueError, match=r"deepgram STT requires an API key"):
+    with pytest.raises(EasyCatError, match="Missing API key: DEEPGRAM_API_KEY"):
         EasyConfig(
             openai_api_key="sk-prog",
             stt=DeepgramSTTConfig(api_key=""),
@@ -108,7 +105,7 @@ def test_programmatic_openai_key_is_not_given_to_elevenlabs_tts(
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
     monkeypatch.delenv("ELEVENLABS_API_KEY", raising=False)
 
-    with pytest.raises(ValueError, match=r"elevenlabs TTS requires an API key"):
+    with pytest.raises(EasyCatError, match="Missing API key: ELEVENLABS_API_KEY"):
         EasyConfig(
             openai_api_key="sk-prog",
             stt=OpenAISTTConfig(),
@@ -141,7 +138,7 @@ def test_typed_openai_config_without_any_key_still_raises(
     """With no openai_api_key and no env var, a typed OpenAI config still fails."""
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
 
-    with pytest.raises(ValueError, match=r"openai STT requires an API key"):
+    with pytest.raises(EasyCatError, match="Missing API key: OPENAI_API_KEY"):
         EasyConfig(stt=OpenAISTTConfig(), tts=OpenAITTSConfig(api_key="tts-key"), debug="off")
 
 

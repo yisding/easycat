@@ -4,10 +4,9 @@ from collections.abc import AsyncIterator
 
 import pytest
 
-from easycat.audio_format import PCM16_MONO_16K, AudioChunk
+from easycat.audio.format import PCM16_MONO_16K, AudioChunk
 from easycat.events import Event, VADStartSpeaking, VADStopSpeaking
 from easycat.testing import VADProviderContractSuite
-from tests.contracts.provider_surface_matrix import PROVIDER_SURFACE_CONTRACTS
 
 pytestmark = [pytest.mark.contract, pytest.mark.surface_vad, pytest.mark.provider("offline-fake")]
 
@@ -43,15 +42,6 @@ class _ContractVAD:
             "api_version": "v1",
             "sdk_version": "none",
         }
-
-
-def test_vad_provider_contract_matrix_has_rows() -> None:
-    rows = [row for row in PROVIDER_SURFACE_CONTRACTS if row.surface == "vad"]
-
-    assert {row.provider for row in rows} == {"silero", "funasr", "ten", "krisp"}
-    assert all(
-        row.contract_path == "tests/contracts/test_vad_provider_contracts.py" for row in rows
-    )
 
 
 class TestVADContractSuite(VADProviderContractSuite):

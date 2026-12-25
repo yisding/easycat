@@ -64,8 +64,8 @@ def test_disabled_stages_say_off_and_missing_ones_fail(monkeypatch: pytest.Monke
     def missing(module: str, **_kwargs):
         raise ImportError(f"no {module}")
 
-    monkeypatch.setattr("easycat.echo_cancellation.require_module", missing)
-    monkeypatch.setattr("easycat.noise_reduction.require_module", missing)
+    monkeypatch.setattr("easycat.audio.echo_cancellation.require_module", missing)
+    monkeypatch.setattr("easycat.audio.noise_reduction.require_module", missing)
     with pytest.raises(RuntimeError, match="Echo cancellation requested"):
         chapter.create_cleaners("on", "off")
     with pytest.raises(RuntimeError, match="rnnoise"):

@@ -1,8 +1,7 @@
 """Subscribe to agent + tool-call events at the session level.
 
-``Session.subscribe_agent_events`` attaches handlers for the agent's
-streaming text and every tool call without touching the EventBus
-directly. Reuses the weather/time tools so tool events actually fire.
+``Session.on`` attaches handlers for the agent's streaming text and every
+tool call. Reuses the weather/time tools so tool events actually fire.
 
 Setup: export OPENAI_API_KEY=...; uv sync --extra quickstart --group dev
        uv run easycat doctor
@@ -25,9 +24,13 @@ except ImportError as exc:
         "uv add 'easycat[quickstart]'. In this repo, run: uv sync --extra quickstart --group dev"
     ) from exc
 
-from easycat import (
-    EasyConfig,
-    create_session,
+from easycat.config import EasyConfig, create_session
+from easycat.events import (
+    AgentDelta,
+    AgentFinal,
+    ToolCallDelta,
+    ToolCallResult,
+    ToolCallStarted,
 )
 from easycat.helpers import run_session
 
@@ -62,18 +65,13 @@ def main() -> None:
         )
     )
 
-    registrations = session.subscribe_agent_events(
-        on_delta=lambda e: print(f"[agent delta] {e.text!r}"),
-        on_final=lambda e: print(f"[agent final] {e.text!r}"),
-        on_tool_started=lambda e: print(f"[tool started] {e.tool_name} ({e.call_id})"),
-        on_tool_delta=lambda e: print(f"[tool delta] {e.call_id} {e.delta!r}"),
-        on_tool_result=lambda e: print(f"[tool result] {e.call_id} {e.result!r}"),
-    )
+    session.on(AgentDelta, lambda e: print(f"[agent delta] {e.text!r}"))
+    session.on(AgentFinal, lambda e: print(f"[agent final] {e.text!r}"))
+    session.on(ToolCallStarted, lambda e: print(f"[tool started] {e.tool_name} ({e.call_id})"))
+    session.on(ToolCallDelta, lambda e: print(f"[tool delta] {e.call_id} {e.delta!r}"))
+    session.on(ToolCallResult, lambda e: print(f"[tool result] {e.call_id} {e.result!r}"))
 
-    try:
-        run_session(session)
-    finally:
-        session.unsubscribe_handlers(registrations)
+    run_session(session)
 
 
 if __name__ == "__main__":

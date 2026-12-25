@@ -4,15 +4,12 @@ from __future__ import annotations
 
 import asyncio
 import json
-from unittest.mock import AsyncMock
 
-import httpx
 import pytest
 
-from easycat.audio_format import PCM16_MONO_16K, AudioChunk, AudioFormat
 from easycat.events import STTEventType
-from easycat.stt import base, elevenlabs_provider
-from easycat.stt.elevenlabs_provider import ElevenLabsSTT, ElevenLabsSTTConfig
+from easycat.stt import elevenlabs as elevenlabs_provider
+from easycat.stt.elevenlabs import ElevenLabsSTT, ElevenLabsSTTConfig
 from tests.stt.helpers import collect_stt_events, generate_pcm_sine, make_audio_chunks
 
 
@@ -75,61 +72,17 @@ def _make_el_stt_realtime(
 
     config = ElevenLabsSTTConfig(
         api_key="test-key",
-        mode="realtime",
         ws_connect=mock_connect,
         final_transcript_timeout_s=0.05,
     )
     return ElevenLabsSTT(config), ws, connect_meta
 
 
-def _make_mock_http_client(
-    text: str = "hello world",
-    language_code: str | None = None,
-    language_probability: float | None = None,
-) -> httpx.AsyncClient:
-    """Create a mock httpx.AsyncClient for batch transcription.
-
-    The body mirrors the documented ``POST /v1/speech-to-text`` response:
-    ``text`` plus optional ``language_code`` / ``language_probability``. There
-    is no top-level ``confidence`` field.
-    """
-    body: dict = {"text": text}
-    if language_code is not None:
-        body["language_code"] = language_code
-    if language_probability is not None:
-        body["language_probability"] = language_probability
-    mock_response = httpx.Response(
-        status_code=200,
-        json=body,
-        request=httpx.Request("POST", "https://api.elevenlabs.io/v1/speech-to-text"),
-    )
-    mock_client = AsyncMock(spec=httpx.AsyncClient)
-    mock_client.post = AsyncMock(return_value=mock_response)
-    mock_client.aclose = AsyncMock()
-    return mock_client
-
-
-# ── Realtime mode ────────────────────────────────────────────────
-
-
-@pytest.mark.asyncio
-async def test_elevenlabs_realtime_receives_final():
-    messages = [_el_transcript("hello world", is_final=True)]
-    stt, _ws, _ = _make_el_stt_realtime(messages)
-
-    pcm = generate_pcm_sine(duration_ms=200)
-    events = await collect_stt_events(stt, make_audio_chunks(pcm))
-
-    assert len(events) == 1
-    assert events[0].type == STTEventType.FINAL
-    assert events[0].text == "hello world"
-
-
 @pytest.mark.asyncio
 async def test_elevenlabs_realtime_partial_and_final():
     messages = [
         _el_transcript("hel", is_final=False),
-        _el_transcript("hello world", is_final=True),
+        _el_transcript("hello world", is_final=True, confidence=0.9, language="deu"),
     ]
     stt, _ws, _ = _make_el_stt_realtime(messages)
 
@@ -137,8 +90,9 @@ async def test_elevenlabs_realtime_partial_and_final():
     events = await collect_stt_events(stt, make_audio_chunks(pcm))
 
     assert len(events) == 2
-    assert events[0].type == STTEventType.PARTIAL
-    assert events[1].type == STTEventType.FINAL
+    assert (events[0].type, events[0].text) == (STTEventType.PARTIAL, "hel")
+    assert (events[1].type, events[1].text) == (STTEventType.FINAL, "hello world")
+    assert (events[1].confidence, events[1].language) == (0.9, "deu")
 
 
 @pytest.mark.asyncio
@@ -169,13 +123,12 @@ async def test_elevenlabs_realtime_vad_tuning_in_query_params():
 
     config = ElevenLabsSTTConfig(
         api_key="k",
-        mode="realtime",
         ws_connect=mock_connect,
-        realtime_commit_strategy="vad",
-        realtime_vad_threshold=0.5,
-        realtime_vad_silence_threshold_secs=1.2,
-        realtime_min_speech_duration_ms=120,
-        realtime_min_silence_duration_ms=80,
+        commit_strategy="vad",
+        vad_threshold=0.5,
+        vad_silence_threshold_secs=1.2,
+        min_speech_duration_ms=120,
+        min_silence_duration_ms=80,
     )
     stt = ElevenLabsSTT(config)
     await stt.start_stream()
@@ -200,10 +153,9 @@ async def test_elevenlabs_realtime_manual_strategy_omits_vad_params():
 
     config = ElevenLabsSTTConfig(
         api_key="k",
-        mode="realtime",
         ws_connect=mock_connect,
-        realtime_commit_strategy="manual",
-        realtime_vad_threshold=0.5,
+        commit_strategy="manual",
+        vad_threshold=0.5,
     )
     stt = ElevenLabsSTT(config)
     await stt.start_stream()
@@ -257,7 +209,7 @@ async def test_elevenlabs_realtime_sends_stop():
 async def test_elevenlabs_realtime_close_failure_blocks_restart_until_cleanup_retry(
     monkeypatch,
 ):
-    stt = ElevenLabsSTT(ElevenLabsSTTConfig(api_key="test-key", mode="realtime"))
+    stt = ElevenLabsSTT(ElevenLabsSTTConfig(api_key="test-key"))
     close_calls = 0
 
     async def fail_once_close(*, close_before_drain: bool = False) -> None:
@@ -327,11 +279,10 @@ async def test_elevenlabs_realtime_commit_segment_keeps_stream_open_for_later_au
 def test_elevenlabs_realtime_url_carries_keyterms_and_no_verbatim():
     config = ElevenLabsSTTConfig(
         api_key="k",
-        mode="realtime",
-        realtime_keyterms=["EasyCat", "Cartesia"],
-        realtime_no_verbatim=True,
+        keyterms=["EasyCat", "Cartesia"],
+        no_verbatim=True,
     )
-    url = ElevenLabsSTT(config)._build_realtime_ws_url()
+    url = ElevenLabsSTT(config)._build_ws_url()
 
     # keyterms is one repeated query param per term.
     assert url.count("keyterms=") == 2
@@ -341,7 +292,7 @@ def test_elevenlabs_realtime_url_carries_keyterms_and_no_verbatim():
 
 
 def test_elevenlabs_realtime_url_omits_keyterms_and_verbatim_by_default():
-    url = ElevenLabsSTT(ElevenLabsSTTConfig(api_key="k", mode="realtime"))._build_realtime_ws_url()
+    url = ElevenLabsSTT(ElevenLabsSTTConfig(api_key="k"))._build_ws_url()
     assert "keyterms=" not in url
     assert "no_verbatim" not in url
 
@@ -349,11 +300,10 @@ def test_elevenlabs_realtime_url_omits_keyterms_and_verbatim_by_default():
 def test_elevenlabs_realtime_url_carries_language_detection_and_zero_retention():
     config = ElevenLabsSTTConfig(
         api_key="k",
-        mode="realtime",
-        realtime_include_language_detection=True,
+        include_language_detection=True,
         enable_logging=False,
     )
-    url = ElevenLabsSTT(config)._build_realtime_ws_url()
+    url = ElevenLabsSTT(config)._build_ws_url()
     assert "include_language_detection=true" in url
     assert "enable_logging=false" in url
     # language_code is only delivered on *_with_timestamps events, so enabling
@@ -363,196 +313,48 @@ def test_elevenlabs_realtime_url_carries_language_detection_and_zero_retention()
 
 def test_elevenlabs_realtime_url_omits_logging_and_language_detection_by_default():
     # Defaults keep the server defaults: logging on, no language detection.
-    url = ElevenLabsSTT(ElevenLabsSTTConfig(api_key="k", mode="realtime"))._build_realtime_ws_url()
+    url = ElevenLabsSTT(ElevenLabsSTTConfig(api_key="k"))._build_ws_url()
     assert "enable_logging" not in url
     assert "include_language_detection" not in url
 
 
-@pytest.mark.asyncio
-async def test_elevenlabs_batch_sends_documented_multipart_field_names():
-    """``model_id``/``language_code``, not ``model``/``language`` (gh 1064).
-
-    The multipart schema for ``POST /v1/speech-to-text`` has no ``model`` or
-    ``language`` field and ``model_id`` is required, so the older spelling was
-    rejected with 422 on every attempt — the bounded retry only retries 429.
-    """
-    mock_client = _make_mock_http_client("test")
-    config = ElevenLabsSTTConfig(api_key="k", mode="batch", http_client=mock_client, language="en")
-    stt = ElevenLabsSTT(config)
-
-    pcm = generate_pcm_sine(duration_ms=100)
-    await collect_stt_events(stt, make_audio_chunks(pcm))
-
-    data = mock_client.post.call_args.kwargs["data"]
-    assert data["model_id"] == stt._resolved_model()
-    assert data["language_code"] == "en"
-    assert "model" not in data
-    assert "language" not in data
-
-
-@pytest.mark.asyncio
-async def test_elevenlabs_batch_omits_language_code_when_unset():
-    """No configured language → no ``language_code`` (server auto-detects)."""
-    mock_client = _make_mock_http_client("test")
-    config = ElevenLabsSTTConfig(api_key="k", mode="batch", http_client=mock_client)
-    stt = ElevenLabsSTT(config)
-
-    pcm = generate_pcm_sine(duration_ms=100)
-    await collect_stt_events(stt, make_audio_chunks(pcm))
-
-    assert "language_code" not in mock_client.post.call_args.kwargs["data"]
-
-
-@pytest.mark.asyncio
-async def test_elevenlabs_batch_sends_zero_retention_flag():
-    mock_client = _make_mock_http_client("test")
-    config = ElevenLabsSTTConfig(
-        api_key="k", mode="batch", http_client=mock_client, enable_logging=False
-    )
-    stt = ElevenLabsSTT(config)
-
-    pcm = generate_pcm_sine(duration_ms=100)
-    await collect_stt_events(stt, make_audio_chunks(pcm))
-
-    # enable_logging is a query parameter on /v1/speech-to-text, not a
-    # multipart form field (where it would be ignored).
-    call = mock_client.post.call_args
-    assert call.kwargs["params"] == {"enable_logging": "false"}
-    assert "enable_logging" not in call.kwargs.get("data", {})
-
-
-@pytest.mark.asyncio
-async def test_elevenlabs_batch_omits_logging_flag_by_default():
-    mock_client = _make_mock_http_client("test")
-    config = ElevenLabsSTTConfig(api_key="k", mode="batch", http_client=mock_client)
-    stt = ElevenLabsSTT(config)
-
-    pcm = generate_pcm_sine(duration_ms=100)
-    await collect_stt_events(stt, make_audio_chunks(pcm))
-
-    call = mock_client.post.call_args
-    # No zero-retention requested → no enable_logging anywhere (server default).
-    assert call.kwargs.get("params") is None
-    assert "enable_logging" not in call.kwargs.get("data", {})
-
-
-@pytest.mark.asyncio
-async def test_elevenlabs_batch_api_error_is_emitted_before_propagation():
-    from easycat.events import Error, ErrorStage, EventBus
-
-    response = httpx.Response(
-        status_code=503,
-        request=httpx.Request("POST", "https://api.elevenlabs.io/v1/speech-to-text"),
-    )
-    mock_client = AsyncMock(spec=httpx.AsyncClient)
-    mock_client.post = AsyncMock(return_value=response)
-    mock_client.aclose = AsyncMock()
-    bus = EventBus()
-    errors: list[Error] = []
-
-    async def capture_error(event: Error) -> None:
-        errors.append(event)
-
-    bus.subscribe(Error, capture_error)
-    stt = ElevenLabsSTT(
-        ElevenLabsSTTConfig(
-            api_key="k",
-            mode="batch",
-            max_retries=1,
-            http_client=mock_client,
-            event_bus=bus,
-        )
-    )
-    await stt.start_stream()
-    await stt.send_audio(make_audio_chunks(generate_pcm_sine(duration_ms=100))[0])
-
-    with pytest.raises(httpx.HTTPStatusError):
-        await stt.end_stream()
-    await stt.close()
-
-    assert len(errors) == 1
-    assert errors[0].provider == "elevenlabs"
-    assert errors[0].stage is ErrorStage.STT
-    assert "http_status=503" in getattr(errors[0].exception, "__notes__", ())
-
-
 def test_elevenlabs_rejects_too_many_keyterms():
     with pytest.raises(ValueError, match="at most 50 terms"):
-        ElevenLabsSTTConfig(api_key="k", realtime_keyterms=[f"t{i}" for i in range(51)])
+        ElevenLabsSTTConfig(api_key="k", keyterms=[f"t{i}" for i in range(51)])
 
 
 def test_elevenlabs_rejects_overlong_keyterm():
     with pytest.raises(ValueError, match="<= 20 characters"):
-        ElevenLabsSTTConfig(api_key="k", realtime_keyterms=["x" * 21])
-
-
-def test_elevenlabs_stt_config_rejects_negative_max_retries():
-    with pytest.raises(ValueError, match="max_retries"):
-        ElevenLabsSTTConfig(api_key="k", max_retries=-1)
-
-
-@pytest.mark.parametrize("value", [float("nan"), float("inf"), -1, 0])
-def test_elevenlabs_stt_config_rejects_invalid_timeout(value: float) -> None:
-    with pytest.raises(ValueError, match="timeout"):
-        ElevenLabsSTTConfig(api_key="k", timeout=value)
+        ElevenLabsSTTConfig(api_key="k", keyterms=["x" * 21])
 
 
 @pytest.mark.parametrize("rate", [12345, 0, -5, True, 16000.0])
-def test_elevenlabs_stt_config_rejects_unsupported_realtime_sample_rate(rate: object) -> None:
-    with pytest.raises(ValueError, match="realtime_sample_rate"):
-        ElevenLabsSTTConfig(api_key="k", realtime_sample_rate=rate)
+def test_elevenlabs_stt_config_rejects_unsupported_sample_rate(rate: object) -> None:
+    with pytest.raises(ValueError, match="sample_rate"):
+        ElevenLabsSTTConfig(api_key="k", sample_rate=rate)
 
 
 @pytest.mark.parametrize("rate", [8000, 16000, 22050, 24000, 44100, 48000])
 def test_elevenlabs_stt_config_accepts_supported_realtime_sample_rates(rate: int) -> None:
-    config = ElevenLabsSTTConfig(api_key="k", realtime_sample_rate=rate)
+    config = ElevenLabsSTTConfig(api_key="k", sample_rate=rate)
 
-    assert ElevenLabsSTT(config)._realtime_audio_format() == f"pcm_{rate}"
-
-
-@pytest.mark.parametrize(
-    "limit_name",
-    ["max_audio_chunk_bytes", "max_audio_buffer_bytes", "max_audio_duration_ms"],
-)
-@pytest.mark.parametrize("value", [float("nan"), float("inf"), float("-inf"), True])
-def test_elevenlabs_stt_config_rejects_nonfinite_audio_limits(
-    limit_name: str,
-    value: float | bool,
-) -> None:
-    with pytest.raises(ValueError, match="positive finite number"):
-        ElevenLabsSTTConfig(api_key="k", **{limit_name: value})
-
-
-@pytest.mark.parametrize("mode", ["", "realtim", "streaming", 1, None])
-def test_elevenlabs_stt_config_rejects_unknown_mode(mode):
-    with pytest.raises(ValueError, match=r"mode must be 'realtime' or 'batch'"):
-        ElevenLabsSTTConfig(api_key="k", mode=mode)
+    assert f"audio_format=pcm_{rate}&" in ElevenLabsSTT(config)._build_ws_url()
 
 
 @pytest.mark.parametrize("commit_strategy", ["", "vda", "auto", 1, None])
 def test_elevenlabs_stt_config_rejects_unknown_commit_strategy(commit_strategy):
-    with pytest.raises(ValueError, match=r"realtime_commit_strategy must be 'vad' or 'manual'"):
-        ElevenLabsSTTConfig(api_key="k", realtime_commit_strategy=commit_strategy)
+    with pytest.raises(ValueError, match=r"commit_strategy must be 'vad' or 'manual'"):
+        ElevenLabsSTTConfig(api_key="k", commit_strategy=commit_strategy)
 
 
-def test_elevenlabs_stt_config_normalizes_mode_and_commit_strategy():
+def test_elevenlabs_stt_config_normalizes_commit_strategy():
     config = ElevenLabsSTTConfig(
         api_key="k",
-        mode=" ReAlTiMe ",
-        realtime_commit_strategy=" VAD ",
+        commit_strategy=" VAD ",
     )
 
-    assert config.mode == "realtime"
-    assert config.realtime_commit_strategy == "vad"
-    assert config.resolved_model == "scribe_v2_realtime"
-
-
-def test_elevenlabs_config_final_timeout_default():
-    """The bounded final-wait defaults to the module constant."""
-    config = ElevenLabsSTTConfig(api_key="k")
-
-    assert config.final_transcript_timeout_s == elevenlabs_provider._FINAL_TRANSCRIPT_TIMEOUT_S
-    assert config.final_transcript_timeout_s == pytest.approx(5.0)
+    assert config.commit_strategy == "vad"
+    assert config.model == "scribe_v2_realtime"
 
 
 @pytest.mark.parametrize("timeout", [True, 0, -1, float("nan"), float("inf")])
@@ -564,13 +366,14 @@ def test_elevenlabs_config_rejects_invalid_final_timeout(timeout: object) -> Non
 @pytest.mark.asyncio
 async def test_elevenlabs_empty_committed_transcript_acknowledges_without_final():
     """A silence-only commit releases its waiter without emitting empty text."""
-    stt = ElevenLabsSTT(ElevenLabsSTTConfig(api_key="k", mode="realtime"))
+    stt = ElevenLabsSTT(ElevenLabsSTTConfig(api_key="k"))
     final_received = asyncio.Event()
-    stt._final_received = final_received
+    stt._pending_manual_commits.append(
+        elevenlabs_provider._PendingManualCommit(final_received=final_received)
+    )
     stt._audio_epoch = 1
     stt._committed_through_epoch = 1
     stt._audio_pending_commit = False
-    stt._manual_commit_inflight = 1
 
     stt._handle_json_message(
         {
@@ -580,7 +383,7 @@ async def test_elevenlabs_empty_committed_transcript_acknowledges_without_final(
     )
 
     assert final_received.is_set()
-    assert stt._manual_commit_inflight == 0
+    assert not stt._pending_manual_commits
     assert stt._committed_through_epoch == 1
     assert stt._audio_pending_commit is False
     assert stt._event_queue.empty()
@@ -599,9 +402,8 @@ async def test_elevenlabs_realtime_vad_commit_clears_pending_no_redundant_commit
 
     config = ElevenLabsSTTConfig(
         api_key="k",
-        mode="realtime",
         ws_connect=mock_connect,
-        realtime_commit_strategy="vad",
+        commit_strategy="vad",
     )
     stt = ElevenLabsSTT(config)
 
@@ -639,9 +441,8 @@ async def test_elevenlabs_realtime_vad_commit_without_partial_clears_pending():
 
     config = ElevenLabsSTTConfig(
         api_key="k",
-        mode="realtime",
         ws_connect=mock_connect,
-        realtime_commit_strategy="vad",
+        commit_strategy="vad",
     )
     stt = ElevenLabsSTT(config)
 
@@ -668,13 +469,13 @@ async def test_elevenlabs_realtime_vad_commit_without_partial_clears_pending():
 async def test_elevenlabs_realtime_vad_commit_without_partial_keeps_newer_audio_pending():
     # If newer audio was streamed before an older no-partial VAD final is
     # processed, the final must not acknowledge that trailing audio.
-    config = ElevenLabsSTTConfig(api_key="k", mode="realtime")
+    config = ElevenLabsSTTConfig(api_key="k")
     stt = ElevenLabsSTT(config)
     stt._ws = MockWebSocket([])
     chunk = make_audio_chunks(generate_pcm_sine(duration_ms=100), chunk_duration_ms=100)[0]
 
-    await stt._send_realtime(chunk)
-    await stt._send_realtime(chunk)
+    await stt._on_audio(chunk)
+    await stt._on_audio(chunk)
     assert stt._audio_epoch == 2
     assert stt._audio_pending_commit is True
 
@@ -696,7 +497,7 @@ async def test_elevenlabs_realtime_late_committed_does_not_drop_newer_audio(monk
     async def mock_connect(url, **kwargs):
         return ws
 
-    config = ElevenLabsSTTConfig(api_key="k", mode="realtime", ws_connect=mock_connect)
+    config = ElevenLabsSTTConfig(api_key="k", ws_connect=mock_connect)
     stt = ElevenLabsSTT(config)
 
     await stt.start_stream()
@@ -731,17 +532,17 @@ async def test_elevenlabs_realtime_old_final_cannot_release_newer_end_commit():
     # commits newly arrived audio. Finals are FIFO but carry no request id, so
     # the older final must not release the newer end-of-turn wait and let the
     # provider close before the trailing transcript arrives.
-    stt = ElevenLabsSTT(ElevenLabsSTTConfig(api_key="k", mode="realtime"))
+    stt = ElevenLabsSTT(ElevenLabsSTTConfig(api_key="k"))
     stt._ws = MockWebSocket([])
     chunk = make_audio_chunks(generate_pcm_sine(duration_ms=100), chunk_duration_ms=100)[0]
 
-    await stt._send_realtime(chunk)
+    await stt._on_audio(chunk)
     assert await stt._send_commit(wait_for_final=False) is True
-    await stt._send_realtime(chunk)
+    await stt._on_audio(chunk)
 
     end_commit = asyncio.create_task(stt._send_commit(wait_for_final=True))
     await asyncio.sleep(0)
-    assert stt._manual_commit_inflight == 2
+    assert len(stt._pending_manual_commits) == 2
 
     # This belongs to the earlier non-blocking segment commit.
     stt._handle_json_message(json.loads(_el_transcript("segment one", is_final=True)))
@@ -764,16 +565,16 @@ async def test_elevenlabs_realtime_vad_commit_keeps_pending_for_trailing_audio()
     # A VAD commit covers only what the server transcribed (up to the last
     # partial). Audio streamed after that must keep pending set so end_stream
     # still commits it — even if no later partial re-arms the flag first.
-    config = ElevenLabsSTTConfig(api_key="k", mode="realtime")
+    config = ElevenLabsSTTConfig(api_key="k")
     stt = ElevenLabsSTT(config)
-    stt._ws = MockWebSocket([])  # let _send_realtime stream + bump the epoch
+    stt._ws = MockWebSocket([])  # let _on_audio stream + bump the epoch
     chunk = make_audio_chunks(generate_pcm_sine(duration_ms=100), chunk_duration_ms=100)[0]
 
-    stt._final_received = None  # no manual commit in flight (pure VAD)
+    assert not stt._pending_manual_commits  # no manual commit in flight (pure VAD)
     # Segment 1 audio, a partial for it, then segment 2 audio (trailing).
-    await stt._send_realtime(chunk)
+    await stt._on_audio(chunk)
     stt._handle_json_message(json.loads(_el_transcript("seg one", is_final=False)))
-    await stt._send_realtime(chunk)
+    await stt._on_audio(chunk)
     assert stt._audio_pending_commit is True
 
     # Late VAD commit for segment 1 must NOT clear pending for segment 2.
@@ -785,7 +586,7 @@ async def test_elevenlabs_realtime_vad_commit_keeps_pending_for_trailing_audio()
 async def test_elevenlabs_realtime_partial_after_vad_commit_rearms_pending():
     # VAD auto-commit clears pending; if speech resumes (a new partial) the
     # pending flag must re-arm so the resumed audio is committed at end-of-turn.
-    config = ElevenLabsSTTConfig(api_key="k", mode="realtime")
+    config = ElevenLabsSTTConfig(api_key="k")
     stt = ElevenLabsSTT(config)
 
     stt._audio_pending_commit = True
@@ -878,7 +679,6 @@ async def test_elevenlabs_reconnect_releases_waiting_commit_with_partial_fallbac
     stt = ElevenLabsSTT(
         ElevenLabsSTTConfig(
             api_key="k",
-            mode="realtime",
             final_transcript_timeout_s=10.0,
         )
     )
@@ -911,9 +711,7 @@ async def test_elevenlabs_reconnect_promotes_uncommitted_partial_at_socket_bound
     Under the manual commit strategy EasyCat owns the endpoint, so the partial
     is promoted immediately as a mid-turn segment.
     """
-    stt = ElevenLabsSTT(
-        ElevenLabsSTTConfig(api_key="k", mode="realtime", realtime_commit_strategy="manual")
-    )
+    stt = ElevenLabsSTT(ElevenLabsSTTConfig(api_key="k", commit_strategy="manual"))
     stt._audio_pending_commit = True
     stt._audio_epoch = 1
     stt._partial_text = "before reconnect"
@@ -934,7 +732,7 @@ async def test_elevenlabs_reconnect_promotes_uncommitted_partial_at_socket_bound
 @pytest.mark.asyncio
 async def test_elevenlabs_reconnect_promotes_partial_for_lost_manual_commit():
     """A non-waiting manual commit also loses its final on a dropped socket."""
-    stt = ElevenLabsSTT(ElevenLabsSTTConfig(api_key="k", mode="realtime"))
+    stt = ElevenLabsSTT(ElevenLabsSTTConfig(api_key="k"))
     stt._ws = MockWebSocket([])
     stt._audio_pending_commit = True
     stt._audio_epoch = 1
@@ -954,7 +752,7 @@ async def test_elevenlabs_reconnect_promotes_partial_for_lost_manual_commit():
 @pytest.mark.asyncio
 async def test_elevenlabs_reconnect_without_partial_emits_no_final():
     """A reconnect with uncommitted audio but no partial has nothing to promote."""
-    stt = ElevenLabsSTT(ElevenLabsSTTConfig(api_key="k", mode="realtime"))
+    stt = ElevenLabsSTT(ElevenLabsSTTConfig(api_key="k"))
     stt._audio_pending_commit = True
     stt._audio_epoch = 1
 
@@ -1115,7 +913,7 @@ async def test_elevenlabs_realtime_promotes_partial_on_commit_timeout(monkeypatc
     async def mock_connect(url, **kwargs):
         return ws
 
-    config = ElevenLabsSTTConfig(api_key="k", mode="realtime", ws_connect=mock_connect)
+    config = ElevenLabsSTTConfig(api_key="k", ws_connect=mock_connect)
     stt = ElevenLabsSTT(config)
 
     pcm = generate_pcm_sine(duration_ms=100)
@@ -1140,7 +938,7 @@ async def test_elevenlabs_realtime_drops_late_final_after_timeout_promotion(monk
     async def mock_connect(url, **kwargs):
         return ws
 
-    config = ElevenLabsSTTConfig(api_key="k", mode="realtime", ws_connect=mock_connect)
+    config = ElevenLabsSTTConfig(api_key="k", ws_connect=mock_connect)
     stt = ElevenLabsSTT(config)
 
     collected: list = []
@@ -1182,7 +980,7 @@ async def test_elevenlabs_realtime_keeps_late_final_when_no_partial_promoted(mon
     async def mock_connect(url, **kwargs):
         return ws
 
-    config = ElevenLabsSTTConfig(api_key="k", mode="realtime", ws_connect=mock_connect)
+    config = ElevenLabsSTTConfig(api_key="k", ws_connect=mock_connect)
     stt = ElevenLabsSTT(config)
 
     collected: list = []
@@ -1198,7 +996,7 @@ async def test_elevenlabs_realtime_keeps_late_final_when_no_partial_promoted(mon
 
     # No partial arrives; the commit times out without promoting anything.
     assert await stt._send_commit(wait_for_final=True) is True
-    assert stt._dropping_pending_final is False
+    assert not any(commit.drop_late_final for commit in stt._pending_manual_commits)
 
     # The committed transcript shows up late — it is the only transcript
     # for the turn and must be emitted, not dropped.
@@ -1216,413 +1014,14 @@ async def test_elevenlabs_realtime_keeps_late_final_when_no_partial_promoted(mon
 # ── version_info ─────────────────────────────────────────────────
 
 
-def test_elevenlabs_version_info_sdk_matches_active_transport():
-    """sdk_version reflects the transport the active mode uses."""
-    from easycat._provider_helpers import get_package_version
-
-    rt = ElevenLabsSTT(ElevenLabsSTTConfig(api_key="k", mode="realtime"))
-    assert rt.version_info()["sdk_version"] == get_package_version("websockets")
-
-    batch = ElevenLabsSTT(ElevenLabsSTTConfig(api_key="k", mode="batch"))
-    assert batch.version_info()["sdk_version"] == get_package_version("httpx")
-
-
-# ── Batch mode ───────────────────────────────────────────────────
-
-
-@pytest.mark.asyncio
-async def test_elevenlabs_batch_transcribes():
-    mock_client = _make_mock_http_client("batch result")
-    config = ElevenLabsSTTConfig(api_key="test-key", mode="batch", http_client=mock_client)
-    stt = ElevenLabsSTT(config)
-
-    pcm = generate_pcm_sine(duration_ms=200)
-    events = await collect_stt_events(stt, make_audio_chunks(pcm))
-
-    assert len(events) == 1
-    assert events[0].type == STTEventType.FINAL
-    assert events[0].text == "batch result"
-
-
-@pytest.mark.asyncio
-async def test_elevenlabs_batch_sends_wav():
-    mock_client = _make_mock_http_client("test")
-    config = ElevenLabsSTTConfig(api_key="test-key", mode="batch", http_client=mock_client)
-    stt = ElevenLabsSTT(config)
-
-    pcm = generate_pcm_sine(duration_ms=100)
-    await collect_stt_events(stt, make_audio_chunks(pcm))
-
-    call_kwargs = mock_client.post.call_args
-    files = call_kwargs.kwargs.get("files", {})
-    assert "file" in files
-    _, data, _ = files["file"]
-    assert data[:4] == b"RIFF"
-
-
-@pytest.mark.asyncio
-async def test_elevenlabs_batch_rejects_multichannel_non_pcm16_audio():
-    mock_client = _make_mock_http_client("test")
-    config = ElevenLabsSTTConfig(api_key="test-key", mode="batch", http_client=mock_client)
-    stt = ElevenLabsSTT(config)
-    stereo_pcm8 = AudioChunk(
-        data=b"\x01\x02\x03\x04",
-        format=AudioFormat(sample_rate=8000, channels=2, sample_width=1),
-    )
-
-    with pytest.raises(ValueError, match="PCM16"):
-        await collect_stt_events(stt, [stereo_pcm8])
-
-
-@pytest.mark.asyncio
-async def test_elevenlabs_batch_sends_auth():
-    mock_client = _make_mock_http_client("test")
-    config = ElevenLabsSTTConfig(api_key="xi-key-123", mode="batch", http_client=mock_client)
-    stt = ElevenLabsSTT(config)
-
-    pcm = generate_pcm_sine(duration_ms=100)
-    await collect_stt_events(stt, make_audio_chunks(pcm))
-
-    headers = mock_client.post.call_args.kwargs.get("headers", {})
-    assert headers["xi-api-key"] == "xi-key-123"
-
-
-@pytest.mark.asyncio
-async def test_elevenlabs_batch_no_event_on_empty():
-    mock_client = _make_mock_http_client()
-    config = ElevenLabsSTTConfig(api_key="k", mode="batch", http_client=mock_client)
-    stt = ElevenLabsSTT(config)
-
-    events = await collect_stt_events(stt, [])
-    assert len(events) == 0
-
-
-@pytest.mark.asyncio
-async def test_elevenlabs_batch_empty_transcript_emits_no_final():
-    """A silence-only clip transcribed as ``{"text": ""}`` emits no event.
-
-    Batch mode used to emit ``FINAL(text="")``, which downstream committed as
-    an empty segment. The realtime path already suppresses empty FINALs.
-    """
-    mock_client = _make_mock_http_client("")
-    config = ElevenLabsSTTConfig(api_key="k", mode="batch", http_client=mock_client)
-    stt = ElevenLabsSTT(config)
-
-    pcm = generate_pcm_sine(duration_ms=200)
-    events = await collect_stt_events(stt, make_audio_chunks(pcm))
-
-    mock_client.post.assert_called_once()
-    assert events == []
-
-
-@pytest.mark.asyncio
-async def test_elevenlabs_batch_response_without_text_emits_no_final():
-    """A response body with no ``text`` key emits nothing instead of raising KeyError."""
-    mock_response = httpx.Response(
-        status_code=200,
-        json={"language_code": "eng"},
-        request=httpx.Request("POST", "https://api.elevenlabs.io/v1/speech-to-text"),
-    )
-    mock_client = AsyncMock(spec=httpx.AsyncClient)
-    mock_client.post = AsyncMock(return_value=mock_response)
-    mock_client.aclose = AsyncMock()
-    config = ElevenLabsSTTConfig(api_key="k", mode="batch", http_client=mock_client)
-    stt = ElevenLabsSTT(config)
-
-    pcm = generate_pcm_sine(duration_ms=200)
-    events = await collect_stt_events(stt, make_audio_chunks(pcm))
-
-    mock_client.post.assert_called_once()
-    assert events == []
-
-
-@pytest.mark.asyncio
-async def test_elevenlabs_batch_cap_flush_with_empty_transcript_emits_no_final():
-    """A cap-forced mid-stream flush shares the empty-text guard and keeps buffering."""
-    mock_client = _make_mock_http_client("")
-    config = ElevenLabsSTTConfig(
-        api_key="k",
-        mode="batch",
-        max_audio_chunk_bytes=10,
-        max_audio_buffer_bytes=8,
-        http_client=mock_client,
-    )
-    stt = ElevenLabsSTT(config)
-    emitted: list = []
-    original_emit = stt._emit_event
-
-    def _record(event):
-        emitted.append(event)
-        original_emit(event)
-
-    stt._emit_event = _record  # type: ignore[method-assign]
-
-    await stt.start_stream()
-    await stt.send_audio(AudioChunk(data=b"\x00" * 4, format=PCM16_MONO_16K))
-    await stt.send_audio(AudioChunk(data=b"\x00" * 6, format=PCM16_MONO_16K))
-
-    mock_client.post.assert_called_once()
-    assert emitted == []
-    assert len(stt._buffer) == 6
-
-
-@pytest.mark.asyncio
-async def test_elevenlabs_batch_rejects_mid_stream_format_change():
-    from easycat.audio_format import AudioChunk, AudioFormat
-
-    mock_client = _make_mock_http_client("test")
-    config = ElevenLabsSTTConfig(api_key="k", mode="batch", http_client=mock_client)
-    stt = ElevenLabsSTT(config)
-
-    fmt_16k = AudioFormat(sample_rate=16000, channels=1, sample_width=2)
-    fmt_8k = AudioFormat(sample_rate=8000, channels=1, sample_width=2)
-
-    await stt.start_stream()
-    await stt.send_audio(AudioChunk(data=b"\x00\x00" * 160, format=fmt_16k))
-    with pytest.raises(ValueError, match="mid-stream audio format change"):
-        await stt.send_audio(AudioChunk(data=b"\x00\x00" * 160, format=fmt_8k))
-
-
-@pytest.mark.asyncio
-async def test_elevenlabs_batch_rejects_oversized_audio_chunk_before_buffering():
-    config = ElevenLabsSTTConfig(
-        api_key="k",
-        mode="batch",
-        max_audio_chunk_bytes=4,
-        max_audio_buffer_bytes=100,
-        http_client=_make_mock_http_client("test"),
-    )
-    stt = ElevenLabsSTT(config)
-
-    await stt.start_stream()
-    with pytest.raises(ValueError, match="audio chunk exceeds"):
-        await stt.send_audio(AudioChunk(data=b"\x00" * 6, format=PCM16_MONO_16K))
-
-    assert len(stt._buffer) == 0
-
-
-@pytest.mark.asyncio
-async def test_elevenlabs_batch_finalizes_utterance_when_buffer_cap_hit():
-    """A cumulative byte cap finalizes the current utterance, not an error."""
-    mock_client = _make_mock_http_client("partial utterance")
-    config = ElevenLabsSTTConfig(
-        api_key="k",
-        mode="batch",
-        max_audio_chunk_bytes=10,
-        max_audio_buffer_bytes=8,
-        http_client=mock_client,
-    )
-    stt = ElevenLabsSTT(config)
-
-    await stt.start_stream()
-    await stt.send_audio(AudioChunk(data=b"\x00" * 4, format=PCM16_MONO_16K))
-    # Total would be 4 + 6 = 10 > cap of 8: finalize the buffered 4 bytes and
-    # restart with the 6-byte chunk. No exception is raised.
-    await stt.send_audio(AudioChunk(data=b"\x00" * 6, format=PCM16_MONO_16K))
-
-    # The buffered audio so far was transcribed (one request) and the new
-    # chunk now occupies a fresh buffer.
-    mock_client.post.assert_called_once()
-    assert len(stt._buffer) == 6
-
-
-@pytest.mark.asyncio
-async def test_elevenlabs_batch_rejects_nonpositive_byte_rate_for_duration_cap():
-    """A corrupted format must raise a clear error, not divide by zero."""
-    config = ElevenLabsSTTConfig(
-        api_key="k",
-        mode="batch",
-        max_audio_duration_ms=1000,
-        http_client=_make_mock_http_client("test"),
-    )
-    stt = ElevenLabsSTT(config)
-    bad_format = object.__new__(AudioFormat)
-    object.__setattr__(bad_format, "sample_rate", 0)
-    object.__setattr__(bad_format, "channels", 1)
-    object.__setattr__(bad_format, "sample_width", 2)
-    object.__setattr__(bad_format, "encoding", "pcm")
-
-    await stt.start_stream()
-    with pytest.raises(ValueError, match="non-positive byte rate"):
-        await stt.send_audio(AudioChunk(data=b"\x00" * 4, format=bad_format))
-
-    assert len(stt._buffer) == 0
-
-
-@pytest.mark.asyncio
-async def test_elevenlabs_batch_reports_the_detected_language():
-    """``language_code`` is the response field; ``language`` never existed.
-
-    Reading the wrong key silently discarded the detection and fell back to
-    the configured language (gh 1064).
-    """
-    mock_client = _make_mock_http_client("test", language_code="deu")
-    config = ElevenLabsSTTConfig(api_key="k", mode="batch", http_client=mock_client, language="en")
-    stt = ElevenLabsSTT(config)
-
-    pcm = generate_pcm_sine(duration_ms=100)
-    events = await collect_stt_events(stt, make_audio_chunks(pcm))
-
-    assert events[0].language == "deu"
-
-
-@pytest.mark.asyncio
-async def test_elevenlabs_batch_falls_back_to_the_configured_language():
-    """A response without detection keeps the configured language."""
-    mock_client = _make_mock_http_client("test")
-    config = ElevenLabsSTTConfig(api_key="k", mode="batch", http_client=mock_client, language="en")
-    stt = ElevenLabsSTT(config)
-
-    pcm = generate_pcm_sine(duration_ms=100)
-    events = await collect_stt_events(stt, make_audio_chunks(pcm))
-
-    assert events[0].language == "en"
-
-
-@pytest.mark.asyncio
-async def test_elevenlabs_batch_does_not_report_language_probability_as_confidence():
-    """``language_probability`` is detection confidence, not transcription.
-
-    The response has no top-level transcription confidence, so ``confidence``
-    stays unset rather than carrying a number that means something else.
-    """
-    mock_client = _make_mock_http_client("test", language_probability=0.99)
-    config = ElevenLabsSTTConfig(api_key="k", mode="batch", http_client=mock_client)
-    stt = ElevenLabsSTT(config)
-
-    pcm = generate_pcm_sine(duration_ms=100)
-    events = await collect_stt_events(stt, make_audio_chunks(pcm))
-
-    assert events[0].confidence is None
-
-
-@pytest.mark.asyncio
-async def test_elevenlabs_batch_error_handling():
-    error_response = httpx.Response(
-        status_code=401,
-        json={"error": "Unauthorized"},
-        request=httpx.Request("POST", "https://api.elevenlabs.io/v1/speech-to-text"),
-    )
-    mock_client = AsyncMock(spec=httpx.AsyncClient)
-    mock_client.post = AsyncMock(return_value=error_response)
-    mock_client.aclose = AsyncMock()
-
-    config = ElevenLabsSTTConfig(api_key="bad-key", mode="batch", http_client=mock_client)
-    stt = ElevenLabsSTT(config)
-
-    pcm = generate_pcm_sine(duration_ms=100)
-    chunks = make_audio_chunks(pcm)
-
-    await stt.start_stream()
-    for c in chunks:
-        await stt.send_audio(c)
-
-    with pytest.raises(httpx.HTTPStatusError):
-        await stt.end_stream()
-
-
-@pytest.mark.asyncio
-async def test_elevenlabs_batch_retries_on_transient_429(monkeypatch):
-    """A transient 429 is retried and the recovered transcript survives."""
-    # Neutralize the exponential backoff so the 2**0=1s sleep does not run.
-    monkeypatch.setattr(base.asyncio, "sleep", AsyncMock())
-
-    request = httpx.Request("POST", "https://api.elevenlabs.io/v1/speech-to-text")
-    rate_limited = httpx.Response(status_code=429, text="rate limited", request=request)
-    recovered = httpx.Response(status_code=200, json={"text": "recovered"}, request=request)
-
-    mock_client = AsyncMock(spec=httpx.AsyncClient)
-    mock_client.post = AsyncMock(side_effect=[rate_limited, recovered])
-    mock_client.aclose = AsyncMock()
-
-    config = ElevenLabsSTTConfig(api_key="k", mode="batch", http_client=mock_client)
-    stt = ElevenLabsSTT(config)
-
-    pcm = generate_pcm_sine(duration_ms=100)
-    events = await collect_stt_events(stt, make_audio_chunks(pcm))
-
-    finals = [e for e in events if e.type == STTEventType.FINAL]
-    assert len(finals) == 1
-    assert finals[0].text == "recovered"
-    assert mock_client.post.call_count == 2
-
-
-@pytest.mark.asyncio
-async def test_elevenlabs_realtime_promotes_partial_on_final_timeout_via_config_field():
-    """The config field — not just the module constant — drives the wait."""
-    ws = _BlockingWebSocket([])
-
-    async def mock_connect(url, **kwargs):
-        return ws
-
-    config = ElevenLabsSTTConfig(
-        api_key="k",
-        mode="realtime",
-        ws_connect=mock_connect,
-        final_transcript_timeout_s=0.05,
-    )
-    stt = ElevenLabsSTT(config)
-
-    collected: list = []
-    await stt.start_stream()
-
-    async def _collect() -> None:
-        async for event in stt.events():
-            collected.append(event)
-
-    collect_task = asyncio.create_task(_collect())
-    chunk = make_audio_chunks(generate_pcm_sine(duration_ms=100), chunk_duration_ms=100)[0]
-    await stt.send_audio(chunk)
-
-    # A partial arrives, then the commit times out (per the config field) and
-    # promotes the partial to FINAL.
-    stt._handle_json_message(json.loads(_el_transcript("hello wor", is_final=False)))
-    assert await stt._send_commit(wait_for_final=True) is True
-
-    await stt.end_stream()
-    await collect_task
-
-    finals = [e for e in collected if e.type == STTEventType.FINAL]
-    assert len(finals) == 1
-    assert finals[0].text == "hello wor"
-
-
-# ── Mode property ────────────────────────────────────────────────
-
-
-def test_elevenlabs_mode_property():
-    config = ElevenLabsSTTConfig(api_key="k", mode="realtime")
-    stt = ElevenLabsSTT(config)
-    assert stt.mode == "realtime"
-
-    config2 = ElevenLabsSTTConfig(api_key="k", mode="batch")
-    stt2 = ElevenLabsSTT(config2)
-    assert stt2.mode == "batch"
+def test_elevenlabs_version_info_reports_the_websocket_library():
+    from easycat._internal.extras import get_package_version
+
+    stt = ElevenLabsSTT(ElevenLabsSTTConfig(api_key="k"))
+    assert stt.version_info()["sdk_version"] == get_package_version("websockets")
 
 
 # ── Multiple streams ─────────────────────────────────────────────
-
-
-@pytest.mark.asyncio
-async def test_elevenlabs_realtime_reusable():
-    call_count = 0
-
-    async def mock_connect(url, **kwargs):
-        nonlocal call_count
-        call_count += 1
-        return MockWebSocket([_el_transcript(f"stream {call_count}", is_final=True)])
-
-    config = ElevenLabsSTTConfig(api_key="k", mode="realtime", ws_connect=mock_connect)
-    stt = ElevenLabsSTT(config)
-
-    pcm = generate_pcm_sine(duration_ms=100)
-    chunks = make_audio_chunks(pcm)
-
-    events1 = await collect_stt_events(stt, chunks)
-    assert events1[0].text == "stream 1"
-
-    events2 = await collect_stt_events(stt, chunks)
-    assert events2[0].text == "stream 2"
 
 
 # ── Live integration ─────────────────────────────────────────────
@@ -1639,7 +1038,7 @@ async def test_live_elevenlabs_stt_realtime():
     if not api_key:
         pytest.skip("ELEVENLABS_API_KEY not set")
 
-    stt = ElevenLabsSTT(ElevenLabsSTTConfig(api_key=api_key, mode="realtime"))
+    stt = ElevenLabsSTT(ElevenLabsSTTConfig(api_key=api_key))
 
     pcm = generate_pcm_sine(duration_ms=500, sample_rate=16000)
     events = await collect_stt_events(stt, make_audio_chunks(pcm))

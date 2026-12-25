@@ -1,6 +1,6 @@
 # From VoiceApp to EasyConfig to Session
 
-The beginner front door is `VoiceApp(agent=...).run("local")`. This guide is
+The beginner front door is `VoiceApp(agent).run("local")`. This guide is
 the graduation path from that product-level app to explicit `EasyConfig`, then
 to the production `Session` API that both entry points build internally. Move
 down only when you need to choose providers, subscribe to events, drive turns
@@ -17,15 +17,14 @@ from agents import Agent
 
 from easycat import VoiceApp
 
-app = VoiceApp(agent=Agent(name="assistant", instructions="You are a helpful voice assistant."))
+app = VoiceApp(Agent(name="assistant", instructions="You are a helpful voice assistant."))
 app.run("local")
 ```
 
-`VoiceApp` selects the local preset, hides the asyncio entry point, and owns
-signal handling and teardown. It auto-wires OpenAI STT/TTS from
-`OPENAI_API_KEY`. Graduate to `EasyConfig.mic(...)` when you need an explicit
-provider or runtime choice; graduate again to `Session` when you need the live
-object itself.
+`VoiceApp` describes the bot, and `run` hides the asyncio entry point and owns
+signal handling and teardown. OpenAI does the speech to text and the voice, with
+the key in `OPENAI_API_KEY`, until you choose `stt=` and `tts=`. Graduate to
+`Session` when you need the live object itself.
 
 ## 2. Get the session object: `create_session` and the lifecycle
 
@@ -38,7 +37,8 @@ teardown path:
 ```python
 from agents import Agent
 
-from easycat import EasyConfig, STTFinal, create_session
+from easycat.config import EasyConfig, create_session
+from easycat.events import STTFinal
 from easycat.helpers import run_session
 
 agent = Agent(name="Support", instructions="Help customers with account issues.")
@@ -46,7 +46,7 @@ agent = Agent(name="Support", instructions="Help customers with account issues."
 
 def main() -> None:
     session = create_session(EasyConfig.mic(agent=agent))
-    subscription = session.subscribe_event(STTFinal, lambda e: print("You said:", e.text))
+    subscription = session.on(STTFinal, lambda e: print("You said:", e.text))
     try:
         run_session(session)
     finally:
@@ -56,46 +56,38 @@ def main() -> None:
 main()
 ```
 
-If you already own an event loop, use the one public teardown idiom
-directly — `async with session:` starts the session on entry and calls
-`stop(force=True)` on exit:
+If you already own an event loop, `run()` is one conversation from start to
+stop. It returns when the caller leaves, when the bot ends the call, or when
+another task calls `stop()`:
 
 ```python
 async def serve() -> None:
     session = create_session(EasyConfig.mic(agent=agent))
-    async with session:
-        await session.wait_closed()
+    await session.run()
 ```
 
-Outside the context manager, `await session.stop()` is the single public
-teardown verb: the default drains in-flight work gracefully, and
-`stop(force=True)` cancels it first. After a clean stop, the journal and
-debug-bundle export below still work through the preserved read-only
-postmortem view.
+To do something of your own while the session runs, use `async with session:`,
+which starts it on entry and calls `stop(force=True)` on exit. Inside the block,
+`await session.wait_ended()` waits for the end of the conversation.
+
+`await session.stop()` is the single public teardown verb: the default drains
+in-flight work gracefully, and `stop(force=True)` cancels it first. After a
+clean stop, the journal and debug-bundle export below still work through the
+preserved read-only postmortem view.
 
 ## 3. Subscribe to events
 
-`session.subscribe_event(event_type, handler)` attaches a sync or async
+`session.on(event_type, handler)` attaches a sync or async
 handler on the session's `EventBus` and returns a subscription you can
-`unsubscribe()`. The events you will reach for first:
+`unsubscribe()`. A tuple of event types works too. The events you will reach for first:
 
 ```python
-from easycat import AgentFinal, Interruption, STTFinal, TurnEnded, TurnStarted
+from easycat.events import AgentFinal, Interruption, STTFinal, TurnEnded, TurnStarted
 
-session.subscribe_event(STTFinal, lambda e: print("user:", e.text))
-session.subscribe_event(AgentFinal, lambda e: print("bot:", e.text))
-session.subscribe_event(TurnStarted, on_turn_started)  # sync or async handler
-session.subscribe_event(Interruption, on_barge_in)
-```
-
-For agent and tool-call streams there is a one-call helper that registers
-`AgentDelta` / `AgentFinal` / tool-call handlers together:
-
-```python
-registrations = session.subscribe_agent_events(
-    on_delta=lambda e: print(e.text, end="", flush=True),
-    on_final=lambda e: print(),
-)
+session.on(STTFinal, lambda e: print("user:", e.text))
+session.on(AgentFinal, lambda e: print("bot:", e.text))
+session.on(TurnStarted, on_turn_started)  # sync or async handler
+session.on(Interruption, on_barge_in)
 ```
 
 Handlers run on the session's event loop, so keep them fast; offload
@@ -108,7 +100,7 @@ tests, evals, text UIs — create a text session. It runs the same agent
 bridge stack, and `session.send_text(...)` returns the agent's reply:
 
 ```python
-from easycat import create_text_session
+from easycat.config import create_text_session
 
 session = create_text_session(agent=agent, debug="full")
 async with session:
@@ -124,7 +116,9 @@ typed actions on a shared `SessionActions` queue, which the session
 drains after the current turn completes:
 
 ```python
-from easycat import EasyConfig, SessionActions, run
+from easycat import SessionActions
+from easycat.config import EasyConfig
+from easycat.helpers import run
 
 actions = SessionActions()
 # Inside a tool: actions.end_call(reason="user said goodbye")
@@ -163,7 +157,7 @@ Replace `PATH` with the exported bundle (or a journal path), and
 [observability guide](observability.md) covers the debugger UI, metrics,
 and traces on top of the same journal.
 
-## When you need the explicit `SessionConfig` escape hatch
+## When you need to build the providers yourself
 
 Everything above used `EasyConfig`, whose fields take provider
 *descriptors* — shortcut strings like `stt="deepgram/flux"` or config
@@ -171,29 +165,25 @@ dataclasses — that `create_session(...)` resolves and wires for you. The
 bottom rung swaps descriptors for live provider *instances*. Reach for it
 when `EasyConfig` cannot express your wiring: you construct providers
 yourself (custom credentials flow, a provider EasyCat does not ship, a
-test double), or you need raw pipeline fields like a shared `EventBus`,
+test double), or you need raw pipeline fields like your own `EventBus`,
 a custom `TurnManager`, your own journal, or an injected outbound audio
-queue. If you only need to hand-build the providers, use
-`Session.from_providers(...)`; spell out `SessionConfig` only when you
-need every raw field:
+queue. `Session.from_providers(...)` takes them:
 
 ```python
-from easycat import Session, SessionConfig
+from easycat import Session
 
-session = Session(
-    SessionConfig(
-        stt=my_stt,  # live provider instances, not descriptors
-        tts=my_tts,
-        vad=my_vad,
-        transport=my_transport,
-        agent=my_agent,
-        event_bus=shared_bus,
-    )
+session = Session.from_providers(
+    stt=my_stt,  # live provider instances, not descriptors
+    tts=my_tts,
+    vad=my_vad,
+    transport=my_transport,
+    agent=my_agent,
+    event_bus=my_bus,  # one bus per session
 )
 ```
 
 The lifecycle, event, and debug surfaces from sections 2-5 are identical
-from here — `SessionConfig` only changes who constructs the providers.
+from here — only who constructs the providers changes.
 
 ## Where to go next
 
@@ -205,7 +195,3 @@ from here — `SessionConfig` only changes who constructs the providers.
   examples.
 - The [public API contract](public-api.md) lists the stable imports used
   on every rung.
-- For the app-builder route map, run
-  `uv run easycat docs --audience app-builders`, or
-  `uv run easycat docs --audience app-builders --json` when automation
-  needs the same routes.

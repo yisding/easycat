@@ -12,6 +12,7 @@ from typing import Any
 import typer
 from rich.markup import escape
 
+from easycat.bundles.bundle import RunBundle
 from easycat.cli._errors import cli_command
 from easycat.cli._output import (
     emit_command_error,
@@ -28,8 +29,7 @@ from easycat.cli.debug._common import (
     _summarise_bundle,
 )
 from easycat.cli.debug._context_projection import project_context_records
-from easycat.debug.bundle import RunBundle
-from easycat.validation.redaction import (
+from easycat.redaction import (
     REDACTION_VERSION,
     contains_unredacted_sensitive_text,
     redact_text,

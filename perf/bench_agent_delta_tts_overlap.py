@@ -18,16 +18,16 @@ from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
 
-from easycat._turn_context import TurnContext
-from easycat.audio_format import PCM16_MONO_16K, AudioChunk
+from easycat.agents.runner import AgentRunner
+from easycat.audio.format import PCM16_MONO_16K, AudioChunk
 from easycat.cancel import CancelToken
 from easycat.events import AgentDelta, STTEvent, STTEventType, TTSEvent, TTSEventType
-from easycat.integrations.agents._agent_runner import AgentRunner
 from easycat.session._session import Session
 from easycat.session._streaming import _AgentStreamConsumer
-from easycat.session._types import SessionConfig
+from easycat.session._turn_context import TurnContext
+from easycat.session._types import SessionParts
+from easycat.session.turn_manager import TurnTakingConfig
 from easycat.tts.input import TTSInput
-from easycat.turn_manager import TurnManagerConfig
 
 
 class _Transport:
@@ -118,14 +118,14 @@ async def _serial_consume_text_update(self: _AgentStreamConsumer, event: Any) ->
 async def _measure_once(*, handler_ms: float, overlap: bool) -> float:
     tts = _TimedTTS()
     session = Session(
-        SessionConfig(
+        SessionParts(
             transport=_Transport(),
             vad=_VAD(),
             stt=_STT(),
             agent=AgentRunner(_Agent()),
             tts=tts,
             noise_reducer=_NoiseReducer(),
-            turn_manager_config=TurnManagerConfig(end_of_turn_silence_ms=1),
+            turn_taking=TurnTakingConfig(end_of_turn_silence_ms=1),
         )
     )
 

@@ -13,12 +13,10 @@ import pytest
 
 import easycat.transports._webtransport_h3 as h3_module
 import easycat.transports.webtransport as webtransport_module
-from easycat.runtime.scope import RuntimeScope, RuntimeScopeState, RuntimeSupervisor
-from easycat.server.auth import BearerTokenAuth
-from easycat.server.webtransport import (
-    run_webtransport_config_server,
-    serve_webtransport_config_sessions,
-)
+from easycat._internal.auth import BearerTokenAuth
+from easycat._internal.task_scope import RuntimeScope, RuntimeScopeState, RuntimeSupervisor
+from easycat.app import VoiceApp
+from easycat.server import WebTransportServerConfig
 from easycat.transports._webtransport_h3 import (
     _get_protocol_class,
     _preflight_aioquic_backpressure_api,
@@ -245,7 +243,7 @@ class TestWebTransportServerWiring:
         self,
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
-        import easycat.server.auth as auth_module
+        import easycat._internal.auth as auth_module
 
         serve = AsyncMock()
         self._patch_server_start_dependencies(monkeypatch, serve)
@@ -1039,18 +1037,16 @@ class _FakeAcceptedWebTransport:
 
 
 @pytest.mark.asyncio
-async def test_serve_webtransport_config_sessions_manages_session_lifecycle(
+async def test_the_webtransport_server_manages_session_lifecycle(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    import easycat.config as config_module
     import easycat.server.webtransport as webtransport_module
 
-    config = WebTransportTransportConfig(certfile="cert.pem", keyfile="key.pem")
+    config = WebTransportServerConfig(certfile="cert.pem", keyfile="key.pem", port=4444)
     stop_event = asyncio.Event()
     accepted_transport = _FakeAcceptedWebTransport()
     server_started = asyncio.Event()
     sessions: list[_FakeManagedSession] = []
-    configs: list[dict[str, object]] = []
     transports: list[object] = []
 
     class FakeWebTransportServer:
@@ -1060,7 +1056,7 @@ async def test_serve_webtransport_config_sessions_manages_session_lifecycle(
             self.task: asyncio.Task[None] | None = None
 
         async def start(self) -> None:
-            assert self.config is config
+            assert (self.config.certfile, self.config.port) == ("cert.pem", 4444)
             self.task = asyncio.create_task(self.handler(accepted_transport))
             server_started.set()
 
@@ -1069,34 +1065,22 @@ async def test_serve_webtransport_config_sessions_manages_session_lifecycle(
             if self.task is not None:
                 await asyncio.wait_for(self.task, timeout=1)
 
-    def create_session(config: dict[str, object]) -> _FakeManagedSession:
-        configs.append(config)
+    def per_session(_app: VoiceApp, transport: object) -> _FakeManagedSession:
+        transports.append(transport)
         session = _FakeManagedSession()
         sessions.append(session)
         return session
 
-    def config_factory(transport: object) -> dict[str, object]:
-        transports.append(transport)
-        return {"transport": transport, "agent": object()}
-
     monkeypatch.setattr(webtransport_module, "WebTransportServer", FakeWebTransportServer)
-    monkeypatch.setattr(config_module, "create_session", create_session)
 
     task = asyncio.create_task(
-        serve_webtransport_config_sessions(
-            config_factory,
-            config,
-            stop_event=stop_event,
-            runtime_feedback=False,
-            announce=False,
+        webtransport_module.serve(
+            VoiceApp(agent=None), config, per_session=per_session, stop=stop_event
         )
     )
     try:
         await asyncio.wait_for(server_started.wait(), timeout=1)
         assert transports == [accepted_transport]
-        assert len(configs) == 1
-        assert configs[0]["transport"] is accepted_transport
-        assert "agent" in configs[0]
         await asyncio.wait_for(sessions[0].started.wait(), timeout=1)
         stop_event.set()
         await asyncio.wait_for(task, timeout=1)
@@ -1112,8 +1096,8 @@ async def test_serve_webtransport_config_sessions_manages_session_lifecycle(
 async def test_webtransport_shutdown_surfaces_failed_session_report(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
+    from easycat.server.session_manager import SessionStopFailure, SessionStopReport
     from easycat.server.webtransport import _shutdown_webtransport_sessions
-    from easycat.session_manager import SessionStopFailure, SessionStopReport
 
     report = SessionStopReport(
         attempted_keys=(7,),
@@ -1138,52 +1122,6 @@ async def test_webtransport_shutdown_surfaces_failed_session_report(
     assert "webtransport teardown failed" in caplog.text
     server.stop.assert_awaited_once()
     manager.stop_all.assert_awaited_once()
-
-
-def test_run_webtransport_config_server_delegates_to_async_helper(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    import easycat.server.webtransport as webtransport_module
-
-    config = WebTransportTransportConfig(certfile="cert.pem", keyfile="key.pem")
-    calls: list[dict[str, object]] = []
-
-    def config_factory(transport: object) -> object:
-        return {"transport": transport}
-
-    async def fake_serve(
-        factory: object,
-        cfg: WebTransportTransportConfig,
-        *,
-        runtime_feedback: bool,
-        announce: bool,
-    ) -> None:
-        calls.append(
-            {
-                "factory": factory,
-                "config": cfg,
-                "runtime_feedback": runtime_feedback,
-                "announce": announce,
-            }
-        )
-
-    monkeypatch.setattr(webtransport_module, "serve_webtransport_config_sessions", fake_serve)
-
-    run_webtransport_config_server(
-        config_factory,
-        config,
-        runtime_feedback=False,
-        announce=False,
-    )
-
-    assert calls == [
-        {
-            "factory": config_factory,
-            "config": config,
-            "runtime_feedback": False,
-            "announce": False,
-        }
-    ]
 
 
 @pytest.mark.skipif(

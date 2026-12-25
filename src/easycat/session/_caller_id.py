@@ -21,11 +21,8 @@ from __future__ import annotations
 
 import re
 
-from easycat.session._types import (
-    CallerIdExposure,
-    CallIdentity,
-    _validate_caller_id_exposure,
-)
+from easycat.session._types import CallerIdExposure, _validate_caller_id_exposure
+from easycat.telephony.call_identity import CallIdentity
 
 _SYSTEM_PHONE_RE = re.compile(r"^\+?[0-9]{3,15}$")
 # Disallow "." and "," (and cap the length) so an attacker-controlled
@@ -98,9 +95,9 @@ class CallerIdState:
     def private_identity(self) -> CallIdentity | None:
         """The raw identity regardless of exposure.
 
-        Internal telephony policy (Twilio identity merge in ``easycat.config``,
-        DNC) reads this so ``"off"`` exposure still feeds DNC state without
-        leaking the number to tools or the LLM.
+        Internal telephony policy (merging what a phone transport reports, DNC)
+        reads this so ``"off"`` exposure still feeds DNC state without leaking the
+        number to tools or the LLM.
         """
         return self._identity
 

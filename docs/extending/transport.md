@@ -26,7 +26,7 @@ This surface is part of the documented public API — see the
 | `receive_audio() -> AsyncIterator[AudioChunk]` | Yield captured audio until end-of-stream. |
 | `async send_audio(chunk) -> bool` | Deliver bot audio; `False` means silently dropped. |
 | `async clear_audio()` | Optional: drop buffered outbound audio on barge-in. |
-| `version_info() -> dict[str, str]` | `provider` / `model` / `api_version` / `sdk_version` for the journal. |
+| `version_info() -> dict[str, str]` | Optional: `provider` / `model` / `api_version` / `sdk_version` for the journal. Without it, the journal shows the class name. |
 
 Optional capability attributes the wiring inspects with `getattr`:
 `audio_format` (the transport's PCM contract), `preferred_tts_output_format`,
@@ -73,9 +73,6 @@ class MemoryTransport(AudioQueueMixin):
 
     async def clear_audio(self) -> None:
         self.sent.clear()  # nothing buffered downstream; drop what we hold
-
-    def version_info(self) -> dict[str, str]:
-        return {"provider": "memory", "model": "none", "api_version": "v1", "sdk_version": "none"}
 ```
 
 `receive_audio()`, `is_connected`, and `wait_for_client()` come from the
@@ -91,7 +88,7 @@ For a transport that hosts its own WebSocket server, subclass
 ## Injecting it
 
 ```python
-from easycat import EasyConfig, create_session
+from easycat.config import EasyConfig, create_session
 
 session = create_session(EasyConfig(transport=MemoryTransport(), agent=my_agent))
 ```
@@ -117,7 +114,7 @@ custom events should copy the bound ID into their `session_id` field too.
 ## Verifying conformance
 
 ```python
-from easycat.audio_format import PCM16_MONO_16K, AudioChunk
+from easycat.audio import PCM16_MONO_16K, AudioChunk
 from easycat.testing import TransportContractSuite
 
 
@@ -167,7 +164,7 @@ lives in [`tests/contracts/test_transport_contracts.py`](../../tests/contracts/t
 A barge-in `clear_audio()` during the burst would cut the key sequence on the
 far end, so a transport that buffers audio far away (such as a telephony
 media stream) can implement the optional `ProtectedPlayback` protocol from
-`easycat.runtime.capabilities`. The router detects it with
+`easycat.providers`. The router detects it with
 `protected_playback(transport)`, which checks that all four hooks are
 callable:
 

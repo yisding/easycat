@@ -5,7 +5,7 @@ from typing import Any
 
 import pytest
 
-from easycat.runtime.records import JournalRecordKind
+from easycat.journal.records import JournalRecordKind
 from easycat.session._warmup import AudioResamplingWarmup, WarmupRunner
 
 
@@ -76,7 +76,7 @@ class _BlockingWarmup:
 
 
 @pytest.mark.asyncio
-async def test_audio_resampling_warmup_resolves_backend_off_event_loop(
+async def test_audio_resampling_warmup_loads_resampler_off_event_loop(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     import threading
@@ -84,11 +84,10 @@ async def test_audio_resampling_warmup_resolves_backend_off_event_loop(
     event_loop_thread = threading.get_ident()
     worker_threads: list[int] = []
 
-    def resolve() -> str:
+    def load() -> None:
         worker_threads.append(threading.get_ident())
-        return "soxr"
 
-    monkeypatch.setattr("easycat.session._warmup.resample_backend", resolve)
+    monkeypatch.setattr("easycat.session._warmup.load_resampler", load)
 
     await AudioResamplingWarmup().warmup()
 

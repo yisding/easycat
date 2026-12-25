@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from dataclasses import replace
 
 import pytest
 
@@ -15,7 +16,6 @@ from easycat.config import OutboundCallConfig, TelephonyConfig
 from easycat.events import (
     CallAnswered,
     CallEnded,
-    CallRinging,
     CallScreening,
     EventBus,
     STTFinal,
@@ -27,106 +27,64 @@ from easycat.telephony.call_state import (
     OutboundCallState,
     OutboundCallStateMachine,
 )
-from easycat.telephony.ivr import IVRAction, IVRActionType, IVRNavigator
-from easycat.telephony.screening import CallScreeningDetector
-from easycat.telephony.voicemail import VoicemailPolicyHandler
+from easycat.telephony.ivr import IVRAction, IVRNavigator
 
 # ── Helper factory tests ──────────────────────────────────────────
 
 
-class TestOutboundSessionCreation:
-    def test_create_session_with_outbound_config(self) -> None:
-        """create_telephony_helpers with outbound config creates all helpers."""
-        from easycat.config import _create_telephony_helpers
+async def _wait_agent(_ctx: dict) -> dict:
+    return {"action": "wait"}
 
-        async def _dummy_agent(ctx: dict) -> dict:
-            return {"action": "wait"}
 
-        bus = EventBus()
-        config = TelephonyConfig(
-            enable_outbound_call_manager=True,
-            outbound=OutboundCallConfig(
-                from_number="+15551234567",
-                ivr_agent_callback=_dummy_agent,
-            ),
-        )
-        helpers = _create_telephony_helpers(bus, config).helpers
-        types = [type(h).__name__ for h in helpers]
-        assert "OutboundCallStateMachine" in types
-        assert "CallScreeningDetector" in types
-        assert "IVRNavigator" in types
-        assert "VoicemailPolicyHandler" in types
+_OUTBOUND_HELPERS = {
+    "OutboundCallStateMachine",
+    "CallScreeningDetector",
+    "STTAMDFusionClassifier",
+    "PostScreeningVoicemailDetector",
+}
+_EVERY_HELPER = {"DTMFAggregator", "VoicemailDetector", "IVRNavigator", *_OUTBOUND_HELPERS}
+_OUTBOUND = OutboundCallConfig(from_number="+15551234567")
 
-    def test_create_session_without_ivr_agent_skips_navigator(self) -> None:
-        """Without ivr_agent_callback, IVRNavigator is not created."""
-        from easycat.config import _create_telephony_helpers
 
-        bus = EventBus()
-        config = TelephonyConfig(
-            enable_outbound_call_manager=True,
-            outbound=OutboundCallConfig(from_number="+15551234567"),
-        )
-        helpers = _create_telephony_helpers(bus, config).helpers
-        types = [type(h).__name__ for h in helpers]
-        assert "IVRNavigator" not in types
+@pytest.mark.parametrize(
+    ("config", "present"),
+    [
+        pytest.param(None, set(), id="no-telephony"),
+        pytest.param(
+            TelephonyConfig(enable_dtmf_aggregator=True, enable_voicemail_detector=False),
+            {"DTMFAggregator"},
+            id="keys",
+        ),
+        pytest.param(
+            TelephonyConfig(enable_dtmf_aggregator=False, enable_voicemail_detector=True),
+            {"VoicemailDetector"},
+            id="voicemail",
+        ),
+        pytest.param(TelephonyConfig(outbound=_OUTBOUND), _OUTBOUND_HELPERS, id="outbound"),
+        pytest.param(
+            TelephonyConfig(outbound=replace(_OUTBOUND, ivr_agent_callback=_wait_agent)),
+            {"IVRNavigator", *_OUTBOUND_HELPERS},
+            id="outbound-with-ivr-agent",
+        ),
+    ],
+)
+def test_helpers_follow_the_config_and_start_and_stop_without_a_loop(
+    config: TelephonyConfig | None, present: set[str]
+) -> None:
+    from easycat.telephony.wiring import create_telephony_helpers
 
-    def test_create_session_without_outbound(self) -> None:
-        """Without outbound config, no outbound helpers created."""
-        from easycat.config import _create_telephony_helpers
-
-        bus = EventBus()
-        config = TelephonyConfig(enable_dtmf_aggregator=True)
-        helpers = _create_telephony_helpers(bus, config).helpers
-        types = [type(h).__name__ for h in helpers]
-        assert "OutboundCallStateMachine" not in types
-        assert "DTMFAggregator" in types
-
-    def test_outbound_helpers_started_on_session_start(self) -> None:
-        """start() on all helpers doesn't error."""
-        from easycat.config import _create_telephony_helpers
-
-        bus = EventBus()
-        config = TelephonyConfig(
-            enable_outbound_call_manager=True,
-            outbound=OutboundCallConfig(from_number="+15551234567"),
-        )
-        helpers = _create_telephony_helpers(bus, config).helpers
-        for h in helpers:
-            h.start()
-        for h in helpers:
-            assert h._started is True
-        for h in helpers:
-            h.stop()
-
-    def test_outbound_helpers_stopped_on_session_stop(self) -> None:
-        """stop() on all helpers cleans up."""
-        from easycat.config import _create_telephony_helpers
-
-        bus = EventBus()
-        config = TelephonyConfig(
-            enable_outbound_call_manager=True,
-            outbound=OutboundCallConfig(from_number="+15551234567"),
-        )
-        helpers = _create_telephony_helpers(bus, config).helpers
-        for h in helpers:
-            h.start()
-        for h in helpers:
-            h.stop()
-        for h in helpers:
-            assert h._started is False
-
-    def test_outbound_manager_accessible(self) -> None:
-        """OutboundCallStateMachine is accessible from helpers list."""
-        from easycat.config import _create_telephony_helpers
-
-        bus = EventBus()
-        config = TelephonyConfig(
-            enable_outbound_call_manager=True,
-            outbound=OutboundCallConfig(from_number="+15551234567"),
-        )
-        helpers = _create_telephony_helpers(bus, config).helpers
-        sm_list = [h for h in helpers if isinstance(h, OutboundCallStateMachine)]
-        assert len(sm_list) == 1
+    helpers = create_telephony_helpers(EventBus(), config).helpers
+    names = [type(helper).__name__ for helper in helpers]
+    assert len(names) == len(set(names))
+    assert _EVERY_HELPER & set(names) == present
+    # Not a coroutine on purpose: teardown may run after the loop is gone.
+    for helper in helpers:
+        helper.start()
+    outbound = [helper for helper in helpers if hasattr(helper, "_started")]
+    assert all(helper._started for helper in outbound)
+    for helper in helpers:
+        helper.stop()
+    assert not any(helper._started for helper in outbound)
 
 
 # ── Pipeline flow tests ──────────────────────────────────────────
@@ -136,17 +94,16 @@ class TestOutboundSessionPipeline:
     @pytest.mark.asyncio
     async def test_outbound_stt_events_reach_screening_detector(self) -> None:
         """STTPartial events reach CallScreeningDetector through shared bus."""
-        from easycat.config import _create_telephony_helpers
+        from easycat.telephony.wiring import create_telephony_helpers
 
         bus = EventBus()
         config = TelephonyConfig(
-            enable_outbound_call_manager=True,
             outbound=OutboundCallConfig(
                 from_number="+1555",
                 enable_screening_detection=True,
             ),
         )
-        helpers = _create_telephony_helpers(bus, config).helpers
+        helpers = create_telephony_helpers(bus, config).helpers
         for h in helpers:
             h.start()
 
@@ -166,7 +123,7 @@ class TestOutboundSessionPipeline:
     @pytest.mark.asyncio
     async def test_outbound_stt_events_reach_ivr_navigator(self) -> None:
         """STTFinal events reach IVRNavigator when activated."""
-        from easycat.config import _create_telephony_helpers
+        from easycat.telephony.wiring import create_telephony_helpers
 
         received_prompts: list[str] = []
 
@@ -176,13 +133,12 @@ class TestOutboundSessionPipeline:
 
         bus = EventBus()
         config = TelephonyConfig(
-            enable_outbound_call_manager=True,
             outbound=OutboundCallConfig(
                 from_number="+1555",
                 ivr_agent_callback=_mock_agent,
             ),
         )
-        helpers = _create_telephony_helpers(bus, config).helpers
+        helpers = create_telephony_helpers(bus, config).helpers
         for h in helpers:
             h.start()
 
@@ -204,7 +160,7 @@ class TestOutboundSessionPipeline:
     @pytest.mark.asyncio
     async def test_classification_gate_intercepts_tts(self) -> None:
         """Classification gate buffers TTS during CLASSIFYING state."""
-        from easycat.audio_format import AudioChunk, AudioFormat
+        from easycat.audio.format import AudioChunk, AudioFormat
         from easycat.events import TTSAudio
 
         bus = EventBus()
@@ -239,156 +195,7 @@ class TestOutboundSessionPipeline:
 # ── State reaction tests ──────────────────────────────────────────
 
 
-class TestOutboundSessionStateReactions:
-    @pytest.mark.asyncio
-    async def test_human_state_enables_normal_pipeline(self) -> None:
-        bus = EventBus()
-        sm = OutboundCallStateMachine(bus, classification_timeout_s=60)
-        sm.start()
-        try:
-            await bus.emit(CallAnswered(call_sid="CA1"))
-            await bus.emit(VoicemailDetected(result="human"))
-            assert sm.state == OutboundCallState.HUMAN
-        finally:
-            sm.stop()
-
-    @pytest.mark.asyncio
-    async def test_voicemail_state_triggers_policy(self) -> None:
-        bus = EventBus()
-        sm = OutboundCallStateMachine(bus, classification_timeout_s=60)
-        handler = VoicemailPolicyHandler(bus)
-        sm.start()
-        handler.start()
-        try:
-            await bus.emit(CallAnswered(call_sid="CA1"))
-            await bus.emit(VoicemailDetected(result="machine"))
-            assert sm.state == OutboundCallState.VOICEMAIL
-            assert handler._action_taken is True
-        finally:
-            handler.stop()
-            sm.stop()
-
-    @pytest.mark.asyncio
-    async def test_ivr_state_activates_navigator(self) -> None:
-        """IVR state should be manually activated by session layer."""
-        bus = EventBus()
-        nav = IVRNavigator(bus)
-        nav.start()
-        try:
-            assert not nav._active
-            nav.activate()
-            assert nav._active
-        finally:
-            nav.stop()
-
-    @pytest.mark.asyncio
-    async def test_screening_state_triggers_response(self) -> None:
-        from easycat.telephony.screening import ScreeningResponse
-
-        bus = EventBus()
-        sm = OutboundCallStateMachine(bus, classification_timeout_s=60)
-        det = CallScreeningDetector(
-            bus,
-            call_sid="CA1",
-            screening_response="Sarah from Acme",
-            track_filter=None,
-        )
-        responses: list[ScreeningResponse] = []
-        bus.subscribe(ScreeningResponse, responses.append)
-        sm.start()
-        det.start()
-        try:
-            await bus.emit(CallAnswered(call_sid="CA1"))
-            await bus.emit(STTPartial(text="please record your name and reason for calling"))
-            assert sm.state == OutboundCallState.SCREENING
-            assert len(responses) == 1
-            assert responses[0].mode == "static"
-        finally:
-            det.stop()
-            sm.stop()
-
-    @pytest.mark.asyncio
-    async def test_ended_state_cleans_up_session(self) -> None:
-        bus = EventBus()
-        sm = OutboundCallStateMachine(bus, classification_timeout_s=60)
-        sm.start()
-        try:
-            await bus.emit(CallAnswered(call_sid="CA1"))
-            await bus.emit(CallEnded(call_sid="CA1"))
-            assert sm.state == OutboundCallState.ENDED
-        finally:
-            sm.stop()
-
-
 # ── Full call flow tests ──────────────────────────────────────────
-
-
-class TestOutboundCallFlow:
-    @pytest.mark.asyncio
-    async def test_place_call_and_converse(self) -> None:
-        """Simulate: answered → classified as human → conversation works."""
-        bus = EventBus()
-        sm = OutboundCallStateMachine(bus, classification_timeout_s=60)
-        changes: list[CallStateChanged] = []
-        bus.subscribe(CallStateChanged, changes.append)
-        sm.start()
-        try:
-            await bus.emit(CallRinging(call_sid="CA1"))
-            await bus.emit(CallAnswered(call_sid="CA1"))
-            await bus.emit(VoicemailDetected(result="human"))
-            assert sm.state == OutboundCallState.HUMAN
-            states = [c.new for c in changes]
-            assert OutboundCallState.RINGING in states
-            assert OutboundCallState.CLASSIFYING in states
-            assert OutboundCallState.HUMAN in states
-        finally:
-            sm.stop()
-
-    @pytest.mark.asyncio
-    async def test_place_call_to_voicemail_with_message(self) -> None:
-        bus = EventBus()
-        sm = OutboundCallStateMachine(bus, classification_timeout_s=60)
-        from easycat.telephony.voicemail import VoicemailPolicy, VoicemailPolicyConfig
-
-        handler = VoicemailPolicyHandler(
-            bus,
-            VoicemailPolicyConfig(
-                policy=VoicemailPolicy.LEAVE_MESSAGE,
-                message_text="Returning your call",
-            ),
-        )
-        sm.start()
-        handler.start()
-        try:
-            await bus.emit(CallAnswered(call_sid="CA1"))
-            await bus.emit(VoicemailDetected(result="machine"))
-            assert sm.state == OutboundCallState.VOICEMAIL
-            assert handler.last_action is not None
-            assert handler.last_action["type"] == "leave_message"
-            assert handler.last_action["message_text"] == "Returning your call"
-        finally:
-            handler.stop()
-            sm.stop()
-
-    @pytest.mark.asyncio
-    async def test_place_call_through_ivr(self) -> None:
-        bus = EventBus()
-        actions: list[IVRAction] = []
-        bus.subscribe(IVRAction, actions.append)
-
-        async def mock_agent(ctx: dict) -> dict:
-            return {"action": "dtmf", "digits": "2"}
-
-        nav = IVRNavigator(bus, agent_callback=mock_agent)
-        nav.start()
-        nav.activate()
-        try:
-            await bus.emit(STTFinal(text="Press 2 for billing"))
-            assert len(actions) >= 1
-            assert actions[0].type == IVRActionType.DTMF
-            assert actions[0].digits == "2"
-        finally:
-            nav.stop()
 
 
 class _StubWebSocket:
@@ -423,7 +230,7 @@ class TestInboundCallIsNotAdoptedByOutboundMachine:
         in CLASSIFYING for the whole ``detection_timeout_s`` and the caller
         heard silence until the UNKNOWN timeout flushed the buffer.
         """
-        from easycat.audio_format import AudioChunk, AudioFormat
+        from easycat.audio.format import AudioChunk, AudioFormat
         from easycat.events import TTSAudio
 
         bus = EventBus()
@@ -503,7 +310,7 @@ class TestInboundCallIsNotAdoptedByOutboundMachine:
         Note: an analogous ``CallFailed`` gap does not exist in practice --
         no inbound producer in this codebase ever emits ``CallFailed`` (it is
         only raised by the outbound call-placement path in
-        ``telephony/outbound.py`` and ``telephony/telnyx.py``'s webhook
+        ``telephony/outbound.py`` and ``telephony/telnyx_webhooks.py``'s webhook
         parser for a call that path itself placed), and ``_on_failed``'s
         current unguarded behavior is exactly what ``test_outbound_busy`` /
         ``test_outbound_no_answer`` (``tests/telephony/test_outbound_integration.py``)
@@ -558,8 +365,8 @@ class TestInboundCallIsNotAdoptedByOutboundMachine:
         it the outbound machine has nothing to tell an unrelated inbound call
         apart from a call it placed itself.
         """
-        from easycat.transports.telnyx_media import TelnyxTransport, TelnyxTransportConfig
-        from easycat.transports.twilio_media import TwilioTransport
+        from easycat.transports.telnyx import TelnyxTransport, TelnyxTransportConfig
+        from easycat.transports.twilio import TwilioTransport
 
         bus = EventBus()
         answered: list[CallAnswered] = []

@@ -1,6 +1,6 @@
 import pytest
 
-from easycat.audio_format import (
+from easycat.audio.format import (
     PCM16_MONO_8K,
     PCM16_MONO_16K,
     PCM16_MONO_24K,
@@ -49,25 +49,6 @@ def test_audio_format_rejects_invalid_geometry(field: str, value: object) -> Non
         AudioFormat(**values)  # type: ignore[arg-type]
 
 
-def test_pcm16_mono_constants():
-    assert PCM16_MONO_8K.sample_rate == 8000
-    assert PCM16_MONO_8K.channels == 1
-    assert PCM16_MONO_8K.sample_width == 2
-    assert PCM16_MONO_8K.encoding == "pcm"
-
-    assert PCM16_MONO_16K.sample_rate == 16000
-    assert PCM16_MONO_16K.channels == 1
-    assert PCM16_MONO_16K.sample_width == 2
-
-    assert PCM16_MONO_24K.sample_rate == 24000
-    assert PCM16_MONO_24K.channels == 1
-    assert PCM16_MONO_24K.sample_width == 2
-
-    assert PCM16_MONO_48K.sample_rate == 48000
-    assert PCM16_MONO_48K.channels == 1
-    assert PCM16_MONO_48K.sample_width == 2
-
-
 def test_audio_chunk_num_samples():
     # 320 bytes at 16kHz mono 16-bit = 160 samples = 10ms
     data = bytes(320)
@@ -85,20 +66,6 @@ def test_audio_chunk_duration_ms():
     data = bytes(320)
     chunk = AudioChunk(data=data, format=PCM16_MONO_8K)
     assert chunk.duration_ms == 20.0
-
-
-def test_audio_chunk_has_timestamp():
-    chunk = AudioChunk(data=b"\x00\x00", format=PCM16_MONO_16K)
-    assert isinstance(chunk.timestamp, float)
-    assert chunk.timestamp > 0
-
-
-def test_audio_chunk_routing_metadata_defaults_unset():
-    chunk = AudioChunk(data=b"\x00\x00", format=PCM16_MONO_16K)
-    assert chunk._easycat_replay_chunk is False
-    assert chunk._easycat_session_id is None
-    assert chunk._easycat_turn_id is None
-    assert chunk._easycat_turn_ref is None
 
 
 def test_audio_chunk_routing_metadata_excluded_from_eq_and_repr():

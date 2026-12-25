@@ -8,21 +8,19 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from easycat._turn_context import TurnContext
+from easycat.agents.base import AgentBridgeEvent, AgentRecorder, AgentTurnInput
+from easycat.agents.runner import AgentRunner
 from easycat.cancel import CancelToken
 from easycat.events import (
     AgentFinal,
     BotStoppedSpeaking,
 )
-from easycat.integrations.agents._agent_runner import AgentRunner
-from easycat.integrations.agents.base import AgentBridgeEvent, AgentRecorder, AgentTurnInput
-from easycat.runtime import InMemoryRingBuffer
+from easycat.journal import InMemoryRingBuffer
 from easycat.session._session import Session
-from easycat.session._types import SessionConfig
-from easycat.session.text import (
-    has_unclosed_markdown_delimiters,
-)
-from easycat.strip_markdown import strip_markdown
+from easycat.session._turn_context import TurnContext
+from easycat.session._types import SessionParts
+from easycat.text.markdown import strip_markdown
+from easycat.text.open_markdown import has_unclosed_markdown_delimiters
 from tests._bridge_helpers import _TestBridgeBase
 from tests.session._session_streaming_helpers import (
     _FAST_TURN,
@@ -96,14 +94,14 @@ async def test_streaming_strip_markdown_tts_receives_clean_text():
 
     tts = FakeTTS()
     transport = FakeTransport(chunks=[_chunk(), _chunk()])
-    config = SessionConfig(
+    config = SessionParts(
         transport=transport,
         vad=FakeVAD(),
         stt=FakeSTT(transcript="help"),
         agent=MarkdownStreamingAgent(),
         tts=tts,
         noise_reducer=FakeNoiseReducer(),
-        turn_manager_config=_FAST_TURN,
+        turn_taking=_FAST_TURN,
         strip_markdown=True,
     )
     session = Session(config)
@@ -153,7 +151,7 @@ async def test_streaming_strip_markdown_writes_journal_record():
 
     journal = InMemoryRingBuffer()
     session = Session(
-        SessionConfig(
+        SessionParts(
             transport=FakeTransport(),
             vad=FakeVAD(),
             stt=FakeSTT(transcript="help"),
@@ -161,7 +159,7 @@ async def test_streaming_strip_markdown_writes_journal_record():
             tts=FakeTTS(),
             noise_reducer=FakeNoiseReducer(),
             enable_noise_reduction=False,
-            turn_manager_config=_FAST_TURN,
+            turn_taking=_FAST_TURN,
             strip_markdown=True,
             journal=journal,
         )
@@ -218,14 +216,14 @@ async def test_streaming_strip_markdown_normalizes_short_code_spans_for_tts():
 
     tts = FakeTTS()
     transport = FakeTransport(chunks=[_chunk(), _chunk()])
-    config = SessionConfig(
+    config = SessionParts(
         transport=transport,
         vad=FakeVAD(),
         stt=FakeSTT(transcript="help"),
         agent=CodeStreamingAgent(),
         tts=tts,
         noise_reducer=FakeNoiseReducer(),
-        turn_manager_config=_FAST_TURN,
+        turn_taking=_FAST_TURN,
         strip_markdown=True,
     )
     session = Session(config)
@@ -271,14 +269,14 @@ async def test_streaming_strip_markdown_preserves_chunk_boundary_spaces():
 
     tts = FakeTTS()
     transport = FakeTransport(chunks=[_chunk(), _chunk()])
-    config = SessionConfig(
+    config = SessionParts(
         transport=transport,
         vad=FakeVAD(),
         stt=FakeSTT(transcript="test"),
         agent=BoundarySpaceAgent(),
         tts=tts,
         noise_reducer=FakeNoiseReducer(),
-        turn_manager_config=_FAST_TURN,
+        turn_taking=_FAST_TURN,
         strip_markdown=True,
     )
     session = Session(config)
@@ -316,14 +314,14 @@ async def test_streaming_strip_markdown_cross_sentence_bold():
 
     tts = FakeTTS()
     transport = FakeTransport(chunks=[_chunk(), _chunk()])
-    config = SessionConfig(
+    config = SessionParts(
         transport=transport,
         vad=FakeVAD(),
         stt=FakeSTT(transcript="test"),
         agent=CrossSentenceBoldAgent(),
         tts=tts,
         noise_reducer=FakeNoiseReducer(),
-        turn_manager_config=_FAST_TURN,
+        turn_taking=_FAST_TURN,
         strip_markdown=True,
     )
     session = Session(config)
@@ -373,14 +371,14 @@ async def test_streaming_strip_markdown_unclosed_bold_multiple_sentences():
 
     tts = FakeTTS()
     transport = FakeTransport(chunks=[_chunk(), _chunk()])
-    config = SessionConfig(
+    config = SessionParts(
         transport=transport,
         vad=FakeVAD(),
         stt=FakeSTT(transcript="test"),
         agent=UnclosedBoldAgent(),
         tts=tts,
         noise_reducer=FakeNoiseReducer(),
-        turn_manager_config=_FAST_TURN,
+        turn_taking=_FAST_TURN,
         strip_markdown=True,
     )
     session = Session(config)
@@ -424,14 +422,14 @@ async def test_streaming_strip_markdown_unclosed_italic_multiple_sentences():
 
     tts = FakeTTS()
     transport = FakeTransport(chunks=[_chunk(), _chunk()])
-    config = SessionConfig(
+    config = SessionParts(
         transport=transport,
         vad=FakeVAD(),
         stt=FakeSTT(transcript="test"),
         agent=UnclosedItalicAgent(),
         tts=tts,
         noise_reducer=FakeNoiseReducer(),
-        turn_manager_config=_FAST_TURN,
+        turn_taking=_FAST_TURN,
         strip_markdown=True,
     )
     session = Session(config)
@@ -478,14 +476,14 @@ async def test_streaming_strip_markdown_unclosed_link_multiple_sentences():
 
     tts = FakeTTS()
     transport = FakeTransport(chunks=[_chunk(), _chunk()])
-    config = SessionConfig(
+    config = SessionParts(
         transport=transport,
         vad=FakeVAD(),
         stt=FakeSTT(transcript="test"),
         agent=UnclosedLinkAgent(),
         tts=tts,
         noise_reducer=FakeNoiseReducer(),
-        turn_manager_config=_FAST_TURN,
+        turn_taking=_FAST_TURN,
         strip_markdown=True,
     )
     session = Session(config)
@@ -529,14 +527,14 @@ async def test_streaming_strip_markdown_flushes_tail_without_sentence_boundary()
 
     tts = FakeTTS()
     session = Session(
-        SessionConfig(
+        SessionParts(
             transport=FakeTransport(chunks=[_chunk(), _chunk()]),
             vad=FakeVAD(),
             stt=FakeSTT(transcript="test"),
             agent=TailOnlyMarkdownAgent(),
             tts=tts,
             noise_reducer=FakeNoiseReducer(),
-            turn_manager_config=_FAST_TURN,
+            turn_taking=_FAST_TURN,
             strip_markdown=True,
         )
     )
@@ -584,14 +582,14 @@ async def test_streaming_strip_markdown_failed_turn_does_not_rewrite_prior_histo
 
     runner = AgentRunner(FlakyMarkdownAgent())
     session = Session(
-        SessionConfig(
+        SessionParts(
             transport=FakeTransport(),
             vad=FakeVAD(),
             stt=FakeSTT(transcript="ignored"),
             agent=runner,
             tts=FakeTTS(),
             noise_reducer=FakeNoiseReducer(),
-            turn_manager_config=_FAST_TURN,
+            turn_taking=_FAST_TURN,
             strip_markdown=True,
         )
     )
@@ -631,14 +629,14 @@ async def _stream_markdown_deltas(deltas: list[str]) -> list[str]:
 
     tts = FakeTTS()
     session = Session(
-        SessionConfig(
+        SessionParts(
             transport=FakeTransport(chunks=[_chunk(), _chunk()]),
             vad=FakeVAD(),
             stt=FakeSTT(transcript="test"),
             agent=DeltaAgent(),
             tts=tts,
             noise_reducer=FakeNoiseReducer(),
-            turn_manager_config=_FAST_TURN,
+            turn_taking=_FAST_TURN,
             strip_markdown=True,
         )
     )
@@ -704,7 +702,7 @@ def test_literal_double_delimiters_do_not_hold_markdown_window_open(sentence: st
 
 @pytest.mark.parametrize("sentence", _LITERAL_DELIMITER_SENTENCES)
 async def test_literal_double_delimiters_do_not_stall_streaming_tts(sentence: str) -> None:
-    from easycat.integrations.agents.base import AgentBridgeEvent
+    from easycat.agents.base import AgentBridgeEvent
     from easycat.session._streaming import consume_agent_stream
     from easycat.tts.input import TTSInput
 

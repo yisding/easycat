@@ -8,9 +8,9 @@ import asyncio
 
 from easycat.debugger._sources import _session_source
 from easycat.debugger.server import _bundle_source, _make_app
-from easycat.runtime import InMemoryRingBuffer
-from easycat.runtime.artifacts import InMemoryArtifactStore
-from easycat.runtime.records import JournalRecordKind
+from easycat.journal import InMemoryRingBuffer
+from easycat.journal.artifacts import InMemoryArtifactStore
+from easycat.journal.records import JournalRecordKind
 
 from ._server_helpers import _build_voice_bundle
 
@@ -35,7 +35,7 @@ async def test_websocket_live_source_pushes_on_growth_without_serializing():
     and the WS loop must drive change *detection* off the cheap O(1)
     ``progress()`` probe — ``records()`` is only ever materialised to build
     the follow-now batch *after* a sequence advance, never per tick."""
-    from easycat.runtime import JournalView
+    from easycat.journal import JournalView
 
     journal = InMemoryRingBuffer(capacity=32)
 
@@ -89,7 +89,7 @@ async def test_websocket_live_source_pushes_on_growth_without_serializing():
 async def test_websocket_pushes_only_new_records_batch_on_growth():
     """On a sequence advance the WS loop pushes a capped, only-new
     ``{"type": "records"}`` batch alongside the snapshot."""
-    from easycat.runtime import JournalView
+    from easycat.journal import JournalView
 
     journal = InMemoryRingBuffer(capacity=64)
 
@@ -139,7 +139,7 @@ async def test_websocket_drains_capped_burst_across_ticks(monkeypatch):
     ticks even after ``latest_seq`` stops advancing — the follow-now playhead
     must never permanently lose the tail of a burst."""
     import easycat.debugger.server as srv
-    from easycat.runtime import JournalView
+    from easycat.journal import JournalView
 
     # Shrink the cap so a 4-record burst cannot fit in one tick.
     monkeypatch.setattr("easycat.debugger._live_feed._WS_RECORD_BATCH_CAP", 2)
@@ -190,7 +190,7 @@ async def test_websocket_idle_tick_never_materializes_full_journal():
     materializer — change detection rides ``progress()`` and the only-new tail
     is fetched via the bounded ``records_since`` path (journal ``read(start=,
     limit=)``), never a whole-journal read + serialize per tick."""
-    from easycat.runtime import JournalView
+    from easycat.journal import JournalView
 
     journal = InMemoryRingBuffer(capacity=64)
 

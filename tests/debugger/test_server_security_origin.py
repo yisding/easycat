@@ -72,7 +72,7 @@ async def test_origin_guard_refuses_different_loopback_hostname_on_post(tmp_path
     async with TestClient(TestServer(app)) as client:
         resp = await client.post(
             "/api/replay",
-            json={"fidelity": "artifact"},
+            json={},
             headers={
                 "Host": "127.0.0.1:8765",
                 "Origin": "http://localhost:8765",
@@ -165,7 +165,7 @@ async def test_origin_guard_refuses_missing_origin_on_post(tmp_path):
     async with TestClient(TestServer(app)) as client:
         resp = await client.post(
             "/api/replay",
-            json={"fidelity": "artifact"},
+            json={},
             # No Origin header at all.
             headers={"Content-Type": "application/json"},
         )
@@ -183,7 +183,7 @@ async def test_origin_guard_refuses_form_encoded_post(tmp_path):
     async with TestClient(TestServer(app)) as client:
         resp = await client.post(
             "/api/replay",
-            data="fidelity=artifact",
+            data="from_sequence=1",
             headers={
                 "Host": "localhost:8765",
                 "Origin": "http://localhost:8765",

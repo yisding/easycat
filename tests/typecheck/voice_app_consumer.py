@@ -1,106 +1,95 @@
-"""Static downstream contract for VoiceApp's beginner-facing call shapes."""
+"""Static downstream contract for the ways to describe and run a ``VoiceApp``."""
 
-from collections.abc import Callable
+import asyncio
 from typing import Any, Literal
 
-from easycat import EasyConfig, VoiceApp
-from easycat.session import Session
+from easycat import (
+    DebugConfig,
+    Session,
+    SessionActions,
+    SmartTurnConfig,
+    TelephonyConfig,
+    TimeoutConfig,
+    TurnTakingConfig,
+    VADConfig,
+    VoiceApp,
+)
+from easycat.agents import AgentRunnerConfig
+from easycat.audio import EchoCancellationConfig, NoiseReducerConfig
+from easycat.providers import Transport
+from easycat.server import (
+    BrowserServerConfig,
+    TelnyxServerConfig,
+    TwilioServerConfig,
+    WebSocketServerConfig,
+    WebTransportServerConfig,
+)
+from easycat.stt import DeepgramSTTConfig
+from easycat.text import MarkdownStripProcessor
+from easycat.transports import LocalTransportConfig
+from easycat.tts import ElevenLabsTTSConfig
 
-Mode = Literal["local", "browser", "websocket", "twilio", "telnyx"]
+Place = Literal["local", "text", "browser", "websocket", "webtransport", "twilio", "telnyx"]
 
 
-def build_apps(
-    agent: Any,
-    config: EasyConfig,
-    config_factory: Callable[[Any], EasyConfig],
-) -> tuple[VoiceApp, VoiceApp, VoiceApp]:
-    high_level = VoiceApp(
-        agent=agent,
-        stt="deepgram/nova-2",
-        tts="openai",
-        vad="silero",
-        debug="light",
-        host="127.0.0.1",
-        port=8080,
-        serve_token=None,
-        max_sessions=10,
-        dev=True,
+def describe(agent: Any) -> list[VoiceApp]:
+    every_setting = VoiceApp(
+        agent,
+        stt=DeepgramSTTConfig(model="nova-2"),
+        tts=ElevenLabsTTSConfig(),
+        vad=VADConfig(backend="silero"),
+        noise_reduction=NoiseReducerConfig(),
+        echo_cancellation=EchoCancellationConfig(enabled=True),
+        greeting="Hi!",
+        turn_taking=TurnTakingConfig(end_of_turn_silence_ms=700),
+        smart_turn=SmartTurnConfig(),
+        timeouts=TimeoutConfig(agent_timeout=10),
+        strip_markdown=True,
+        output_processors=[MarkdownStripProcessor()],
+        on_agent_failure=lambda error: f"Sorry: {error}",
+        mcp_servers=["https://example.test/mcp"],
+        agent_runner=AgentRunnerConfig(),
+        session_actions=SessionActions,
+        telephony=TelephonyConfig(),
+        debug=DebugConfig(level="full"),
+        record_to="recordings",
+        warmup=False,
     )
-    static = VoiceApp(config=config)
-    per_connection = VoiceApp(config_factory=config_factory)
-    return high_level, static, per_connection
+    by_name = VoiceApp(agent=agent, stt="deepgram/nova-2", tts="openai", vad="silero")
+    return [every_setting, by_name, by_name.replace(greeting="Hello!", debug="off")]
 
 
-def run_literal_modes(app: VoiceApp) -> Session:
-    app.run("local", stt="openai/realtime", debug="full")
-    app.run("mic", tts="openai")
-    app.run(
-        "browser",
-        host="0.0.0.0",
-        port=8080,
-        serve_token="secret",
-        max_sessions=20,
-        unsafe_allow_no_auth=False,
-        announce=False,
-    )
-    app.run("websocket", host="127.0.0.1", port=8765, max_sessions=20)
-    app.run("ws", serve_token="secret")
-    app.run(
-        "twilio",
-        host="0.0.0.0",
-        media_port=8766,
-        http_host="0.0.0.0",
-        http_port=8000,
-        stream_url="wss://example.test/media",
-        stream_token_secret="stream-secret",
-        twilio_auth_token="twilio-secret",
-        trust_proxy_headers=True,
-        unsafe_allow_unsigned_webhooks=False,
-        max_sessions=20,
-        start_timeout_s=10.0,
-        public_twiml_url="https://example.test/twiml",
-        drain_timeout_s=30.0,
-        force_shutdown_timeout_s=5.0,
-    )
-    app.run("phone", stream_url=None, twilio_auth_token=None)
-    app.run(
-        "telnyx",
-        host="0.0.0.0",
-        media_port=8766,
-        http_host="0.0.0.0",
-        http_port=8000,
-        webhook_path="/telnyx",
-        stream_url="wss://example.test/media",
-        stream_token_secret="stream-secret",
-        telnyx_api_key="telnyx-key",
-        telnyx_public_key="telnyx-public-key",
-        unsafe_allow_unsigned_webhooks=False,
-        max_sessions=20,
-        start_timeout_s=10.0,
-        drain_timeout_s=30.0,
-        force_shutdown_timeout_s=5.0,
-    )
-    app.session("local", agent=object(), vad="silero")
-    return app.session("mic", debug="off")
+def run_everywhere(app: VoiceApp, place: Place) -> None:
+    app.run()
+    app.run("local", input_device=1)
+    app.run("text")
+    app.run("browser", host="0.0.0.0", port=9000, serve_token="secret", dev=True)
+    app.run(LocalTransportConfig(input_device=1))
+    app.run(BrowserServerConfig(port=9000), feedback="off")
+    app.run(WebSocketServerConfig(max_sessions=20))
+    app.run(WebTransportServerConfig(certfile="cert.pem", keyfile="key.pem"))
+    app.run(TwilioServerConfig(stream_url="wss://example.test/media"))
+    app.run(TelnyxServerConfig.from_env(webhook_path="/telnyx"))
+    app.run(place)
 
 
-def run_selected_mode(app: VoiceApp, mode: Mode) -> None:
-    """A validated union of canonical modes remains accepted."""
-    app.run(mode)
+async def run_in_a_running_loop(app: VoiceApp) -> None:
+    def greet_by_name(app: VoiceApp, transport: Transport) -> VoiceApp:
+        return app.replace(greeting="Hi Ann!")
+
+    async def watch(app: VoiceApp, transport: Transport) -> Session:
+        return app.session(transport)
+
+    stop = asyncio.Event()
+    await app.serve("browser", per_session=greet_by_name, stop=stop)
+    await app.serve("twilio", per_session=watch)
 
 
-async def serve_literal_modes(app: VoiceApp) -> None:
-    await app.serve("local", debug="light")
-    await app.serve("browser", announce=False)
-    await app.serve("ws", serve_token="secret")
-    await app.serve(
-        "phone",
-        stream_url="wss://example.test/media",
-        twilio_auth_token="twilio-secret",
-    )
-    await app.serve(
-        "telnyx",
-        stream_url="wss://example.test/media",
-        telnyx_api_key="telnyx-key",
-        telnyx_public_key="telnyx-public-key",
-    )
+async def talk(app: VoiceApp, transport: Transport) -> str:
+    check = app.check("browser", port=9000)
+    if not check.ok:
+        check.raise_for_problems()
+    await app.session(transport, session_id="call-1").run()
+    await app.session("local").run()
+    async with app.session("text") as chat:
+        return await chat.send_text("Hello!")

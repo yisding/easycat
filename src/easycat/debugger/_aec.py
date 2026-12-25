@@ -10,7 +10,7 @@ All three tracks come from the journal:
 - **mic-in** — the audio stage's ``stage_start`` ``input_ref`` (raw mic bytes
   before NR/AEC).
 - **reference** — the ``aec_reference_frame`` ``output_ref`` captured by
-  :meth:`easycat.stages.audio.AudioStage.record_reference` (the bot playback
+  :meth:`easycat.session._stages.audio.AudioStage.record_reference` (the bot playback
   handed to ``feed_reference``).
 - **post-AEC** — the audio stage's ``stage_complete`` ``output_ref`` (the
   residual after NR + AEC).
@@ -36,10 +36,10 @@ from __future__ import annotations
 import math
 from typing import Any
 
-from easycat.debug._pcm import decode_pcm_mono
-from easycat.debug._turn_timeline import record_mono_ns
-from easycat.runtime._record_fields import record_sequence
-from easycat.runtime.records import AEC_REFERENCE_FRAME_NAME
+from easycat.bundles.pcm import decode_pcm_mono
+from easycat.bundles.turn_timeline import record_mono_ns
+from easycat.journal.record_fields import record_sequence
+from easycat.journal.records import AEC_REFERENCE_FRAME_NAME
 
 # Track keys in the aligned view returned by :func:`align_tracks`.
 _MIC_IN = "mic_in"

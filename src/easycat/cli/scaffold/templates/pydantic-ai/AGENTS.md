@@ -17,7 +17,6 @@ uv run --env-file .env python agent.py  # Run
 uv run pytest                                 # Offline tests (no API keys needed)
 uv run ruff check agent.py tools.py       # Lint
 uv run ruff check --fix agent.py tools.py # Auto-fix lint findings
-uv run easycat docs                           # Maintained docs routes
 ```
 
 ## Testing and evals
@@ -32,7 +31,7 @@ offline: `EasyConfig` validates credentials at construction, so the offline
 test stops at the agent. A green run means the app is wired and the pipeline
 is healthy; it says nothing about live model quality — an offline stub cannot
 decide which tool a model calls, so `assert_tool_called` belongs in a live or
-bundle-backed test. Build on it with the helpers in `easycat.debug.testing`:
+bundle-backed test. Build on it with the helpers in `easycat.testing`:
 
 - `run_text_turn(agent_or_config, "...")` drives one real text turn
   and returns a journal-backed `TurnResult`.

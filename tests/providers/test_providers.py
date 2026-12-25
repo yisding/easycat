@@ -7,8 +7,8 @@ from threading import Thread
 
 import pytest
 
-from easycat._provider_catalog import ProviderCatalog, ProviderSpec
-from easycat.audio_format import PCM16_MONO_16K, AudioChunk
+from easycat._internal.provider_catalog import ProviderCatalog, ProviderSpec, inject_event_bus
+from easycat.audio.format import PCM16_MONO_16K, AudioChunk
 from easycat.errors import EasyCatError, EasyConfigError
 from easycat.events import (
     Event,
@@ -22,21 +22,13 @@ from easycat.providers import (
     NoiseReducer,
     STTProvider,
     Transport,
-    TransportLike,
     TTSProvider,
     VADProvider,
+    provider_version_info,
 )
 from easycat.tts.input import TTSInput
 
 # ── Stub implementations ──────────────────────────────────────────
-
-
-_STUB_VERSION = {
-    "provider": "stub",
-    "model": "unknown",
-    "api_version": "unknown",
-    "sdk_version": "unknown",
-}
 
 
 class StubSTT:
@@ -55,9 +47,6 @@ class StubSTT:
     async def events(self) -> AsyncIterator[STTEvent]:
         yield STTEvent(type=STTEventType.FINAL, text="stub")
 
-    def version_info(self) -> dict[str, str]:
-        return _STUB_VERSION
-
 
 class StubTTS:
     async def synthesize(self, payload: TTSInput) -> AsyncIterator[TTSEvent]:
@@ -71,9 +60,6 @@ class StubTTS:
 
     async def cancel(self) -> None:
         pass
-
-    def version_info(self) -> dict[str, str]:
-        return _STUB_VERSION
 
 
 class StubVAD:
@@ -89,16 +75,10 @@ class StubVAD:
     ) -> None:
         pass
 
-    def version_info(self) -> dict[str, str]:
-        return _STUB_VERSION
-
 
 class StubNoiseReducer:
     async def process(self, chunk: AudioChunk) -> AudioChunk:
         return chunk
-
-    def version_info(self) -> dict[str, str]:
-        return _STUB_VERSION
 
 
 class StubTransport:
@@ -116,9 +96,6 @@ class StubTransport:
 
     async def clear_audio(self) -> None:
         pass
-
-    def version_info(self) -> dict[str, str]:
-        return _STUB_VERSION
 
 
 # ── Protocol conformance tests ────────────────────────────────────
@@ -144,36 +121,13 @@ def test_stub_transport_is_transport():
     assert isinstance(StubTransport(), Transport)
 
 
-class LegacyTransport:
-    """A custom transport satisfying the audio contract but lacking version_info()."""
+def test_version_info_is_optional_and_defaults_to_the_class_name():
+    class _Versioned(StubSTT):
+        def version_info(self) -> dict[str, str]:
+            return {"provider": "acme", "model": "m1"}
 
-    async def connect(self) -> None:
-        pass
-
-    async def disconnect(self) -> None:
-        pass
-
-    async def receive_audio(self) -> AsyncIterator[AudioChunk]:
-        yield AudioChunk(data=b"\x00\x00", format=PCM16_MONO_16K)
-
-    async def send_audio(self, chunk: AudioChunk) -> None:
-        pass
-
-    async def clear_audio(self) -> None:
-        pass
-
-
-def test_legacy_transport_lacks_version_info_fails_full_protocol():
-    # The full Transport protocol now requires version_info(); a transport that
-    # predates that contract no longer satisfies isinstance(..., Transport).
-    assert not isinstance(LegacyTransport(), Transport)
-
-
-def test_legacy_transport_satisfies_transport_like():
-    # ...but it still matches the narrow audio contract used to discriminate a
-    # pre-built transport instance from a transport config in _create_transport.
-    assert isinstance(LegacyTransport(), TransportLike)
-    assert isinstance(StubTransport(), TransportLike)
+    assert provider_version_info(StubSTT()) == {"provider": "StubSTT"}
+    assert provider_version_info(_Versioned()) == {"provider": "acme", "model": "m1"}
 
 
 class _NoClearTransport:
@@ -190,9 +144,6 @@ class _NoClearTransport:
 
     async def send_audio(self, chunk: AudioChunk) -> None:
         pass
-
-    def version_info(self) -> dict[str, str]:
-        return _STUB_VERSION
 
 
 def test_transport_without_clear_audio_satisfies_protocol():
@@ -218,23 +169,26 @@ class _CatalogConfig:
     event_bus: object | None = None
 
 
-def _catalog_kwargs() -> dict:
-    return {
-        "specs": {
+def _catalog(specs: dict[str, ProviderSpec] | None = None, **kwargs) -> ProviderCatalog:
+    return ProviderCatalog("Test", instance_methods=("run",), specs=specs, **kwargs)
+
+
+def _known_catalog() -> ProviderCatalog:
+    return _catalog(
+        {
             "known": ProviderSpec(
                 _CatalogProvider,
                 _CatalogConfig,
-                "KNOWN_API_KEY",
-                "known",
-                ("known.example",),
+                env_var="KNOWN_API_KEY",
+                extra="known",
+                api_domains=("known.example",),
             )
-        },
-        "kind": "Test",
-    }
+        }
+    )
 
 
 def test_provider_catalog_normalizes_and_validates_names():
-    catalog = ProviderCatalog(**_catalog_kwargs())
+    catalog = _known_catalog()
 
     assert catalog.validate_name(" KNOWN ") == "known"
     with pytest.raises(EasyCatError, match="Did you mean 'known'") as exc_info:
@@ -243,42 +197,104 @@ def test_provider_catalog_normalizes_and_validates_names():
 
 
 def test_provider_catalog_creates_named_provider():
-    catalog = ProviderCatalog(**_catalog_kwargs())
+    catalog = _known_catalog()
 
-    provider = catalog.create_provider(
-        "known",
-        params={"api_key": "nested", "option": "value"},
-        api_key="top-level",
-    )
+    provider = catalog.create("known", {"api_key": "given", "option": "value"})
 
-    assert provider.config == _CatalogConfig(api_key="top-level", option="value")
+    assert provider.config == _CatalogConfig(api_key="given", option="value")
 
 
-def test_provider_catalog_rejects_missing_key_and_invalid_params():
-    catalog = ProviderCatalog(**_catalog_kwargs())
-
-    with pytest.raises(EasyConfigError, match="API key is required") as missing:
-        catalog.create_provider("known")
-    assert isinstance(missing.value, EasyCatError)
-    with pytest.raises(EasyConfigError, match="API key is required"):
-        catalog.create_provider("known", api_key=" \t ")
-
-    with pytest.raises(EasyConfigError, match="Invalid params") as invalid:
-        catalog.create_provider("known", params={"unknown": True})
-    assert isinstance(invalid.value, EasyCatError)
-
-
-def test_provider_catalog_parse_rejects_blank_override_and_environment(
+def test_provider_catalog_rejects_missing_key_and_invalid_options(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    catalog = ProviderCatalog(**_catalog_kwargs())
+    catalog = _known_catalog()
+    monkeypatch.delenv("KNOWN_API_KEY", raising=False)
 
-    with pytest.raises(EasyCatError) as override_error:
-        catalog.parse_string(
-            "known/model",
-            api_key_overrides={"KNOWN_API_KEY": "   "},
-        )
-    assert override_error.value.code == "EASYCAT_E203"
+    for options in ({}, {"api_key": " \t "}):
+        with pytest.raises(EasyCatError, match="Missing API key: KNOWN_API_KEY") as missing:
+            catalog.create("known", options)
+        assert missing.value.code == "EASYCAT_E203"
+
+    with pytest.raises(EasyConfigError, match="Invalid options for 'known' Test provider"):
+        catalog.create("known", {"api_key": "given", "unknown": True})
+
+
+def test_provider_catalog_options_win_over_the_config_and_leave_it_unchanged():
+    catalog = _known_catalog()
+    config = _CatalogConfig(api_key="key", option="old")
+
+    provider = catalog.create(config, {"option": "new"})
+
+    assert provider.config == _CatalogConfig(api_key="key", option="new")
+    assert config.option == "old"
+    with pytest.raises(EasyConfigError, match="Invalid options for 'known' Test provider"):
+        catalog.create(config, {"unknown": True})
+
+
+def test_provider_catalog_key_order_is_given_then_environment(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    catalog = _known_catalog()
+    monkeypatch.setenv("KNOWN_API_KEY", "ambient")
+    environ = {"KNOWN_API_KEY": "passed"}
+
+    given = _CatalogConfig(api_key="given")
+    blank = _CatalogConfig(api_key=" ")
+
+    assert catalog.with_credential(given, environ=environ) is given
+    assert catalog.with_credential(blank, environ=environ).api_key == "passed"
+    assert catalog.with_credential(blank).api_key == "ambient"
+    assert blank.api_key == " "
+    assert catalog.parse_string("known", environ=environ).api_key == "passed"
+    assert catalog.parse_string("known").api_key == "ambient"
+
+
+def test_provider_catalog_copies_a_config_that_is_not_a_dataclass(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class _PlainConfig:
+        api_key = ""
+        voice = "alloy"
+
+    catalog = _catalog()
+    catalog.register("plain", _CatalogProvider, _PlainConfig, env_var="PLAIN_API_KEY")
+    monkeypatch.setenv("PLAIN_API_KEY", "ambient")
+    shared = _PlainConfig()
+
+    built = catalog.create(shared, {"voice": "coral"})
+
+    assert (built.config.api_key, built.config.voice) == ("ambient", "coral")
+    assert (shared.api_key, shared.voice) == ("", "alloy")
+    with pytest.raises(EasyConfigError, match="_PlainConfig has no field 'voise'"):
+        catalog.create(shared, {"voise": "coral"})
+
+
+def test_provider_catalog_returns_a_built_provider_and_refuses_options_for_it():
+    class _Built:
+        def run(self) -> None:
+            pass
+
+    catalog = _known_catalog()
+    built = _Built()
+
+    assert catalog.create(built) is built
+    with pytest.raises(EasyConfigError, match="_Built is already built.*got option"):
+        catalog.create(built, {"option": "value"})
+
+
+def test_provider_catalog_rejects_an_unregistered_config():
+    with pytest.raises(ValueError, match="Unsupported Test configuration type: 'int'"):
+        _known_catalog().create(3)
+
+
+def test_provider_catalog_parse_rejects_a_blank_key(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    catalog = _known_catalog()
+
+    with pytest.raises(EasyCatError) as passed_error:
+        catalog.parse_string("known/model", environ={"KNOWN_API_KEY": "   "})
+    assert passed_error.value.code == "EASYCAT_E203"
 
     monkeypatch.setenv("KNOWN_API_KEY", "\t ")
     with pytest.raises(EasyCatError) as env_error:
@@ -286,18 +302,15 @@ def test_provider_catalog_parse_rejects_blank_override_and_environment(
     assert env_error.value.code == "EASYCAT_E203"
 
 
-def test_provider_catalog_injects_or_preserves_event_bus():
-    catalog = ProviderCatalog(**_catalog_kwargs())
+def test_inject_event_bus_fills_or_preserves_the_field():
     injected = object()
     existing = object()
 
-    created = catalog.create_from_config(_CatalogConfig(api_key="key"), injected)
-    preserved = catalog.create_from_config(
-        _CatalogConfig(api_key="key", event_bus=existing), object()
-    )
+    created = inject_event_bus(_CatalogConfig(api_key="key"), injected)
+    preserved = inject_event_bus(_CatalogConfig(api_key="key", event_bus=existing), object())
 
-    assert created.config.event_bus is injected
-    assert preserved.config.event_bus is existing
+    assert created.event_bus is injected
+    assert preserved.event_bus is existing
 
 
 def test_provider_catalog_discovery_is_atomic_across_threads(
@@ -310,11 +323,7 @@ def test_provider_catalog_discovery_is_atomic_across_threads(
     results: list[tuple[str, ...]] = []
     errors: list[BaseException] = []
 
-    catalog = ProviderCatalog(
-        specs={},
-        kind="Test",
-        entry_point_group="easycat.test_providers",
-    )
+    catalog = _catalog(entry_point_group="easycat.test_providers")
 
     class _EntryPoint:
         name = "slow"
@@ -348,7 +357,7 @@ def test_provider_catalog_discovery_is_atomic_across_threads(
         try:
             catalog.discover()
             results.append(
-                tuple(domain for domains in catalog.api_domains.values() for domain in domains)
+                tuple(domain for spec in catalog.specs.values() for domain in spec.api_domains)
             )
         except BaseException as exc:  # noqa: BLE001 intentional boundary or best-effort cleanup
             errors.append(exc)
@@ -375,7 +384,7 @@ def test_provider_catalog_discovery_is_atomic_across_threads(
     assert not second.is_alive()
     assert errors == []
     assert results == [("api.plugin.test",), ("api.plugin.test",)]
-    assert catalog.api_domains["plugin"] == ("api.plugin.test",)
+    assert catalog.specs["plugin"].api_domains == ("api.plugin.test",)
 
 
 def test_provider_catalog_direct_registration_waits_for_discovery(
@@ -385,11 +394,7 @@ def test_provider_catalog_direct_registration_waits_for_discovery(
     release_callback = ThreadEvent()
     registration_started = ThreadEvent()
     registration_finished = ThreadEvent()
-    catalog = ProviderCatalog(
-        specs={},
-        kind="Test",
-        entry_point_group="easycat.test_providers",
-    )
+    catalog = _catalog(entry_point_group="easycat.test_providers")
 
     class _EntryPoint:
         name = "slow"
@@ -424,17 +429,13 @@ def test_provider_catalog_direct_registration_waits_for_discovery(
 
     assert not discovery.is_alive()
     assert not registration.is_alive()
-    assert set(catalog.providers) == {"direct", "discovered"}
+    assert set(catalog.specs) == {"direct", "discovered"}
 
 
 def test_provider_catalog_discovery_is_reentrant_on_owner_thread(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    catalog = ProviderCatalog(
-        specs={},
-        kind="Test",
-        entry_point_group="easycat.test_providers",
-    )
+    catalog = _catalog(entry_point_group="easycat.test_providers")
     callback_calls = 0
 
     class _EntryPoint:
@@ -455,18 +456,14 @@ def test_provider_catalog_discovery_is_reentrant_on_owner_thread(
     catalog.discover()
 
     assert callback_calls == 1
-    assert catalog.providers["plugin"] == (_CatalogProvider, _CatalogConfig)
+    assert catalog.specs["plugin"] == ProviderSpec(_CatalogProvider, _CatalogConfig)
     assert catalog._discovered is True
 
 
 def test_provider_catalog_retries_entry_point_enumeration_failure(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    catalog = ProviderCatalog(
-        specs={},
-        kind="Test",
-        entry_point_group="easycat.test_providers",
-    )
+    catalog = _catalog(entry_point_group="easycat.test_providers")
     attempts = 0
 
     class _EntryPoint:
@@ -486,30 +483,33 @@ def test_provider_catalog_retries_entry_point_enumeration_failure(
 
     catalog.discover()
     assert catalog._discovered is False
-    assert catalog.providers == {}
+    assert catalog.specs == {}
 
     catalog.discover()
     assert attempts == 2
     assert catalog._discovered is True
-    assert catalog.providers["plugin"] == (_CatalogProvider, _CatalogConfig)
+    assert catalog.specs["plugin"] == ProviderSpec(_CatalogProvider, _CatalogConfig)
 
 
 @pytest.mark.parametrize("api_key", ["", " \t "])
-def test_provider_catalog_rejects_unusable_key_from_concrete_config(api_key: str) -> None:
-    catalog = ProviderCatalog(**_catalog_kwargs())
+def test_provider_catalog_rejects_unusable_key_from_concrete_config(
+    api_key: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    catalog = _known_catalog()
+    monkeypatch.delenv("KNOWN_API_KEY", raising=False)
 
-    with pytest.raises(ValueError, match="API key is required"):
-        catalog.create_from_config(_CatalogConfig(api_key=api_key), object())
+    with pytest.raises(EasyCatError, match="Missing API key: KNOWN_API_KEY"):
+        catalog.create(_CatalogConfig(api_key=api_key))
 
 
 def test_provider_catalog_rejects_config_class_mapped_to_different_provider():
-    catalog = ProviderCatalog(**_catalog_kwargs())
+    catalog = _known_catalog()
 
-    with pytest.raises(ValueError, match="config class '_CatalogConfig'.*different"):
+    with pytest.raises(ValueError, match="config class '_CatalogConfig' is already registered"):
         catalog.register("other", _OtherCatalogProvider, _CatalogConfig)
 
-    assert "other" not in catalog.providers
-    assert catalog.provider_for_config(_CatalogConfig) is _CatalogProvider
+    assert "other" not in catalog.specs
+    assert catalog.name_for_config(_CatalogConfig()) == "known"
 
 
 def test_provider_catalog_rejects_ambiguous_initial_specs():
@@ -517,21 +517,15 @@ def test_provider_catalog_rejects_ambiguous_initial_specs():
         "first": ProviderSpec(
             _CatalogProvider,
             _CatalogConfig,
-            None,
-            "",
-            (),
         ),
         "second": ProviderSpec(
             _OtherCatalogProvider,
             _CatalogConfig,
-            None,
-            "",
-            (),
         ),
     }
 
-    with pytest.raises(ValueError, match="config class '_CatalogConfig'.*different"):
-        ProviderCatalog(specs=specs, kind="Test")
+    with pytest.raises(ValueError, match="config class '_CatalogConfig' is already registered"):
+        _catalog(specs)
 
 
 def test_provider_catalog_rejects_initial_alias_with_different_metadata():
@@ -539,26 +533,20 @@ def test_provider_catalog_rejects_initial_alias_with_different_metadata():
         "plain": ProviderSpec(
             _CatalogProvider,
             _CatalogConfig,
-            None,
-            "",
-            (),
         ),
         "native": ProviderSpec(
             _CatalogProvider,
             _CatalogConfig,
-            None,
-            "",
-            (),
             capabilities=frozenset({"native_endpointing"}),
         ),
     }
 
-    with pytest.raises(ValueError, match="alias 'native'.*identical metadata"):
-        ProviderCatalog(specs=specs, kind="Test")
+    with pytest.raises(ValueError, match="'native', must use the same provider class"):
+        _catalog(specs)
 
 
 def test_provider_catalog_allows_alias_for_same_provider_and_config():
-    catalog = ProviderCatalog(**_catalog_kwargs())
+    catalog = _known_catalog()
 
     catalog.register(
         "known-alias",
@@ -569,14 +557,14 @@ def test_provider_catalog_allows_alias_for_same_provider_and_config():
         api_domains=("known.example",),
     )
 
-    assert catalog.providers["known-alias"] == (_CatalogProvider, _CatalogConfig)
-    assert catalog.provider_for_config(_CatalogConfig) is _CatalogProvider
+    assert catalog.specs["known-alias"] == catalog.specs["known"]
+    assert catalog.name_for_config(_CatalogConfig()) == "known"
 
 
 def test_provider_catalog_rejects_dynamic_alias_with_different_metadata():
-    catalog = ProviderCatalog(**_catalog_kwargs())
+    catalog = _known_catalog()
 
-    with pytest.raises(ValueError, match="alias 'known-native'.*identical metadata"):
+    with pytest.raises(ValueError, match="'known-native', must use the same provider class"):
         catalog.register(
             "known-native",
             _CatalogProvider,
@@ -587,4 +575,4 @@ def test_provider_catalog_rejects_dynamic_alias_with_different_metadata():
             capabilities=frozenset({"native_endpointing"}),
         )
 
-    assert "known-native" not in catalog.providers
+    assert "known-native" not in catalog.specs

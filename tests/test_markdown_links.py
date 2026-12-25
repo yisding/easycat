@@ -1,4 +1,4 @@
-"""Guard maintained Markdown docs against broken local links."""
+"""Guard against broken local links in Markdown and unknown extras in install hints."""
 
 from __future__ import annotations
 
@@ -15,6 +15,9 @@ LINK_RE = re.compile(r"!?\[(?:\\.|[^\]\\])+\]\((?P<target>[^)\n]+)\)")
 INLINE_CODE_RE = re.compile(r"`[^`\n]*`")
 UV_EXTRA_RE = re.compile(r"--extra\s+(?P<extra>[A-Za-z0-9_.-]+)")
 EASYCAT_EXTRA_RE = re.compile(r"easycat\[(?P<extras>[^\]]+)\]")
+# EasyCat's own ``require_module(..., extra="browser")`` calls build an install hint
+# from this name. The provider guides use the same argument for their readers' extras.
+EXTRA_ARGUMENT_RE = re.compile(r"\bextra=\"(?P<extra>[^\"]+)\"")
 LINE_ANCHOR_RE = re.compile(r"^L(?P<start>\d+)(?:-L(?P<end>\d+))?$")
 EXTERNAL_SCHEMES = ("http://", "https://", "mailto:", "tel:")
 
@@ -29,38 +32,28 @@ def _maintained_markdown_files() -> list[Path]:
     files.update(
         {
             REPO_ROOT / "examples" / "README.md",
+            REPO_ROOT / "src" / "easycat" / "journal" / "DURABILITY.md",
             REPO_ROOT / "tests" / "cli" / "TEST_PLANS.md",
             REPO_ROOT / "tests" / "contracts" / "README.md",
         }
     )
-    return sorted(path for path in files if path.exists())
+    return sorted(files)
 
 
 def _current_user_markdown_files() -> list[Path]:
     files: set[Path] = set(REPO_ROOT.glob("*.md"))
     files.update((REPO_ROOT / "docs").rglob("*.md"))
-    files.update(_docs_route_markdown_files())
     files.update(
         (REPO_ROOT / "src" / "easycat" / "cli" / "scaffold" / "templates").rglob("README.md")
     )
-    files.add(REPO_ROOT / "examples" / "README.md")
-    return sorted(path for path in files if path.exists())
-
-
-def _docs_route_markdown_files() -> set[Path]:
-    from easycat.cli.docs import _DOCS_LINKS
-
-    files: set[Path] = set()
-    for entry in _DOCS_LINKS:
-        route = entry["path"].split("#", 1)[0]
-        if not route:
-            continue
-        path = REPO_ROOT / route
-        if path.is_dir():
-            files.update(path.rglob("*.md"))
-        elif path.suffix == ".md":
-            files.add(path)
-    return files
+    files.update(
+        {
+            REPO_ROOT / "examples" / "README.md",
+            REPO_ROOT / "src" / "easycat" / "journal" / "DURABILITY.md",
+            REPO_ROOT / "tests" / "contracts" / "README.md",
+        }
+    )
+    return sorted(files)
 
 
 def _links_in(path: Path) -> Iterable[tuple[int, str]]:
@@ -71,7 +64,8 @@ def _links_in(path: Path) -> Iterable[tuple[int, str]]:
             continue
         if in_fence:
             continue
-        line = INLINE_CODE_RE.sub("", line)
+        # Keep a placeholder: a link such as [`path`](target) still needs its label.
+        line = INLINE_CODE_RE.sub("code", line)
         for match in LINK_RE.finditer(line):
             yield line_number, match.group("target")
 
@@ -154,6 +148,19 @@ def test_maintained_markdown_local_links_resolve() -> None:
     assert not broken, "Broken local Markdown links:\n" + "\n".join(broken)
 
 
+def test_llms_txt_links_point_at_files_in_this_repository() -> None:
+    base = "https://raw.githubusercontent.com/yisding/easycat/main/"
+    targets = [target for _, target in _links_in(REPO_ROOT / "llms.txt")]
+
+    assert targets
+    missing = [
+        target
+        for target in targets
+        if not target.startswith(base) or not (REPO_ROOT / target.removeprefix(base)).is_file()
+    ]
+    assert not missing, f"Broken links in llms.txt: {missing}"
+
+
 def test_markdown_heading_anchors_match_github_duplicate_suffixes(tmp_path: Path) -> None:
     page = tmp_path / "page.md"
     page.write_text(
@@ -181,24 +188,43 @@ def test_line_anchor_error_checks_github_line_ranges(tmp_path: Path) -> None:
     assert _line_anchor_error(source, "not-a-line-anchor") is None
 
 
-def test_current_user_docs_reference_known_easycat_extras() -> None:
+def _install_hint_files() -> list[Path]:
+    """User docs, plus the Python files whose docstrings and errors say what to install."""
+    files = _current_user_markdown_files()
+    for directory in ("src/easycat", "examples", "docs"):
+        files.extend(sorted((REPO_ROOT / directory).rglob("*.py")))
+    return files
+
+
+def _extras_named_in(path: Path) -> set[str]:
+    text = path.read_text(encoding="utf-8")
+    names = {match.group("extra") for match in UV_EXTRA_RE.finditer(text)}
+    if path.suffix == ".py" and path.is_relative_to(REPO_ROOT / "src"):
+        names |= {match.group("extra") for match in EXTRA_ARGUMENT_RE.finditer(text)}
+    for match in EASYCAT_EXTRA_RE.finditer(text):
+        names.update(match.group("extras").split(","))
+    stripped = {name.strip().rstrip(".,;:") for name in names}
+    return {name for name in stripped if name and not _looks_like_placeholder(name)}
+
+
+def test_install_hints_name_known_easycat_extras() -> None:
     known = _known_extras()
-    unknown: list[str] = []
+    unknown = [
+        f"{path.relative_to(REPO_ROOT)}: {extra!r}"
+        for path in _install_hint_files()
+        for extra in sorted(_extras_named_in(path) - known)
+    ]
 
-    for path in _current_user_markdown_files():
-        rel_path = path.relative_to(REPO_ROOT)
-        text = path.read_text(encoding="utf-8")
-        for match in UV_EXTRA_RE.finditer(text):
-            extra = match.group("extra").strip().rstrip(".,;:")
-            if not extra or _looks_like_placeholder(extra):
-                continue
-            if extra not in known:
-                unknown.append(f"{rel_path}: unknown --extra {extra!r}")
-        for match in EASYCAT_EXTRA_RE.finditer(text):
-            for extra in (part.strip() for part in match.group("extras").split(",")):
-                if not extra or _looks_like_placeholder(extra):
-                    continue
-                if extra not in known:
-                    unknown.append(f"{rel_path}: unknown easycat extra {extra!r}")
+    assert not unknown, "Install hints name extras pyproject.toml does not have:\n" + "\n".join(
+        unknown
+    )
 
-    assert not unknown, "Unknown EasyCat optional extras in user docs:\n" + "\n".join(unknown)
+
+def test_links_with_code_formatted_labels_are_checked(tmp_path: Path) -> None:
+    page = tmp_path / "page.md"
+    page.write_text(
+        "See [`module.py`](missing.py), [the `run` verb](other.md) and `[not](a-link.md)`.\n",
+        encoding="utf-8",
+    )
+
+    assert [target for _, target in _links_in(page)] == ["missing.py", "other.md"]

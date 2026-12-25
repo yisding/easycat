@@ -8,44 +8,36 @@ from easycat.debugger._bundle_routes import BundleRoutes
 from easycat.debugger._sources import DebuggerSource, _validated_replay_kwargs
 
 
-@pytest.mark.parametrize("timing", [None, True, [], "slow"])
-def test_replay_validation_rejects_invalid_timing(timing: object) -> None:
-    with pytest.raises(ValueError, match="timing"):
-        _validated_replay_kwargs({"timing": timing})
-
-
-def test_replay_validation_preserves_valid_timing() -> None:
-    assert _validated_replay_kwargs({"timing": "wall"}) == {"timing": "wall"}
-
-
 @pytest.mark.parametrize(
     ("name", "value"),
     [
-        ("fidelity", []),
-        ("fidelity", "unknown"),
-        ("tool_policy", {}),
-        ("tool_policy", "unknown"),
+        ("from_sequence", "7"),
+        ("from_sequence", True),
+        ("to_sequence", []),
+        ("stage_filter", "tts"),
+        ("stage_filter", [{}]),
+        ("stage_filter", ["unknown"]),
     ],
 )
-def test_replay_validation_rejects_invalid_enum_controls(name: str, value: object) -> None:
+def test_replay_validation_rejects_invalid_values(name: str, value: object) -> None:
     with pytest.raises(ValueError, match=name):
         _validated_replay_kwargs({name: value})
 
 
-def test_replay_validation_preserves_valid_enum_controls() -> None:
-    assert _validated_replay_kwargs({"fidelity": "simulated", "tool_policy": "stub"}) == {
-        "fidelity": "simulated",
-        "tool_policy": "stub",
+def test_replay_validation_preserves_valid_values() -> None:
+    payload = {"from_sequence": 3, "to_sequence": 9, "stage_filter": ["tts"]}
+    assert _validated_replay_kwargs(payload) == {
+        "from_sequence": 3,
+        "to_sequence": 9,
+        "stages": ["tts"],
     }
 
 
 @pytest.mark.parametrize(
     ("name", "value"),
-    [("fidelity", []), ("tool_policy", {})],
+    [("from_sequence", []), ("stage_filter", {})],
 )
-async def test_replay_route_maps_unhashable_enum_controls_to_bad_request(
-    name: str, value: object
-) -> None:
+async def test_replay_route_maps_invalid_controls_to_bad_request(name: str, value: object) -> None:
     class Web:
         @staticmethod
         def json_response(payload: object, *, status: int) -> tuple[int, object]:

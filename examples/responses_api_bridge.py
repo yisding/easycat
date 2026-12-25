@@ -3,7 +3,7 @@
 ``RemoteResponsesAPIBridge`` makes the session call an agent that runs on
 another service speaking the ``/v1/responses`` protocol — anywhere from
 ``api.openai.com`` to a self-hosted gateway. It implements the full
-``ExternalAgentBridge`` contract, so the session treats it like any
+``AgentBridge`` contract, so the session treats it like any
 local bridge.
 
 Setup: export OPENAI_API_KEY=...                       # for STT/TTS
@@ -18,8 +18,10 @@ Run:   uv run python examples/responses_api_bridge.py
        uv run --env-file .env python examples/responses_api_bridge.py  # if keys live in .env
 """
 
-from easycat import EasyConfig, require_env, run
-from easycat.integrations.agents import RemoteResponsesAPIBridge
+from easycat import require_env
+from easycat.agents import RemoteResponsesAPIBridge
+from easycat.config import EasyConfig
+from easycat.helpers import run
 
 require_env("OPENAI_API_KEY")
 base_url = require_env("EASYCAT_REMOTE_AGENT_BASE_URL")

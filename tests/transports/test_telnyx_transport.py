@@ -10,19 +10,20 @@ from typing import Any
 
 import pytest
 
-from easycat.audio_format import PCM16_MONO_16K, AudioChunk
+from easycat.audio.format import PCM16_MONO_16K, AudioChunk
+from easycat.audio.g711 import _mulaw_encode
 from easycat.events import (
     DTMF,
     CallAnswered,
     CallEnded,
+    Event,
     EventBus,
     PlaybackMarkAck,
     TransportDegraded,
 )
-from easycat.telephony._stream_tokens import StreamTokenStore
-from easycat.transports._g711 import _mulaw_encode
-from easycat.transports._telnyx_messages import _DEGRADED_TELNYX_SEQUENCE_GAP
-from easycat.transports.telnyx_media import (
+from easycat.telephony.stream_tokens import StreamTokenStore
+from easycat.transports._telnyx_messages import _DEGRADED_TELNYX_MEDIA_GAP
+from easycat.transports.telnyx import (
     _DEGRADED_TELNYX_ERROR,
     _DEGRADED_TELNYX_MEDIA_FORMAT,
     TelnyxConnectionTransport,
@@ -81,7 +82,7 @@ def make_telnyx_bus() -> tuple[EventBus, dict[type[Any], list[Any]]]:
     def collect(event: Any) -> None:
         collected.setdefault(type(event), []).append(event)
 
-    bus.subscribe_all(collect)
+    bus.subscribe(Event, collect)
     return bus, collected
 
 
@@ -116,16 +117,18 @@ def _start_msg(
 def _media_msg(
     payload: bytes,
     *,
+    chunk: str = "1",
     sequence_number: str = "1",
     track: str = "inbound",
 ) -> str:
     return json.dumps(
         {
             "event": "media",
+            "sequence_number": sequence_number,
             "media": {
                 "payload": base64.b64encode(payload).decode("ascii"),
                 "track": track,
-                "sequence_number": sequence_number,
+                "chunk": chunk,
             },
         }
     )
@@ -293,65 +296,54 @@ async def test_outbound_track_frames_are_dropped() -> None:
     assert transport._in_queue.empty()
 
 
-# ── Sequence diagnostics ──────────────────────────────────────────
+# ── Lost audio ────────────────────────────────────────────────────
 
 
 @pytest.mark.asyncio
-async def test_sequence_gap_emits_degraded() -> None:
+async def test_a_skipped_media_chunk_is_reported() -> None:
     bus, collected = make_telnyx_bus()
     transport = TelnyxTransport(TelnyxTransportConfig(), event_bus=bus)
     transport._ws = _DummyTelnyxWebSocket()
     await transport._handle_message(_start_msg())
 
-    await transport._handle_message(_media_msg(_pcm_silence(20), sequence_number="2"))
-    await transport._handle_message(_media_msg(_pcm_silence(20), sequence_number="9"))
+    await transport._handle_message(_media_msg(_pcm_silence(20), chunk="1"))
+    await transport._handle_message(_media_msg(_pcm_silence(20), chunk="4"))
     await drain(transport)
 
-    degraded = [e for e in collected.get(TransportDegraded, []) if not e.fatal]
-    assert any(e.reason == _DEGRADED_TELNYX_SEQUENCE_GAP for e in degraded)
+    degraded = collected.get(TransportDegraded, [])
+    assert [(e.reason, e.detail, e.fatal) for e in degraded] == [
+        (_DEGRADED_TELNYX_MEDIA_GAP, "expected media chunk 2, got 4", False)
+    ]
 
 
 @pytest.mark.asyncio
-async def test_top_level_sequence_number_drives_gap_detection() -> None:
-    """Telnyx carries sequence_number beside ``event``, not inside the payload."""
+async def test_a_key_press_or_a_skipped_sequence_number_is_not_lost_audio() -> None:
+    """Telnyx says that ``sequence_number`` can skip, so only ``chunk`` counts."""
     bus, collected = make_telnyx_bus()
     transport = TelnyxTransport(TelnyxTransportConfig(), event_bus=bus)
     transport._ws = _DummyTelnyxWebSocket()
-    await transport._handle_message(
-        json.dumps(
-            {
-                "event": "start",
-                "sequence_number": "1",
-                "stream_id": "ST1",
-                "start": {
-                    "call_control_id": "CC1",
-                    "media_format": {"encoding": "L16", "sample_rate": 16000, "channels": 1},
-                },
-            }
-        )
-    )
-    # The start frame carried stream_id at the top level only, so the stream
-    # must still be admitted rather than closed with 4003.
-    assert transport._stream_id == "ST1"
+    await transport._handle_message(_start_msg())
 
-    for sequence in ("2", "9"):
-        await transport._handle_message(
-            json.dumps(
-                {
-                    "event": "media",
-                    "sequence_number": sequence,
-                    "stream_id": "ST1",
-                    "media": {
-                        "track": "inbound",
-                        "payload": base64.b64encode(_pcm_silence(20)).decode("ascii"),
-                    },
-                }
-            )
-        )
+    await transport._handle_message(_media_msg(_pcm_silence(20), chunk="1", sequence_number="2"))
+    await transport._handle_message(
+        json.dumps({"event": "dtmf", "sequence_number": "3", "dtmf": {"digit": "5"}})
+    )
+    await transport._handle_message(_media_msg(_pcm_silence(20), chunk="2", sequence_number="9"))
     await drain(transport)
 
-    degraded = [e for e in collected.get(TransportDegraded, []) if not e.fatal]
-    assert any(e.reason == _DEGRADED_TELNYX_SEQUENCE_GAP for e in degraded)
+    assert TransportDegraded not in collected
+
+
+@pytest.mark.asyncio
+async def test_the_stream_id_may_stand_beside_the_event() -> None:
+    transport = TelnyxTransport(TelnyxTransportConfig())
+    transport._ws = _DummyTelnyxWebSocket()
+    message = json.loads(_start_msg())
+    message["stream_id"] = message["start"].pop("stream_id")
+
+    await transport._handle_message(json.dumps(message))
+
+    assert transport._stream_id == "ST1"
 
 
 # ── DTMF ──────────────────────────────────────────────────────────
@@ -461,7 +453,7 @@ async def test_rate_limit_error_is_non_fatal() -> None:
     transport._stream_id = "ST1"
 
     await transport._handle_message(
-        json.dumps({"event": "error", "error": {"code": "100005", "message": "slow down"}})
+        json.dumps({"event": "error", "payload": {"code": 100005, "title": "rate_limit_reached"}})
     )
     await drain(transport)
 
@@ -478,13 +470,19 @@ async def test_malformed_error_is_fatal() -> None:
     transport._stream_id = "ST1"
 
     await transport._handle_message(
-        json.dumps({"event": "error", "error": {"code": "100003", "message": "bad json"}})
+        json.dumps(
+            {
+                "event": "error",
+                "payload": {"code": 100003, "title": "malformed_frame", "detail": "bad json"},
+            }
+        )
     )
     await drain(transport)
 
     degraded = collected.get(TransportDegraded, [])
     assert len(degraded) == 1
     assert degraded[0].reason == _DEGRADED_TELNYX_ERROR
+    assert degraded[0].detail == "code=100003 malformed_frame: bad json"
     assert degraded[0].fatal is True
 
 
@@ -624,7 +622,7 @@ async def test_server_transport_requires_validator_on_public_bind() -> None:
 
 @pytest.mark.asyncio
 async def test_wait_for_start_consumes_valid_handshake_token() -> None:
-    store = StreamTokenStore("secret")
+    store = StreamTokenStore()
     token = store.issue()
     ws = _ScriptedTelnyxWebSocket(_start_msg(), path=f"/?EasyCatStreamToken={token}")
     config = TelnyxTransportConfig(stream_token_validator=store.consume_start)
@@ -640,7 +638,7 @@ async def test_wait_for_start_consumes_valid_handshake_token() -> None:
 
 @pytest.mark.asyncio
 async def test_wait_for_start_rejects_invalid_or_missing_token() -> None:
-    store = StreamTokenStore("secret")
+    store = StreamTokenStore()
     ws = _ScriptedTelnyxWebSocket(_start_msg(), path="/?EasyCatStreamToken=bogus")
     config = TelnyxTransportConfig(stream_token_validator=store.consume_start)
     transport = TelnyxConnectionTransport(ws, config=config)
@@ -655,7 +653,7 @@ async def test_wait_for_start_rejects_invalid_or_missing_token() -> None:
 
 @pytest.mark.asyncio
 async def test_connect_replays_pending_start_and_streams_audio() -> None:
-    store = StreamTokenStore("secret")
+    store = StreamTokenStore()
     token = store.issue()
     media_frame = _media_msg(_pcm_silence(20), sequence_number="2")
     ws = _ScriptedTelnyxWebSocket(

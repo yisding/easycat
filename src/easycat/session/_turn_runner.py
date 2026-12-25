@@ -15,8 +15,7 @@ Responsibilities:
   audio pipeline.
 - Coordinate with STTCommitter (drain pending segments),
   TTSScheduler (prepare and synthesize payloads), AudioRouter
-  (drain outbound audio), CancelOrchestrator (signal propagation),
-  and TurnManager (lifecycle state transitions).
+  (drain outbound audio), and TurnManager (lifecycle state transitions).
 
 TurnRunner is the hub. It depends on every other collaborator. The
 constructor signature documents that explicitly — no surprises.
@@ -33,11 +32,25 @@ from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Literal, cast
 from uuid import uuid4
 
-from easycat import _observability as observability
-from easycat._epoch import Lease
-from easycat._log_context import bind_turn, reset_turn
-from easycat._tts_synthesizer import TTSSynthResult
-from easycat._turn_context import TurnContext, TurnHandle
+from easycat._internal import telemetry
+from easycat._internal.epoch import Lease
+from easycat._internal.log_context import bind_turn, reset_turn
+from easycat._internal.task_scope import RuntimeScope
+from easycat._internal.teardown_budgets import (
+    SESSION_APPLICATION_PROMPT_CANCEL_DRAIN_TIMEOUT_S as _APPLICATION_PROMPT_CANCEL_DRAIN_S,
+)
+from easycat._internal.teardown_budgets import (
+    SESSION_STT_REJECTION_CLEANUP_CANCEL_GRACE_TIMEOUT_S as _STT_REJECTION_CLEANUP_GRACE_S,
+)
+from easycat._internal.teardown_budgets import (
+    SESSION_STT_REJECTION_CLEANUP_JOIN_TIMEOUT_S as _STT_REJECTION_CLEANUP_JOIN_S,
+)
+from easycat._internal.teardown_budgets import (
+    SESSION_TURN_ENDED_PREDECESSOR_DRAIN_TIMEOUT_S as _TURN_ENDED_PREDECESSOR_DRAIN_S,
+)
+from easycat.agents.base import AgentBridgeEvent
+from easycat.agents.runner import PreparedAgentResponse
+from easycat.agents.text_stream import AgentTextStream
 from easycat.cancel import CancelToken
 from easycat.events import (
     AgentDelta,
@@ -52,18 +65,17 @@ from easycat.events import (
     _is_turn_started_observation,
     _mark_turn_started_observation,
 )
-from easycat.integrations.agents._agent_runner import PreparedAgentResponse
-from easycat.integrations.agents._text_stream import AgentTextStream
-from easycat.integrations.agents.base import AgentBridgeEvent
-from easycat.runtime.context import RunContext
-from easycat.runtime.records import JournalRecordKind
-from easycat.runtime.scope import RuntimeScope
+from easycat.journal.records import JournalRecordKind
 from easycat.session._journal_sink import SessionJournalSink
+from easycat.session._run_context import RunContext
+from easycat.session._stages.agent import AgentStage
 from easycat.session._streaming import (
     AgentStreamResult,
     consume_agent_stream,
     emit_tool_event,
 )
+from easycat.session._tts_synthesizer import TTSSynthResult
+from easycat.session._turn_context import TurnContext, TurnHandle
 from easycat.session.interruption import (
     TtsChunk,
     estimate_and_notify_interruption,
@@ -71,20 +83,8 @@ from easycat.session.interruption import (
 from easycat.session.interruption import (
     notify_bridge_interruption as _notify_bridge_interruption,
 )
-from easycat.stages.agent import AgentStage
-from easycat.strip_markdown import strip_markdown
-from easycat.teardown_budgets import (
-    SESSION_APPLICATION_PROMPT_CANCEL_DRAIN_TIMEOUT_S as _APPLICATION_PROMPT_CANCEL_DRAIN_S,
-)
-from easycat.teardown_budgets import (
-    SESSION_STT_REJECTION_CLEANUP_CANCEL_GRACE_TIMEOUT_S as _STT_REJECTION_CLEANUP_GRACE_S,
-)
-from easycat.teardown_budgets import (
-    SESSION_STT_REJECTION_CLEANUP_JOIN_TIMEOUT_S as _STT_REJECTION_CLEANUP_JOIN_S,
-)
-from easycat.teardown_budgets import (
-    SESSION_TURN_ENDED_PREDECESSOR_DRAIN_TIMEOUT_S as _TURN_ENDED_PREDECESSOR_DRAIN_S,
-)
+from easycat.session.turn_manager import TurnManager, TurnManagerState, TurnPublication
+from easycat.text.markdown import strip_markdown
 from easycat.timeouts import (
     AgentTimeoutError,
     TimeoutConfig,
@@ -92,16 +92,15 @@ from easycat.timeouts import (
     with_agent_timeout,
 )
 from easycat.tts.input import TTSInput
-from easycat.turn_manager import TurnManager, TurnManagerState, TurnPublication
 
 if TYPE_CHECKING:
-    from easycat.integrations.agents.base import AgentBridgeEvent
+    from easycat.agents.base import AgentBridgeEvent
     from easycat.session._audio_router import AudioRouter
-    from easycat.session._cancel_orchestrator import CancelOrchestrator
+    from easycat.session._stages.stt import STTStage
     from easycat.session._stt_committer import STTCommitter
     from easycat.session._tts_scheduler import TTSScheduler
+    from easycat.session._types import SessionParts
     from easycat.session._wiring import SessionWiringContext
-    from easycat.stages.stt import STTStage
 
 logger = logging.getLogger(__name__)
 _APPLICATION_SYSTEM_TRIGGER = "Follow the application instruction above."
@@ -129,11 +128,7 @@ def _tts_consumer_is_gone(st: _StreamingTtsState) -> bool:
 
 @dataclass
 class _StreamingTtsState:
-    """Mutable per-turn TTS state shared between the streaming phases.
-
-    Replaces the closure locals that ``run_streaming_agent`` used to share
-    with its nested ``_process_tts`` consumer.
-    """
+    """Mutable per-turn TTS state shared between the streaming phases."""
 
     turn: TurnContext
     identity: Lease[TurnContext | None]
@@ -158,6 +153,8 @@ class _StreamingTtsState:
     #: sentinel can tell "the consumer is gone" from "the consumer is still
     #: draining" (gh 1063).
     tts_consumer_task: asyncio.Task[None] | None = None
+    #: The consumer read the stop sentinel, so nothing more is coming.
+    sentinel_received: bool = False
     #: The consumer received its first payload and decided gating/playback.
     synth_started: bool = False
     #: Gate state snapshotted at first-payload time (see ``_settle_turn_after_tts``).
@@ -204,7 +201,6 @@ class TurnRunner:
         stt_committer: STTCommitter,
         tts_scheduler: TTSScheduler,
         audio_router: AudioRouter,
-        cancel_orchestrator: CancelOrchestrator,
         turn_manager: TurnManager,
         agent_stage: AgentStage,
         run_ctx: RunContext,
@@ -212,7 +208,7 @@ class TurnRunner:
         journal_sink: SessionJournalSink,
         runtime_scope: RuntimeScope,
         timeout_config: TimeoutConfig,
-        on_agent_failure: str | Callable[[Exception], str] | None,
+        config: SessionParts,
         turn_handle: TurnHandle,
         stt_stage: STTStage,
         session_id: str,
@@ -221,7 +217,6 @@ class TurnRunner:
         self._stt = stt_committer
         self._tts = tts_scheduler
         self._audio = audio_router
-        self._cancel = cancel_orchestrator
         self._turn_manager = turn_manager
         self._agent_stage = agent_stage
         self._run_ctx = run_ctx
@@ -229,13 +224,18 @@ class TurnRunner:
         self._journal_sink = journal_sink
         self._runtime_scope = runtime_scope
         self._timeout_config = timeout_config
-        self._on_agent_failure = on_agent_failure
+        self._on_agent_failure = config.on_agent_failure
+        # How the agent learns what the caller heard of a reply that was cut off.
+        self._interruption_mode = config.interruption_mode
+        self._interruption_latency_ms = max(0, config.interruption_latency_compensation_ms)
+        self._interruption_ack_stale_ms = max(0, config.interruption_ack_stale_ms)
+        self._interruption_ack_tail_cap_ms = max(0, config.interruption_ack_tail_cap_ms)
         self._turn = turn_handle
         self._stt_stage = stt_stage
         self._stt_provider = wiring.stt
         self._is_running = wiring.is_running
         self._is_gated = wiring.is_gated
-        self._agent = wiring.agent
+        self._agent_on_hold = wiring.agent_on_hold
         self._session_actions = wiring.session_actions
         self._drain_session_actions = wiring.drain_session_actions
         self._fence_session_actions = wiring.fence_session_actions
@@ -603,7 +603,7 @@ class TurnRunner:
         event: STTFinal,
     ) -> tuple[Lease[TurnContext | None], TurnContext, str] | None:
         """Return the active turn/transcript when speculative work is safe."""
-        if not self._agent_stage.supports_preemptive_generation:
+        if not self._agent_stage.supports_preemptive_generation or self._agent_on_hold():
             return None
         identity = self._turn.capture_identity()
         turn = identity.value
@@ -769,8 +769,8 @@ class TurnRunner:
     ) -> None:
         """Finalize STT, run the agent, synthesize TTS.
 
-        ``turn`` defaults to the active session turn for backwards
-        compatibility; internal callers always pass it explicitly.
+        ``turn`` defaults to the active session turn. The session itself always
+        passes it.
         """
         identity = identity or self._turn.capture_identity()
         activity = activity or self._turn_manager.capture_activity()
@@ -794,7 +794,7 @@ class TurnRunner:
                 activity=activity,
             )
 
-        if not transcript or (token and token.is_cancelled):
+        if not transcript or (token and token.is_cancelled) or self._agent_on_hold():
             await self.cancel_preemptive_generation()
             if self._identity_owns_turn(identity, turn) and activity.guard():
                 self._reset_turn_state()
@@ -1107,9 +1107,9 @@ class TurnRunner:
             # applies natural backpressure via consume_agent_stream's awaited
             # put(), matching the BoundedAudioQueue convention used elsewhere
             # in the pipeline.  The payloads are lightweight per-sentence
-            # text, so 64 is ample headroom; the producer is bounded by
-            # agent_timeout and runs inside the cancellable agent_task, so a
-            # full queue cannot deadlock.
+            # text, so 64 is ample headroom.  A live consumer reads until the
+            # stop sentinel, even after a TTS error, so a full queue cannot
+            # deadlock.
             queue=asyncio.Queue(maxsize=64),
         )
 
@@ -1338,6 +1338,12 @@ class TurnRunner:
         # playback, not a later turn retroactively cancelling the token.
         st.playback_cut_short = bool(st.token and st.token.is_cancelled)
 
+        if not cancelled:
+            try:
+                await self._discard_payloads_until_sentinel(st)
+            except asyncio.CancelledError:
+                cancelled = True
+
         while not st.queue.empty():
             remaining = st.queue.get_nowait()
             if remaining is not None:
@@ -1347,11 +1353,31 @@ class TurnRunner:
             raise asyncio.CancelledError
         await self._settle_turn_after_tts(st)
 
+    @staticmethod
+    async def _discard_payloads_until_sentinel(st: _StreamingTtsState) -> None:
+        """Keep reading after synthesis stopped early, for example on a TTS error.
+
+        The agent may still be talking. If nobody read its payloads, a long
+        reply would fill the queue and leave the agent, and then this turn,
+        waiting forever.
+        """
+        current_task = asyncio.current_task()
+        if current_task is not None and current_task.cancelling() > 0:
+            # The agent does not wait for a cancelled consumer.
+            return
+        while not st.sentinel_received:
+            payload = await st.queue.get()
+            if payload is None:
+                st.sentinel_received = True
+            else:
+                st.chunks.append(TtsChunk.for_payload(payload, 0, False))
+
     async def _synthesize_queued_payloads(self, st: _StreamingTtsState) -> None:
         """Drain the payload queue through the synthesizer until the sentinel."""
         while True:
             payload = await st.queue.get()
             if payload is None:
+                st.sentinel_received = True
                 st.first_tts_lifecycle_ready.set()
                 break
             if not self._streaming_turn_is_current(st):
@@ -1603,8 +1629,7 @@ class TurnRunner:
         except asyncio.CancelledError:
             current_task = asyncio.current_task()
             if current_task is None or current_task.cancelling() == 0:
-                # The TTS task was cancelled independently. Preserve the
-                # historical behavior of treating that as a settled consumer.
+                # The TTS task was cancelled on its own, so it has settled.
                 return
 
             await self._cancel_tts_for_streaming_turn(st, tts_task)
@@ -1725,20 +1750,41 @@ class TurnRunner:
             tts_playback_started=st.playback_started,
             tts_playback_cut_short=st.playback_cut_short,
             interrupted=interrupted,
-            interruption_mode=self._cancel.interruption_mode,
-            latency_compensation_ms=self._cancel.latency_compensation_ms,
-            ack_stale_ms=self._cancel.ack_stale_ms,
-            ack_tail_cap_ms=self._cancel.ack_tail_cap_ms,
+            interruption_mode=self._interruption_mode,
+            latency_compensation_ms=self._interruption_latency_ms,
+            ack_stale_ms=self._interruption_ack_stale_ms,
+            ack_tail_cap_ms=self._interruption_ack_tail_cap_ms,
             ctx=self._run_ctx,
         )
         if interruption_notification is not None:
-            self._cancel.record_interruption(
+            self._journal_interruption(
                 source=source,
                 mode=interruption_notification.mode,
                 text_spoken=interruption_notification.text_spoken,
                 notified=interruption_notification.notified,
                 turn_id=st.turn.id,
             )
+
+    def _journal_interruption(
+        self,
+        *,
+        source: str,
+        mode: str,
+        text_spoken: str,
+        notified: bool,
+        turn_id: str | None = None,
+    ) -> None:
+        """Journal how much of a cut-off reply the caller heard, and whether the agent knows."""
+        self._journal_sink.append_record(
+            name="assistant_interruption_notified",
+            turn_id=turn_id,
+            data={
+                "source": source,
+                "mode": mode,
+                "text_spoken": text_spoken,
+                "notified": notified,
+            },
+        )
 
     def _record_voice_total_latency(self, turn: TurnContext) -> None:
         """Record the turn's total latency from speech end to first audio."""
@@ -1771,12 +1817,12 @@ class TurnRunner:
         notified = _notify_bridge_interruption(
             self._agent_stage,
             delivered,
-            self._cancel.interruption_mode,
+            self._interruption_mode,
             ctx=self._run_ctx,
         )
-        self._cancel.record_interruption(
+        self._journal_interruption(
             source=source,
-            mode=self._cancel.interruption_mode,
+            mode=self._interruption_mode,
             text_spoken=delivered,
             notified=notified,
         )
@@ -2174,7 +2220,7 @@ class TurnRunner:
             emit=self._emit,
             session_id=self._session_id,
             turn_id=turn_id,
-            tool_span=lambda: observability.span(
+            tool_span=lambda: telemetry.span(
                 "easycat.agent.tool",
                 {
                     "easycat.stage": "agent",
@@ -2251,7 +2297,7 @@ class TurnRunner:
         except Exception as exc:
             elapsed_ms = (time.monotonic() - t0) * 1000
             logger.exception("Agent error in text_session send_text")
-            observability.increment_counter(
+            telemetry.increment_counter(
                 "easycat.session.errors.total",
                 attributes={
                     "easycat.error_type": type(exc).__name__,
@@ -2276,19 +2322,19 @@ class TurnRunner:
                     # rather than letting a later turn execute them or a
                     # stranded ``no_interrupt`` guard block barge-in (gh 1167).
                     await self._fence_session_actions("text turn ended without completing")
-                with observability.span(
+                with telemetry.span(
                     "easycat.turn.commit",
                     {
                         "easycat.surface": "agent_bridge",
                         "easycat.result": result_attr,
                     },
                 ):
-                    observability.record_histogram(
+                    telemetry.record_histogram(
                         "easycat.turn.latency",
                         time.monotonic() - t0,
                         {"easycat.surface": "agent_bridge", "easycat.result": result_attr},
                     )
-                    observability.increment_counter(
+                    telemetry.increment_counter(
                         "easycat.turns.total",
                         attributes={
                             "easycat.surface": "agent_bridge",

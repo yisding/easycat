@@ -12,24 +12,24 @@ from __future__ import annotations
 
 import json
 
-from easycat.audio_format import AudioFormat
-from easycat.stt.cartesia_provider import CartesiaSTTConfig
-from easycat.stt.deepgram_provider import DeepgramSTTConfig
-from easycat.stt.elevenlabs_provider import ElevenLabsSTTConfig
+from easycat.audio import AudioFormat
+from easycat.stt.cartesia import CartesiaSTTConfig
+from easycat.stt.deepgram import DeepgramSTTConfig
+from easycat.stt.elevenlabs import ElevenLabsSTTConfig
 
 # These two rates are fixed protocol boundaries rather than configurable
 # fields. This repo-local drift probe intentionally reads their runtime
 # constants; application code should configure transport formats instead.
-from easycat.stt.openai_realtime_provider import _REALTIME_SAMPLE_RATE
+from easycat.stt.openai_realtime import _REALTIME_SAMPLE_RATE
 from easycat.transports._webrtc_audio import WEBRTC_SAMPLE_RATE
-from easycat.transports._webrtc_config import WebRTCTransportConfig
 from easycat.transports.local import LocalTransportConfig
-from easycat.transports.twilio_media import MULAW_8K, TwilioTransportConfig
+from easycat.transports.twilio import MULAW_8K, TwilioTransportConfig
+from easycat.transports.webrtc_config import WebRTCTransportConfig
 from easycat.transports.websocket import WebSocketTransportConfig
-from easycat.tts.cartesia_tts import CartesiaTTSConfig
-from easycat.tts.deepgram_tts import DeepgramTTSConfig
-from easycat.tts.elevenlabs_tts import ElevenLabsTTSConfig
-from easycat.tts.openai_tts import OpenAITTSConfig
+from easycat.tts.cartesia import CartesiaTTSConfig
+from easycat.tts.deepgram import DeepgramTTSConfig
+from easycat.tts.elevenlabs import ElevenLabsTTSConfig
+from easycat.tts.openai import OpenAITTSConfig
 
 
 def _row(name: str, role: str, sample_rate_hz: int, encoding: str = "pcm") -> dict[str, object]:
@@ -54,7 +54,7 @@ def catalog() -> list[dict[str, object]]:
         _row(
             "elevenlabs_realtime_stt_target",
             "provider_input",
-            ElevenLabsSTTConfig().realtime_sample_rate,
+            ElevenLabsSTTConfig().sample_rate,
         ),
         _format_row(
             "websocket_pipeline_target",
@@ -91,7 +91,7 @@ def catalog() -> list[dict[str, object]]:
         _format_row(
             "elevenlabs_tts_config_default",
             "provider_config_default",
-            ElevenLabsTTSConfig().audio_format,
+            ElevenLabsTTSConfig().output_format,
         ),
         _row("webrtc_media_frames", "media", WEBRTC_SAMPLE_RATE),
     ]

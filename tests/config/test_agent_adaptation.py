@@ -2,14 +2,11 @@ from __future__ import annotations
 
 import pytest
 
-from easycat import (
-    EasyConfig,
-    create_session,
-)
-from easycat.config import TextSessionConfig, _factory
-from easycat.integrations.agents._agent_runner import AgentRunner
-from easycat.stubs import NoopAgent
-from easycat.turn_manager import TurnManagerConfig
+from easycat.agents.runner import AgentRunner
+from easycat.config import EasyConfig, TextSessionConfig, create_session
+from easycat.session._build import _agent
+from easycat.session._silent import NoopAgent
+from easycat.session.turn_manager import TurnTakingConfig
 from tests.config._helpers import (
     _DummyAgent,
     _stub_audio_backends,
@@ -33,7 +30,7 @@ def test_easycat_config_wraps_agent():
 
 def test_create_session_auto_adapts_openai_agents():
     agents_mod = pytest.importorskip("agents")
-    from easycat.integrations.agents.openai_agents import OpenAIAgentsBridge
+    from easycat.agents.openai_agents import OpenAIAgentsBridge
 
     raw = agents_mod.Agent(name="test", instructions="hi")
     config = EasyConfig(openai_api_key="test-key", agent=raw)
@@ -52,7 +49,7 @@ def test_create_session_auto_adapts_pydantic_agents():
     pydantic_ai_mod = pytest.importorskip("pydantic_ai")
     from pydantic_ai.models.test import TestModel
 
-    from easycat.integrations.agents.pydantic_ai import PydanticAIBridge
+    from easycat.agents.pydantic_ai import PydanticAIBridge
 
     raw = pydantic_ai_mod.Agent(TestModel(custom_output_text="ok"))
     config = EasyConfig(openai_api_key="test-key", agent=raw)
@@ -69,7 +66,7 @@ def test_create_session_auto_adapts_pydantic_agents():
 
 def test_inject_agent_runtime_uses_configure_runtime_surface():
     """A bridge declaring configure_runtime gets settings via that method."""
-    from easycat.integrations.agents._agent_runner import inject_agent_runtime
+    from easycat.agents.runner import inject_agent_runtime
 
     class _Bridge:
         def __init__(self) -> None:
@@ -92,22 +89,9 @@ def test_inject_agent_runtime_uses_configure_runtime_surface():
     }
 
 
-def test_inject_agent_runtime_falls_back_to_private_attrs():
-    """A bridge without configure_runtime still gets _mcp_servers (back-compat)."""
-    from easycat.integrations.agents._agent_runner import inject_agent_runtime
-
-    class _LegacyBridge:
-        def __init__(self) -> None:
-            self._mcp_servers = None
-
-    bridge = _LegacyBridge()
-    inject_agent_runtime(bridge, mcp_servers=("stdio://srv",))
-    assert bridge._mcp_servers == ["stdio://srv"]
-
-
 def test_inject_agent_runtime_clears_mcp_when_empty():
     """An empty mcp_servers must overwrite a stale list (no leak across sessions)."""
-    from easycat.integrations.agents._agent_runner import inject_agent_runtime
+    from easycat.agents.runner import inject_agent_runtime
 
     class _Bridge:
         def __init__(self) -> None:
@@ -126,21 +110,13 @@ def test_shared_agent_resolver_preserves_audio_and_text_defaults():
     audio_config = EasyConfig(openai_api_key="test-key", agent=None)
     text_config = TextSessionConfig(agent=None)
 
-    assert _factory._resolve_agent(audio_config, ()) is None
+    assert _agent(audio_config._resolve()) is None
 
-    text_agent = _factory._resolve_agent(
-        text_config,
-        (),
-        default_agent=NoopAgent(),
-    )
+    text_agent = _agent(text_config._resolve())
     assert isinstance(text_agent, AgentRunner)
     assert isinstance(text_agent._agent, NoopAgent)
 
-    unwrapped_text_agent = _factory._resolve_agent(
-        TextSessionConfig(agent=None, wrap_agent=False),
-        (),
-        default_agent=NoopAgent(),
-    )
+    unwrapped_text_agent = _agent(TextSessionConfig(agent=None, wrap_agent=False)._resolve())
     assert isinstance(unwrapped_text_agent, NoopAgent)
 
 
@@ -167,7 +143,7 @@ def test_shared_agent_resolver_configures_text_agent_before_wrapping():
         mcp_servers=["stdio://server"],
     )
 
-    resolved = _factory._resolve_agent(config, ("stdio://server",))
+    resolved = _agent(config._resolve())
 
     assert isinstance(resolved, AgentRunner)
     assert resolved._agent is raw
@@ -179,7 +155,7 @@ def test_shared_agent_resolver_configures_text_agent_before_wrapping():
 
 
 def test_create_session_does_not_mutate_turn_taking_config():
-    turn_cfg = TurnManagerConfig(endpoint_detector=None)
+    turn_cfg = TurnTakingConfig(endpoint_detector=None)
     config = EasyConfig(
         openai_api_key="test-key",
         turn_taking=turn_cfg,
@@ -200,7 +176,7 @@ def test_create_session_rejects_bogus_agent(monkeypatch: pytest.MonkeyPatch):
 
     _stub_audio_backends(monkeypatch)
     config = EasyConfig(openai_api_key="test-key", agent=object())
-    with pytest.raises(EasyConfigError, match=r"async run"):
+    with pytest.raises(EasyConfigError, match=r"async def run"):
         create_session(config)
 
 
@@ -214,7 +190,7 @@ def test_create_session_rejects_sync_run_agent(monkeypatch: pytest.MonkeyPatch):
             return text
 
     config = EasyConfig(openai_api_key="test-key", agent=SyncRunAgent())
-    with pytest.raises(EasyConfigError, match=r"async run"):
+    with pytest.raises(EasyConfigError, match=r"async def run"):
         create_session(config)
 
 

@@ -1,10 +1,14 @@
 """``easycat doctor`` — first-run environment verification.
 
 Runs checks against the local environment (python, easycat, env vars,
-provider reachability, onnxruntime, audio resampling, microphone, journal, disk)
+provider reachability, onnxruntime, microphone, journal, disk)
 and prints a Rich table.  Every failure row is tagged with its
 ``EASYCAT_Exxx`` code so the user (or their coding agent) can look up
 the fix via ``easycat explain``.
+
+With a bot file (``easycat doctor bot.py browser``) the rows about credentials
+and backends give way to :meth:`easycat.VoiceApp.check` of that bot, so doctor
+reports what ``easycat serve bot.py browser`` would stop at.
 
 The ``production`` environment profile drops the local-microphone check
 (server deployments have no mic) since those checks are only relevant to
@@ -13,7 +17,8 @@ the local-transport ``dev`` profile.
 
 from __future__ import annotations
 
-import os
+from collections.abc import Callable
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, NoReturn
 
@@ -21,14 +26,14 @@ import typer
 from rich.markup import escape
 from rich.table import Table
 
-from easycat._env import temporary_environ
+from easycat._internal.env import temporary_environ
+from easycat._provider_registry import credential_env_vars, provider_env_vars
+from easycat.cli._bot_file import NoSuchBot, Place, load_voice_app
 from easycat.cli._errors import cli_command
 from easycat.cli._output import emit_command_error, emit_json, json_envelope, stderr_console
 from easycat.cli.diagnose._env_checks import (
     _load_scaffold_requirements,
     _parse_env_file,
-    _provider_env,
-    _scoped_provider_env,
     check_env_vars,
     check_provider_reachability,
 )
@@ -40,14 +45,6 @@ from easycat.cli.diagnose._host_checks import (
     check_microphone,
     check_onnxruntime,
     check_python_version,
-    check_resampling_backend,
-    check_selected_backends,
-    check_selected_extras,
-    check_selection_defects,
-)
-from easycat.cli.diagnose._requirements import (
-    SelectedApp,
-    selected_app_from_scaffold,
 )
 from easycat.cli.diagnose._results import (
     PROBE_KINDS,
@@ -57,12 +54,7 @@ from easycat.cli.diagnose._results import (
 )
 
 if TYPE_CHECKING:
-    from easycat.project.manifest import ProjectManifest
-    from easycat.project.schema import VoiceProfile
-
-
-# ── Individual checks ─────────────────────────────────────────────
-
+    from easycat.app import VoiceApp
 
 # ── Orchestration ────────────────────────────────────────────────
 
@@ -108,11 +100,7 @@ def _apply_safe_fixes(results: list[CheckResult]) -> list[FixResult]:
 
 
 def _apply_requested_fixes(
-    results: list[CheckResult],
-    *,
-    only_provider: str | None,
-    environment: str,
-    selected: SelectedApp | None,
+    results: list[CheckResult], run_checks: Callable[[], list[CheckResult]]
 ) -> tuple[list[CheckResult], list[FixResult]]:
     """Apply, report, and verify explicit ``--fix`` mutations."""
     fix_results = _apply_safe_fixes(results)
@@ -122,48 +110,48 @@ def _apply_requested_fixes(
         stderr_console.print(f"[dim]--fix {result.status}: {result.action} {target} ({detail})[/]")
     if any(result.status == "applied" for result in fix_results):
         stderr_console.print("[dim]--fix: re-running checks after remediation.[/]")
-        results = _run_all_checks(
-            only_provider=only_provider,
-            environment=environment,
-            selected=selected,
-        )
+        results = run_checks()
     elif not fix_results:
         stderr_console.print("[dim]--fix: no auto-remediatable issues found.[/]")
     return results, fix_results
 
 
+def _run_bot_checks(app: VoiceApp, where: Place) -> list[CheckResult]:
+    """Check one bot, and only the parts of this machine that it uses."""
+    from easycat.cli.diagnose._bot_checks import check_bot
+
+    results = [check_python_version(), check_easycat_version(), *check_bot(app, where)]
+    if where == "local":
+        results.append(check_microphone())
+    return [*results, check_journal_writable(), check_disk_space()]
+
+
 def _run_all_checks(
     only_provider: str | None,
     environment: str = "dev",
-    selected: SelectedApp | None = None,
+    scaffold: ScaffoldRequirements | None = None,
 ) -> list[CheckResult]:
     results: list[CheckResult] = []
     results.append(check_python_version())
     results.append(check_easycat_version())
-    if selected is not None and selected.template is not None:
+    if scaffold is not None:
         results.append(
             CheckResult(
                 name="scaffold",
                 status="ok",
                 detail=(
-                    f"{selected.template} ({len(selected.required_env)} required, "
-                    f"{len(selected.optional_env)} optional env vars)"
+                    f"{scaffold.template} ({len(scaffold.required_env)} required, "
+                    f"{len(scaffold.optional_env)} optional env vars)"
                 ),
             )
         )
-    results.extend(check_selection_defects(selected))
-    results.extend(check_env_vars(only_provider=only_provider, selected=selected))
-    results.extend(check_selected_extras(selected))
-    results.extend(check_selected_backends(selected))
-    results.extend(check_provider_reachability(only_provider=only_provider, selected=selected))
+    results.extend(check_env_vars(only_provider=only_provider, scaffold=scaffold))
+    results.extend(check_provider_reachability(only_provider=only_provider, scaffold=scaffold))
     results.append(check_onnxruntime())
-    results.append(check_resampling_backend())
     # The local microphone is only meaningful for the dev profile's
     # local transport; server deployments (production) have no mic, so
-    # running the probe there only produces a noisy, irrelevant skip. A
-    # selected profile whose transport declares no ``microphone`` capability
-    # (every browser/server/phone transport) does not need one either.
-    if environment != "production" and (selected is None or selected.requires_microphone):
+    # running the probe there only produces a noisy, irrelevant skip.
+    if environment != "production":
         results.append(check_microphone())
     results.append(check_journal_writable())
     results.append(check_disk_space())
@@ -188,11 +176,17 @@ def _validate_doctor_scope(
     *,
     environment: str,
     only_provider: str | None,
+    target: str | None,
     provider_env: dict[str, str],
-    manifest_mode: bool,
     json_output: bool,
 ) -> None:
-    """Reject the three incompatible/unknown scoping requests (exit 2 each)."""
+    """Reject an unknown environment or provider, or two scopes at once (exit 2)."""
+    if target is not None and only_provider is not None:
+        _doctor_usage_error(
+            "Name a bot file or a --provider, not both. For a bot file, doctor checks the "
+            "providers that the bot uses.",
+            json_output=json_output,
+        )
     if environment not in {"dev", "production"}:
         _doctor_usage_error(
             f"Unknown --environment {environment!r}. Use 'dev' or 'production'.",
@@ -208,54 +202,47 @@ def _validate_doctor_scope(
             f"Unknown --provider {only_provider!r}. Supported: {supported}.",
             json_output=json_output,
         )
-    if manifest_mode and only_provider is not None:
-        _doctor_usage_error(
-            "--provider cannot be combined with --manifest/--profile; the profile "
-            "already selects which providers are checked.",
-            json_output=json_output,
-        )
 
 
-def _resolve_selected_app(
-    *,
-    loaded: tuple[ProjectManifest, VoiceProfile] | None,
-    scaffold: ScaffoldRequirements | None,
-    profile: str,
-) -> SelectedApp | None:
-    """Derive the ``SelectedApp`` for this run (called INSIDE ``temporary_environ``).
+def _read_env_file(
+    path: Path | None, *, scaffold: ScaffoldRequirements | None, has_target: bool
+) -> dict[str, str]:
+    """Return the variables of the file that this run of doctor may set."""
+    if path is None:
+        return {}
+    allowed_names = set(credential_env_vars().values())
+    if scaffold is not None:
+        allowed_names.update(scaffold.required_env, scaffold.optional_env)
+    if has_target:
+        from easycat.cli.diagnose._bot_checks import SERVER_VARIABLES
 
-    The environment snapshot is taken here so a ``--env-file`` value is visible
-    to the planner, and the manifest pair is the one loaded before the
-    allow-list was built — the file is never read twice.
-    """
-    if loaded is None:
-        return selected_app_from_scaffold(scaffold) if scaffold is not None else None
-    from easycat.cli.diagnose._requirements import selected_app_from_manifest
+        allowed_names |= SERVER_VARIABLES
+    return _parse_env_file(path, allowed_names=allowed_names)
 
-    project_manifest, voice_profile = loaded
-    return selected_app_from_manifest(
-        project_manifest,
-        voice_profile,
-        profile,
-        environ=dict(os.environ),
-        scaffold=scaffold,
-    )
+
+def _load_bot(target: str, json_output: bool) -> VoiceApp:
+    try:
+        return load_voice_app(target, command="doctor")
+    except NoSuchBot as exc:
+        _doctor_usage_error(str(exc), json_output=json_output)
+
+
+def _selection(
+    scaffold: ScaffoldRequirements | None, target: str | None, where: Place
+) -> dict[str, Any]:
+    """Say what narrowed the run, for the JSON envelope."""
+    if target is not None:
+        return {"selection": {"target": target, "where": where}}
+    return {} if scaffold is None else {"selection": scaffold.as_dict()}
 
 
 def _render_report(
     results: list[CheckResult],
-    profile: str,
+    title: str,
     *,
     failed_fixes: int = 0,
-    selected: SelectedApp | None = None,
 ) -> None:
-    # NOTE ``profile`` here is the ENVIRONMENT profile (dev/production); the
-    # selected VOICE profile is read off ``selected``.
-    header = f"[bold]EasyCat doctor[/] — {profile} profile"
-    if selected is not None and selected.profile is not None:
-        location = escape(selected.manifest_path or "easycat.toml")
-        header += f" · {location} {escape(f'[voice.{selected.profile}]')}"
-    stderr_console.print(header)
+    stderr_console.print(f"[bold]EasyCat doctor[/] — {escape(title)}")
     stderr_console.print()
     table = Table(show_header=False, box=None, padding=(0, 1))
     table.add_column(style="bold", no_wrap=True)
@@ -266,8 +253,7 @@ def _render_report(
         detail = escape(r.detail)
         if r.status == "fail":
             detail = f"[red]{detail}[/] [red]({escape(r.code)})[/]"
-        row_name = f"{r.name} ({r.role})" if r.role else r.name
-        table.add_row(glyph, escape(row_name), detail)
+        table.add_row(glyph, escape(r.name), detail)
         if r.status == "fail" and r.fix:
             short = r.code.removeprefix("EASYCAT_")
             table.add_row(
@@ -302,6 +288,12 @@ def _render_report(
 
 @cli_command
 def doctor(
+    target: str | None = typer.Argument(
+        None,
+        metavar="TARGET",
+        help="Check what this bot needs: path/to/bot.py or package.module, as for serve.",
+    ),
+    where: Place = typer.Argument("browser", metavar="WHERE", help="Where it would run."),
     environment: str = typer.Option(
         "dev",
         "--environment",
@@ -311,23 +303,6 @@ def doctor(
         None,
         "--provider",
         help="Only check this provider (e.g. --provider openai).",
-    ),
-    manifest: str | None = typer.Option(
-        None,
-        "--manifest",
-        help=(
-            "Diagnose this easycat.toml's selected profile (defaults to "
-            "EASYCAT_MANIFEST or ./easycat.toml). Resolution is static: the "
-            "profile's application module is never imported or run."
-        ),
-    ),
-    profile: str | None = typer.Option(
-        None,
-        "--profile",
-        help=(
-            "Voice profile to diagnose: the name after 'voice.' (for example, "
-            "default). Implies manifest discovery."
-        ),
     ),
     fix: bool = typer.Option(
         False,
@@ -345,59 +320,36 @@ def doctor(
     json_output: bool = typer.Option(False, "--json", help="Emit machine-readable output."),
 ) -> None:
     """Check credentials, extras, providers, audio backends, and local resources."""
-    manifest_mode = manifest is not None or profile is not None
-    selected_profile = profile or "default"
-    provider_env = _provider_env()
     _validate_doctor_scope(
         environment=environment,
         only_provider=only_provider,
-        provider_env=_scoped_provider_env(),
-        manifest_mode=manifest_mode,
+        target=target,
+        provider_env=provider_env_vars(),
         json_output=json_output,
     )
 
     try:
-        scaffold = _load_scaffold_requirements() if only_provider is None else None
+        is_unscoped = only_provider is None and target is None
+        scaffold = _load_scaffold_requirements() if is_unscoped else None
     except ValueError as exc:
         _doctor_usage_error(f"Invalid scaffold metadata: {exc}", json_output=json_output)
 
-    allowed_env_names = set(provider_env.values())
-    if scaffold is not None:
-        allowed_env_names.update(scaffold.required_env)
-        allowed_env_names.update(scaffold.optional_env)
-
-    loaded: tuple[ProjectManifest, VoiceProfile] | None = None
-    if manifest_mode:
-        # Load the manifest ONCE, here, and keep the pair. Two reasons this must
-        # happen before ``_parse_env_file``: (a) the manifest's own reference
-        # vars have to widen the --env-file allow-list, or a token supplied only
-        # through `.env` would be dropped; (b) building the plan must happen
-        # INSIDE ``temporary_environ`` so --env-file values are visible to the
-        # planner snapshot, and re-loading the file there would read it twice.
-        # E601/E602/E104 propagate -> the same code and exit as `easycat plan`.
-        from easycat.cli.diagnose._requirements import reference_var_names
-        from easycat.planning.selection import load_selected_profile
-
-        loaded = load_selected_profile(manifest, profile=selected_profile)
-        allowed_env_names |= reference_var_names(loaded[0], profile=selected_profile)
     try:
-        env_values = (
-            _parse_env_file(env_file, allowed_names=allowed_env_names)
-            if env_file is not None
-            else {}
-        )
+        env_values = _read_env_file(env_file, scaffold=scaffold, has_target=target is not None)
     except ValueError as exc:
         _doctor_usage_error(f"Invalid --env-file: {exc}", json_output=json_output)
 
     with temporary_environ(env_values):
-        selected = _resolve_selected_app(
-            loaded=loaded, scaffold=scaffold, profile=selected_profile
-        )
-        results = _run_all_checks(
-            only_provider=only_provider,
-            environment=environment,
-            selected=selected,
-        )
+        if target is None:
+            run_checks = partial(
+                _run_all_checks,
+                only_provider=only_provider,
+                environment=environment,
+                scaffold=scaffold,
+            )
+        else:
+            run_checks = partial(_run_bot_checks, _load_bot(target, json_output), where)
+        results = run_checks()
         fix_results: list[FixResult] = []
 
         if fix:
@@ -405,31 +357,21 @@ def doctor(
             # journal directory (E207).  API-key and mic-permission fixes
             # stay manual — no CLI should be writing to ``~/.bashrc`` or
             # flipping macOS privacy prompts on the user's behalf.
-            results, fix_results = _apply_requested_fixes(
-                results,
-                only_provider=only_provider,
-                environment=environment,
-                selected=selected,
-            )
+            results, fix_results = _apply_requested_fixes(results, run_checks)
 
         failed_fixes = sum(result.status == "failed" for result in fix_results)
         failed = any(r.status == "fail" for r in results) or failed_fixes > 0
         if json_output:
             fields: dict[str, Any] = {"environment": environment}
-            if selected is not None:
-                fields["selection"] = selected.as_dict()
+            fields |= _selection(scaffold, target, where)
             fields["probes"] = probe_summary(results)
             fields["checks"] = [r.as_dict() for r in results]
             if fix:
                 fields["fixes"] = [result.as_dict() for result in fix_results]
             emit_json(json_envelope("doctor", status="error" if failed else "ok", **fields))
         else:
-            _render_report(
-                results,
-                profile=environment,
-                failed_fixes=failed_fixes,
-                selected=selected,
-            )
+            title = f"{target} in {where!r}" if target else f"{environment} profile"
+            _render_report(results, title, failed_fixes=failed_fixes)
 
     raise typer.Exit(1 if failed else 0)
 

@@ -1,7 +1,7 @@
 """Typer application construction and top-level ``main`` entry point.
 
-Commands are grouped into the Scaffold, Debug with the journal, Validation,
-and Docs and guidance sections for a journey-ordered bare ``easycat`` menu.
+Commands are grouped into the Scaffold and Debug with the journal sections for a
+journey-ordered bare ``easycat`` menu.
 Typer does not offer first-class command grouping, so we render our own menu
 on the bare ``easycat`` invocation via a no-argument callback.
 """
@@ -20,7 +20,6 @@ from easycat.cli._output import (
     stderr_console,
     stdout_console,
 )
-from easycat.cli.docs import docs_command
 from easycat.errors import EasyCatError
 
 
@@ -33,11 +32,10 @@ def _easycat_version() -> str:
 
 _CLI_HINTS: tuple[tuple[str, str], ...] = (
     ("easycat <command> --help", "command-specific options."),
-    ("easycat docs", "learning, maintenance, validation, and operations routes."),
-    ("easycat docs --json", "machine-readable docs routes, audiences, and command hints."),
     ("easycat explain <code>", "errors."),
     ("easycat explain json-schema", "CLI JSON."),
 )
+_DOCS_URL = "https://yisding.github.io/easycat/"
 
 
 def _plain_cli_hint(command: str, purpose: str) -> str:
@@ -51,6 +49,7 @@ def _rich_cli_hint(command: str, purpose: str) -> str:
 _APP_HELP = "EasyCat — voice bot framework.\n\n" + "\n".join(
     _plain_cli_hint(command, purpose) for command, purpose in _CLI_HINTS[1:]
 )
+_APP_HELP += f"\n\nDocs: {_DOCS_URL}"
 
 app = typer.Typer(
     name="easycat",
@@ -87,9 +86,11 @@ _COMMAND_TEXT: dict[str, _CommandText] = {
             "and module availability. Probes import optional modules, touch "
             "local disk or audio hardware, or make one bounded (2s) "
             "unauthenticated network request per configured provider; every "
-            "row reports its `probe` class in --json. Selecting "
-            "--manifest/--profile resolves the profile statically — it is "
-            "never imported or run, and no provider is called."
+            "row reports its `probe` class in --json. Your application is "
+            "imported only when you name it, and never run.\n\n"
+            "easycat doctor                   what this machine has\n\n"
+            "easycat doctor bot.py            what bot.py needs in the browser\n\n"
+            "easycat doctor bot.py twilio     what it needs on the phone"
         ),
         journey="Check local readiness, configured credentials, and provider network liveness",
         short_help=(
@@ -97,12 +98,17 @@ _COMMAND_TEXT: dict[str, _CommandText] = {
         ),
     ),
     "serve": _CommandText(
-        help="Serve the browser playground or a manifest-backed VoiceServer.",
-        journey="Serve the browser playground or a manifest-backed VoiceServer",
-    ),
-    "plan": _CommandText(
-        help="Show the provider/capability plan for a manifest profile.",
-        journey="Show the provider/capability plan for a manifest profile",
+        help=(
+            "Run the VoiceApp in a Python file or module.\n\n"
+            "easycat serve bot.py            in the browser\n\n"
+            "easycat serve bot.py local      on this computer's microphone\n\n"
+            "easycat serve bot.py text       as a chat in the terminal\n\n"
+            "easycat serve bot.py twilio     on the phone\n\n"
+            'Keep app.run(...) under `if __name__ == "__main__":` so importing the '
+            "file does not start it."
+        ),
+        journey="Run the VoiceApp in a Python file or module",
+        short_help="Run the VoiceApp in a Python file or module.",
     ),
     "explain": _CommandText(
         help="Look up errors and CLI schema topics.",
@@ -121,8 +127,8 @@ _COMMAND_TEXT: dict[str, _CommandText] = {
         journey="Summarise a debug bundle or SQLite journal",
     ),
     "replay": _CommandText(
-        help="Replay a debug bundle or SQLite journal.",
-        journey="Replay a debug bundle or SQLite journal",
+        help="Read a recording back in order and count its records. Runs nothing.",
+        journey="Read a recording back in order; runs no provider, model, or tool",
     ),
     "latency": _CommandText(
         help="Summarise critical-path latency percentiles for a bundle.",
@@ -140,18 +146,10 @@ _COMMAND_TEXT: dict[str, _CommandText] = {
         help="Live-tail a SQLite journal as it grows.",
         journey="Live-tail a SQLite journal as it grows",
     ),
-    "validate": _CommandText(
-        help="Run validation checks and inspect validation reports.",
-        journey="Run validation checks and inspect validation reports",
-    ),
-    "docs": _CommandText(
-        help="Show docs for learning, maintenance, validation, and operations.",
-        journey="Show docs for learning, maintenance, validation, and operations",
-    ),
 }
 
 _JOURNEY_SECTIONS: tuple[tuple[str, tuple[str, ...]], ...] = (
-    ("Scaffold", ("console", "init", "doctor", "serve", "plan")),
+    ("Scaffold", ("console", "init", "doctor", "serve")),
     (
         "Debug with the journal",
         (
@@ -166,11 +164,12 @@ _JOURNEY_SECTIONS: tuple[tuple[str, tuple[str, ...]], ...] = (
             "explain",
         ),
     ),
-    ("Validation", ("validate",)),
-    ("Docs and guidance", ("docs",)),
 )
 
-_JOURNEY_FOOTER = tuple(_rich_cli_hint(command, purpose) for command, purpose in _CLI_HINTS)
+_JOURNEY_FOOTER = (
+    *(_rich_cli_hint(command, purpose) for command, purpose in _CLI_HINTS),
+    f"Docs: {_DOCS_URL}",
+)
 
 
 def _format_journey_menu() -> str:
@@ -243,10 +242,8 @@ def _register_commands() -> None:
     )
     from easycat.cli.diagnose.doctor import doctor as doctor_cmd
     from easycat.cli.diagnose.explain import explain as explain_cmd
-    from easycat.cli.plan import plan as plan_cmd
     from easycat.cli.scaffold.init import init as init_cmd
     from easycat.cli.serve import serve as serve_cmd
-    from easycat.cli.validate import validate_app
 
     app.command(name="console", help=_COMMAND_TEXT["console"].help)(console_cmd)
     app.command(name="init", help=_COMMAND_TEXT["init"].help)(init_cmd)
@@ -255,9 +252,11 @@ def _register_commands() -> None:
         help=_COMMAND_TEXT["doctor"].help,
         short_help=_COMMAND_TEXT["doctor"].short_help,
     )(doctor_cmd)
-    app.command(name="serve", help=_COMMAND_TEXT["serve"].help)(serve_cmd)
-    app.command(name="plan", help=_COMMAND_TEXT["plan"].help)(plan_cmd)
-    app.command(name="docs", help=_COMMAND_TEXT["docs"].help)(docs_command)
+    app.command(
+        name="serve",
+        help=_COMMAND_TEXT["serve"].help,
+        short_help=_COMMAND_TEXT["serve"].short_help,
+    )(serve_cmd)
     app.command(name="explain", help=_COMMAND_TEXT["explain"].help)(explain_cmd)
     app.command(name="inspect", help=_COMMAND_TEXT["inspect"].help)(inspect_bundle)
     app.command(name="replay", help=_COMMAND_TEXT["replay"].help)(replay_bundle)
@@ -267,7 +266,6 @@ def _register_commands() -> None:
     app.add_typer(bundles_app, name="bundles", help=_COMMAND_TEXT["bundles"].help)
     app.add_typer(debugger_app, name="debugger", help=_COMMAND_TEXT["debugger"].help)
     app.add_typer(journal_app, name="journal", help=_COMMAND_TEXT["journal"].help)
-    app.add_typer(validate_app, name="validate", help=_COMMAND_TEXT["validate"].help)
     _COMMANDS_REGISTERED = True
 
 

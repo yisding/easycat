@@ -18,10 +18,10 @@ import json
 import os
 from dataclasses import dataclass, replace
 
-from easycat import EasyConfig, create_session
+from easycat.config import EasyConfig, create_session
 from easycat.events import BotStoppedSpeaking, STTEvent, STTEventType
-from easycat.stubs import ScriptedSTT, ScriptedTransport, ScriptedTTS, ScriptedVAD
-from easycat.turn_manager import TurnManagerConfig
+from easycat.session.turn_manager import TurnTakingConfig
+from easycat.testing.scripted import ScriptedSTT, ScriptedTransport, ScriptedTTS, ScriptedVAD
 
 FRAME_S = 0.02
 
@@ -103,7 +103,7 @@ class SlowTTS(ScriptedTTS):
 
 def predict_ms(parts: Parts) -> int:
     """The chapter's rule: a race between two clocks, then two waits in a row."""
-    timer = TurnManagerConfig()
+    timer = TurnTakingConfig()
     ends_a_sentence = parts.transcript.endswith((".", "!", "?"))
     endpoint_wait = (
         timer.punctuated_end_of_turn_silence_ms
@@ -130,7 +130,7 @@ async def measure(parts: Parts) -> dict[str, int]:
         )
     )
     replied = asyncio.Event()
-    session.event_bus.subscribe(BotStoppedSpeaking, lambda _event: replied.set())
+    session.on(BotStoppedSpeaking, lambda _event: replied.set())
     async with session:
         await asyncio.wait_for(replied.wait(), timeout=20)
 

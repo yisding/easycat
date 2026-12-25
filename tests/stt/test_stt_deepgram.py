@@ -8,10 +8,10 @@ import json
 import pytest
 import websockets
 
-from easycat._concurrency import RuntimeSupervisor
+from easycat._internal.concurrency import RuntimeSupervisor
+from easycat._internal.task_scope import RuntimeScope
 from easycat.events import Error, ErrorStage, EventBus, STTEventType
-from easycat.runtime.scope import RuntimeScope
-from easycat.stt.deepgram_provider import DeepgramSTT, DeepgramSTTConfig
+from easycat.stt.deepgram import DeepgramSTT, DeepgramSTTConfig
 from tests.stt.helpers import collect_stt_events, generate_pcm_sine, make_audio_chunks
 
 
@@ -270,7 +270,6 @@ def _make_deepgram_stt(
     *,
     event_bus=None,
     model: str = "nova-2",
-    persistent_ws: bool = False,
 ) -> tuple[DeepgramSTT, MockWebSocket]:
     """Create a DeepgramSTT with a mocked WebSocket."""
     ws = MockWebSocket(messages or [])
@@ -281,7 +280,8 @@ def _make_deepgram_stt(
     config = DeepgramSTTConfig(
         api_key="test-key",
         model=model,
-        persistent_ws=persistent_ws,
+        # The canned sockets never acknowledge a Finalize.
+        final_transcript_timeout_s=0.02,
         ws_connect=mock_connect,
         event_bus=event_bus,
     )
@@ -289,20 +289,6 @@ def _make_deepgram_stt(
 
 
 # ── Basic streaming ──────────────────────────────────────────────
-
-
-@pytest.mark.asyncio
-async def test_deepgram_receives_final_transcript():
-    messages = [_deepgram_result("hello world", is_final=True)]
-    stt, _ws = _make_deepgram_stt(messages)
-
-    pcm = generate_pcm_sine(duration_ms=200)
-    chunks = make_audio_chunks(pcm)
-    events = await collect_stt_events(stt, chunks)
-
-    assert len(events) == 1
-    assert events[0].type == STTEventType.FINAL
-    assert events[0].text == "hello world"
 
 
 @pytest.mark.asyncio
@@ -345,7 +331,7 @@ async def test_deepgram_resamples_mismatched_rate_instead_of_raising():
     # Deepgram is configured for 16 kHz but receives 48 kHz audio. It should
     # resample down to its configured rate rather than raising a ValueError,
     # matching the realtime providers' contract.
-    from easycat.audio_format import AudioChunk, AudioFormat
+    from easycat.audio.format import AudioChunk, AudioFormat
 
     stt, ws = _make_deepgram_stt([])
     stt._config.sample_rate = 16000
@@ -368,8 +354,8 @@ async def test_deepgram_resamples_mismatched_rate_instead_of_raising():
 
 
 @pytest.mark.asyncio
-async def test_deepgram_sends_close_stream():
-    stt, ws = _make_deepgram_stt([])
+async def test_deepgram_flux_sends_close_stream():
+    stt, ws = _make_deepgram_stt([], model="flux-general-en")
 
     await stt.start_stream()
     await stt.end_stream()
@@ -402,7 +388,7 @@ async def test_deepgram_includes_language():
         return ws
 
     config = DeepgramSTTConfig(
-        api_key="k", language="fr", persistent_ws=False, ws_connect=mock_connect
+        api_key="k", language="fr", final_transcript_timeout_s=0.02, ws_connect=mock_connect
     )
     stt = DeepgramSTT(config)
 
@@ -428,19 +414,6 @@ async def test_deepgram_includes_word_timestamps():
     assert len(events[0].word_timestamps) == 2
     assert events[0].word_timestamps[0].word == "hello"
     assert events[0].word_timestamps[1].end == 0.7
-
-
-@pytest.mark.asyncio
-async def test_deepgram_accepts_text_word_timestamp_key():
-    words = [{"text": "hello", "start": 0.0, "end": 0.3}]
-    messages = [_deepgram_result("hello", is_final=True, words=words)]
-    stt, _ = _make_deepgram_stt(messages)
-
-    pcm = generate_pcm_sine(duration_ms=100)
-    events = await collect_stt_events(stt, make_audio_chunks(pcm))
-
-    assert events[0].word_timestamps is not None
-    assert events[0].word_timestamps[0].word == "hello"
 
 
 # ── Ignores non-transcript messages ─────────────────────────────
@@ -491,40 +464,6 @@ async def test_deepgram_ignores_empty_transcript():
 # ── URL building ─────────────────────────────────────────────────
 
 
-def test_deepgram_config_constructs_without_api_key():
-    # ``api_key`` defaults to ``""`` to support the inject-the-key-later
-    # workflow, matching every sibling STT/TTS config (no construction-time
-    # TypeError when the key is supplied later).
-    config = DeepgramSTTConfig(model="nova-2")
-    assert config.api_key == ""
-    assert config.model == "nova-2"
-    assert config.persistent_ws is True
-    assert config.warmup_timeout_s == 5.0
-
-
-@pytest.mark.parametrize("encoding", ["linear16", "LINEAR16", " Linear16 "])
-def test_deepgram_config_normalizes_linear16_encoding(encoding: str):
-    config = DeepgramSTTConfig(encoding=encoding)
-
-    assert config.encoding == "linear16"
-
-
-@pytest.mark.parametrize("encoding", ["mulaw", "pcm_s16le", "", None])
-def test_deepgram_config_rejects_unsupported_encoding(encoding: object):
-    with pytest.raises(ValueError, match="Unsupported Deepgram STT encoding"):
-        DeepgramSTTConfig(encoding=encoding)  # type: ignore[arg-type]
-
-
-def test_deepgram_flux_disables_persistence_by_default():
-    config = DeepgramSTTConfig(model="flux-general-en")
-    assert config.persistent_ws is False
-
-
-def test_deepgram_flux_rejects_explicit_persistence():
-    with pytest.raises(ValueError, match="not supported for Flux"):
-        DeepgramSTTConfig(model="flux-general-en", persistent_ws=True)
-
-
 @pytest.mark.parametrize(
     "field",
     ("keepalive_interval_s", "warmup_timeout_s", "final_transcript_timeout_s"),
@@ -552,8 +491,8 @@ def test_deepgram_build_url():
     assert "interim_results=true" in url
 
 
-def test_deepgram_build_url_advertises_mono_wire_payload_after_downmix():
-    stt = DeepgramSTT(DeepgramSTTConfig(api_key="k", channels=2))
+def test_deepgram_build_url_advertises_mono_wire_payload():
+    stt = DeepgramSTT(DeepgramSTTConfig(api_key="k"))
 
     assert "channels=1" in stt._build_url()
 
@@ -579,7 +518,7 @@ def test_deepgram_flux_build_url_uses_v2_without_legacy_params():
 
 
 @pytest.mark.asyncio
-async def test_non_persistent_close_does_not_reconnect_or_stall(monkeypatch):
+async def test_flux_close_does_not_reconnect_or_stall(monkeypatch):
     """Deepgram's expected end-of-stream close must be terminal (gh 1066).
 
     ``_connect_new_websocket`` wires ``on_reconnect`` unconditionally, and
@@ -597,7 +536,7 @@ async def test_non_persistent_close_does_not_reconnect_or_stall(monkeypatch):
     async def mock_connect(url, **kwargs):
         nonlocal connects
         connects += 1
-        ws = ServerClosingMockWebSocket([_deepgram_result("hello", is_final=True)])
+        ws = ServerClosingMockWebSocket([_deepgram_turn_info("hello", event="EndOfTurn")])
         sockets.append(ws)
         return ws
 
@@ -608,7 +547,7 @@ async def test_non_persistent_close_does_not_reconnect_or_stall(monkeypatch):
     stt = DeepgramSTT(
         DeepgramSTTConfig(
             api_key="k",
-            persistent_ws=False,
+            model="flux-general-en",
             ws_connect=mock_connect,
             event_bus=bus,
         )
@@ -630,7 +569,7 @@ async def test_non_persistent_close_does_not_reconnect_or_stall(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_non_persistent_close_records_an_abnormal_server_death():
+async def test_flux_close_records_an_abnormal_server_death():
     """An abnormal close during the expected shutdown is still an abnormality.
 
     Skipping the reconnect must not turn a server that dies mid-drain into a
@@ -650,11 +589,13 @@ async def test_non_persistent_close_records_an_abnormal_server_death():
     sockets: list[_AbnormalClose] = []
 
     async def mock_connect(url, **kwargs):
-        ws = _AbnormalClose([_deepgram_result("hello", is_final=True)])
+        ws = _AbnormalClose([_deepgram_turn_info("hello", event="EndOfTurn")])
         sockets.append(ws)
         return ws
 
-    stt = DeepgramSTT(DeepgramSTTConfig(api_key="k", persistent_ws=False, ws_connect=mock_connect))
+    stt = DeepgramSTT(
+        DeepgramSTTConfig(api_key="k", model="flux-general-en", ws_connect=mock_connect)
+    )
     await stt.start_stream()
     socket = stt._ws
     assert socket is not None
@@ -666,28 +607,6 @@ async def test_non_persistent_close_records_an_abnormal_server_death():
     assert len(sockets) == 1
     assert socket.died_abnormally is True
     assert socket.reconnect_exhaustion_reason == ("peer closed abnormally during end-of-stream")
-
-
-@pytest.mark.asyncio
-async def test_deepgram_reusable_across_streams():
-    call_count = 0
-
-    async def mock_connect(url, **kwargs):
-        nonlocal call_count
-        call_count += 1
-        return MockWebSocket([_deepgram_result(f"stream {call_count}", is_final=True)])
-
-    config = DeepgramSTTConfig(api_key="k", persistent_ws=False, ws_connect=mock_connect)
-    stt = DeepgramSTT(config)
-
-    pcm = generate_pcm_sine(duration_ms=100)
-    chunks = make_audio_chunks(pcm)
-
-    events1 = await collect_stt_events(stt, chunks)
-    assert events1[0].text == "stream 1"
-
-    events2 = await collect_stt_events(stt, chunks)
-    assert events2[0].text == "stream 2"
 
 
 @pytest.mark.asyncio
@@ -1211,7 +1130,7 @@ async def test_deepgram_reconnect_releases_end_wait_for_dropped_finalize():
 
 
 @pytest.mark.asyncio
-async def test_deepgram_nonpersistent_reconnect_contains_prior_partial():
+async def test_deepgram_reconnect_contains_prior_partial():
     first_socket = DropAfterAudioWebSocket()
     second_socket = PersistentMockWebSocket()
     reconnected = asyncio.Event()
@@ -1227,7 +1146,7 @@ async def test_deepgram_nonpersistent_reconnect_contains_prior_partial():
             return second_socket
         return first_socket
 
-    stt = DeepgramSTT(DeepgramSTTConfig(api_key="k", persistent_ws=False, ws_connect=mock_connect))
+    stt = DeepgramSTT(DeepgramSTTConfig(api_key="k", ws_connect=mock_connect))
     emitted = []
 
     def emit(event):
@@ -1406,7 +1325,12 @@ async def test_deepgram_flux_parses_turn_info_updates_and_end_of_turn():
 
 @pytest.mark.asyncio
 async def test_deepgram_commit_segment_sends_finalize_frame():
-    stt, ws = _make_deepgram_stt([])
+    ws = PersistentMockWebSocket()
+
+    async def mock_connect(url, **kwargs):
+        return ws
+
+    stt = DeepgramSTT(DeepgramSTTConfig(api_key="k", ws_connect=mock_connect))
     await stt.start_stream()
 
     result = await stt.commit_segment()
@@ -1416,6 +1340,8 @@ async def test_deepgram_commit_segment_sends_finalize_frame():
     assert any(msg.get("type") == "Finalize" for msg in json_sent)
 
     await stt.end_stream()
+    await stt.aclose()
+    await stt.close()
 
 
 @pytest.mark.asyncio

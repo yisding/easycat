@@ -1,17 +1,16 @@
-"""Session types: protocols, enums, and configuration dataclass."""
+"""Session types: the agent protocol, the policies, and :class:`SessionParts`."""
 
 from __future__ import annotations
 
 import enum
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal, Protocol, cast, runtime_checkable
+from typing import TYPE_CHECKING, Literal, Protocol, cast, runtime_checkable
 
-from easycat._bounded_queue import BoundedAudioQueue
+from easycat.audio.queue import BoundedAudioQueue
 from easycat.errors import EasyConfigError
 from easycat.events import EventBus
-from easycat.llm_output_processing import LLMOutputProcessor
 from easycat.providers import (
     EchoCanceller,
     NoiseReducer,
@@ -21,12 +20,14 @@ from easycat.providers import (
     VADProvider,
 )
 from easycat.session.actions import SessionActionExecutor, SessionActions
+from easycat.session.turn_manager import TurnManager, TurnManagerState, TurnTakingConfig
+from easycat.telephony.call_identity import CallIdentity
+from easycat.text.processors import LLMOutputProcessor
 from easycat.timeouts import TimeoutConfig
-from easycat.turn_manager import TurnManager, TurnManagerConfig, TurnManagerState
 
 if TYPE_CHECKING:
-    from easycat.runtime.artifacts import ArtifactStore
-    from easycat.runtime.journal import ExecutionJournal
+    from easycat.journal.artifacts import ArtifactStore
+    from easycat.journal.base import ExecutionJournal
     from easycat.telephony.compliance import DNCStore
 
 # ── Agent protocol (lightweight — agent adapters provide real implementations) ──
@@ -58,13 +59,11 @@ class TurnState(enum.Enum):
     BOT_SPEAKING = "bot_speaking"
 
 
-# ── Call identity ──────────────────────────────────────────────────
+# ── Policies ───────────────────────────────────────────────────────
 
 
-CallDirection = Literal["inbound", "outbound", "unknown"]
 CallerIdExposure = Literal["off", "system_message", "tools_only"]
 
-_CALL_DIRECTIONS = frozenset({"inbound", "outbound", "unknown"})
 _CALLER_ID_EXPOSURES = frozenset({"off", "system_message", "tools_only"})
 _JOURNAL_DETAILS = frozenset({"off", "light", "full"})
 _INTERRUPTION_MODES = frozenset({"truncate", "message"})
@@ -87,41 +86,6 @@ def _validate_caller_id_exposure(value: object) -> CallerIdExposure:
     )
 
 
-@dataclass(frozen=True)
-class CallIdentity:
-    """Caller / callee metadata for a telephony session.
-
-    Populated from the Twilio ``<Stream>`` ``customParameters`` for
-    inbound calls and from :meth:`OutboundCallManager.place_call` for
-    outbound calls.  Exposed to the agent and to tools via
-    :attr:`Session.call_identity`; visibility to tools and the agent
-    prompt is controlled by :attr:`SessionConfig.caller_id_exposure`.
-
-    ``caller_number`` is the far-end (the human), ``called_number`` is
-    the near-end (the bot's DID).  ``display_name`` is the optional
-    caller-ID name if the carrier provided one.  ``city`` / ``state``
-    / ``zip_code`` / ``country`` carry Twilio's geographic metadata
-    (``FromCity`` / ``FromState`` / ``FromZip`` / ``FromCountry`` on
-    the voice webhook) when the inbound TwiML forwards them.
-    ``custom_fields`` carries extra metadata the transport or app
-    attached (e.g. CRM account id, SIP headers).
-    """
-
-    caller_number: str = ""
-    called_number: str = ""
-    direction: CallDirection = "unknown"
-    display_name: str | None = None
-    call_sid: str | None = None
-    city: str | None = None
-    state: str | None = None
-    zip_code: str | None = None
-    country: str | None = None
-    custom_fields: dict[str, str] = field(default_factory=dict)
-
-    def __post_init__(self) -> None:
-        _validate_policy("direction", self.direction, _CALL_DIRECTIONS)
-
-
 # Mapping from TurnManagerState to the Session-level TurnState.
 _TM_TO_TURN_STATE: dict[TurnManagerState, TurnState] = {
     TurnManagerState.IDLE: TurnState.IDLE,
@@ -132,22 +96,17 @@ _TM_TO_TURN_STATE: dict[TurnManagerState, TurnState] = {
 }
 
 
-# ── Session configuration ─────────────────────────────────────────
+# ── Session parts ─────────────────────────────────────────
 
 
 @dataclass
-class SessionConfig:
-    """Configuration for a Session — the lowest rung of the ladder.
+class SessionParts:
+    """The live objects and decided values a :class:`Session` is assembled from.
 
-    This is where you supply live provider *instances* (``stt``, ``tts``,
-    ``transport``, … already constructed and ready to run). That is a
-    different field *type* from :class:`~easycat.EasyConfig`, whose
-    matching fields take provider *descriptors* (string shortcuts /
-    config objects) that it resolves and wires for you one rung up. Reach
-    for ``Session.from_providers(...)`` when you need to hand-build
-    providers; use ``SessionConfig`` + :class:`Session` only when you need
-    every raw pipeline field. Otherwise ``EasyConfig`` + ``create_session``
-    is the path.
+    ``stt``, ``tts``, ``transport`` and the rest are built providers, not the
+    names and config objects an app is described with. Applications reach these
+    fields through :meth:`Session.from_providers`, which takes them as keyword
+    arguments.
     """
 
     stt: STTProvider | None = None
@@ -159,14 +118,13 @@ class SessionConfig:
     agent: Agent | None = None
     event_bus: EventBus | None = None
     turn_manager: TurnManager | None = None
-    turn_manager_config: TurnManagerConfig | None = None
+    turn_taking: TurnTakingConfig | None = None
     timeout_config: TimeoutConfig | None = None
     journal: ExecutionJournal | None = None
     artifact_store: ArtifactStore | None = None
     # ``light`` omits per-frame Audio/VAD/STT stage spans and artifacts so a
     # bounded journal retains turn/control history. ``full`` keeps the
-    # replay-heavy frame detail. Direct SessionConfig users retain the
-    # historical full-detail default.
+    # replay-heavy frame detail.
     journal_detail: Literal["off", "light", "full"] = "full"
     warmup: bool = True
     # Auto-export a timestamped debug bundle to this directory during stop().
@@ -188,7 +146,6 @@ class SessionConfig:
 
     # Pipeline flags
     enable_noise_reduction: bool = False
-    enable_echo_cancellation: bool = False
     enable_vad: bool = True
     # STT finals end the turns; an enabled VAD then only detects barge-in.
     auto_turn_from_stt_final: bool = False
@@ -197,7 +154,6 @@ class SessionConfig:
     # debugger can align all three AEC tracks. Off by default because it adds
     # ~50 writes/sec/session of fsync + journal pressure to the live audio
     # loop; the router rate-limits captures to roughly one frame per second.
-    # The ``EASYCAT_CAPTURE_AEC_REFERENCE`` env var overrides this at runtime.
     capture_aec_reference: bool = False
     strip_markdown: bool = False
     output_processors: Sequence[LLMOutputProcessor] = ()
@@ -227,8 +183,6 @@ class SessionConfig:
 
     # Runtime mode for the session.
     runtime_mode: Literal["chained_pipeline", "text_session"] = "chained_pipeline"
-    # Text-mode context to pass through to stages (optional, set by create_text_session).
-    text_mode_context: dict[str, Any] | None = None
 
     # MCP servers surfaced to the agent stage recorder so bridges can
     # read them from ``RecorderContext.mcp_servers``.
@@ -239,15 +193,12 @@ class SessionConfig:
     # attempts to numbers already on the list.
     dnc_list: DNCStore | None = None
 
-    # Greeting synthesized automatically on the first
-    # :class:`~easycat.events.CallAnswered` so the bot speaks first —
-    # the canonical pattern for outbound calls and a common ask for
-    # inbound.  ``None`` (default) leaves the old behaviour (the agent
-    # speaks only after the first user utterance).  The greeting text
-    # flows through the configured TTS provider; callers that want
-    # per-call templating (e.g. ``"Hi {caller_name}"``) can pass an
-    # f-string formatted against ``session.call_identity``.
+    # What the bot says first, once. With ``None`` it speaks only after the
+    # caller has. ``greet_on_start`` speaks it when the session starts and a
+    # client is connected; without it, on the first
+    # :class:`~easycat.events.CallAnswered`, which is what a phone needs.
     greeting: str | None = None
+    greet_on_start: bool = False
 
     # Telephony caller / callee identity and exposure policy.
     #
@@ -272,7 +223,6 @@ class SessionConfig:
     call_identity: CallIdentity | None = None
     caller_id_exposure: CallerIdExposure = "tools_only"
 
-    # Keep appended for positional compatibility with older SessionConfig calls.
     capture_audio: bool | Callable[[], bool] = True
     journal_redaction: Literal["secrets", "pii"] = "secrets"
 
@@ -298,10 +248,10 @@ class SessionConfig:
                 missing.append("vad")
         if missing:
             remedy = (
-                "Use EasyConfig + create_session/run for automatic provider wiring, "
-                "or pass live provider instances to SessionConfig."
+                "Use VoiceApp(agent).session(...) to have them made for you, "
+                "or pass live provider instances to Session.from_providers."
             )
             raise EasyConfigError(
-                f"SessionConfig(runtime_mode={self.runtime_mode!r}) requires: "
+                f"A session with runtime_mode={self.runtime_mode!r} requires: "
                 f"{', '.join(missing)}. {remedy}"
             )

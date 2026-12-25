@@ -1,10 +1,17 @@
 """Typed session actions and the queue used by agent tools.
 
-Agent tools running inside OpenAI Agents SDK or PydanticAI cannot directly
-access the live :class:`~easycat.session._session.Session`. Instead, tools
-enqueue typed actions on :class:`SessionActions`. The session drains the queue
-after the current turn completes and executes the actions through configured
-executors.
+A tool cannot reach the live :class:`~easycat.session._session.Session`. It puts an
+action in the :class:`SessionActions` of the session instead, and the session carries
+it out after the current turn, with the first executor that knows it.
+
+``VoiceApp(agent, session_actions=SessionActions)`` gives each conversation its own
+queue. A tool of an OpenAI Agents SDK agent finds it in ``ctx.context``, and a PydanticAI
+tool in ``ctx.deps``::
+
+    @function_tool
+    def hang_up(ctx: RunContextWrapper[SessionActions]) -> str:
+        ctx.context.end_call(reason="the caller said goodbye")
+        return "Say goodbye."
 """
 
 from __future__ import annotations
@@ -17,14 +24,16 @@ from dataclasses import dataclass, field
 from typing import Any, ClassVar, Protocol
 from uuid import uuid4
 
+from easycat.events import SessionActionResult
+
 logger = logging.getLogger(__name__)
 
 MAX_DTMF_DIGITS = 128
 MAX_DTMF_INTER_DIGIT_DELAY_MS = 10_000
 
 
-# Mirrors ``easycat.telephony.dtmf.VALID_DTMF_OUTPUT_CHARS``; kept local so the
-# session layer does not import telephony.  A test guards against drift.
+# A copy of ``easycat.telephony.dtmf.VALID_DTMF_OUTPUT_CHARS``, so that this module
+# does not load telephony.  A test compares the two.
 _VALID_DTMF_OUTPUT_CHARS = frozenset("0123456789*#ABCDwW")
 
 
@@ -156,26 +165,12 @@ class CustomAction(SessionAction):
     payload: dict[str, Any] = field(default_factory=dict)
 
 
-@dataclass(frozen=True, slots=True)
-class SessionActionResult:
-    """Result returned by an action executor."""
-
-    stop_session: bool = False
-    metadata: dict[str, Any] = field(default_factory=dict)
-
-
 class SessionActionExecutor(Protocol):
     """Provider-neutral execution protocol for session actions."""
 
     def supports(self, action: SessionAction) -> bool: ...
 
     async def execute(self, session: Any, action: SessionAction) -> SessionActionResult: ...
-
-
-class SessionActionExecutorCloser(Protocol):
-    """Optional lifecycle hook for executors that own provider resources."""
-
-    async def close(self) -> None: ...
 
 
 class SessionActions:
@@ -439,7 +434,7 @@ class CoreSessionActionExecutor(SessionActionExecutor):
             )
             return SessionActionResult(metadata={**meta, "applied": False, "skipped": "no_number"})
         dnc_list = getattr(session, "dnc_list", None)
-        from easycat._privacy import redacted_phone_number_label
+        from easycat._internal.privacy import redacted_phone_number_label
 
         if dnc_list is None:
             logger.warning(

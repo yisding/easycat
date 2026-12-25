@@ -3,29 +3,19 @@
 from __future__ import annotations
 
 import asyncio
-import inspect
 import signal
 import sys
 from contextlib import contextmanager
-from types import SimpleNamespace
 from typing import Any, Self
 
 import pytest
 
-import easycat
 from easycat import helpers
+from easycat.config import EasyConfig
 
 
-def _minimal_config() -> SimpleNamespace:
-    return SimpleNamespace(
-        stt=None,
-        tts=None,
-        transport=SimpleNamespace(),
-        echo_cancellation=SimpleNamespace(enabled=False),
-        enable_echo_cancellation=False,
-        enable_noise_reduction=False,
-        noise_reduction=None,
-    )
+def _minimal_config() -> EasyConfig:
+    return EasyConfig(openai_api_key="test-key", debug="off")
 
 
 def _run_without_entering_event_loop(coro: Any) -> None:
@@ -37,6 +27,7 @@ class _ImmediateSession:
     def __init__(self) -> None:
         self.events: list[str] = []
         self.loop: asyncio.AbstractEventLoop | None = None
+        self.conversation_over = asyncio.Event()
 
     async def __aenter__(self) -> Self:
         self.loop = asyncio.get_running_loop()
@@ -46,8 +37,8 @@ class _ImmediateSession:
     async def __aexit__(self, *exc: object) -> None:
         self.events.append("stop(force=True)")
 
-    async def wait_closed(self) -> None:
-        await asyncio.Event().wait()
+    async def wait_ended(self) -> None:
+        await self.conversation_over.wait()
 
 
 def _install_immediate_shutdown(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -109,11 +100,6 @@ def test_run_session_does_not_attach_runtime_feedback_when_quiet(monkeypatch) ->
     assert attached == []
 
 
-def test_arun_is_exposed_as_top_level_async_helper() -> None:
-    assert easycat.arun is helpers.arun
-    assert inspect.iscoroutinefunction(easycat.arun)
-
-
 @pytest.mark.asyncio
 async def test_arun_uses_callers_loop_and_public_session_lifecycle(
     monkeypatch: pytest.MonkeyPatch,
@@ -126,6 +112,26 @@ async def test_arun_uses_callers_loop_and_public_session_lifecycle(
     await helpers.arun(_minimal_config(), feedback="off")
 
     assert session.loop is current_loop
+    assert session.events == ["start", "stop(force=True)"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("signals_supported", [True, False])
+async def test_arun_returns_when_the_conversation_is_over(
+    monkeypatch: pytest.MonkeyPatch, signals_supported: bool
+) -> None:
+    session = _ImmediateSession()
+    session.conversation_over.set()
+    monkeypatch.setattr("easycat.config.create_session", lambda _config: session)
+
+    @contextmanager
+    def no_signal_arrives(_loop: asyncio.AbstractEventLoop, _stop_event: asyncio.Event):
+        yield signals_supported
+
+    monkeypatch.setattr(helpers, "_shutdown_signal_handler_scope", no_signal_arrives)
+
+    await asyncio.wait_for(helpers.arun(_minimal_config(), feedback="off"), 1)
+
     assert session.events == ["start", "stop(force=True)"]
 
 
@@ -156,7 +162,7 @@ async def test_arun_releases_temporary_signal_handlers(
 def test_scoped_shutdown_handlers_restore_loop_and_os_handlers(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from easycat import _signals
+    from easycat._internal import signals as _signals
 
     original_loop_callback = lambda: None  # noqa: E731
     original_os_handler = lambda _sig, _frame: None  # noqa: E731

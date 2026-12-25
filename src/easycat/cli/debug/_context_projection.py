@@ -7,9 +7,9 @@ import re
 from collections.abc import Iterable, Mapping
 from typing import Any
 
-from easycat.debug._turn_timeline import record_wall_ns
+from easycat.bundles.turn_timeline import record_wall_ns
 from easycat.events import _render_exception_note_value
-from easycat.validation.redaction import redact_value
+from easycat.redaction import redact_value
 
 _CONTEXT_DATA_KEYS = frozenset(
     {
@@ -17,8 +17,6 @@ _CONTEXT_DATA_KEYS = frozenset(
         "bridge_latency_ms",
         "call_id",
         "cancellation_mode",
-        "cause",
-        "caused_by_signal_id",
         "checkpoint_id",
         "committable",
         "direction",
@@ -33,14 +31,11 @@ _CONTEXT_DATA_KEYS = frozenset(
         "latency_ms",
         "model",
         "mutation_kind",
-        "observed_stage",
         "parent_unit_id",
         "phase",
         "provider",
         "provider_name",
         "sample_rate",
-        "signal_id",
-        "signal_kind",
         "stage",
         "to_unit",
         "tool_call_id",

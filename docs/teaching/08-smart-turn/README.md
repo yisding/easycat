@@ -231,7 +231,7 @@ measured this chapter with the turn gap, you would conclude that it does nothing
 ## How the code does it
 
 The detector from chapter 4 was either idle or speaking. Now it has a third state,
-<!-- auto:linkhash src=main.py symbol=MiniTurnDetector -->[`pending`](./main.py#L68-L182), for "there is a
+<!-- auto:linkhash src=main.py symbol=MiniTurnDetector -->[`pending`](./main.py#L69-L183), for "there is a
 pause and I am not convinced". This is the heart of it, shortened:
 
 ```python
@@ -302,7 +302,7 @@ digit number should simply wait longer.
 | This chapter | EasyCat | What that prevents |
 |---|---|---|
 | asks after 200 ms of quiet, about 350 in practice | asks as soon as the voice detector reports a pause: 50 ms by setting, about 190 in practice ([chapter 4](../04-vad-preroll/) measured both) | about 150 ms of waiting on every turn |
-| "not done" allows 800 ms more | allows `end_of_turn_silence_ms` more, 500 by default (`TurnManager` in `turn_manager.py`) | a turn that never ends |
+| "not done" allows 800 ms more | allows `end_of_turn_silence_ms` more, 500 by default (`TurnManager` in `session/turn_manager.py`) | a turn that never ends |
 | stops with an error if the model fails | an error, or no answer within 2 seconds, counts as "not done" | a call that dies because of a helper |
 | always on | on by default for the local microphone, and off if the STT service finds the end of the turn itself. Otherwise you choose, with `EasyConfig(smart_turn=True)` | two judges that disagree |
 | loaded before the microphone opens | warmed up while the session starts | a slow first turn |
@@ -399,24 +399,23 @@ This chapter starts from chapter 6, so the tools from chapter 7 are gone again.
  import asyncio
  import collections
  import os
-@@ -31,7 +32,7 @@
+@@ -31,6 +32,7 @@
 
  from openai import AsyncOpenAI
 
--from easycat import LocalTransportConfig
-+from easycat import LocalTransportConfig, SmartTurnConfig
- from easycat.audio_format import PCM16_MONO_24K, AudioChunk
- from easycat.debug.export import export_debug_bundle
++from easycat import SmartTurnConfig
+ from easycat.audio import PCM16_MONO_24K, AudioChunk
+ from easycat.bundles import export_debug_bundle
  from easycat.events import (
-@@ -44,6 +45,7 @@
- from easycat.runtime import InMemoryRingBuffer, JournalRecordKind
- from easycat.runtime.capabilities import close_if_supported
+@@ -43,6 +45,7 @@
+ from easycat.journal import InMemoryRingBuffer, JournalRecordKind
+ from easycat.providers import close_if_supported
  from easycat.session import split_at_sentence_boundaries
 +from easycat.smart_turn import create_smart_turn
- from easycat.strip_markdown import strip_markdown
- from easycat.stt.factory import STTProviderConfig, create_stt_provider
- from easycat.transports.local import LocalTransport
-@@ -52,45 +54,132 @@
+ from easycat.stt.factory import create_stt
+ from easycat.text.markdown import strip_markdown
+ from easycat.transports import LocalTransportConfig
+@@ -52,45 +55,132 @@
  from easycat.vad import VADConfig
  from easycat.vad.factory import create_vad
 
@@ -564,7 +563,7 @@ This chapter starts from chapter 6, so the tools from chapter 7 are gone again.
 
 
  async def stream_sentences_to_tts(
-@@ -323,10 +412,27 @@
+@@ -323,10 +413,27 @@
      print(f"\nWrote bundle → {path}")
 
 
@@ -592,8 +591,8 @@ This chapter starts from chapter 6, so the tools from chapter 7 are gone again.
      journal = InMemoryRingBuffer(capacity=10_000)
      transport = LocalTransport(LocalTransportConfig(audio_format=PCM16_MONO_24K))
 
-@@ -340,14 +446,20 @@
-         )
+@@ -334,14 +441,20 @@
+         return create_stt("deepgram", sample_rate=24000, event_bus=EventBus())
 
      print("Wear headphones. Nothing here cancels echo yet, so on speakers the bot hears itself.")
 +    print(f"Backend: {args.backend}. The VAD reports a pause after {silence_ms} ms of quiet.")
@@ -615,8 +614,8 @@ This chapter starts from chapter 6, so the tools from chapter 7 are gone again.
 
              client = AsyncOpenAI()
              resources.push_async_callback(close_if_supported, client)
-@@ -359,13 +471,13 @@
-             )
+@@ -351,13 +464,13 @@
+             tts = create_tts("openai")
              resources.push_async_callback(close_if_supported, tts)
 
 -            print("Ask for something that takes a few sentences. Ctrl-C to stop.\n")

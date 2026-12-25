@@ -17,7 +17,7 @@ import asyncio
 import json
 import os
 
-from easycat import EasyConfig, create_session
+from easycat.config import EasyConfig, create_session
 from easycat.events import (
     BotStartedSpeaking,
     Interruption,
@@ -25,8 +25,8 @@ from easycat.events import (
     STTEventType,
     VADStartSpeaking,
 )
-from easycat.stubs import ScriptedSTT, ScriptedTransport, ScriptedTTS, ScriptedVAD
-from easycat.turn_manager import TurnManagerConfig
+from easycat.session.turn_manager import TurnTakingConfig
+from easycat.testing.scripted import ScriptedSTT, ScriptedTransport, ScriptedTTS, ScriptedVAD
 
 FORECAST = (
     "Monday is sunny. Tuesday brings rain. Wednesday is windy. Thursday is cold. "
@@ -77,7 +77,7 @@ class Streaming(Forecaster):
 class StreamingWithRepair(Streaming):
     """Rung 2 plus the hook that corrects the history."""
 
-    def apply_interruption(self, delivered_text, mode) -> None:
+    def apply_interruption(self, delivered_text: str) -> None:
         self.history[-1]["content"] = delivered_text
 
 
@@ -145,17 +145,17 @@ async def interrupt(agent: Forecaster) -> dict[str, object]:
             vad=caller,
             stt=QuickSTT("What is the weather this week?"),
             tts=SteadyTTS(),
-            turn_taking=TurnManagerConfig(end_of_turn_silence_ms=100),
+            turn_taking=TurnTakingConfig(end_of_turn_silence_ms=100),
             smart_turn=False,
         )
     )
     interrupted = asyncio.Event()
     loop = asyncio.get_running_loop()
-    session.event_bus.subscribe(
+    session.on(
         BotStartedSpeaking,
         lambda _event: loop.call_later(INTERRUPT_AFTER_S, setattr, caller, "interrupting", True),
     )
-    session.event_bus.subscribe(Interruption, lambda _event: interrupted.set())
+    session.on(Interruption, lambda _event: interrupted.set())
     async with session:
         await asyncio.wait_for(interrupted.wait(), timeout=20)
         await asyncio.sleep(0.2)  # let the cancelled reply finish its bookkeeping

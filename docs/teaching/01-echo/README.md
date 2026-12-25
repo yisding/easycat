@@ -229,9 +229,8 @@ def receive_audio(self) -> AsyncIterator[AudioChunk]: ...
 async def send_audio(self, chunk: AudioChunk) -> bool: ...
 ```
 
-This set is EasyCat's `Transport` protocol (`src/easycat/providers.py`; it also has a small
-`version_info()` for diagnostics). A phone line, a browser and a WebSocket each have a class with
-the same methods, so `echo()` would work with them unchanged.
+This set is EasyCat's `Transport` protocol (`src/easycat/providers.py`). A phone line, a browser
+and a WebSocket each have a class with the same methods, so `echo()` would work with them unchanged.
 
 | This chapter | EasyCat | What it prevents |
 |---|---|---|
@@ -327,8 +326,8 @@ the speaker, and text starts coming back while you are still talking.
 -DURATION_S = 3
 -CHANNELS = 1
 -DTYPE = np.int16
-+from easycat import LocalTransportConfig
-+from easycat.audio_format import AudioChunk
++from easycat.audio import AudioChunk
++from easycat.transports import LocalTransportConfig
 +from easycat.transports.local import LocalTransport
  
  

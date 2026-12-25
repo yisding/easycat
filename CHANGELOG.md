@@ -9,6 +9,11 @@ versioning contract that begins at 1.0.0 is documented in
 
 ### Added
 
+- `Session.run()` runs one conversation from start to stop in your own event
+  loop, and `SessionManager.run(session)` does the same for one of many.
+  `Session.wait_ended()` returns when the caller leaves, when the bot ends the
+  call, or when `stop()` has finished. It replaces `wait_closed()`, which did
+  not notice a caller hanging up.
 - Release-readiness checks, including installed version metadata and strict
   release-tag validation.
 - In-band DTMF output. `Session.play_dtmf_tones(digits, ...)` renders ITU-T
@@ -22,7 +27,7 @@ versioning contract that begins at 1.0.0 is documented in
   first frame (raising `DTMFPlaybackCancelled`, a `RuntimeError`), so an IVR
   navigator that hands off to a human mid-fence never presses the key.
 - The optional `ProtectedPlayback` transport capability
-  (`easycat.runtime.capabilities.protected_playback`). Twilio Media Streams
+  (`easycat.providers.protected_playback`). Twilio Media Streams
   implement it: a playout fence mark before the tones, a barge-in `clear`
   deferred until the tones are acknowledged (at most the tone length plus
   5 s), no guard armed on a stream that replaced the fenced one, and inbound
@@ -65,6 +70,12 @@ versioning contract that begins at 1.0.0 is documented in
 
 ### Changed
 
+- `easycat serve TARGET [WHERE]` runs the `VoiceApp` in a Python file or module.
+  `WHERE` is `browser` (default), `local`, `websocket`, `webtransport`, `twilio`,
+  or `telnyx`.
+- The browser, WebSocket, Twilio, and Telnyx servers answer `GET /health/live`,
+  `GET /health/ready` (503 while draining or at capacity), and `GET /metrics`.
+  Run one process per kind of client.
 - Both teaching ladders are rewritten: [`docs/teaching/`](docs/teaching/) builds a
   voice agent by hand, and [`docs/using-easycat/`](docs/using-easycat/) builds one with
   EasyCat. Each chapter now starts from something you can hear, explains it, and says how
@@ -87,9 +98,9 @@ versioning contract that begins at 1.0.0 is documented in
 - `await session.stop()` lets the reply in progress finish, for up to 10
   seconds, as documented. It used to cancel the reply and drop its queued audio.
   The same bound now holds for a running `prompt_agent()`, whose speech was cut
-  off too. Playback is not waited for once the caller has hung up. `VoiceServer`
-  keeps `/ws` connections open while it drains, so those callers hear the end of
-  the reply as well.
+  off too. Playback is not waited for once the caller has hung up. The
+  WebSocket server keeps connections open while it drains, so those callers hear
+  the end of the reply as well.
   `stop(force=True)`, which `async with session:` uses, still cuts it off.
 - A caller who talks over the configured `greeting` interrupts it. The greeting
   keeps playing while outbound answering-machine detection is still deciding.
@@ -192,9 +203,6 @@ versioning contract that begins at 1.0.0 is documented in
   now reject patterns that chain variable-width repeats with nothing mandatory
   between them (such as `a+a+a+!`), which could backtrack for minutes. Repeats
   separated by a required token, such as `\d+\.\d+`, are still accepted.
-- `VoiceServerConfig` rejects non-integer and out-of-range ports, and port
-  65535 while the raw WebSocket listener (which binds `port + 1`) is enabled,
-  instead of failing at startup with an `OverflowError`.
 - The debugger's waveform PNG route reduces mono PCM peaks at C speed instead
   of a per-sample Python loop that could block the debugger for seconds.
 - Plain-mode agent streaming no longer re-runs the sentence segmenter over the
@@ -205,7 +213,7 @@ versioning contract that begins at 1.0.0 is documented in
   value can no longer allocate an unbounded pause timeline.
 - `OpenAISTTConfig` and `ElevenLabsSTTConfig` reject NaN, infinite and
   non-positive timeouts, and ElevenLabs STT rejects unsupported
-  `realtime_sample_rate` values when the config is built.
+  `sample_rate` values when the config is built.
 - `OpenAITTSConfig.speed` must be in [0.25, 4.0] and ElevenLabs TTS
   `stability`/`similarity_boost` in [0.0, 1.0]; bad values now fail when the
   config is built instead of on the first synthesis.
@@ -222,8 +230,8 @@ versioning contract that begins at 1.0.0 is documented in
   of leaving it to garbage collection, which warned on Python 3.13+.
 - `run_text_turn` and `run_text_turns` find each turn's journal records by
   sequence number, so results stay correct after the in-memory journal wraps.
-- `run_retention`, `SqliteJournal` and `create_journal` reject unknown retention
-  modes, debug levels, backends and negative limits with `ValueError`, so a
+- `run_retention` and `SqliteJournal` reject unknown retention
+  modes and negative limits with `ValueError`, so a
   typo such as `mode="Archive"` no longer deletes journals instead of
   archiving them.
 - Redaction removes the password of `scheme://user:password@host` URLs for
@@ -253,17 +261,16 @@ versioning contract that begins at 1.0.0 is documented in
   whitespace-only values as missing; env-var name validators reject a trailing
   newline; `require_module("pkg.sub")` keeps the install hint when `pkg` is
   missing; `EASYCAT_DEBUGGER_DISABLE=0`/`false` no longer disables the
-  debugger auto-launch.
-- Audio: the linear streaming downsampler no longer fades in from zero or drops
-  its last samples at `finish()`. TTS: default phone pauses cover `+`
-  international numbers with 5+ digit groups, and chained SSML
-  `PauseProcessor` / `PhoneticReplacementProcessor` keep earlier markup.
+  dev debugger.
+- TTS: default phone pauses cover `+` international numbers with 5+ digit
+  groups, and chained SSML `PauseProcessor` / `PhoneticReplacementProcessor`
+  keep earlier markup.
 - The caller can interrupt the bot when the STT provider ends the turns itself
   (Deepgram Flux, Cartesia ink-2, ElevenLabs realtime). EasyCat built no VAD for
   these providers, so nothing noticed the caller speaking and the bot talked over
   them. It now runs the configured VAD to detect barge-in only; the provider
   still ends every turn. Without a VAD backend the session logs a warning and
-  runs as before, and `easycat plan` reports the missing extra as a warning.
+  runs as before.
 
 ## 0.1.0 - Unreleased
 

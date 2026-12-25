@@ -13,14 +13,14 @@ from __future__ import annotations
 
 import asyncio
 from array import array
-from collections.abc import AsyncIterator, Callable, Iterator
+from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass
 from typing import Any, Self
 
 import pytest
 
-from easycat import EasyConfig, create_session
-from easycat.audio_format import PCM16_MONO_16K, AudioChunk
+from easycat.audio.format import PCM16_MONO_16K, AudioChunk
+from easycat.config import EasyConfig, create_session
 from easycat.events import (
     AgentFinal,
     AudioOut,
@@ -36,11 +36,11 @@ from easycat.events import (
     VADStopSpeaking,
 )
 from easycat.session._session import Session
-from easycat.session._types import SessionConfig
+from easycat.session._types import SessionParts
 from easycat.session.actions import SessionActions
+from easycat.session.turn_manager import TurnManagerState
 from easycat.stt.factory import _CATALOG, register_stt_provider
-from easycat.stubs import ScriptedTransport, ScriptedTTS
-from easycat.turn_manager import TurnManagerState
+from easycat.testing.scripted import ScriptedTransport, ScriptedTTS
 from easycat.vad import VADConfig
 from tests.integration.harness import EventCollector
 
@@ -179,32 +179,15 @@ class _NativeSTTConfig:
 
 
 @pytest.fixture
-def native_stt_registered() -> Iterator[None]:
-    """Register the fake as a native-endpointing provider, then restore the catalog."""
-    saved = {
-        name: dict(getattr(_CATALOG, name))
-        for name in (
-            "providers",
-            "env_vars",
-            "extras",
-            "api_domains",
-            "probe_modules",
-            "capabilities",
-            "capability_resolvers",
-            "config_to_provider",
-        )
-    }
+def native_stt_registered(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Register the fake as a native-endpointing provider for one test."""
+    monkeypatch.setattr(_CATALOG, "specs", dict(_CATALOG.specs))
     register_stt_provider(
         "native-fake",
         _NativeSTT,
         _NativeSTTConfig,
         capabilities=frozenset({"native_endpointing"}),
     )
-    yield
-    for name, entries in saved.items():
-        table = getattr(_CATALOG, name)
-        table.clear()
-        table.update(entries)
 
 
 class _Call:
@@ -429,7 +412,7 @@ async def test_a_vad_that_ends_turns_must_warm_up() -> None:
             raise RuntimeError("model file is missing")
 
     session = Session(
-        SessionConfig(
+        SessionParts(
             transport=_Mic(), stt=_NativeSTT(), tts=_LongReplyTTS(), vad=_ColdVAD(), agent=_Agent()
         )
     )
@@ -444,7 +427,7 @@ async def test_a_session_without_a_vad_backend_runs_without_barge_in(
     def missing_backend(_config: Any) -> Any:
         raise RuntimeError("Install Silero VAD with: uv add 'easycat[silero-vad]'")
 
-    monkeypatch.setattr("easycat.config._factory.create_vad", missing_backend)
+    monkeypatch.setattr("easycat.session._build.create_vad", missing_backend)
 
     async with start_call(vad=VADConfig()) as call:
         assert caplog.text.count("cannot interrupt the bot") == 1
@@ -459,7 +442,7 @@ async def test_without_a_vad_the_caller_is_heard_as_soon_as_the_reply_is_sent(
     def missing_backend(_config: Any) -> Any:
         raise RuntimeError("Install Silero VAD with: uv add 'easycat[silero-vad]'")
 
-    monkeypatch.setattr("easycat.config._factory.create_vad", missing_backend)
+    monkeypatch.setattr("easycat.session._build.create_vad", missing_backend)
     minute_of_audio = AudioChunk(data=bytes(60 * 32_000), format=PCM16_MONO_16K)
 
     async with start_call(vad=VADConfig(), tts=ScriptedTTS([minute_of_audio])) as call:
@@ -485,7 +468,7 @@ async def test_without_a_vad_the_last_playback_mark_covers_the_whole_reply(frame
             return name or "mark"
 
     session = Session(
-        SessionConfig(
+        SessionParts(
             transport=_MarkingMic(),
             stt=_NativeSTT(),
             tts=ScriptedTTS([NOISE] * frames),
@@ -518,10 +501,10 @@ async def test_only_speech_the_vad_confirms_interrupts_the_greeting(start_call) 
         assert call.mic.clear_calls == 1
 
 
-async def test_a_hand_built_session_config_follows_the_same_rule() -> None:
+async def test_a_hand_built_session_follows_the_same_rule() -> None:
     vad = _VAD()
     session = Session(
-        SessionConfig(
+        SessionParts(
             transport=_Mic(),
             stt=_NativeSTT(),
             tts=_LongReplyTTS(),

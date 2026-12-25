@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import AsyncIterator
+from unittest.mock import Mock
 
 import pytest
 
-from easycat._turn_context import TurnContext
-from easycat.audio_format import AudioChunk
+from easycat.agents.base import AgentBridgeEvent, AgentRecorder, AgentTurnInput
+from easycat.agents.runner import AgentRunner
+from easycat.audio.format import AudioChunk
 from easycat.cancel import CancelToken
 from easycat.events import (
     AgentDelta,
@@ -22,11 +24,10 @@ from easycat.events import (
     VADStartSpeaking,
     VADStopSpeaking,
 )
-from easycat.integrations.agents._agent_runner import AgentRunner
-from easycat.integrations.agents.base import AgentBridgeEvent, AgentRecorder, AgentTurnInput
-from easycat.runtime import InMemoryRingBuffer
+from easycat.journal import InMemoryRingBuffer
 from easycat.session._session import Session
-from easycat.session._types import SessionConfig
+from easycat.session._turn_context import TurnContext
+from easycat.session._types import SessionParts
 from easycat.session.interruption import TtsChunk
 from easycat.tts.input import TTSInput
 from tests._bridge_helpers import _TestBridgeBase
@@ -58,9 +59,8 @@ async def _wait_for_active_cancel_token(
 ) -> CancelToken:
     """Wait for real agent output and return the turn token that produced it."""
     await asyncio.wait_for(first_delta.wait(), timeout=1.0)
-    token = session.cancel_token
-    assert token is not None
-    return token
+    assert session._turn is not None
+    return session._turn.cancel_token
 
 
 @pytest.mark.asyncio
@@ -111,14 +111,14 @@ async def test_session_streaming_barge_in_cancellation():
 
     transport = FakeTransport(chunks=[_chunk(), _chunk()])
     agent = InterruptibleAgent()
-    config = SessionConfig(
+    config = SessionParts(
         transport=transport,
         vad=BargeInVAD(),
         stt=FakeSTT(transcript="test"),
         agent=agent,
         tts=FakeTTS(),
         noise_reducer=FakeNoiseReducer(),
-        turn_manager_config=_FAST_TURN,
+        turn_taking=_FAST_TURN,
     )
     session = Session(config)
 
@@ -142,14 +142,14 @@ async def test_session_barge_in_completes_tool_calls():
     """Barge-in during a tool call should let the tool finish and emit its result."""
     agent = SlowToolCallingAgent()
     transport = FakeTransport(chunks=[_chunk(), _chunk()])
-    config = SessionConfig(
+    config = SessionParts(
         transport=transport,
         vad=FakeVAD(),
         stt=FakeSTT(transcript="do the thing"),
         agent=agent,
         tts=FakeTTS(),
         noise_reducer=FakeNoiseReducer(),
-        turn_manager_config=_FAST_TURN,
+        turn_taking=_FAST_TURN,
     )
     session = Session(config)
 
@@ -174,8 +174,8 @@ async def test_session_barge_in_completes_tool_calls():
         await asyncio.wait_for(tool_started_event.wait(), timeout=1.0)
 
         # Simulate barge-in while tool call is in-flight.
-        assert session.cancel_token is not None
-        session.cancel_token.cancel()
+        assert session._turn is not None
+        session._turn.cancel_token.cancel()
 
         await asyncio.wait_for(tool_result_event.wait(), timeout=1.0)
     finally:
@@ -199,14 +199,14 @@ async def test_session_barge_in_calls_notify_interruption():
     """
     agent = SlowToolCallingAgent()
     transport = FakeTransport(chunks=[_chunk(), _chunk()])
-    config = SessionConfig(
+    config = SessionParts(
         transport=transport,
         vad=FakeVAD(),
         stt=FakeSTT(transcript="do the thing"),
         agent=agent,
         tts=FakeTTS(),
         noise_reducer=FakeNoiseReducer(),
-        turn_manager_config=_FAST_TURN,
+        turn_taking=_FAST_TURN,
     )
     session = Session(config)
     first_delta = _arm_first_agent_delta(session)
@@ -233,14 +233,14 @@ async def test_session_barge_in_after_agent_done_calls_notify_interruption():
     agent = FastDoneAgent()
     tts = SlowStartTTS()
     session = Session(
-        SessionConfig(
+        SessionParts(
             transport=FakeTransport(),
             vad=FakeVAD(),
             stt=FakeSTT(transcript="test"),
             agent=agent,
             tts=tts,
             noise_reducer=FakeNoiseReducer(),
-            turn_manager_config=_FAST_TURN,
+            turn_taking=_FAST_TURN,
         )
     )
     token = CancelToken()
@@ -265,14 +265,14 @@ async def test_session_barge_in_streaming_task_cancel_records_interruption():
     agent = FastDoneAgent()
     tts = SlowStartTTS()
     session = Session(
-        SessionConfig(
+        SessionParts(
             transport=FakeTransport(),
             vad=FakeVAD(),
             stt=FakeSTT(transcript="test"),
             agent=agent,
             tts=tts,
             noise_reducer=FakeNoiseReducer(),
-            turn_manager_config=_FAST_TURN,
+            turn_taking=_FAST_TURN,
         )
     )
     token = CancelToken()
@@ -296,22 +296,28 @@ async def test_session_barge_in_streaming_task_cancel_records_interruption():
 
 
 @pytest.mark.asyncio
-async def test_session_barge_in_writes_interruption_journal_record():
+@pytest.mark.parametrize("notified", [True, False])
+async def test_session_barge_in_writes_interruption_journal_record(
+    notified: bool, monkeypatch: pytest.MonkeyPatch
+):
     agent = FastDoneAgent()
     tts = SlowStartTTS()
     journal = InMemoryRingBuffer()
     session = Session(
-        SessionConfig(
+        SessionParts(
             transport=FakeTransport(),
             vad=FakeVAD(),
             stt=FakeSTT(transcript="test"),
             agent=agent,
             tts=tts,
             noise_reducer=FakeNoiseReducer(),
-            turn_manager_config=_FAST_TURN,
+            turn_taking=_FAST_TURN,
             journal=journal,
         )
     )
+    if not notified:
+        failing_bridge = Mock(side_effect=RuntimeError("history is read-only"))
+        monkeypatch.setattr(agent, "apply_interruption", failing_bridge)
     token = CancelToken()
     session._turn = TurnContext("turn-interruption-journal", token)
 
@@ -333,7 +339,7 @@ async def test_session_barge_in_writes_interruption_journal_record():
         "source": "streaming_turn",
         "mode": "truncate",
         "text_spoken": "",
-        "notified": True,
+        "notified": notified,
     }
 
 
@@ -342,14 +348,14 @@ async def test_session_barge_in_message_mode():
     """When interruption_mode='message', notify_interruption receives that mode."""
     agent = SlowToolCallingAgent()
     transport = FakeTransport(chunks=[_chunk(), _chunk()])
-    config = SessionConfig(
+    config = SessionParts(
         transport=transport,
         vad=FakeVAD(),
         stt=FakeSTT(transcript="do the thing"),
         agent=agent,
         tts=FakeTTS(),
         noise_reducer=FakeNoiseReducer(),
-        turn_manager_config=_FAST_TURN,
+        turn_taking=_FAST_TURN,
         interruption_mode="message",
     )
     session = Session(config)
@@ -373,14 +379,14 @@ async def test_session_barge_in_with_agent_runner_adds_single_interruption_note(
     agent = SlowToolCallingAgent()
     runner = AgentRunner(agent)
     transport = FakeTransport(chunks=[_chunk(), _chunk()])
-    config = SessionConfig(
+    config = SessionParts(
         transport=transport,
         vad=FakeVAD(),
         stt=FakeSTT(transcript="do the thing"),
         agent=runner,
         tts=FakeTTS(),
         noise_reducer=FakeNoiseReducer(),
-        turn_manager_config=_FAST_TURN,
+        turn_taking=_FAST_TURN,
         interruption_mode="message",
     )
     session = Session(config)
@@ -407,14 +413,14 @@ async def test_session_barge_in_without_tool_calls_stops_immediately():
     """Barge-in with no tool calls in flight should stop the stream quickly."""
     agent = SlowStreamingAgent()
     transport = FakeTransport(chunks=[_chunk(), _chunk()])
-    config = SessionConfig(
+    config = SessionParts(
         transport=transport,
         vad=FakeVAD(),
         stt=FakeSTT(transcript="test"),
         agent=agent,
         tts=FakeTTS(),
         noise_reducer=FakeNoiseReducer(),
-        turn_manager_config=_FAST_TURN,
+        turn_taking=_FAST_TURN,
     )
     session = Session(config)
 
@@ -485,14 +491,14 @@ async def test_session_barge_in_during_tts_playback():
     agent = FastAgent()
     tts = SlowTTS()
     transport = FakeTransport(chunks=[_chunk(), _chunk()])
-    config = SessionConfig(
+    config = SessionParts(
         transport=transport,
         vad=FakeVAD(),
         stt=FakeSTT(transcript="hello"),
         agent=agent,
         tts=tts,
         noise_reducer=FakeNoiseReducer(),
-        turn_manager_config=_FAST_TURN,
+        turn_taking=_FAST_TURN,
     )
     session = Session(config)
     first_delta = _arm_first_agent_delta(session)
@@ -565,14 +571,14 @@ async def test_session_barge_in_records_dequeued_unsynthesized_text_as_incomplet
     agent = TwoSentenceAgent()
     tts = CancelAfterFirstChunkTTS()
     session = Session(
-        SessionConfig(
+        SessionParts(
             transport=FakeTransport(),
             vad=FakeVAD(),
             stt=FakeSTT(transcript="hello"),
             agent=agent,
             tts=tts,
             noise_reducer=FakeNoiseReducer(),
-            turn_manager_config=_FAST_TURN,
+            turn_taking=_FAST_TURN,
         )
     )
 
@@ -639,14 +645,14 @@ async def test_session_barge_in_records_queued_unsynthesized_text_as_incomplete(
 
     agent = ThreeSentenceAgent()
     session = Session(
-        SessionConfig(
+        SessionParts(
             transport=FakeTransport(),
             vad=FakeVAD(),
             stt=FakeSTT(transcript="hello"),
             agent=agent,
             tts=CancelAfterFirstChunkTTS(),
             noise_reducer=FakeNoiseReducer(),
-            turn_manager_config=_FAST_TURN,
+            turn_taking=_FAST_TURN,
         )
     )
 
@@ -722,14 +728,14 @@ async def test_session_barge_in_drain_records_timeline_strings(monkeypatch: pyte
     )
 
     session = Session(
-        SessionConfig(
+        SessionParts(
             transport=FakeTransport(),
             vad=FakeVAD(),
             stt=FakeSTT(transcript="hello"),
             agent=TwoSentenceAgent(),
             tts=ExplodingTTS(),
             noise_reducer=FakeNoiseReducer(),
-            turn_manager_config=_FAST_TURN,
+            turn_taking=_FAST_TURN,
         )
     )
 
@@ -794,14 +800,14 @@ async def test_session_barge_in_after_full_playback_does_not_notify_interruption
 
     agent = FastAgent()
     session = Session(
-        SessionConfig(
+        SessionParts(
             transport=FakeTransport(chunks=[_chunk(), _chunk()]),
             vad=FakeVAD(),
             stt=FakeSTT(transcript="hello"),
             agent=agent,
             tts=OneShotTTS(),
             noise_reducer=FakeNoiseReducer(),
-            turn_manager_config=_FAST_TURN,
+            turn_taking=_FAST_TURN,
         )
     )
 
@@ -852,14 +858,14 @@ async def test_session_barge_in_after_full_playback_keeps_agent_runner_history()
 
     runner = AgentRunner(FastAgent())
     session = Session(
-        SessionConfig(
+        SessionParts(
             transport=FakeTransport(chunks=[_chunk(), _chunk()]),
             vad=FakeVAD(),
             stt=FakeSTT(transcript="hello"),
             agent=runner,
             tts=OneShotTTS(),
             noise_reducer=FakeNoiseReducer(),
-            turn_manager_config=_FAST_TURN,
+            turn_taking=_FAST_TURN,
         )
     )
 
@@ -903,14 +909,14 @@ async def test_session_barge_in_after_full_multichunk_playback_keeps_history():
     runner = AgentRunner(MultiSentenceAgent())
     tts = FakeTTS()
     session = Session(
-        SessionConfig(
+        SessionParts(
             transport=FakeTransport(chunks=[_chunk(), _chunk()]),
             vad=FakeVAD(),
             stt=FakeSTT(transcript="hello"),
             agent=runner,
             tts=tts,
             noise_reducer=FakeNoiseReducer(),
-            turn_manager_config=_FAST_TURN,
+            turn_taking=_FAST_TURN,
         )
     )
 
@@ -962,14 +968,14 @@ async def test_streaming_interruption_prefers_cancel_token_timestamp(
     agent = CapturingAgent()
     tts = SlowStartTTS()
     session = Session(
-        SessionConfig(
+        SessionParts(
             transport=FakeTransport(),
             vad=FakeVAD(),
             stt=FakeSTT(transcript="test"),
             agent=agent,
             tts=tts,
             noise_reducer=FakeNoiseReducer(),
-            turn_manager_config=_FAST_TURN,
+            turn_taking=_FAST_TURN,
         )
     )
 

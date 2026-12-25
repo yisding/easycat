@@ -81,7 +81,7 @@ one direction, cancellation and corrections in the other. You rarely create one.
 your agent and EasyCat picks:
 
 ```python
-EasyConfig.mic(agent=my_agent)
+VoiceApp(my_agent)
 ```
 
 | You pass | EasyCat uses | Extra to install |
@@ -174,7 +174,7 @@ async def on_user_turn(self, text):
         yield word
 
 
-def apply_interruption(self, delivered_text, mode):
+def apply_interruption(self, delivered_text):
     self.history[-1]["content"] = delivered_text
 ```
 
@@ -195,7 +195,7 @@ async def on_user_turn(self, text, *, recorder, cancel_token=None): ...
 With `recorder` you can write your own steps and tool calls into the journal, so
 [chapter 7](../07-observability/)'s tools show them. `cancel_token` tells code that has
 no `await`, for example a loop in a thread, that the caller has interrupted.
-`recorder.context.mcp_servers` holds the `mcp_servers` addresses from your `EasyConfig`,
+`recorder.context.mcp_servers` holds the `mcp_servers` addresses from your `VoiceApp`,
 which a custom workflow has to connect to by itself. Deep mode does not repair your
 history; that is still `apply_interruption`.
 
@@ -212,9 +212,10 @@ its `Context` store. The bridge guide explains
 [what a LlamaAgents workflow keeps after an interruption](../../extending/agent-bridge.md#what-a-llamaagents-workflow-keeps-after-an-interruption).
 
 A bridge remembers its conversation, and so does your own workflow object. A browser or
-phone server has many conversations at once, so build a fresh one inside
-`config_factory` for each connection ([chapter 1](../01-runtime-modes/)). A plain
-framework agent, such as `Agent(...)`, is only a description and can be shared.
+phone server has many conversations at once, so give it something that makes a fresh one
+for each caller: the class, `VoiceApp(SupportWorkflow)`, or a function
+([chapter 1](../01-runtime-modes/)). A plain framework agent, such as `Agent(...)`, is
+only a description and can be shared.
 
 If you want to connect a whole framework and not one workflow, subclass public
 `BridgeTemplate`. [Writing a custom agent bridge](../../extending/agent-bridge.md) is
@@ -223,9 +224,9 @@ the guide.
 One more option for speed works only for `async run(text)` agents:
 
 ```python
-from easycat.integrations.agents import AgentRunnerConfig
+from easycat.agents import AgentRunnerConfig
 
-EasyConfig.mic(agent=my_agent, agent_runner=AgentRunnerConfig(preemptive_generation=True))
+VoiceApp(my_agent, agent_runner=AgentRunnerConfig(preemptive_generation=True))
 ```
 
 The agent then starts as soon as a transcript exists, before EasyCat is sure that you have

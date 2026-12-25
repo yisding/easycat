@@ -15,16 +15,16 @@ from typing import Any
 import websockets
 from websockets.asyncio.server import ServerConnection
 
-from easycat._concurrency import LifecycleGate
-from easycat._epoch import Epoch, Lease
-from easycat._net import is_loopback_host
-from easycat._numeric import is_finite_number
+from easycat._internal.concurrency import LifecycleGate
+from easycat._internal.epoch import Epoch, Lease
+from easycat._internal.event_tasks import RuntimeTaskScope
+from easycat._internal.net import is_loopback_host
+from easycat._internal.numeric import is_finite_number
+from easycat._internal.task_scope import BackgroundTaskScope, RuntimeScope
 from easycat.events import EventBus
-from easycat.runtime._event_tasks import RuntimeTaskScope
-from easycat.runtime.scope import BackgroundTaskScope, RuntimeScope
-from easycat.transports._base import AudioQueueMixin, ServerTransportBase
 from easycat.transports._telephony_media import decode_telephony_raw, parse_telephony_message
 from easycat.transports._telephony_protocol import TelephonyMediaConfig, TelephonyProtocolMixin
+from easycat.transports.base import AudioQueueMixin, ServerTransportBase
 
 _TELEPHONY_RECEIVE_COHORT = "transport-receive"
 

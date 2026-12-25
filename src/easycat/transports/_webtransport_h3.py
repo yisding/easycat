@@ -8,13 +8,13 @@ from collections.abc import Callable
 from typing import TYPE_CHECKING, Any, NoReturn
 from urllib.parse import urlsplit
 
-from easycat._extras import require_module
-from easycat.transports._webtransport_config import WebTransportTransportConfig
+from easycat._internal.extras import require_module
 from easycat.transports._webtransport_connection import WebTransportConnectionTransport
 from easycat.transports._webtransport_session import _read_aioquic_send_buffer
+from easycat.transports.webtransport_config import WebTransportTransportConfig
 
 if TYPE_CHECKING:
-    from easycat.server.auth import AuthPolicy
+    from easycat._internal.auth import AuthPolicy
 
 logger = logging.getLogger(__name__)
 
@@ -166,7 +166,7 @@ class _H3SessionMixin:
 
         auth_policy = getattr(self, "_auth_policy", None)
         if auth_policy is not None:
-            from easycat.server.auth import from_h3_headers
+            from easycat._internal.auth import from_h3_headers
 
             auth_result = auth_policy.authorize(from_h3_headers(event.headers, path))
             if not auth_result.allowed:

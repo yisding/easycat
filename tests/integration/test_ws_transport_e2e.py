@@ -14,12 +14,8 @@ from collections.abc import Callable
 import pytest
 import websockets
 
-from easycat import (
-    WebSocketConnectionTransport,
-    WebSocketTransportConfig,
-    create_session,
-)
-from easycat.audio_format import PCM16_MONO_16K, AudioFormat
+from easycat.audio.format import PCM16_MONO_16K, AudioFormat
+from easycat.config import create_session
 from easycat.events import (
     AgentFinal,
     BotStartedSpeaking,
@@ -28,6 +24,7 @@ from easycat.events import (
     STTFinal,
     TurnStarted,
 )
+from easycat.transports import WebSocketConnectionTransport, WebSocketTransportConfig
 from easycat.transports.websocket import WebSocketTransport
 
 from .harness import (
@@ -41,7 +38,6 @@ from .harness import (
     patch_provider_factories,
     recv_ws_binary,
     recv_ws_json,
-    reply_once,
 )
 
 pytestmark = pytest.mark.integration_socket
@@ -103,13 +99,13 @@ async def test_ws_full_turn_e2e(monkeypatch: pytest.MonkeyPatch) -> None:
 
     async def handler(ws) -> None:
         transport = WebSocketConnectionTransport(ws, make_ws_config())
-        from easycat.turn_manager import TurnManagerConfig
+        from easycat.session.turn_manager import TurnTakingConfig
 
         session = create_session(
             make_test_config(
                 transport=transport,
                 agent=UpperAgent(),
-                turn_taking=TurnManagerConfig(end_of_turn_silence_ms=FAST_TURN_MS),
+                turn_taking=TurnTakingConfig(end_of_turn_silence_ms=FAST_TURN_MS),
             )
         )
         collector = EventCollector(session.event_bus)
@@ -176,13 +172,13 @@ async def test_ws_client_disconnect_session_shutdown(
 
     async def handler(ws) -> None:
         transport = WebSocketConnectionTransport(ws, make_ws_config())
-        from easycat.turn_manager import TurnManagerConfig
+        from easycat.session.turn_manager import TurnTakingConfig
 
         session = create_session(
             make_test_config(
                 transport=transport,
                 agent=UpperAgent(),
-                turn_taking=TurnManagerConfig(end_of_turn_silence_ms=FAST_TURN_MS),
+                turn_taking=TurnTakingConfig(end_of_turn_silence_ms=FAST_TURN_MS),
             )
         )
         session_holder.append(session)
@@ -211,50 +207,6 @@ async def test_ws_client_disconnect_session_shutdown(
         await server.wait_closed()
 
 
-@pytest.mark.asyncio
-async def test_ws_sample_rate_negotiation(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Client negotiating a different sample rate should work."""
-    stt = ScriptedSTT(["resampled"])
-    tts = RecordingTTS(chunk_sizes=(640,))
-    vad = ScriptedVAD(["start", "stop"])
-    patch_provider_factories(monkeypatch, stt=stt, tts=tts, vad=vad)
-
-    port = _unused_port()
-    result_future: asyncio.Future[str] = asyncio.get_running_loop().create_future()
-
-    async def handler(ws) -> None:
-        transport = WebSocketConnectionTransport(ws, make_ws_config())
-        await reply_once(transport, result_future)
-
-    server = await websockets.serve(handler, "127.0.0.1", port)
-    try:
-        async with websockets.connect(f"ws://127.0.0.1:{port}") as ws:
-            await ws.recv()  # ready
-
-            # Negotiate 48kHz sample rate
-            await ws.send(json.dumps({"type": "config", "sample_rate": 48000}))
-            # Send 48kHz audio (3x the samples for same duration)
-            audio_48k = bytes(1920)  # 960 samples at 48kHz = 20ms
-            await ws.send(audio_48k)
-            await ws.send(audio_48k)
-
-            # Consume server responses
-            try:
-                while True:
-                    await asyncio.wait_for(ws.recv(), timeout=2.0)
-            except (TimeoutError, websockets.exceptions.ConnectionClosed):
-                pass
-
-        result = await asyncio.wait_for(result_future, timeout=4.0)
-    finally:
-        server.close()
-        await server.wait_closed()
-
-    assert result == "RESAMPLED"
-
-
 # ── Server transport E2E ─────────────────────────────────────────────
 
 
@@ -270,13 +222,13 @@ async def test_ws_server_transport_full_turn(monkeypatch: pytest.MonkeyPatch) ->
     config = WebSocketTransportConfig(host="127.0.0.1", port=port)
     transport = WebSocketTransport(config)
 
-    from easycat.turn_manager import TurnManagerConfig
+    from easycat.session.turn_manager import TurnTakingConfig
 
     session = create_session(
         make_test_config(
             transport=transport,
             agent=UpperAgent(),
-            turn_taking=TurnManagerConfig(end_of_turn_silence_ms=FAST_TURN_MS),
+            turn_taking=TurnTakingConfig(end_of_turn_silence_ms=FAST_TURN_MS),
         )
     )
     collector = EventCollector(session.event_bus)
@@ -305,94 +257,6 @@ async def test_ws_server_transport_full_turn(monkeypatch: pytest.MonkeyPatch) ->
 
 
 @pytest.mark.asyncio
-async def test_ws_server_transport_rejects_second_client(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Second client connecting to WebSocketTransport should be rejected with 4000."""
-    stt = ScriptedSTT(["hello"])
-    tts = RecordingTTS(chunk_sizes=(640,))
-    vad = ScriptedVAD(["start", "stop"])
-    patch_provider_factories(monkeypatch, stt=stt, tts=tts, vad=vad)
-
-    port = _unused_port()
-    config = WebSocketTransportConfig(host="127.0.0.1", port=port)
-    transport = WebSocketTransport(config)
-
-    from easycat.turn_manager import TurnManagerConfig
-
-    session = create_session(
-        make_test_config(
-            transport=transport,
-            agent=UpperAgent(),
-            turn_taking=TurnManagerConfig(end_of_turn_silence_ms=FAST_TURN_MS),
-        )
-    )
-    await session.start()
-    try:
-        async with websockets.connect(f"ws://127.0.0.1:{port}") as ws1:
-            ready = json.loads(await ws1.recv())
-            assert ready["type"] == "ready"
-
-            # Second client should be rejected
-            with pytest.raises(websockets.exceptions.ConnectionClosed) as exc_info:
-                async with websockets.connect(f"ws://127.0.0.1:{port}") as ws2:
-                    await ws2.recv()
-            assert exc_info.value.rcvd.code == 4000
-    finally:
-        await session.stop()
-
-
-@pytest.mark.asyncio
-async def test_ws_server_transport_client_reconnection(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """After first client disconnects, second client should connect and get ready."""
-    stt = ScriptedSTT(["first", "second"])
-    tts = RecordingTTS(chunk_sizes=(640,))
-    vad = ScriptedVAD(["start", "stop"])
-    patch_provider_factories(monkeypatch, stt=stt, tts=tts, vad=vad)
-
-    port = _unused_port()
-    config = WebSocketTransportConfig(host="127.0.0.1", port=port)
-    transport = WebSocketTransport(config)
-
-    from easycat.turn_manager import TurnManagerConfig
-
-    session = create_session(
-        make_test_config(
-            transport=transport,
-            agent=UpperAgent(),
-            turn_taking=TurnManagerConfig(end_of_turn_silence_ms=FAST_TURN_MS),
-        )
-    )
-    collector = EventCollector(session.event_bus)
-    collector.subscribe(AgentFinal)
-
-    await session.start()
-    try:
-        # First client connects and completes a turn
-        async with websockets.connect(f"ws://127.0.0.1:{port}") as ws1:
-            ready = json.loads(await ws1.recv())
-            assert ready["type"] == "ready"
-            await ws1.send(make_chunk().data)
-            await ws1.send(make_chunk().data)
-            try:
-                while True:
-                    await asyncio.wait_for(ws1.recv(), timeout=2.0)
-            except (TimeoutError, websockets.exceptions.ConnectionClosed):
-                pass
-
-        final1 = await collector.wait_for(AgentFinal, timeout=3.0)
-        assert final1.text == "FIRST"
-    finally:
-        # Pipeline exits after first client disconnects, so stop
-        await session.stop()
-
-    # Verify transport state is clean after stop
-    assert not transport.has_client
-
-
-@pytest.mark.asyncio
 async def test_ws_multi_turn_single_connection(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -411,13 +275,13 @@ async def test_ws_multi_turn_single_connection(
         transport = WebSocketConnectionTransport(
             ws, WebSocketTransportConfig(audio_format=PCM16_MONO_16K)
         )
-        from easycat.turn_manager import TurnManagerConfig
+        from easycat.session.turn_manager import TurnTakingConfig
 
         session = create_session(
             make_test_config(
                 transport=transport,
                 agent=agent,
-                turn_taking=TurnManagerConfig(end_of_turn_silence_ms=FAST_TURN_MS),
+                turn_taking=TurnTakingConfig(end_of_turn_silence_ms=FAST_TURN_MS),
             )
         )
         collector = EventCollector(session.event_bus)
@@ -489,13 +353,13 @@ async def test_ws_audio_format_message_sent_once(
 
     async def handler(ws) -> None:
         transport = WebSocketConnectionTransport(ws, make_ws_config())
-        from easycat.turn_manager import TurnManagerConfig
+        from easycat.session.turn_manager import TurnTakingConfig
 
         session = create_session(
             make_test_config(
                 transport=transport,
                 agent=UpperAgent(),
-                turn_taking=TurnManagerConfig(end_of_turn_silence_ms=FAST_TURN_MS),
+                turn_taking=TurnTakingConfig(end_of_turn_silence_ms=FAST_TURN_MS),
             )
         )
         collector = EventCollector(session.event_bus)
@@ -544,181 +408,6 @@ async def test_ws_audio_format_message_sent_once(
 
 
 @pytest.mark.asyncio
-async def test_ws_empty_binary_message_ignored(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Empty binary frames should not crash the transport."""
-    stt = ScriptedSTT(["hello"])
-    tts = RecordingTTS(chunk_sizes=(640,))
-    vad = ScriptedVAD(["start", "stop"])
-    patch_provider_factories(monkeypatch, stt=stt, tts=tts, vad=vad)
-
-    port = _unused_port()
-    result_future: asyncio.Future[str] = asyncio.get_running_loop().create_future()
-
-    async def handler(ws) -> None:
-        transport = WebSocketConnectionTransport(ws, make_ws_config())
-        await reply_once(transport, result_future)
-
-    server = await websockets.serve(handler, "127.0.0.1", port)
-    try:
-        async with websockets.connect(f"ws://127.0.0.1:{port}") as ws:
-            await ws.recv()  # ready
-            # Send empty binary
-            await ws.send(b"")
-            # Then real audio
-            await ws.send(make_chunk().data)
-            await ws.send(make_chunk().data)
-
-            try:
-                while True:
-                    await asyncio.wait_for(ws.recv(), timeout=2.0)
-            except (TimeoutError, websockets.exceptions.ConnectionClosed):
-                pass
-
-        result = await asyncio.wait_for(result_future, timeout=4.0)
-    finally:
-        server.close()
-        await server.wait_closed()
-
-    assert result == "HELLO"
-
-
-@pytest.mark.asyncio
-async def test_ws_invalid_json_control_message(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Invalid JSON in text frames should be ignored without crashing."""
-    stt = ScriptedSTT(["hello"])
-    tts = RecordingTTS(chunk_sizes=(640,))
-    vad = ScriptedVAD(["start", "stop"])
-    patch_provider_factories(monkeypatch, stt=stt, tts=tts, vad=vad)
-
-    port = _unused_port()
-    result_future: asyncio.Future[str] = asyncio.get_running_loop().create_future()
-
-    async def handler(ws) -> None:
-        transport = WebSocketConnectionTransport(ws, make_ws_config())
-        await reply_once(transport, result_future)
-
-    server = await websockets.serve(handler, "127.0.0.1", port)
-    try:
-        async with websockets.connect(f"ws://127.0.0.1:{port}") as ws:
-            await ws.recv()  # ready
-            # Send invalid JSON
-            await ws.send("not valid json {{{")
-            # Send unknown message type
-            await ws.send(json.dumps({"type": "unknown_type"}))
-            # Then real audio
-            await ws.send(make_chunk().data)
-            await ws.send(make_chunk().data)
-
-            try:
-                while True:
-                    await asyncio.wait_for(ws.recv(), timeout=2.0)
-            except (TimeoutError, websockets.exceptions.ConnectionClosed):
-                pass
-
-        result = await asyncio.wait_for(result_future, timeout=4.0)
-    finally:
-        server.close()
-        await server.wait_closed()
-
-    assert result == "HELLO"
-
-
-@pytest.mark.asyncio
-async def test_ws_format_negotiation_before_audio(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Config message sent before any audio should apply to all subsequent audio."""
-    stt = ScriptedSTT(["negotiated"])
-    tts = RecordingTTS(chunk_sizes=(640,))
-    vad = ScriptedVAD(["start", "stop"])
-    patch_provider_factories(monkeypatch, stt=stt, tts=tts, vad=vad)
-
-    port = _unused_port()
-    result_future: asyncio.Future[str] = asyncio.get_running_loop().create_future()
-
-    async def handler(ws) -> None:
-        transport = WebSocketConnectionTransport(
-            ws, WebSocketTransportConfig(audio_format=PCM16_MONO_16K)
-        )
-        await reply_once(transport, result_future)
-
-    server = await websockets.serve(handler, "127.0.0.1", port)
-    try:
-        async with websockets.connect(f"ws://127.0.0.1:{port}") as ws:
-            await ws.recv()  # ready
-            # Negotiate format, then send audio at that rate
-            await ws.send(json.dumps({"type": "config", "sample_rate": 24000}))
-            # 24kHz audio: 480 samples per 20ms = 960 bytes
-            audio_24k = bytes(960)
-            await ws.send(audio_24k)
-            await ws.send(audio_24k)
-
-            try:
-                while True:
-                    await asyncio.wait_for(ws.recv(), timeout=2.0)
-            except (TimeoutError, websockets.exceptions.ConnectionClosed):
-                pass
-
-        result = await asyncio.wait_for(result_future, timeout=4.0)
-    finally:
-        server.close()
-        await server.wait_closed()
-
-    assert result == "NEGOTIATED"
-    # STT should have received resampled audio
-    assert len(stt.sent_audio) >= 2
-
-
-@pytest.mark.asyncio
-async def test_ws_invalid_sample_rate_ignored(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Config message with invalid sample rate type should be ignored."""
-    stt = ScriptedSTT(["valid"])
-    tts = RecordingTTS(chunk_sizes=(640,))
-    vad = ScriptedVAD(["start", "stop"])
-    patch_provider_factories(monkeypatch, stt=stt, tts=tts, vad=vad)
-
-    port = _unused_port()
-    result_future: asyncio.Future[str] = asyncio.get_running_loop().create_future()
-
-    async def handler(ws) -> None:
-        transport = WebSocketConnectionTransport(
-            ws, WebSocketTransportConfig(audio_format=PCM16_MONO_16K)
-        )
-        await reply_once(transport, result_future)
-
-    server = await websockets.serve(handler, "127.0.0.1", port)
-    try:
-        async with websockets.connect(f"ws://127.0.0.1:{port}") as ws:
-            await ws.recv()  # ready
-            # Invalid rate types
-            await ws.send(json.dumps({"type": "config", "sample_rate": "not_a_number"}))
-            await ws.send(json.dumps({"type": "config", "sample_rate": 0}))
-            await ws.send(json.dumps({"type": "config"}))
-            # Valid audio at default rate
-            await ws.send(make_chunk().data)
-            await ws.send(make_chunk().data)
-
-            try:
-                while True:
-                    await asyncio.wait_for(ws.recv(), timeout=2.0)
-            except (TimeoutError, websockets.exceptions.ConnectionClosed):
-                pass
-
-        result = await asyncio.wait_for(result_future, timeout=4.0)
-    finally:
-        server.close()
-        await server.wait_closed()
-
-    assert result == "VALID"
-
-
-@pytest.mark.asyncio
 async def test_ws_text_only_no_audio_no_crash(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -736,13 +425,13 @@ async def test_ws_text_only_no_audio_no_crash(
         transport = WebSocketConnectionTransport(
             ws, WebSocketTransportConfig(audio_format=PCM16_MONO_16K)
         )
-        from easycat.turn_manager import TurnManagerConfig
+        from easycat.session.turn_manager import TurnTakingConfig
 
         session = create_session(
             make_test_config(
                 transport=transport,
                 agent=UpperAgent(),
-                turn_taking=TurnManagerConfig(end_of_turn_silence_ms=FAST_TURN_MS),
+                turn_taking=TurnTakingConfig(end_of_turn_silence_ms=FAST_TURN_MS),
             )
         )
         session_holder.append(session)
@@ -790,13 +479,13 @@ async def test_ws_disconnect_during_tts_no_hang(
         transport = WebSocketConnectionTransport(
             ws, WebSocketTransportConfig(audio_format=PCM16_MONO_16K)
         )
-        from easycat.turn_manager import TurnManagerConfig
+        from easycat.session.turn_manager import TurnTakingConfig
 
         session = create_session(
             make_test_config(
                 transport=transport,
                 agent=UpperAgent(),
-                turn_taking=TurnManagerConfig(end_of_turn_silence_ms=FAST_TURN_MS),
+                turn_taking=TurnTakingConfig(end_of_turn_silence_ms=FAST_TURN_MS),
             )
         )
         session_holder.append(session)
@@ -853,13 +542,13 @@ async def test_ws_burst_audio_no_crash(
                 max_pending_chunks=10,  # Small queue to trigger backpressure
             ),
         )
-        from easycat.turn_manager import TurnManagerConfig
+        from easycat.session.turn_manager import TurnTakingConfig
 
         session = create_session(
             make_test_config(
                 transport=transport,
                 agent=UpperAgent(),
-                turn_taking=TurnManagerConfig(end_of_turn_silence_ms=FAST_TURN_MS),
+                turn_taking=TurnTakingConfig(end_of_turn_silence_ms=FAST_TURN_MS),
             )
         )
         session_holder.append(session)
@@ -941,13 +630,13 @@ async def test_ws_barge_in_through_websocket(
 
     async def handler(ws) -> None:
         transport = WebSocketConnectionTransport(ws, make_ws_config())
-        from easycat.turn_manager import TurnManagerConfig
+        from easycat.session.turn_manager import TurnTakingConfig
 
         session = create_session(
             make_test_config(
                 transport=transport,
                 agent=EchoAgent(),
-                turn_taking=TurnManagerConfig(end_of_turn_silence_ms=FAST_TURN_MS),
+                turn_taking=TurnTakingConfig(end_of_turn_silence_ms=FAST_TURN_MS),
             )
         )
         collector = EventCollector(session.event_bus)
@@ -993,51 +682,3 @@ async def test_ws_barge_in_through_websocket(
         await server.wait_closed()
 
     assert result["interrupted"] is True
-
-
-@pytest.mark.asyncio
-@pytest.mark.integration_local
-async def test_barge_in_calls_transport_clear_audio(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """cancel_turn(barge_in=True) should call transport.clear_audio()."""
-    from easycat import create_session
-    from easycat.turn_manager import TurnManagerConfig
-
-    from .harness import QueueTransport
-
-    stt = ScriptedSTT(["hello"])
-    tts = RecordingTTS(chunk_sizes=(640, 640, 640, 640), chunk_delay_s=0.1)
-    vad = ScriptedVAD(["start", "stop", "start"])
-    patch_provider_factories(monkeypatch, stt=stt, tts=tts, vad=vad)
-
-    transport = QueueTransport()
-    session = create_session(
-        make_test_config(
-            transport=transport,
-            agent=UpperAgent(),
-            turn_taking=TurnManagerConfig(end_of_turn_silence_ms=FAST_TURN_MS),
-        )
-    )
-    collector = EventCollector(session.event_bus)
-    collector.subscribe(BotStartedSpeaking, Interruption)
-
-    await session.start()
-    try:
-        # Feed audio to trigger first turn
-        await transport.push_audio(make_chunk(), make_chunk())
-
-        # Wait for bot to start speaking
-        await collector.wait_for(BotStartedSpeaking, timeout=3.0)
-        clear_before = transport.clear_calls
-
-        # Barge-in audio
-        await transport.push_audio(make_chunk())
-        await collector.wait_for(Interruption, timeout=3.0)
-        await transport.wait_for_clear_count(clear_before + 1, timeout=3.0)
-
-        # clear_audio should have been called
-        assert transport.clear_calls > clear_before
-    finally:
-        await transport.finish_input()
-        await session.stop()

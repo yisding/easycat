@@ -25,7 +25,7 @@ from typing import Any
 import pytest
 import pytest_asyncio
 
-from easycat._audio_utils import resample
+from easycat.audio.convert import resample
 
 # ---------------------------------------------------------------------------
 # Skip helpers
@@ -227,14 +227,14 @@ def build_live_session(
     """Build a fully wired live ``Session`` with real OpenAI providers.
 
     Uses the public ``create_session`` API. Noise reduction is disabled
-    via ``enable_noise_reduction=False`` because the open-source
-    fallbacks (RNNoise) may not be installed in all test environments;
-    Krisp is closed-source. LiveKit AEC runs when the extra is present.
+    via ``enable_noise_reduction=False`` because
+    RNNoise may not be installed in all test environments. LiveKit AEC runs when the
+    extra is present.
     """
     _require_live()
     from agents import Agent  # type: ignore[import-untyped]
 
-    from easycat import EasyConfig, create_session
+    from easycat.config import EasyConfig, create_session
 
     api_key = os.environ["OPENAI_API_KEY"]
     agent = Agent(name="e2e_assistant", instructions=instructions, model=model)

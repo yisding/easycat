@@ -7,7 +7,7 @@ import contextlib
 
 import pytest
 
-from easycat.audio_format import PCM16_MONO_16K, AudioChunk
+from easycat.audio.format import PCM16_MONO_16K, AudioChunk
 from easycat.events import Error, ErrorStage, EventBus, TTSEvent, TTSEventType
 from easycat.timeouts import (
     AgentTimeoutError,
@@ -47,16 +47,6 @@ async def _wait_forever() -> None:
 
 
 class TestTimeoutConfig:
-    def test_defaults(self):
-        cfg = TimeoutConfig()
-        assert cfg.stt_timeout == 10.0
-        assert cfg.agent_timeout == 30.0
-        assert cfg.tts_first_byte_timeout == 5.0
-
-    def test_custom(self):
-        cfg = TimeoutConfig(stt_timeout=5.0, agent_timeout=15.0, tts_first_byte_timeout=3.0)
-        assert cfg.stt_timeout == 5.0
-
     @pytest.mark.parametrize(
         "value",
         [

@@ -132,7 +132,7 @@ primary_region = "iad"
 **Sizing.** 2 vCPU shared / 1 GB RAM for the simple chained
 pipeline (Deepgram + OpenAI + ElevenLabs, no local VAD/Turn
 models). Bump to **4 vCPU / 4 GB** when Silero VAD, SmartTurn
-ONNX, and Krisp are all enabled — these load ONNX models into
+ONNX, and RNNoise are all enabled — these load ONNX models into
 process memory and benefit from real cores.
 
 **Spawn-per-session pattern (optional, for high concurrency).** A

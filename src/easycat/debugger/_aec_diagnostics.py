@@ -12,15 +12,17 @@ from __future__ import annotations
 
 from typing import Any
 
-from easycat.debug._pcm import is_supported_width as _is_supported_width
-from easycat.debug._turn_timeline import record_mono_ns as _record_mono_ns
-from easycat.debugger._aec import align_tracks as _align_aec_tracks
-from easycat.debugger._aec import compute_erle as _compute_erle
-from easycat.debugger._aec import detect_double_talk as _detect_double_talk
-from easycat.debugger._aec import detect_self_echo as _detect_self_echo
-from easycat.debugger._aec import frame_rms_series as _frame_rms_series
+from easycat.bundles.pcm import is_supported_width
+from easycat.bundles.turn_timeline import record_mono_ns
+from easycat.debugger._aec import (
+    align_tracks,
+    compute_erle,
+    detect_double_talk,
+    detect_self_echo,
+    frame_rms_series,
+)
 from easycat.debugger._sources import DebuggerSource
-from easycat.runtime._record_fields import record_sequence
+from easycat.journal.record_fields import record_sequence
 
 # Default decode geometry used when the journal frames carry no explicit
 # PCM format fields (debugger-internal fixtures, malformed captures).
@@ -90,7 +92,7 @@ def _aec_interruption_frames(
                 continue
         else:
             continue
-        mono_ns = _record_mono_ns(record)
+        mono_ns = record_mono_ns(record)
         if mono_ns is None:
             continue
         frame = max(0, (mono_ns - base_ns) // frame_span_ns)
@@ -136,7 +138,7 @@ def _aec_diagnostics_for_turn(source: DebuggerSource, turn_id: str) -> dict[str,
     diagnostics rather than raising.
     """
     records = source.records()
-    tracks = _align_aec_tracks(records, source=source, turn_id=turn_id)
+    tracks = align_tracks(records, source=source, turn_id=turn_id)
     mic_in_all = tracks["mic_in"]
     reference_all = tracks["reference"]
     post_aec_all = tracks["post_aec"]
@@ -146,7 +148,7 @@ def _aec_diagnostics_for_turn(source: DebuggerSource, turn_id: str) -> dict[str,
     # 8-bit mu-law (sample_width == 1) can't be linearly decoded for the energy
     # math below; surface a clear unsupported result rather than mis-decoded
     # garbage ERLE/self-echo numbers.
-    if not _is_supported_width(fmt["sample_width"]):
+    if not is_supported_width(fmt["sample_width"]):
         return {
             "turn_id": turn_id,
             "has_reference": has_reference,
@@ -176,7 +178,7 @@ def _aec_diagnostics_for_turn(source: DebuggerSource, turn_id: str) -> dict[str,
     post_pcm = b"".join(entry["pcm"] for entry in post_aec)
     diagnostics_truncated = mic_truncated or ref_truncated or post_truncated
 
-    erle = _compute_erle(
+    erle = compute_erle(
         mic_pcm,
         post_pcm,
         sample_width=fmt["sample_width"],
@@ -184,21 +186,21 @@ def _aec_diagnostics_for_turn(source: DebuggerSource, turn_id: str) -> dict[str,
         sample_rate=fmt["sample_rate"],
         frame_ms=frame_ms,
     )
-    mic_rms = _frame_rms_series(
+    mic_rms = frame_rms_series(
         mic_pcm,
         sample_width=fmt["sample_width"],
         channels=fmt["channels"],
         sample_rate=fmt["sample_rate"],
         frame_ms=frame_ms,
     )
-    ref_rms = _frame_rms_series(
+    ref_rms = frame_rms_series(
         ref_pcm,
         sample_width=fmt["sample_width"],
         channels=fmt["channels"],
         sample_rate=fmt["sample_rate"],
         frame_ms=frame_ms,
     )
-    double_talk = _detect_double_talk(ref_rms, mic_rms)
+    double_talk = detect_double_talk(ref_rms, mic_rms)
     # Frame interruptions against the FULL (untruncated) post-AEC track. Passing
     # the clipped prefix would shrink ``total_frames`` and clamp a real barge-in
     # that lands after the prefix onto the last analyzed frame, planting a
@@ -207,7 +209,7 @@ def _aec_diagnostics_for_turn(source: DebuggerSource, turn_id: str) -> dict[str,
     interruption_frames = _aec_interruption_frames(
         records, turn_id, post_aec_all, frame_ms=frame_ms, fmt=fmt
     )
-    self_echo = _detect_self_echo(
+    self_echo = detect_self_echo(
         post_pcm,
         interruption_frames,
         sample_width=fmt["sample_width"],

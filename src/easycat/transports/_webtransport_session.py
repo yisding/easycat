@@ -9,12 +9,12 @@ import struct
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
-from easycat._audio_utils import PCM16StreamResampler
-from easycat.audio_format import AudioChunk, AudioFormat
-from easycat.runtime._event_tasks import RuntimeTaskScope
-from easycat.transports._base import _enqueue_inbound_chunk
-from easycat.transports._webtransport_config import _MAX_STREAM_DATA
+from easycat._internal.event_tasks import RuntimeTaskScope
+from easycat.audio.convert import PCM16StreamResampler
+from easycat.audio.format import AudioChunk, AudioFormat
+from easycat.transports.base import _enqueue_inbound_chunk
 from easycat.transports.websocket import _valid_config_sample_rate
+from easycat.transports.webtransport_config import _MAX_STREAM_DATA
 
 if TYPE_CHECKING:
     from aioquic.asyncio.protocol import QuicConnectionProtocol

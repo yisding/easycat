@@ -1,4 +1,4 @@
-"""Tests for ``AudioRouter`` extracted from Session in Phase 2."""
+"""Tests for ``AudioRouter``."""
 
 from __future__ import annotations
 
@@ -7,10 +7,11 @@ from collections.abc import AsyncIterator
 
 import pytest
 
-from easycat._bounded_queue import BoundedAudioQueue
-from easycat._concurrency import RuntimeSupervisor
-from easycat._turn_context import TurnContext
-from easycat.audio_format import PCM16_MONO_16K, PCM16_MONO_24K, AudioChunk
+from easycat._internal import telemetry
+from easycat._internal.concurrency import RuntimeSupervisor
+from easycat._internal.task_scope import RuntimeScope
+from easycat.audio.format import PCM16_MONO_16K, PCM16_MONO_24K, AudioChunk
+from easycat.audio.queue import BoundedAudioQueue
 from easycat.cancel import CancelToken
 from easycat.events import (
     AudioIn,
@@ -18,22 +19,26 @@ from easycat.events import (
     BotStartedSpeaking,
     BotStoppedSpeaking,
     Error,
+    ErrorStage,
     EventBus,
     PlaybackMarkAck,
     TransportAudioDelivered,
     TransportDegraded,
     TTSAudio,
 )
-from easycat.runtime import InMemoryRingBuffer
-from easycat.runtime.context import RunContext
-from easycat.runtime.scope import RuntimeScope
+from easycat.journal import InMemoryRingBuffer
 from easycat.session._audio_router import AudioRouter
 from easycat.session._journal_sink import SessionJournalSink
-from easycat.stages.audio import AudioStage
-from easycat.stages.stt import STTStage
-from easycat.stages.transport import TransportStage
-from easycat.stages.vad import VADStage
-from easycat.turn_manager import TurnManager, TurnManagerConfig, TurnManagerState
+from easycat.session._run_context import RunContext
+from easycat.session._session import Session
+from easycat.session._stages.audio import AudioStage
+from easycat.session._stages.stt import STTStage
+from easycat.session._stages.transport import TransportStage
+from easycat.session._stages.vad import VADStage
+from easycat.session._turn_context import TurnContext
+from easycat.session.turn_manager import TurnManager, TurnManagerState, TurnTakingConfig
+from tests.observability._observability_helpers import _FakeMeter, _FakeTracer
+from tests.session._session_core_helpers import _full_config
 from tests.session._wiring_helpers import make_wiring
 
 # ── Test doubles ─────────────────────────────────────────────
@@ -177,12 +182,11 @@ def _make_router(
     stt_stage = STTStage(stt)
     transport_stage = TransportStage(transport)
 
-    tm = turn_manager or TurnManager(bus, config=TurnManagerConfig())
+    tm = turn_manager or TurnManager(bus, config=TurnTakingConfig())
     no_turn = TurnContext(turn_id="no-turn", cancel_token=CancelToken())
     journal_sink = SessionJournalSink(
         event_bus=bus,
         journal=journal,
-        artifact_store=None,
         session_id="s",
         current_turn_id=lambda turn_id=None: turn_id,
     )
@@ -215,7 +219,7 @@ def _make_router(
         auto_turn_from_stt_final=lambda: auto_turn_from_stt_final,
         emit=_emit,
         is_running=lambda: state["running"],
-        set_running=lambda v: state.update(running=v),
+        input_ended=lambda: state.update(running=False),
         current_turn=lambda: state["current_turn"],
         is_stt_active=lambda: state["stt_active"],
     )
@@ -329,8 +333,8 @@ async def test_outbound_drain_sends_queued_chunks_to_transport():
     router, state = _make_router(transport=transport)
     state["running"] = False  # exit drain after queue empty
 
-    await router.queue_outbound(_make_chunk(byte_value=7))
-    await router.queue_outbound(_make_chunk(byte_value=8))
+    await router._outbound_queue.put(_make_chunk(byte_value=7))
+    await router._outbound_queue.put(_make_chunk(byte_value=8))
 
     await router._drain_outbound_audio()
 
@@ -355,7 +359,7 @@ async def test_first_audio_sends_inline_only_when_outbound_path_is_idle():
         assert await router.try_send_first_audio_inline(first) is True
         assert transport.sent == [first]
 
-        await router.queue_outbound(queued)
+        await router._outbound_queue.put(queued)
         assert await router.try_send_first_audio_inline(_make_chunk(byte_value=7)) is False
         assert transport.sent == [first]
         assert state["queue"].qsize() == 1
@@ -723,7 +727,7 @@ async def test_dequeued_chunk_is_claimed_before_waiting_for_send_lock():
 
     inline = asyncio.create_task(router.try_send_first_audio_inline(_make_chunk(byte_value=1)))
     await asyncio.wait_for(first_started.wait(), timeout=1)
-    await router.queue_outbound(_make_chunk(byte_value=2))
+    await router._outbound_queue.put(_make_chunk(byte_value=2))
     for _ in range(20):
         if state["queue"].empty() and router._outbound_in_flight == 2:
             break
@@ -773,7 +777,7 @@ async def test_dequeued_chunk_keeps_turn_while_waiting_for_send_lock() -> None:
     inline = asyncio.create_task(router.try_send_first_audio_inline(first))
     try:
         await asyncio.wait_for(first_started.wait(), timeout=1)
-        await router.queue_outbound(second)
+        await router._outbound_queue.put(second)
         for _ in range(20):
             if state["queue"].empty() and router._outbound_in_flight == 2:
                 break
@@ -809,7 +813,7 @@ async def test_playback_mark_emitted_after_byte_interval():
     turn.bytes_since_last_mark = 0
 
     # Drain manually exercises the delivery path.
-    await router.queue_outbound(big_chunk)
+    await router._outbound_queue.put(big_chunk)
     await router._drain_outbound_audio()
 
     # bytes_since_last_mark grows in record_audio_sent inside the turn
@@ -867,6 +871,19 @@ async def test_gated_replay_enqueues_chunks_and_transitions_to_bot_speaking():
     assert state["tm"].state == TurnManagerState.BOT_SPEAKING
     assert state["queue"].qsize() == 2
     assert router._replay_chunks_pending == 2
+
+
+@pytest.mark.asyncio
+async def test_cutting_off_a_gated_replay_forgets_its_chunks():
+    """Otherwise the next reply would count as the end of that replay."""
+    session = Session(_full_config())
+    router = session._audio_router
+
+    await router.gated_replay([TTSAudio(chunk=_make_chunk())])
+    assert router._replay_chunks_pending == 1
+    await session.cancel_tts_playback()
+
+    assert router._replay_chunks_pending == 0
 
 
 @pytest.mark.asyncio
@@ -1072,8 +1089,8 @@ async def test_aec_reference_failure_does_not_abort_delivery():
     router._echo_canceller = aec
     state["running"] = False  # exit drain once the queue empties
 
-    await router.queue_outbound(_make_chunk(byte_value=3))
-    await router.queue_outbound(_make_chunk(byte_value=4))
+    await router._outbound_queue.put(_make_chunk(byte_value=3))
+    await router._outbound_queue.put(_make_chunk(byte_value=4))
     await router._drain_outbound_audio()
 
     # Both chunks reach the transport; neither send is treated as a failure.
@@ -1153,7 +1170,7 @@ async def test_start_outbound_tracks_and_drains_task():
     router, state = _make_router(transport=transport, journal=journal)
     state["running"] = False
 
-    await router.queue_outbound(_make_chunk(byte_value=5))
+    await router._outbound_queue.put(_make_chunk(byte_value=5))
     task = router.start_outbound()
     assert router.outbound_task is task
     assert task in state["runtime_scope"].tasks(AudioRouter._OUTBOUND_TASK_NAME)
@@ -1263,7 +1280,7 @@ async def test_batch_stt_buffer_cap_does_not_tear_down_session():
 
     import httpx
 
-    from easycat.stt.openai_provider import OpenAISTT, OpenAISTTConfig
+    from easycat.stt.openai import OpenAISTT, OpenAISTTConfig
 
     # Mock OpenAI streaming transcription so the early finalize stays offline.
     class _MockStreamResponse:
@@ -1337,7 +1354,7 @@ async def test_await_drain_waits_for_in_flight_send():
     transport = _SlowTransport()
     router, state = _make_router(transport=transport)
 
-    await router.queue_outbound(_make_chunk(byte_value=9))
+    await router._outbound_queue.put(_make_chunk(byte_value=9))
     router.start_outbound()
     # Let the drain task dequeue the chunk and block inside send_audio.
     await asyncio.sleep(0)
@@ -1391,8 +1408,8 @@ async def test_drain_path_journals_reference_and_feeds_before_near_end():
     """
     import dataclasses
 
-    from easycat.runtime.artifacts import InMemoryArtifactStore
-    from easycat.runtime.records import AEC_REFERENCE_FRAME_NAME
+    from easycat.journal.artifacts import InMemoryArtifactStore
+    from easycat.journal.records import AEC_REFERENCE_FRAME_NAME
 
     ref_frames = [b"\x01\x02" * 80, b"\x03\x04" * 80]
     transport = _DrainRefTransport(ref_frames)
@@ -1636,3 +1653,67 @@ async def test_await_drain_is_noop_without_playout_hook():
     await router.await_drain(timeout=0.05)
 
     await router.stop_outbound()
+
+
+async def test_send_failure_is_reported_once_and_later_audio_is_still_sent():
+    transport = _FakeTransport()
+    send = transport.send_audio
+    failures = iter([True, True, False])
+
+    async def _flaky_send(chunk):
+        if next(failures):
+            raise ConnectionError("socket write failed")
+        return await send(chunk)
+
+    transport.send_audio = _flaky_send
+    router, state = _make_router(transport=transport)
+    chunks = [_make_chunk(byte_value=i + 1) for i in range(3)]
+
+    router.start_outbound()
+    for chunk in chunks:
+        await state["queue"].put(chunk)
+    async with asyncio.timeout(2):
+        await router.await_drain()
+    await router.stop_outbound()
+
+    errors = [event for event in state["emitted"] if isinstance(event, Error)]
+    assert [(event.stage, str(event.exception)) for event in errors] == [
+        (ErrorStage.TTS, "socket write failed")
+    ]
+    assert transport.sent == chunks[2:]
+
+
+async def test_failing_transport_iterator_is_reported_and_ends_the_input():
+    class _BrokenInput(_FakeTransport):
+        async def receive_audio(self):
+            yield _make_chunk()
+            raise ConnectionError("socket read failed")
+
+    router, state = _make_router(transport=_BrokenInput())
+
+    await router._run_pipeline()
+
+    errors = [event for event in state["emitted"] if isinstance(event, Error)]
+    assert [(event.stage, str(event.exception)) for event in errors] == [
+        (ErrorStage.PIPELINE, "socket read failed")
+    ]
+    assert state["running"] is False
+
+
+async def test_ingress_reports_one_span_and_its_bytes_and_frames(monkeypatch):
+    tracer, meter = _FakeTracer(), _FakeMeter()
+    monkeypatch.setattr(telemetry, "_get_tracer", lambda: tracer)
+    monkeypatch.setattr(telemetry, "_get_meter", lambda: meter)
+    monkeypatch.setattr(telemetry, "_COUNTERS", {})
+    chunks = [_make_chunk(n_samples=160), _make_chunk(n_samples=80)]
+    router, _ = _make_router(transport=_FakeTransport(chunks=chunks), is_stt_active=True)
+
+    await router._run_pipeline()
+
+    spans = [name for name, _ in tracer.started if name == "easycat.transport.receive"]
+    assert len(spans) == 2
+    totals = {
+        name: [value for value, _ in counter.adds] for name, counter in meter.counters.items()
+    }
+    assert totals["easycat.audio.bytes.total"] == [320, 160]
+    assert totals["easycat.audio.frames.total"] == [1, 1]

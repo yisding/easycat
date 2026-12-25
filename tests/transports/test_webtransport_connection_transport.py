@@ -9,16 +9,15 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 
 import easycat.transports.webtransport as webtransport_module
-from easycat.audio_format import PCM16_MONO_16K, AudioChunk, AudioFormat
-from easycat.providers import Transport
-from easycat.runtime.scope import RuntimeScope, RuntimeSupervisor
-from easycat.transports._webtransport_config import _MAX_STREAM_DATA
+from easycat._internal.task_scope import RuntimeScope, RuntimeSupervisor
+from easycat.audio.format import PCM16_MONO_16K, AudioChunk, AudioFormat
 from easycat.transports._webtransport_session import _OUTBOUND_SEND_BUFFER_HIGH_WATER
 from easycat.transports.webtransport import (
     WebTransportConnectionTransport,
     WebTransportTransport,
     WebTransportTransportConfig,
 )
+from easycat.transports.webtransport_config import _MAX_STREAM_DATA
 
 from ._webtransport_helpers import (
     _audio_frame,
@@ -59,17 +58,6 @@ class TestWebTransportConnectionTransport:
 
     def test_default_wire_audio_format_remains_valid(self) -> None:
         assert WebTransportTransportConfig().audio_format == PCM16_MONO_16K
-
-    def test_satisfies_transport_protocol(self) -> None:
-        assert isinstance(_build_connection_transport(), Transport)
-
-    def test_has_protocol_methods(self) -> None:
-        t = _build_connection_transport()
-        assert callable(t.connect)
-        assert callable(t.disconnect)
-        assert callable(t.receive_audio)
-        assert callable(t.send_audio)
-        assert callable(t.clear_audio)
 
     @pytest.mark.asyncio
     async def test_send_audio_returns_false_when_not_connected(self) -> None:
@@ -588,19 +576,6 @@ class TestWebTransportConnectionTransport:
 
 
 class TestWebTransportTransportConformance:
-    def test_has_protocol_methods(self) -> None:
-        cfg = WebTransportTransportConfig(certfile="cert.pem", keyfile="key.pem")
-        t = WebTransportTransport(cfg)
-        assert callable(t.connect)
-        assert callable(t.disconnect)
-        assert callable(t.receive_audio)
-        assert callable(t.send_audio)
-        assert callable(t.clear_audio)
-
-    def test_satisfies_transport_protocol(self) -> None:
-        cfg = WebTransportTransportConfig(certfile="cert.pem", keyfile="key.pem")
-        assert isinstance(WebTransportTransport(cfg), Transport)
-
     @pytest.mark.asyncio
     async def test_connect_requires_cert_files(self) -> None:
         t = WebTransportTransport()

@@ -2,18 +2,14 @@
 
 This guide packages the WebSocket example (`examples/ws_server.py`) as a
 container.  Silero VAD and Smart-Turn ONNX models ship inside
-`src/easycat/models/`, so they are embedded in the image — nothing is
+the `easycat` package, so they are embedded in the image — nothing is
 fetched at first-request time besides the calls to OpenAI.
-From this repository, run `uv run easycat docs --audience operators` for the
-operator-facing route slice covering deployment, observability, and journal
-durability. Use `uv run easycat docs --audience operators --json` when
-automation needs that same operator map with command hints.
 
 ## Quickstart
 
 ```bash
 export OPENAI_API_KEY=sk-...
-export EASYCAT_WS_TOKEN=$(uv run python - <<'PY'
+export EASYCAT_SERVE_TOKEN=$(uv run python - <<'PY'
 import secrets
 print(secrets.token_urlsafe(32))
 PY
@@ -24,7 +20,7 @@ docker compose -f docker/compose.yaml up --build
 The compose service publishes the container only on host loopback
 (`127.0.0.1:8765`) and requires the token above before it creates a
 provider-backed EasyCat session.  Non-browser clients should send
-`Authorization: Bearer $EASYCAT_WS_TOKEN`.
+`Authorization: Bearer $EASYCAT_SERVE_TOKEN`.
 Inside the container, Compose explicitly sets `EASYCAT_WS_HOST=0.0.0.0`
 so Docker's loopback-published host port can reach the process; keep the
 host-side bind on loopback or put equivalent ingress controls in front.
@@ -41,7 +37,7 @@ python -m http.server 8080 --directory examples
 ```
 
 Then open
-`http://localhost:8080/ws_browser_client.html?token=<EASYCAT_WS_TOKEN>`.
+`http://localhost:8080/ws_browser_client.html?token=<EASYCAT_SERVE_TOKEN>`.
 The page derives the WebSocket host from `localhost` and connects to
 `ws://localhost:8765` automatically.
 
@@ -69,7 +65,7 @@ Prefer an env file passed to Compose over passing secrets as build args:
 ```bash
 # docker/.env  — git-ignored, never copied into the image
 OPENAI_API_KEY=sk-...
-EASYCAT_WS_TOKEN=<random-long-token>
+EASYCAT_SERVE_TOKEN=<random-long-token>
 # Optional: EASYCAT_WS_MAX_SESSIONS=10
 ```
 
@@ -91,8 +87,7 @@ It also excludes common local tool caches and coding-agent state such as
 `.pipecat-bench/` so local generated state is not uploaded as part of
 `docker compose ... up --build`.
 Generated reports and docs sites such as `.coverage`, `.coverage.*`,
-`coverage.xml`, `htmlcov/`, `site/`, `mutants/`, and `.mutmut-cache` are
-excluded for the same reason.
+`coverage.xml`, `htmlcov/`, and `site/` are excluded for the same reason.
 
 Never use `ARG OPENAI_API_KEY=...` in the Dockerfile: build args are
 recoverable from image history.
@@ -115,45 +110,35 @@ Final image size is roughly 450 MB on amd64.
 
 ## Container health checks
 
-`docker compose ps` and orchestrator readiness probes should reflect real
-server state, not just "the process is still running". The image ships
-`docker/healthcheck.py` as its `HEALTHCHECK`, copied to
-`/usr/local/bin/healthcheck.py`:
+`docker compose ps` and an orchestrator should see real server state, not just
+"the process is still running". The image runs `docker/healthcheck.py` as its
+`HEALTHCHECK`. It asks the server's own `GET /health/live` on `EASYCAT_WS_HOST`
+(`0.0.0.0` is treated as loopback for the probe itself) and `EASYCAT_WS_PORT`,
+and requires a 2xx answer.
 
-- **Default CMD (`examples/ws_server.py`).** This is a raw `websockets`
-  server — it speaks the WebSocket handshake only and does not serve an HTTP
-  endpoint, so `examples/ws_server.py` cannot be probed with the framework's
-  real `/health/ready` readiness endpoint
-  (`src/easycat/server/health.py`, wired by `src/easycat/server/routes.py`).
-  The healthcheck falls back to a TCP connect against `EASYCAT_WS_HOST`
-  (`0.0.0.0` is treated as loopback for the probe itself) /
-  `EASYCAT_WS_PORT`. This confirms the listener accepts connections; it does
-  **not** confirm draining state, capacity, or (for a manifest-backed
-  server) that the provider plan loaded cleanly.
-- **A `VoiceServer`-based CMD.** If you swap the image's `CMD` for a script
-  built on `easycat.server.VoiceServer` (`run_webrtc_config_server()`, a
-  custom `VoiceServer.from_app(...)`, or the `easycat serve` CLI), that
-  process serves the real three-tier health family: `GET /health/live`
-  (loop responsiveness), `GET /health/ready` (draining / capacity /
-  route-stack / manifest+plan checks — 200 only when all pass), and
-  `GET /health` (the full JSON snapshot). Point the same healthcheck script
-  at it instead of rebuilding the image:
+If you swap the image's `CMD` for a server on another port, point the same
+script at it; no image rebuild is needed:
 
-  ```bash
-  docker run ... -e EASYCAT_HEALTH_URL=http://127.0.0.1:8080/health/ready easycat:ws
-  ```
+```bash
+docker run ... -e EASYCAT_HEALTH_URL=http://127.0.0.1:8080/health/live easycat:ws
+```
 
-  `EASYCAT_HEALTH_URL` set to anything makes `docker/healthcheck.py` do a
-  plain HTTP GET and require a 2xx response instead of the TCP fallback —
-  no image rebuild needed to switch modes. Compose's `healthcheck:` block
-  in `docker/compose.yaml` only overrides the timing (`interval`/`timeout`/
-  `retries`/`start_period`), so it inherits whichever probe the running
-  container's environment selects.
+The browser, WebSocket, Twilio, and Telnyx servers all answer it. A WebTransport
+server has no plain HTTP listener, so it needs a probe of your own.
+
+The container probe asks for liveness on purpose. Some orchestrators replace an
+unhealthy container, and a server that is only full or draining still has
+callers. Point your load balancer at `GET /health/ready` instead: it answers 503
+while the server is draining or at capacity, so new callers go elsewhere (see
+[Health and metrics](production-servers.md#health-and-metrics)).
+
+Compose's `healthcheck:` block in `docker/compose.yaml` only overrides the timing
+(`interval`/`timeout`/`retries`/`start_period`).
 
 ## Persisting the journal across restarts
 
 EasyCat's crash-durability promise (see
-[`src/easycat/runtime/DURABILITY.md`](../../src/easycat/runtime/DURABILITY.md))
+[`src/easycat/journal/DURABILITY.md`](../../src/easycat/journal/DURABILITY.md))
 only holds if you opt into a durable journal *and* the journal directory
 survives container restarts and recreation. The `EasyConfig` default is
 `debug="light"` — an in-memory journal that writes nothing to disk — and the
@@ -208,104 +193,69 @@ consistent snapshots of open files). For continuous off-host replication
 instead of periodic snapshots, see Litestream below.
 
 The default `debug="light"` already keeps journals in memory only (no disk
-writes, no mount needed); set `debug="off"` on `EasyConfig`/`SessionConfig`
-to disable recording entirely (e.g. a stateless demo). The entrypoint's
+writes, no mount needed); set `debug="off"` on `EasyConfig` to disable recording entirely (e.g. a stateless demo). The entrypoint's
 writability check is a warning, not a hard failure, so neither mode blocks
 startup when nothing is mounted at `/app/.easycat`.
 
-## Litestream and libSQL replicas in a container
+## Copying journals to object storage with Litestream
 
-The app selects its journal backend through `journal_backend=` on
-`EasyConfig`/`SessionConfig`; the Dockerfile's example CMD does not set one
-today, so wire it into your own `config()` factory (see "Swapping STT / TTS
-providers" above for the same mount-your-own-script pattern). The right value
-depends on whether replication runs outside or inside the app container.
+A volume survives a container restart, not the loss of its disk. To keep a copy
+elsewhere, run [Litestream](https://litestream.io) as a sidecar container next
+to the app. It ships new journal data to object storage about every second, so
+losing the machine costs you about a second of records. EasyCat needs no setting
+for this. [DURABILITY.md](../../src/easycat/journal/DURABILITY.md) says what a
+crash can lose without a copy.
 
-### Litestream
+EasyCat writes one SQLite file per session, at
+`/app/.easycat/journals/{session_id}.sqlite`, while `debug="full"` is set. Save
+this as `litestream.yml` next to `compose.yaml`. It tells Litestream to watch
+that directory:
 
-Ships WAL segments continuously (about every second) to object storage,
-bounding the kernel-crash loss window to the replication interval instead of
-the OS dirty-page writeback window — see
-[DURABILITY.md](../../src/easycat/runtime/DURABILITY.md) for what the
-application-crash and kernel-crash windows actually are.
-
-The `litestream` binary itself is **not** bundled in this image (keeping the
-runtime stage minimal). `LitestreamSqliteJournal` degrades to plain SQLite
-with a log warning if the binary is missing, and the entrypoint now prints
-the same warning at container start so missing replication is visible.
-Available topologies are:
-
-- **Directory-watcher sidecar**: keep the app on plain
-  `journal_backend="sqlite"` and mount the same `easycat-journal` volume into
-  the Litestream service. EasyCat creates
-  `/app/.easycat/journals/{session_id}.sqlite` as sessions start. Pin a
-  Litestream release that supports the
-  [directory watcher](https://litestream.io/guides/directory-watcher/)
-  (for example `litestream/litestream:0.5.14`) and configure:
-
-  ```yaml
-  dbs:
-    - dir: /app/.easycat/journals
-      pattern: "*.sqlite"
-      watch: true
-      replica:
-        url: s3://your-bucket/easycat-journals
-  ```
-
-  The sidecar discovers databases created after startup and namespaces each
-  remote replica by the database's relative path. Put replica credentials in
-  the sidecar, not `EASYCAT_JOURNAL_LITESTREAM_REPLICA` on the app.
-- **Bundle the binary**: add `litestream` to the runtime stage in a fork of the
-  Dockerfile (download the static binary in the `runtime` stage before `USER
-  easycat`), select `journal_backend="sqlite+litestream"`, and set:
-
-  ```bash
-  EASYCAT_JOURNAL_LITESTREAM_REPLICA=s3://your-bucket/easycat-journals
-  ```
-
-  `LitestreamSqliteJournal` starts the bundled process. If the binary or
-  replica variable is absent, it deliberately falls back to plain SQLite with
-  a warning.
-
-Credentials for the replica target (e.g. `LITESTREAM_ACCESS_KEY_ID` /
-`LITESTREAM_SECRET_ACCESS_KEY` for S3) follow Litestream's own environment
-variable contract — pass them the same way you pass `OPENAI_API_KEY`, via
-`-e` or a `.env` file, never baked into the image.
-
-### libSQL (`journal_backend="libsql"`)
-
-Embedded replica with async remote sync instead of a sidecar process —
-requires the `libsql_experimental` SDK (an optional dependency the factory
-falls back from if it's missing) and:
-
-```bash
-EASYCAT_LIBSQL_URL=libsql://your-db.turso.io
-EASYCAT_LIBSQL_AUTH_TOKEN=...
+```yaml
+dbs:
+  - dir: /app/.easycat/journals
+    pattern: "*.sqlite"
+    watch: true
+    replica:
+      url: s3://your-bucket/easycat-journals
 ```
 
-Sync interval defaults to 10s (`EASYCAT_JOURNAL_LIBSQL_SYNC_INTERVAL_S`).
-Which backends implement crash-recovery / crash-dump promotion, and what
-libSQL does instead, is stated once in
-[DURABILITY.md's "Backend support" section](../../src/easycat/runtime/DURABILITY.md#backend-support)
-— read it before choosing. In short: prefer `sqlite+litestream` (using either
-Litestream topology above) when crash-recovery semantics on reused session ids
-matter, and reach for libSQL when a managed remote-replica target outweighs
-that gap.
+Then add the sidecar to `compose.yaml`, on the same volume as the app:
+
+```yaml
+services:
+  litestream:
+    image: litestream/litestream:0.5.14
+    command: replicate
+    volumes:
+      - easycat-journal:/app/.easycat
+      - ./litestream.yml:/etc/litestream.yml:ro
+    environment:
+      LITESTREAM_ACCESS_KEY_ID: ${LITESTREAM_ACCESS_KEY_ID}
+      LITESTREAM_SECRET_ACCESS_KEY: ${LITESTREAM_SECRET_ACCESS_KEY}
+```
+
+If you pin another release, choose one that has the
+[directory watcher](https://litestream.io/guides/directory-watcher/). The
+sidecar finds databases created after it started, and puts each one under its
+relative path in the bucket. Only the app's user (uid 1000) and root can read
+the journal files, so run the sidecar as one of the two.
+
+Litestream copies the journal files only. The recorded audio in
+`/app/.easycat/artifacts` needs its own backup if you want to keep it.
+
+The credentials above are for S3. Give them to the sidecar, not to the app, and
+keep them in `docker/.env`, never in an image.
 
 ## Scraping metrics
 
-The Dockerfile's default `examples/ws_server.py` CMD does not expose HTTP
-metrics — it is a raw WebSocket-only process. Metrics scraping applies to a
-`VoiceServer`-based CMD (see [Container health checks](#container-health-checks)
-above for the same swap):
-
-- **`GET /metrics`** — a read-only, PII-safe JSON snapshot of the in-process
-  server counters/gauges (`VoiceServer.metrics_payload()`); it does not
-  require an OTel SDK and is stable to poll directly (e.g. with a sidecar
-  `curl` + your own metrics pipeline, or a Prometheus `json_exporter`).
-  Requires the same bearer token as `/webrtc/*` when the server has an auth
-  policy configured.
-- **OpenTelemetry (`easycat._observability`)** — for histograms and traces
+- **`GET /metrics`** — the server's own counters as JSON, on the same port as
+  `/health/live`: calls in progress, the limit, whether it is draining, requests
+  answered, and callers turned away. It needs no OTel SDK and is stable to poll
+  directly (e.g. with a sidecar `curl` + your own metrics pipeline, or a
+  Prometheus `json_exporter`). Send the server's bearer token
+  (`EASYCAT_SERVE_TOKEN` for this image).
+- **OpenTelemetry (`easycat._internal.telemetry`)** — for histograms and traces
   beyond the `/metrics` snapshot, install an OTel SDK and exporter
   (`opentelemetry-sdk`, `opentelemetry-exporter-otlp`; EasyCat treats OTel as
   fully optional and never pulls it in as a hard dependency — see
@@ -347,7 +297,7 @@ loopback bind (or equivalent ingress controls) when deploying modified
 server scripts.
 
 The entrypoint fails fast when `EASYCAT_WS_HOST` is non-loopback and
-`EASYCAT_WS_TOKEN` is unset. If your mounted script deliberately serves
+`EASYCAT_SERVE_TOKEN` is unset. If your mounted script deliberately serves
 without a token because authentication terminates at an ingress proxy
 (the `unsafe_allow_no_auth=True` pattern), set
 `EASYCAT_UNSAFE_ALLOW_NO_AUTH=1` so the entrypoint check passes, **and** update

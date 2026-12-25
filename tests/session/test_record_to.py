@@ -7,16 +7,16 @@ from pathlib import Path
 
 import pytest
 
-from easycat.audio_format import AudioChunk
+from easycat.audio.format import AudioChunk
 from easycat.config import (
     EasyConfig,
     TextSessionConfig,
     create_session,
     create_text_session,
 )
-from easycat.runtime import InMemoryRingBuffer
+from easycat.journal import InMemoryRingBuffer
 from easycat.session._session import Session
-from easycat.session._types import SessionConfig
+from easycat.session._types import SessionParts
 
 
 class _DummyAgent:
@@ -298,7 +298,7 @@ async def test_record_to_sanitizes_low_level_session_id_path_components(
     target = tmp_path / "intended"
     escape = tmp_path / "escape"
     session = Session(
-        SessionConfig(
+        SessionParts(
             journal=InMemoryRingBuffer(),
             record_to=target,
             session_id="../escape/owned",
@@ -321,7 +321,7 @@ async def test_record_to_sanitizes_low_level_absolute_session_id(
     target = tmp_path / "intended"
     absolute_session_id = str(tmp_path / "escape" / "owned")
     session = Session(
-        SessionConfig(
+        SessionParts(
             journal=InMemoryRingBuffer(),
             record_to=target,
             session_id=absolute_session_id,
@@ -343,7 +343,7 @@ async def test_record_to_sanitizes_low_level_windows_drive_session_id(
 ) -> None:
     target = tmp_path / "intended"
     session = Session(
-        SessionConfig(
+        SessionParts(
             journal=InMemoryRingBuffer(),
             record_to=target,
             session_id=r"C:\escape\owned",
@@ -376,7 +376,7 @@ async def test_record_to_distinguishes_ids_with_same_sanitized_name(
     monkeypatch.setattr(_debug_backends, "datetime", _FixedDateTime)
     sessions = [
         Session(
-            SessionConfig(
+            SessionParts(
                 journal=InMemoryRingBuffer(),
                 record_to=tmp_path,
                 session_id=session_id,

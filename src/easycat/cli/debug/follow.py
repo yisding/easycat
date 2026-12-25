@@ -12,17 +12,18 @@ from typing import Any, cast
 import typer
 from rich.markup import escape
 
+from easycat.bundles.turn_timeline import safe_turn_id
 from easycat.cli._errors import cli_command
 from easycat.cli._output import emit_command_error, stderr_console, stdout_console
 from easycat.cli.debug._common import _record_detail, _record_stage, redact_free_text_data
-from easycat.debug._turn_timeline import safe_turn_id
-from easycat.validation.redaction import redact_value
+from easycat.journal.codec import JournalVersionError
+from easycat.redaction import redact_value
 
 # Record names whose ``data['audio_bytes']`` we render as a compact audio
 # bar so a tail watcher can eyeball codec/frame throughput without opening
 # the debugger UI.
 _FOLLOW_AUDIO_NAMES = frozenset(("tts_frame", "stt_audio_in"))
-# The TTS first-byte names mirror ``debug/_turn_timeline._TTS_FIRST`` — the
+# The TTS first-byte names mirror ``bundles/turn_timeline._TTS_FIRST`` — the
 # first such record per turn closes the critical-path milestone, so the
 # follow line flags it as a per-turn milestone landmark.
 _FOLLOW_TTS_FIRST = frozenset(("tts_frame", "tts_audio"))
@@ -174,10 +175,9 @@ class _SchemaWaitBudget:
 
     A live session creates its table moments after the file appears, so a
     ``no such table`` failure is genuinely transient there.  A file that is
-    simply not a journal raises the same error forever, which used to hang the
-    tail in a silent 0.25s retry loop with no diagnostic and no give-up
-    (gh 1008).  The budget starts on the first such failure and, once spent,
-    reports the target as unusable.
+    simply not a journal raises the same error forever, so retrying without a
+    limit would hang the tail (gh 1008).  The budget starts on the first such
+    failure and, once spent, reports the target as unusable.
     """
 
     def __init__(self, path: Any, *, announce: bool) -> None:
@@ -243,8 +243,9 @@ async def _follow_with_retry(
     than a normal return.
 
     Permanent failures are separated from transient ones (gh 1008): a file that
-    is not a SQLite database at all fails immediately, and a persistently
-    missing ``journal`` table fails once :class:`_SchemaWaitBudget` is spent.
+    is not a SQLite database at all, or is a journal of another format version,
+    fails immediately, and a persistently missing ``journal`` table fails once
+    :class:`_SchemaWaitBudget` is spent.
     """
     cursor: list[int | None] = [None]
     resume = from_sequence
@@ -270,6 +271,8 @@ async def _follow_with_retry(
             schema_budget.observe(exc)
             resume = _advance_resume(view, cursor, resume)
             await asyncio.sleep(_RETRY_INTERVAL_S)
+        except JournalVersionError:
+            raise
         except sqlite3.DatabaseError as exc:
             # Not a SQLite database (or an unreadable one): permanent.
             raise _not_a_journal(path, str(exc)) from exc
@@ -348,8 +351,8 @@ def follow_journal(
     writing the same ``.sqlite`` file.  Exported ZIP bundles are immutable
     and cannot grow, so they exit with guidance to use ``bundles show``.
     """
-    from easycat.runtime import JournalView
-    from easycat.runtime.journal_views import ReadonlySqliteJournal
+    from easycat.journal import JournalView
+    from easycat.journal.views import ReadonlySqliteJournal
 
     if bundle_path.suffix != ".sqlite":
         emit_command_error(
@@ -389,4 +392,14 @@ def follow_journal(
 
     # A bare Ctrl-C propagates out of ``asyncio.run`` as ``KeyboardInterrupt``;
     # the top-level ``main()`` handler maps it to a clean exit code 130.
-    asyncio.run(_runner())
+    try:
+        asyncio.run(_runner())
+    except JournalVersionError as exc:
+        emit_command_error(
+            "journal_follow",
+            str(exc),
+            json_output=json_output,
+            exit_code=5,
+            path=str(bundle_path),
+        )
+        raise typer.Exit(5) from None

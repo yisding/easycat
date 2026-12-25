@@ -11,16 +11,16 @@ from types import ModuleType, SimpleNamespace
 
 from typer.testing import CliRunner
 
+from easycat.bundles.export import export_debug_bundle
 from easycat.cli._app import _register_commands, app
-from easycat.debug.export import export_debug_bundle
-from easycat.llm_output_processing import apply_output_processors
-from easycat.runtime import JournalRecord
+from easycat.journal import JournalRecord
+from easycat.text.processors import apply_output_processors
 from easycat.tts.base import TTSBase
-from easycat.tts.cartesia_tts import CartesiaTTS
-from easycat.tts.deepgram_tts import DeepgramTTS
-from easycat.tts.elevenlabs_tts import ElevenLabsTTS
+from easycat.tts.cartesia import CartesiaTTS
+from easycat.tts.deepgram import DeepgramTTS
+from easycat.tts.elevenlabs import ElevenLabsTTS
 from easycat.tts.input import TTSInput
-from easycat.tts.openai_tts import OpenAITTS
+from easycat.tts.openai import OpenAITTS
 
 ROOT = Path(__file__).resolve().parents[2]
 CHAPTER = ROOT / "docs" / "teaching" / "14-bring-your-own-agent"
@@ -82,7 +82,9 @@ def test_printed_command_finds_the_provider_ready_record(tmp_path: Path) -> None
             "ssml_downgraded": False,
         },
     )
-    export_debug_bundle(SimpleNamespace(journal=SimpleNamespace(read=lambda: [record])), bundle)
+    export_debug_bundle(
+        SimpleNamespace(journal=SimpleNamespace(read=lambda start, limit: [record])), bundle
+    )
     _register_commands()
 
     assert shlex.split(chapter.pronunciation_command(bundle)) == [

@@ -12,10 +12,10 @@ from typing import Any
 
 from langchain_core.runnables import RunnableLambda
 
-import easycat
-from easycat import EasyConfig, auto_adapt_agent
-from easycat.integrations.agents import LangChainBridge
-from easycat.integrations.agents.base import NULL_RECORDER, AgentTurnInput
+from easycat import helpers
+from easycat.agents import LangChainBridge, auto_adapt_agent
+from easycat.agents.base import NULL_RECORDER, AgentTurnInput
+from easycat.config import EasyConfig
 
 EXAMPLES_BY_LINE = {
     "v0": ("function_tools_langchain.py", "session_actions_langchain.py"),
@@ -61,7 +61,7 @@ def main(argv: list[str] | None = None) -> None:
             )
         captured.append(config)
 
-    easycat.run = capture
+    helpers.run = capture
 
     repo_root = Path(__file__).resolve().parents[1]
     examples = EXAMPLES_BY_LINE[args.line]

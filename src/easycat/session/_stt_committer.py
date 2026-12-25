@@ -30,34 +30,32 @@ import logging
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
-from easycat._concurrency import RuntimeSupervisor, SurvivorCapacityError
+from easycat._internal.concurrency import RuntimeSupervisor, SurvivorCapacityError
+from easycat._internal.task_scope import (
+    RuntimeMemberPolicy,
+    RuntimeScope,
+    RuntimeTaskAction,
+    RuntimeTaskPolicy,
+)
 from easycat.events import (
     Error,
     ErrorStage,
-    EventBus,
     STTEventType,
     STTFinal,
     STTPartial,
     VADStartSpeaking,
     VADStopSpeaking,
 )
-from easycat.providers import PendingCommitReporter, STTProvider
-from easycat.runtime.capabilities import close_if_supported
-from easycat.runtime.scope import (
-    RuntimeMemberPolicy,
-    RuntimeScope,
-    RuntimeTaskAction,
-    RuntimeTaskPolicy,
-)
+from easycat.providers import PendingCommitReporter, STTProvider, close_if_supported
 from easycat.session._journal_sink import SessionJournalSink
+from easycat.session.turn_manager import TurnManagerState
 from easycat.timeouts import STTTimeoutError, TimeoutConfig, resolve_provider_name
-from easycat.turn_manager import TurnManagerState
 
 if TYPE_CHECKING:
-    from easycat._epoch import Lease
-    from easycat._turn_context import TurnContext
+    from easycat._internal.epoch import Lease
+    from easycat.session._turn_context import TurnContext
     from easycat.session._wiring import SessionWiringContext
-    from easycat.turn_manager import TurnManager
+    from easycat.session.turn_manager import TurnManager
 
 logger = logging.getLogger(__name__)
 
@@ -92,7 +90,6 @@ class STTCommitter:
         self,
         *,
         wiring: SessionWiringContext,
-        event_bus: EventBus,
         journal_sink: SessionJournalSink,
         runtime_scope: RuntimeScope,
         timeout_config: TimeoutConfig,
@@ -102,7 +99,6 @@ class STTCommitter:
         on_speech_detection_reset: Callable[[], None] = lambda: None,
     ) -> None:
         self._stt_getter = wiring.stt
-        self._event_bus = event_bus
         self._journal_sink = journal_sink
         self._runtime_scope = runtime_scope
         self._timeout_config = timeout_config
@@ -157,6 +153,8 @@ class STTCommitter:
 
         self._active: bool = False
         self._stt_task: asyncio.Task[None] | None = None
+        self._words_delivered = asyncio.Event()
+        self._words_delivered.set()
         self._pause_commit_task: asyncio.Task[None] | None = None
         self._segment_commit_task: asyncio.Task[None] | None = None
         self._pause_by_future: dict[asyncio.Future[str], Lease[None]] = {}
@@ -166,7 +164,6 @@ class STTCommitter:
         self._provider_end_scope_retired = False
         self._provider_end_scope_generation = 0
         self._provider_end_lock = asyncio.Lock()
-        self._provider_close_transferred = False
         self._provider_close_pending = False
         self._provider_close_error: Exception | None = None
         self._provider_close_scope: RuntimeScope | None = None
@@ -884,7 +881,7 @@ class STTCommitter:
                         break
                     track = self._resolve_track(stt_event.track)
                     if stt_event.type == STTEventType.PARTIAL:
-                        await self._emit(STTPartial(text=stt_event.text, track=track))
+                        await self._deliver(STTPartial(text=stt_event.text, track=track))
                     elif stt_event.type == STTEventType.FINAL:
                         pause = self._take_next_pause(turn)
                         if pause is not None:
@@ -918,7 +915,7 @@ class STTCommitter:
                                 turn_id=turn.id,
                                 data=data,
                             )
-                        await self._emit(STTFinal(text=stt_event.text, track=track))
+                        await self._deliver(STTFinal(text=stt_event.text, track=track))
                         if not self._identity_is_current(identity, turn):
                             break
                         if turn and turn is not self._no_turn and turn.pending_stt_segment_futures:
@@ -956,11 +953,6 @@ class STTCommitter:
             return None
         return self._pause_by_future.pop(turn.pending_stt_segment_futures[0], None)
 
-    @property
-    def provider_close_transferred(self) -> bool:
-        """Whether owned STT work has accepted the provider-close obligation."""
-        return self._provider_close_transferred
-
     def transfer_provider_close_to_owned_work(self) -> bool:
         """Move force-stop provider close behind a still-running owned operation."""
         owned = (
@@ -970,7 +962,6 @@ class STTCommitter:
         )
         if not any(not task.done() for task in owned):
             return False
-        self._provider_close_transferred = True
         self._provider_close_pending = True
         return True
 
@@ -1129,6 +1120,23 @@ class STTCommitter:
             # that cohort's hard deadline.
             return False
         return True
+
+    async def _deliver(self, words: STTPartial | STTFinal) -> None:
+        self._words_delivered.clear()
+        try:
+            await self._emit(words)
+        finally:
+            self._words_delivered.set()
+
+    async def wait_for_handlers(self, timeout_s: float) -> None:
+        """Let the app finish what it does with the latest words, which cancel() cuts short."""
+        if asyncio.current_task() is self._stt_task:
+            return
+        try:
+            async with asyncio.timeout(timeout_s):
+                await self._words_delivered.wait()
+        except TimeoutError:
+            logger.warning("An event handler still runs after %.0f s and is cancelled", timeout_s)
 
     async def cancel(self, turn: TurnContext | None = None) -> bool:
         """Cancel all STT work; preserves the original ``_cancel_stt`` ordering."""

@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from easycat.runtime import InMemoryRingBuffer
+from easycat.journal import InMemoryRingBuffer
 from tests.teaching._source_guards import assert_sources_match
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -90,10 +90,7 @@ def test_chapters_2_through_6_close_manually_created_stt() -> None:
             TEACHING / "02-transcribe" / "streaming.py",
             TEACHING / "03-parrot-naive" / "main.py",
         ),
-        required=(
-            "from easycat.runtime.capabilities import close_if_supported",
-            "resources.push_async_callback(close_if_supported, stt)",
-        ),
+        required=("resources.push_async_callback(close_if_supported, stt)",),
         label="Scoped STT cleanup copies",
     )
     assert_sources_match(
@@ -103,7 +100,7 @@ def test_chapters_2_through_6_close_manually_created_stt() -> None:
             CHAPTER_6 / "main.py",
         ),
         required=(
-            "from easycat.runtime.capabilities import close_if_supported",
+            "from easycat.providers import close_if_supported",
             "await close_if_supported(",
         ),
         label="Direct STT cleanup copies",

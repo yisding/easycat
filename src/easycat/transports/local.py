@@ -14,12 +14,12 @@ from dataclasses import dataclass, field
 from functools import partial
 from typing import Any, ClassVar, NoReturn
 
-from easycat._audio_utils import validate_pcm16_format
-from easycat._extras import require_module
-from easycat.audio_format import PCM16_MONO_24K, AudioChunk, AudioFormat
+from easycat._internal.extras import require_module
+from easycat.audio.convert import validate_pcm16_format
+from easycat.audio.format import PCM16_MONO_24K, AudioChunk, AudioFormat
 from easycat.events import EventBus, TransportAudioDelivered
-from easycat.transports._base import AudioQueueMixin, make_version_info
-from easycat.transports._limits import DEFAULT_INBOUND_AUDIO_MAX_BYTES
+from easycat.transports.base import AudioQueueMixin, make_version_info
+from easycat.transports.limits import DEFAULT_INBOUND_AUDIO_MAX_BYTES
 
 logger = logging.getLogger(__name__)
 
@@ -335,6 +335,7 @@ class LocalTransport(AudioQueueMixin):
                     raise
                 raise
             self._connected = True
+            self._client_connected.set()  # The person at the microphone is there already.
 
     async def _raise_failed_connect_after_cleanup(
         self,
@@ -569,6 +570,7 @@ class LocalTransport(AudioQueueMixin):
             self._flush_queues()
             self._enqueue_sentinel()
             self._connected = False
+            self._client_connected.clear()
             self._loop = None
             await self._drain_emit_tasks()
             if cleanup_errors:

@@ -19,27 +19,23 @@ from typing import Any
 
 import pytest
 
-from easycat._turn_context import TurnContext
-from easycat.cancel import CancelToken
-from easycat.events import CallInitiated, EventBus
-from easycat.integrations.agents._agent_runner import AgentRunner
-from easycat.integrations.agents.base import (
+from easycat.agents.base import (
     AgentBridgeEvent,
     AgentTurnInput,
-    CommitRule,
-    UnitKind,
 )
-from easycat.runtime.context import RunContext
-from easycat.session._types import CallIdentity
-from easycat.stages.agent import AgentStage
+from easycat.agents.runner import AgentRunner
+from easycat.cancel import CancelToken
+from easycat.events import CallInitiated, EventBus
+from easycat.session._run_context import RunContext
+from easycat.session._stages.agent import AgentStage
+from easycat.session._turn_context import TurnContext
+from easycat.telephony.call_identity import CallIdentity
 from easycat.telephony.compliance import DNCList
-from easycat.transports.twilio_media import TwilioTransport, TwilioTransportConfig
+from easycat.transports.twilio import TwilioTransport, TwilioTransportConfig
 
 
 class _CaptureBridge:
-    """ExternalAgentBridge stub that records every turn_input.context."""
-
-    COMMITTABLE_BOUNDARIES = {UnitKind.AGENT: CommitRule.BETWEEN_TURNS}  # noqa: RUF012 test fake uses shared class fixture
+    """AgentBridge stub that records every turn_input.context."""
 
     def __init__(self) -> None:
         self.captured_contexts: list[list[dict[str, str]]] = []
@@ -55,7 +51,7 @@ class _CaptureBridge:
         yield AgentBridgeEvent(kind="done", text="ok")
 
     def snapshot_state(self) -> Any:  # pragma: no cover - unused
-        from easycat.integrations.agents.base import FrameworkStateSnapshot
+        from easycat.agents.base import FrameworkStateSnapshot
 
         return FrameworkStateSnapshot(fields={})
 
@@ -63,9 +59,6 @@ class _CaptureBridge:
         pass
 
     def replace_last_assistant_text(self, text: str) -> None:  # pragma: no cover
-        pass
-
-    def append_interruption_note(self, note: str) -> None:  # pragma: no cover
         pass
 
     def reset(self) -> None:  # pragma: no cover
@@ -204,13 +197,14 @@ async def test_outbound_call_initiated_populates_session_call_identity() -> None
 
     The wiring lives in :func:`easycat.config.create_session`; this
     test rebuilds the handler directly to keep the assertion scoped."""
-    from easycat import Session, SessionConfig
+    from easycat import Session
     from easycat.events import EventBus as _EventBus
-    from easycat.stubs import NoopAgent
+    from easycat.session._silent import NoopAgent
+    from easycat.session._types import SessionParts
 
     bus = _EventBus()
     session = Session(
-        SessionConfig(
+        SessionParts(
             agent=NoopAgent(),
             event_bus=bus,
             runtime_mode="text_session",
@@ -244,13 +238,14 @@ async def test_outbound_initiated_does_not_clobber_inbound_identity() -> None:
     """If an inbound identity is already set, don't overwrite it with
     an outbound stamp — covers the corner case of a session that
     places a warm-transfer call mid-conversation."""
-    from easycat import Session, SessionConfig
+    from easycat import Session
     from easycat.events import EventBus as _EventBus
-    from easycat.stubs import NoopAgent
+    from easycat.session._silent import NoopAgent
+    from easycat.session._types import SessionParts
 
     bus = _EventBus()
     session = Session(
-        SessionConfig(
+        SessionParts(
             agent=NoopAgent(),
             event_bus=bus,
             runtime_mode="text_session",
@@ -313,11 +308,12 @@ async def test_exposure_system_message_does_not_pollute_history() -> None:
 
 
 def test_session_caller_id_message_off_returns_none() -> None:
-    from easycat import Session, SessionConfig
-    from easycat.stubs import NoopAgent
+    from easycat import Session
+    from easycat.session._silent import NoopAgent
+    from easycat.session._types import SessionParts
 
     session = Session(
-        SessionConfig(
+        SessionParts(
             agent=NoopAgent(),
             runtime_mode="text_session",
             call_identity=CallIdentity(caller_number="+15550000000", direction="inbound"),
@@ -331,12 +327,13 @@ def test_session_caller_id_message_off_returns_none() -> None:
 
 
 def test_session_caller_id_exposure_switches_without_losing_private_identity() -> None:
-    from easycat import Session, SessionConfig
-    from easycat.stubs import NoopAgent
+    from easycat import Session
+    from easycat.session._silent import NoopAgent
+    from easycat.session._types import SessionParts
 
     identity = CallIdentity(caller_number="+15550000000", direction="inbound")
     session = Session(
-        SessionConfig(
+        SessionParts(
             agent=NoopAgent(),
             runtime_mode="text_session",
             call_identity=identity,
@@ -353,12 +350,13 @@ def test_session_caller_id_exposure_switches_without_losing_private_identity() -
 
 
 def test_session_caller_id_exposure_mutation_is_atomic() -> None:
-    from easycat import Session, SessionConfig
-    from easycat.stubs import NoopAgent
+    from easycat import Session
+    from easycat.session._silent import NoopAgent
+    from easycat.session._types import SessionParts
 
     identity = CallIdentity(caller_number="+15550000000", direction="inbound")
     session = Session(
-        SessionConfig(
+        SessionParts(
             agent=NoopAgent(),
             runtime_mode="text_session",
             call_identity=identity,
@@ -375,12 +373,13 @@ def test_session_caller_id_exposure_mutation_is_atomic() -> None:
 
 
 def test_session_caller_id_off_hides_from_llm_but_keeps_identity_internal() -> None:
-    from easycat import Session, SessionConfig
-    from easycat.stubs import NoopAgent
+    from easycat import Session
+    from easycat.session._silent import NoopAgent
+    from easycat.session._types import SessionParts
 
     dnc = DNCList()
     session = Session(
-        SessionConfig(
+        SessionParts(
             agent=NoopAgent(),
             runtime_mode="text_session",
             dnc_list=dnc,
@@ -399,11 +398,12 @@ def test_session_caller_id_off_hides_from_llm_but_keeps_identity_internal() -> N
 
 
 def test_session_caller_id_system_message_filters_unsafe_identity_values() -> None:
-    from easycat import Session, SessionConfig
-    from easycat.stubs import NoopAgent
+    from easycat import Session
+    from easycat.session._silent import NoopAgent
+    from easycat.session._types import SessionParts
 
     session = Session(
-        SessionConfig(
+        SessionParts(
             agent=NoopAgent(),
             runtime_mode="text_session",
             call_identity=CallIdentity(
@@ -430,11 +430,12 @@ def test_session_caller_id_system_message_filters_unsafe_identity_values() -> No
 def test_session_caller_id_system_message_rejects_period_delimited_directive() -> None:
     """A period-delimited multi-sentence directive in the display name
     must be stripped, not rendered as instructions in the system message."""
-    from easycat import Session, SessionConfig
-    from easycat.stubs import NoopAgent
+    from easycat import Session
+    from easycat.session._silent import NoopAgent
+    from easycat.session._types import SessionParts
 
     session = Session(
-        SessionConfig(
+        SessionParts(
             agent=NoopAgent(),
             runtime_mode="text_session",
             call_identity=CallIdentity(
@@ -457,11 +458,12 @@ def test_session_caller_id_system_message_rejects_period_delimited_directive() -
 
 def test_session_caller_id_system_message_renders_legitimate_display_name() -> None:
     """Legitimate names with apostrophes/ampersands still render."""
-    from easycat import Session, SessionConfig
-    from easycat.stubs import NoopAgent
+    from easycat import Session
+    from easycat.session._silent import NoopAgent
+    from easycat.session._types import SessionParts
 
     session = Session(
-        SessionConfig(
+        SessionParts(
             agent=NoopAgent(),
             runtime_mode="text_session",
             call_identity=CallIdentity(
@@ -480,11 +482,12 @@ def test_session_caller_id_system_message_renders_legitimate_display_name() -> N
 
 
 def test_session_caller_id_message_tools_only_hides_from_llm() -> None:
-    from easycat import Session, SessionConfig
-    from easycat.stubs import NoopAgent
+    from easycat import Session
+    from easycat.session._silent import NoopAgent
+    from easycat.session._types import SessionParts
 
     session = Session(
-        SessionConfig(
+        SessionParts(
             agent=NoopAgent(),
             runtime_mode="text_session",
             call_identity=CallIdentity(caller_number="+15550000000", direction="inbound"),
@@ -498,11 +501,12 @@ def test_session_caller_id_message_tools_only_hides_from_llm() -> None:
 
 
 def test_session_caller_id_message_renders_outbound() -> None:
-    from easycat import Session, SessionConfig
-    from easycat.stubs import NoopAgent
+    from easycat import Session
+    from easycat.session._silent import NoopAgent
+    from easycat.session._types import SessionParts
 
     session = Session(
-        SessionConfig(
+        SessionParts(
             agent=NoopAgent(),
             runtime_mode="text_session",
             call_identity=CallIdentity(
@@ -522,11 +526,12 @@ def test_session_caller_id_message_renders_outbound() -> None:
 
 
 def test_session_caller_id_message_handles_empty_identity() -> None:
-    from easycat import Session, SessionConfig
-    from easycat.stubs import NoopAgent
+    from easycat import Session
+    from easycat.session._silent import NoopAgent
+    from easycat.session._types import SessionParts
 
     session = Session(
-        SessionConfig(
+        SessionParts(
             agent=NoopAgent(),
             runtime_mode="text_session",
             call_identity=CallIdentity(),

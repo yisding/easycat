@@ -3,7 +3,7 @@
 from websockets.asyncio.server import ServerConnection
 
 from easycat import Session
-from easycat.server.transports import RuntimeSupervisor, WebSocketSessionRuntime
+from easycat.server import RuntimeSupervisor, WebSocketSessionRuntime
 
 
 def sync_optional_session(_connection: ServerConnection) -> Session | None:

@@ -96,16 +96,15 @@ effects you should know about:
 - EasyCat's silence settings, such as `end_of_turn_silence_ms`
   ([chapter 3](../03-conversation-controls/)), do nothing. How long a pause survives is up
   to the provider. `ElevenLabsSTTConfig` has a field for it,
-  `realtime_vad_silence_threshold_secs`; the Deepgram and Cartesia configs have none.
+  `vad_silence_threshold_secs`; the Deepgram and Cartesia configs have none.
 - EasyCat's voice activity detection (VAD) has one job left: while the bot thinks or
   speaks, it listens for you talking over it. You can interrupt as usual, as long as a
   VAD is installed. The `quickstart` extra includes one. Without any, EasyCat logs a
   warning when the session is created, and the bot cannot be interrupted.
 
 Smart turn is off with these providers, and switching it on changes who decides. With
-`smart_turn=True`, or with any `smart_turn_sensitivity`, EasyCat ends the turns again and
-ignores the provider's judgement. That lets you compare the two. Test the combination with
-your provider before you depend on it.
+`smart_turn=True`, EasyCat ends the turns again and ignores the provider's judgement. That
+lets you compare the two. Test the combination with your provider before you depend on it.
 
 After that, compare candidates on your own callers' speech: their language and accent,
 your product names, spelled-out codes, numbers, and phone audio if you take calls. A
@@ -116,8 +115,8 @@ provider's published accuracy comes from someone else's recordings.
 | `tts=` | How you pick the voice | Other controls |
 |---|---|---|
 | `openai` (default) | `voice="nova"` | `speed` |
-| `elevenlabs` | `voice_id="…"` | `stability`, `similarity_boost` |
-| `cartesia` | `voice_id="…"` | `speed`, `volume`, `emotion` |
+| `elevenlabs` | `voice="…"` (a voice ID) | `stability`, `similarity_boost` |
+| `cartesia` | `voice="…"` (a voice ID) | `speed`, `volume`, `emotion` |
 | `deepgram` | the model name is the voice: `deepgram/aura-asteria-en` | |
 
 Listen for three things, in this order:
@@ -139,7 +138,7 @@ sound can come so early.
 ## Shortcut specs: provider, then model
 
 ```python
-VoiceApp(agent=agent, stt="deepgram/nova-2", tts="openai")
+VoiceApp(agent, stt="deepgram/nova-2", tts="openai")
 ```
 
 The part before `/` names a provider. The part after it names a model, and you can leave
@@ -163,21 +162,22 @@ A string has room for a provider and a model. For a voice, a language, or a spee
 the provider's config class:
 
 ```python
-from easycat.tts.openai_tts import OpenAITTSConfig
+from easycat.tts.openai import OpenAITTSConfig
 
 tts = OpenAITTSConfig(api_key=require_env("OPENAI_API_KEY"), voice="nova")
-app = VoiceApp(agent=agent, stt="deepgram/nova-2", tts=tts)
+app = VoiceApp(agent, stt="deepgram/nova-2", tts=tts)
 ```
 
-Typed configs take precedence: EasyCat uses the object as it is and does not look up a
-key for you, so pass one. Field names follow each provider, so ElevenLabs has `voice_id`
-and `model_id` where OpenAI has `voice` and `model`:
+Typed configs take precedence over environment variables. EasyCat reads the variable only
+if you leave `api_key` out. The common fields have the same name in every config: `api_key`,
+`model`, `language`, `voice`. Only the value differs. ElevenLabs and Cartesia expect a voice
+ID where OpenAI expects a name:
 
 ```python
 ElevenLabsTTSConfig(
     api_key=require_env("ELEVENLABS_API_KEY"),
-    model_id="eleven_flash_v2_5",
-    voice_id="EXAVITQu4vr4xnSDxMaL",
+    model="eleven_flash_v2_5",
+    voice="EXAVITQu4vr4xnSDxMaL",
 )
 ```
 
@@ -230,9 +230,10 @@ fast one proves nothing.
 
 Strings and config objects are descriptions. EasyCat builds a new connection from them
 for each session, so one `VoiceApp` can hold them for every caller. The objects that
-`create_stt_provider(...)` and `create_tts_provider(...)` return are the live
-connections themselves, each carrying one caller's audio. Build those inside a
-`config_factory`, as in [chapter 1](../01-runtime-modes/).
+`create_stt(...)` and `create_tts(...)` return are the live connections themselves,
+each carrying one caller's audio. Pass a function that makes one, such as
+`tts=lambda: create_tts(config)`, and EasyCat calls it for every caller
+([chapter 1](../01-runtime-modes/)).
 
 ## Audio alignment stays automatic
 

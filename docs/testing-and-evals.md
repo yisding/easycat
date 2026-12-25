@@ -4,13 +4,13 @@ How to test an EasyCat agent, from fully offline regression tests to
 live-audio validation. Work up the ladder; each rung costs more (keys,
 time, flakiness) and catches a different class of failure. Every rung
 shares one vocabulary: journal records, read through the helpers in
-`easycat.debug.testing`.
+`easycat.testing`.
 
 ## The ladder
 
 | Rung | What runs | Needs keys? | Catches |
 | --- | --- | --- | --- |
-| 1. Bundle fixtures | Assertions over a checked-in `RunBundle` | No | Regressions in recorded behavior |
+| 1. Bundle fixtures | Assertions over a checked-in `RunBundle` | No | Wrong claims about one recorded call |
 | 2. Text turns | One or more real agent-bridge turns via `send_text` (Noop audio) | No (stub agent) / yes (real agent) | Turn pipeline, tool calls, latency budgets |
 | 3. Metrics and judges | Percentiles, WER, barge-in F1, LLM-as-judge | Judge needs `OPENAI_API_KEY` | Conversational quality drift |
 | 4. Live audio | Full pipeline against real providers | Yes | Provider and audio-path integration |
@@ -22,7 +22,7 @@ check it into your test fixtures, and assert on its records. The
 `easycat_bundle` pytest fixture ships with the library:
 
 ```python
-from easycat.debug.testing import assert_no_error, assert_tool_called
+from easycat.testing import assert_no_error, assert_tool_called
 
 
 def test_refund_flow_regression(easycat_bundle):
@@ -32,6 +32,10 @@ def test_refund_flow_regression(easycat_bundle):
     assert_tool_called(bundle, tool_name="lookup_order")
 ```
 
+This reads the recording and runs none of your code, so it stays green when
+your agent changes. To catch a change, put the same question to the agent on
+rung 2.
+
 The helper suite — `assert_exact_match`, `assert_regex`,
 `assert_turn_completed`, `assert_no_error`, `assert_tool_called` —
 raises plain `AssertionError`s with the offending record payload, so
@@ -39,14 +43,13 @@ it also works outside pytest.
 
 ## Rung 2 — text turns
 
-`run_text_turn()` drives one real agent-bridge turn through the same
-`send_text` path the text-chat scaffold uses, with Noop audio stages.
-It accepts a live text session, a `TextSessionConfig` / `EasyConfig`,
-or any agent object, and returns a journal-backed `TurnResult` that
+`run_text_turn()` sends one message to your agent as text, without any
+audio. Give it your `VoiceApp`, an agent, or a session from
+`app.session("text")`. It returns a journal-backed `TurnResult` that
 the rung-1 helpers accept directly:
 
 ```python
-from easycat.debug.testing import (
+from easycat.testing import (
     assert_latency,
     assert_no_error,
     assert_turn_completed,
@@ -55,24 +58,26 @@ from easycat.debug.testing import (
     run_text_turns,
 )
 
+from bot import app
+
 
 async def test_agent_turn():
-    result = await run_text_turn(my_agent, "What are your hours?")
-    assert_turn_completed(result, result.turn_id)
-    assert_no_error(result, turn_id=result.turn_id)
+    result = await run_text_turn(app, "What are your hours?")
+    assert_turn_completed(result)
+    assert_no_error(result)
     assert "open" in result.response.lower()
     assert_latency(result, max_ms=5000.0, percentile="p95")
 
 
 async def test_two_turns_on_one_session():
-    hello, followup = await run_text_turns(my_agent, ["hello", "and after that?"])
+    hello, followup = await run_text_turns(app, ["hello", "and after that?"])
     assert hello.turn_id != followup.turn_id
     assert_latency([hello, followup], max_ms=5000.0, percentile="p95")
 
 
 async def test_the_audio_pipeline_reaches_the_agent():
-    result = await run_scripted_audio_turn(my_agent, transcript="hello")
-    assert_turn_completed(result, result.turn_id)
+    result = await run_scripted_audio_turn(app, transcript="hello")
+    assert_turn_completed(result)
 ```
 
 `run_text_turns()` runs a whole scenario against one session, in order,
@@ -86,9 +91,8 @@ used as given, so the turn is key-free exactly when that agent is (the
 templates pass a keyless stand-in; a real framework agent still calls
 its model).
 
-`assert_latency` reuses the interpolating percentile code behind
-`easycat validate latency`, so a budget asserted in a unit test means
-the same thing as one enforced in a validation lane. Every scaffolded
+`assert_latency` reuses the percentile code behind `easycat latency`, so
+both report the same numbers for the same turns. Every scaffolded
 template ships this pattern as `tests/test_agent.py` — offline and
 key-free: the project's own SDK-free logic (in `tools.py`, where the
 template has one) runs for real, `agent.py`'s wiring is asserted as
@@ -101,7 +105,7 @@ live model quality, which is what rungs 3 and 4 are for. The repo's own coverage
 these helpers lives in the debug test suite:
 
 ```bash
-uv run pytest tests/debug/test_testing_helpers.py
+uv run pytest tests/testing/test_turns.py
 ```
 
 ## Rung 3 — metrics and judges
@@ -112,7 +116,7 @@ bundles. Its LLM-as-judge rubric is promoted into the library as
 `assert_llm_judge`:
 
 ```python
-from easycat.debug.testing import assert_llm_judge
+from easycat.testing import assert_llm_judge
 
 
 async def test_turn_quality():
@@ -132,29 +136,21 @@ uv run python docs/teaching/12-evals-and-latency/llm_judge.py docs/teaching/12-e
 ## Rung 4 — live audio
 
 Once text-level behavior is pinned down, validate the full audio
-pipeline against real providers with the validation lanes:
+pipeline against real providers. Check the keys first (add
+`--env-file .env` when they live in a file):
 
 ```bash
-uv run easycat validate latency --smoke
-uv run easycat validate live --provider openai
-```
-
-If credentials live in `.env`, preflight and run through that file:
-
-```bash
-uv run easycat doctor --env-file .env
+uv run easycat doctor
 uv run easycat doctor --env-file .env --json
-uv run --env-file .env easycat validate latency --smoke
-uv run --env-file .env easycat validate live --provider openai --strict
 ```
 
-Use `--strict` when an explicitly requested provider should fail fast if its
-secrets are missing; omit it when you want a capability report that skips
-unavailable live providers. Reports land in `.easycat/validation/latest.json`:
+Record a real conversation with `EasyConfig.mic(agent=agent,
+record_to=".easycat/runs")`, then read its latency:
 
 ```bash
-uv run easycat validate report .easycat/validation/latest.json
+uv run easycat bundles list
+uv run easycat latency PATH
 ```
 
-See the [validation workflow](validation.md) for lane selection and report
-inspection.
+To test EasyCat itself against the real providers, set their keys in this
+repository and run `just test-live`. It can cost money.

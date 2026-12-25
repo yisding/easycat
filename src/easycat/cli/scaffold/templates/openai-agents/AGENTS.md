@@ -17,7 +17,6 @@ uv run --env-file .env python agent.py  # Run
 uv run pytest                                 # Offline tests (no API keys needed)
 uv run ruff check agent.py tools.py       # Lint
 uv run ruff check --fix agent.py tools.py # Auto-fix lint findings
-uv run easycat docs                           # Maintained docs routes
 ```
 
 ## Testing and evals
@@ -31,13 +30,13 @@ the app is wired and the pipeline is healthy; it
 says nothing about live model quality — an offline stub cannot decide
 which tool a model calls, so `assert_tool_called` belongs in a live or
 bundle-backed test. Build on it with the helpers in
-`easycat.debug.testing`:
+`easycat.testing`:
 
-- `run_text_turn(agent_or_config, "...")` drives one real text turn
+- `run_text_turn(app_or_agent, "...")` drives one real text turn
   and returns a journal-backed `TurnResult`.
-- `run_text_turns(agent_or_config, ["...", "..."])` runs several turns
+- `run_text_turns(app_or_agent, ["...", "..."])` runs several turns
   against one session and returns one `TurnResult` per input.
-- `run_scripted_audio_turn(agent)` drives one turn through the real
+- `run_scripted_audio_turn(app_or_agent)` drives one turn through the real
   audio pipeline with scripted stub I/O — it checks pipeline wiring,
   not speech quality.
 - `assert_turn_completed` / `assert_no_error` / `assert_regex` /

@@ -7,9 +7,8 @@ read, measure per turn, and tune. This page is the map: first how to see
 where a specific turn spent its time, then the table of latency-adding
 defaults and how to change them.
 
-From this repository, run `uv run easycat docs --audience operators` for the
-full operator route slice; [observability](observability.md) explains the
-journal layers these tools read from.
+[Observability](observability.md) explains the journal layers these tools read
+from.
 
 ## Read the per-turn waterfall
 
@@ -25,16 +24,13 @@ events below. Three surfaces render them:
 - **CLI percentiles** — `easycat latency PATH` rolls the milestone deltas
   up across all turns and reports `count`/`p50`/`p90`/`p95`/`p99` for the
   five critical-path segments (`vad->stt`, `stt->req`, `req->token`,
-  `token->tts`, `vad->tts`). It reuses the same percentile math as
-  `easycat validate latency`, so use it when one bundle has enough turns to
-  ask "what is my p95 time-to-first-token?" without a full validation run.
+  `token->tts`, `vad->tts`). Use it when one bundle has enough turns to ask
+  "what is my p95 time-to-first-token?".
   `easycat latency PATH --json` emits `{turns, percentiles}`.
 - **Debugger UI** — `serve_bundle(...)` / `serve_session(...)` render the
   interactive waterfall (`uv sync --extra debugger --group dev` from this
   repo). The CLI and the UI share one implementation
-  (`easycat.debug._turn_timeline`), so the numbers always agree.
-- **Validation** — `easycat validate latency --smoke` aggregates P50/P95
-  percentiles across turns when you need a distribution, not one turn.
+  (`easycat.bundles.turn_timeline`), so the numbers always agree.
 
 The milestone chain is the response-latency skeleton of a turn:
 
@@ -115,23 +111,23 @@ against the code by a guard test
 
 | Default | Value | Where it waits | Tuning guidance |
 | --- | --- | --- | --- |
-| `TurnManagerConfig.end_of_turn_silence_ms` | `500` | After VAD reports silence, the turn stays open this long before the agent is invoked. Usually the single largest fixed cost. It lands in `stt_final_to_agent_request_ms`, less the time the STT took, or in `vad_endpoint_to_stt_final_ms` when the STT returns text only after the turn has closed. | Set via `EasyConfig(turn_taking=TurnManagerConfig(...))`. 500–800 ms feels noticeably snappier; below ~400 ms expect mid-sentence cutoffs unless smart-turn is enabled — on the plain-VAD path, resumed speech can only cancel a pending endpoint after the `VADConfig.min_speech_duration_ms` confirmation gate (plus frame quantization), so keep this timer comfortably above that gate. With `smart_turn=True` this becomes the *fallback* timer: a confident endpoint ends the turn at the VAD boundary, while an incomplete prediction retains this full grace. |
-| `TurnManagerConfig.punctuated_end_of_turn_silence_ms` | `200` | Shortens the fixed timer only after STT finalizes text ending in terminal punctuation. A trailing run of two or more full stops, or a Unicode ellipsis, reads as trailing off rather than finishing, so it keeps the full timer. | Set to `None` to disable. Smart-turn incomplete/error decisions retain the full fallback timer, so punctuation never overrides a semantic incomplete verdict. |
-| `TurnManagerConfig.stt_segment_silence_ms` | `0` | Extra silence budget, after VAD stop, before the current STT segment is finalized. | Already zero — the segment commits as soon as VAD pauses. Raise it only if your STT provider splits sentences too eagerly; every millisecond lands directly on the response path. |
+| `TurnTakingConfig.end_of_turn_silence_ms` | `500` | After VAD reports silence, the turn stays open this long before the agent is invoked. Usually the single largest fixed cost. It lands in `stt_final_to_agent_request_ms`, less the time the STT took, or in `vad_endpoint_to_stt_final_ms` when the STT returns text only after the turn has closed. | Set via `EasyConfig(turn_taking=TurnTakingConfig(...))`. 500–800 ms feels noticeably snappier; below ~400 ms expect mid-sentence cutoffs unless smart-turn is enabled — on the plain-VAD path, resumed speech can only cancel a pending endpoint after the `VADConfig.min_speech_duration_ms` confirmation gate (plus frame quantization), so keep this timer comfortably above that gate. With `smart_turn=True` this becomes the *fallback* timer: a confident endpoint ends the turn at the VAD boundary, while an incomplete prediction retains this full grace. |
+| `TurnTakingConfig.punctuated_end_of_turn_silence_ms` | `200` | Shortens the fixed timer only after STT finalizes text ending in terminal punctuation. A trailing run of two or more full stops, or a Unicode ellipsis, reads as trailing off rather than finishing, so it keeps the full timer. | Set to `None` to disable. Smart-turn incomplete/error decisions retain the full fallback timer, so punctuation never overrides a semantic incomplete verdict. |
+| `TurnTakingConfig.stt_segment_silence_ms` | `0` | Extra silence budget, after VAD stop, before the current STT segment is finalized. | Already zero — the segment commits as soon as VAD pauses. Raise it only if your STT provider splits sentences too eagerly; every millisecond lands directly on the response path. |
 | `LocalTransportConfig.output_preroll_frames` | `3` | At local-speaker session start and after barge-in, waits for this many output frames to queue. Ordinary queue underruns stay primed so a streaming utterance does not repeatedly pay this delay. At the default 20 ms frame size, normal multi-frame TTS chunks usually reduce the initial cost to one callback period; very small chunks can pay up to about 60 ms. | Set to `0` to disable when the TTS stream is already well paced, or lower it to trade underrun protection for faster first sound. Tune together with `frame_duration_ms`; for a bounded output queue this value cannot exceed `max_pending_out_chunks`. |
-| `TurnManagerConfig.pre_roll_ms` | `450` | Does not add a wait; retains audio from before confirmed VAD start so the speech-confirmation gate does not clip the utterance onset. | Keep this at least `VADConfig.min_speech_duration_ms + 150`. `EasyConfig` warns when a typed VAD config and pre-roll violate that margin; raise both together when tuning out echo, coughs, or background noise. |
+| `TurnTakingConfig.pre_roll_ms` | `450` | Does not add a wait; retains audio from before confirmed VAD start so the speech-confirmation gate does not clip the utterance onset. | Keep this at least `VADConfig.min_speech_duration_ms + 150`. `EasyConfig` warns when a typed VAD config and pre-roll violate that margin; raise both together when tuning out echo, coughs, or background noise. |
 | `VADConfig.min_silence_duration_ms` | `50` | The VAD must observe this much continuous silence before emitting the stop-of-speech event that *starts* the end-of-turn countdown. | Adds directly in front of `end_of_turn_silence_ms`. Lowering makes endpointing twitchier on breaths and pauses; 50–200 ms is the practical range. |
-| `VADConfig.min_speech_duration_ms` | `250` | Speech must persist this long before the VAD reports start-of-speech. | Delays turn start and barge-in detection slightly. This gate is the only debounce on barge-in — a confirmed start-of-speech during bot playback cancels in-flight TTS/agent work — so lowering it increases false triggers from echo, coughs, and background noise. If you raise it, also keep `TurnManagerConfig.pre_roll_ms` at least 150 ms higher so the first word stays buffered. |
+| `VADConfig.min_speech_duration_ms` | `250` | Speech must persist this long before the VAD reports start-of-speech. | Delays turn start and barge-in detection slightly. This gate is the only debounce on barge-in — a confirmed start-of-speech during bot playback cancels in-flight TTS/agent work — so lowering it increases false triggers from echo, coughs, and background noise. If you raise it, also keep `TurnTakingConfig.pre_roll_ms` at least 150 ms higher so the first word stays buffered. |
 | `SmartTurnConfig.timeout_s` | `2.0` | Maximum wait to start or finish one smart-turn endpoint inference; on timeout the manager falls back to the silence timer. | Applies whenever smart-turn is on — which is the default for the local-microphone transport (`EasyConfig.mic()`) and off for the server/browser/telephony transports; pass `smart_turn=False`/`True` to override. The bundled quantized model needs about 30 to 200 ms on CPU, depending on the machine and its load, so this ceiling rarely binds; lower it if a slow ONNX runtime should fail fast to the silence timer. |
 | `AgentRunnerConfig.timeout` | `30.0` | Ceiling (seconds) on one wrapped agent run before `AgentTimeoutError`. | A safety net, not added per turn — but it bounds your worst case. Left unset inside a session, it follows `TimeoutConfig.agent_timeout`, so raise or lower that one. If your agent should never take 30 s to speak, lower it so failures surface as errors instead of dead air. |
-| `SessionConfig.interruption_ack_stale_ms` | `500` | On barge-in, playback acks older than this are treated as stale when estimating what the user actually heard. | Affects truncation accuracy after an interruption, not response speed. Tune together with the tail cap below for transports with infrequent acks. |
-| `SessionConfig.interruption_ack_tail_cap_ms` | `500` | Maximum extra playout budget (beyond acked bytes) granted by the timing heuristic when acks are stale. | Larger values assume more audio reached the user before the interruption; keep the default unless transcripts show systematic over- or under-truncation. |
+| `SessionParts.interruption_ack_stale_ms` | `500` | On barge-in, playback acks older than this are treated as stale when estimating what the user actually heard. | Set via `Session.from_providers(interruption_ack_stale_ms=...)`. Affects truncation accuracy after an interruption, not response speed. Tune together with the tail cap below for transports with infrequent acks. |
+| `SessionParts.interruption_ack_tail_cap_ms` | `500` | Maximum extra playout budget (beyond acked bytes) granted by the timing heuristic when acks are stale. | Larger values assume more audio reached the user before the interruption; keep the default unless transcripts show systematic over- or under-truncation. |
 
-Sources: [`turn_manager.py`](../src/easycat/turn_manager.py),
+Sources: [`session/turn_manager.py`](../src/easycat/session/turn_manager.py),
 [`vad/factory.py`](../src/easycat/vad/factory.py),
 [`smart_turn/`](../src/easycat/smart_turn/),
 [`transports/local.py`](../src/easycat/transports/local.py),
-[`integrations/agents/_agent_runner.py`](../src/easycat/integrations/agents/_agent_runner.py),
+[`agents/runner.py`](../src/easycat/agents/runner.py),
 and [`session/_types.py`](../src/easycat/session/_types.py).
 
 Plain `async run(text) -> str` agents can overlap model work with endpoint
@@ -144,17 +140,14 @@ effects for an unconfirmed transcript.
 ## Provider-specific tuning
 
 - **OpenAI Realtime STT connection setup** — the provider keeps its
-  transcription WebSocket warm across turns by default, using each
-  `input_audio_buffer.commit` to delimit and clear a logical turn. Set
-  `OpenAIRealtimeSTTConfig.persistent_ws=False` to restore one socket per
-  turn. A final-transcript timeout discards the reusable socket before the
-  next turn so a late final cannot leak into the replacement transcript queue.
+  transcription WebSocket warm across turns, using each
+  `input_audio_buffer.commit` to delimit and clear a logical turn. A
+  final-transcript timeout discards the reusable socket before the next turn so
+  a late final cannot leak into the replacement transcript queue.
 - **Deepgram Nova STT connection setup** — EasyCat keeps Deepgram Nova's STT
-  WebSocket warm across turns by default, sends a provider `KeepAlive` while
-  idle, and uses `Finalize` to delimit each turn; set
-  `DeepgramSTTConfig.persistent_ws=False` to restore one socket per turn.
-  Flux keeps the one-socket-per-turn lifecycle because its v2 endpoint does
-  not support explicit `Finalize`.
+  WebSocket warm across turns, sends a provider `KeepAlive` while idle, and
+  uses `Finalize` to delimit each turn. Flux opens one socket per turn because
+  its v2 endpoint does not support explicit `Finalize`.
 
 ## What is *not* a knob
 
@@ -199,7 +192,8 @@ effects for an unconfirmed transcript.
   the journal and each turn emits a `turn_total_latency_ms` (voice) /
   `text_turn_latency_ms` (text) metric record, so slow turns are findable; see
   [observability](observability.md). EasyCat does not slow down or reject turns
-  to hit a target. For regression gating in CI, use `easycat validate latency`.
+  to hit a target. For regression gating in CI, use
+  `assert_latency` from `easycat.testing`.
 
 ## A worked triage
 

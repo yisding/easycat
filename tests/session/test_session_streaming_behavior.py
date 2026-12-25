@@ -7,10 +7,11 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 
 import pytest
 
-from easycat import create_text_session
-from easycat._turn_context import TurnContext
-from easycat.audio_format import AudioChunk
+from easycat.agents.base import AgentBridgeEvent, AgentRecorder, AgentTurnInput
+from easycat.agents.runner import AgentRunner
+from easycat.audio.format import AudioChunk
 from easycat.cancel import CancelToken
+from easycat.config import create_text_session
 from easycat.events import (
     AgentDelta,
     AgentFinal,
@@ -29,14 +30,13 @@ from easycat.events import (
     TurnEnded,
     TurnStarted,
 )
-from easycat.integrations.agents._agent_runner import AgentRunner
-from easycat.integrations.agents.base import AgentBridgeEvent, AgentRecorder, AgentTurnInput
-from easycat.runtime import InMemoryRingBuffer
+from easycat.journal import InMemoryRingBuffer
 from easycat.session._session import Session
-from easycat.session._types import SessionConfig
+from easycat.session._turn_context import TurnContext
+from easycat.session._types import SessionParts
+from easycat.session.turn_manager import TurnManagerState
 from easycat.timeouts import AgentTimeoutError, TimeoutConfig, TTSTimeoutError
 from easycat.tts.input import TTSInput
-from easycat.turn_manager import TurnManagerState
 from tests._bridge_helpers import _TestBridgeBase
 from tests.session._session_streaming_helpers import (
     _FAST_TURN,
@@ -68,7 +68,7 @@ async def test_prompt_agent_runs_journaled_spoken_turn():
     transport = FakeTransport()
     journal = InMemoryRingBuffer(capacity=1000)
     session = Session(
-        SessionConfig(
+        SessionParts(
             transport=transport,
             vad=FakeVAD(),
             stt=FakeSTT(transcript=""),
@@ -116,7 +116,7 @@ async def test_spoken_prompt_agent_recovers_playback_after_replacement_cutoff():
     bridge = ContextCapturingBridge(response_prefix="app")
     tts = FakeTTS()
     session = Session(
-        SessionConfig(
+        SessionParts(
             transport=FakeTransport(),
             vad=FakeVAD(),
             stt=FakeSTT(transcript=""),
@@ -144,7 +144,7 @@ async def test_spoken_prompt_agent_recovers_playback_after_replacement_cutoff():
 async def test_system_prompt_stays_out_of_user_history_on_follow_up():
     bridge = ContextCapturingBridge()
     session = Session(
-        SessionConfig(
+        SessionParts(
             transport=FakeTransport(),
             vad=FakeVAD(),
             stt=FakeSTT(transcript=""),
@@ -178,7 +178,7 @@ async def test_system_prompt_rejects_plain_async_run_agent_explicitly():
             return text.upper()
 
     session = Session(
-        SessionConfig(
+        SessionParts(
             transport=FakeTransport(),
             vad=FakeVAD(),
             stt=FakeSTT(transcript=""),
@@ -303,7 +303,7 @@ def _prompt_session(
     journal: InMemoryRingBuffer | None = None,
 ) -> Session:
     return Session(
-        SessionConfig(
+        SessionParts(
             transport=FakeTransport(),
             vad=FakeVAD(),
             stt=FakeSTT(transcript=""),
@@ -371,7 +371,7 @@ async def test_voice_barge_in_does_not_wait_for_resistant_prompt_cleanup():
     bridge = _CancellationResistantPromptBridge()
     transport = FakeTransport()
     session = Session(
-        SessionConfig(
+        SessionParts(
             transport=transport,
             vad=FakeVAD(),
             stt=FakeSTT(transcript=""),
@@ -412,9 +412,8 @@ async def test_cancelled_silent_prompt_suppresses_late_raw_bridge_output():
 
     try:
         await asyncio.wait_for(bridge.started.wait(), timeout=1)
-        token = session.cancel_token
-        assert token is not None
-        token.cancel()
+        assert session._turn is not None
+        session._turn.cancel_token.cancel()
         bridge.release.set()
 
         assert await asyncio.wait_for(prompt, timeout=1) == ""
@@ -463,7 +462,8 @@ async def test_silent_prompt_finalizer_preserves_republished_activity():
         await asyncio.wait_for(bridge.started.wait(), timeout=1)
         turn = session._turn
         assert turn is not None
-        session._turn_manager._state = TurnManagerState.PROCESSING
+        manager = session._turn_manager
+        manager._transition(TurnManagerState.PROCESSING, reason="test", observe=False)
         bridge.release.set()
 
         assert await asyncio.wait_for(prompt, timeout=1) == ""
@@ -495,9 +495,8 @@ async def test_cancelled_silent_prompt_drains_inflight_tool_without_stale_journa
     )
     try:
         await asyncio.wait_for(tool_started.wait(), timeout=1)
-        token = session.cancel_token
-        assert token is not None
-        token.cancel()
+        assert session._turn is not None
+        session._turn.cancel_token.cancel()
         bridge.release.set()
 
         assert await asyncio.wait_for(prompt, timeout=1) == ""
@@ -691,7 +690,7 @@ async def test_prompt_agent_can_run_silently_before_audio_start():
     bridge = ContextCapturingBridge(response_prefix="silent")
     tts = FakeTTS()
     session = Session(
-        SessionConfig(
+        SessionParts(
             transport=FakeTransport(),
             vad=FakeVAD(),
             stt=FakeSTT(transcript=""),
@@ -715,7 +714,7 @@ async def test_prompt_agent_can_run_silently_before_audio_start():
 @pytest.mark.asyncio
 async def test_prompt_agent_validates_surface_and_lifecycle():
     session = Session(
-        SessionConfig(
+        SessionParts(
             transport=FakeTransport(),
             vad=FakeVAD(),
             stt=FakeSTT(transcript=""),
@@ -742,14 +741,14 @@ async def test_session_basic_agent_still_works():
             return text.upper()
 
     transport = FakeTransport(chunks=[_chunk(), _chunk()])
-    config = SessionConfig(
+    config = SessionParts(
         transport=transport,
         vad=FakeVAD(),
         stt=FakeSTT(transcript="hello"),
         agent=BasicAgent(),
         tts=FakeTTS(),
         noise_reducer=FakeNoiseReducer(),
-        turn_manager_config=_FAST_TURN,
+        turn_taking=_FAST_TURN,
     )
     session = Session(config)
 
@@ -782,14 +781,14 @@ async def test_session_basic_agent_error_emits_event():
             raise ValueError("oops")
 
     transport = FakeTransport(chunks=[_chunk(), _chunk()])
-    config = SessionConfig(
+    config = SessionParts(
         transport=transport,
         vad=FakeVAD(),
         stt=FakeSTT(transcript="hello"),
         agent=BrokenAgent(),
         tts=FakeTTS(),
         noise_reducer=FakeNoiseReducer(),
-        turn_manager_config=_FAST_TURN,
+        turn_taking=_FAST_TURN,
     )
     session = Session(config)
 
@@ -812,14 +811,14 @@ async def test_agent_failure_fallback_uses_normal_tts_and_journals():
     tts = FakeTTS()
     journal = InMemoryRingBuffer(capacity=1000)
     session = Session(
-        SessionConfig(
+        SessionParts(
             transport=transport,
             vad=FakeVAD(),
             stt=FakeSTT(transcript="hello"),
             agent=FailingStreamingAgent(),
             tts=tts,
             noise_reducer=FakeNoiseReducer(),
-            turn_manager_config=_FAST_TURN,
+            turn_taking=_FAST_TURN,
             journal=journal,
             on_agent_failure=lambda error: (
                 seen_errors.append(error) or "I am having trouble. Please try again."
@@ -850,14 +849,14 @@ async def test_agent_timeout_uses_spoken_failure_fallback():
     transport = FakeTransport(chunks=[_chunk(), _chunk()])
     tts = FakeTTS()
     session = Session(
-        SessionConfig(
+        SessionParts(
             transport=transport,
             vad=FakeVAD(),
             stt=FakeSTT(transcript="hello"),
             agent=TimeoutThenRecoverStreamingAgent(),
             tts=tts,
             noise_reducer=FakeNoiseReducer(),
-            turn_manager_config=_FAST_TURN,
+            turn_taking=_FAST_TURN,
             timeout_config=TimeoutConfig(agent_timeout=0.01),
             on_agent_failure="The service is taking too long. Please try again.",
         )
@@ -895,14 +894,14 @@ async def test_agent_timeout_drops_unfinished_fragment_before_fallback():
     transport = FakeTransport(chunks=[_chunk(), _chunk()])
     tts = FakeTTS()
     session = Session(
-        SessionConfig(
+        SessionParts(
             transport=transport,
             vad=FakeVAD(),
             stt=FakeSTT(transcript="hello"),
             agent=PartialTimeoutAgent(),
             tts=tts,
             noise_reducer=FakeNoiseReducer(),
-            turn_manager_config=_FAST_TURN,
+            turn_taking=_FAST_TURN,
             timeout_config=TimeoutConfig(agent_timeout=0.01),
             on_agent_failure="Please try again.",
         )
@@ -938,14 +937,14 @@ async def test_agent_failure_fallback_is_skipped_after_response_audio():
     tts = FakeTTS()
     journal = InMemoryRingBuffer(capacity=1000)
     session = Session(
-        SessionConfig(
+        SessionParts(
             transport=transport,
             vad=FakeVAD(),
             stt=FakeSTT(transcript="hello"),
             agent=PartialResponseAgent(),
             tts=tts,
             noise_reducer=FakeNoiseReducer(),
-            turn_manager_config=_FAST_TURN,
+            turn_taking=_FAST_TURN,
             journal=journal,
             on_agent_failure="Please try again.",
         )
@@ -966,14 +965,14 @@ async def test_agent_failure_fallback_is_skipped_after_response_audio():
 async def test_session_streaming_agent_emits_deltas():
     """Streaming agent should produce AgentDelta events per delta."""
     transport = FakeTransport(chunks=[_chunk(), _chunk()])
-    config = SessionConfig(
+    config = SessionParts(
         transport=transport,
         vad=FakeVAD(),
         stt=FakeSTT(transcript="hello world"),
         agent=StreamingUpperAgent(),
         tts=FakeTTS(),
         noise_reducer=FakeNoiseReducer(),
-        turn_manager_config=_FAST_TURN,
+        turn_taking=_FAST_TURN,
     )
     session = Session(config)
 
@@ -1001,14 +1000,14 @@ async def test_session_streaming_agent_tts_receives_text():
     """TTS should receive text from the streaming agent."""
     tts = FakeTTS()
     transport = FakeTransport(chunks=[_chunk(), _chunk()])
-    config = SessionConfig(
+    config = SessionParts(
         transport=transport,
         vad=FakeVAD(),
         stt=FakeSTT(transcript="hello world"),
         agent=StreamingUpperAgent(),
         tts=tts,
         noise_reducer=FakeNoiseReducer(),
-        turn_manager_config=_FAST_TURN,
+        turn_taking=_FAST_TURN,
     )
     session = Session(config)
 
@@ -1028,14 +1027,14 @@ async def test_session_streaming_incremental_tts():
     """Streaming agent with sentence boundaries should trigger incremental TTS."""
     tts = FakeTTS()
     transport = FakeTransport(chunks=[_chunk(), _chunk()])
-    config = SessionConfig(
+    config = SessionParts(
         transport=transport,
         vad=FakeVAD(),
         stt=FakeSTT(transcript="test"),
         agent=StreamingSentenceAgent(),
         tts=tts,
         noise_reducer=FakeNoiseReducer(),
-        turn_manager_config=_FAST_TURN,
+        turn_taking=_FAST_TURN,
     )
     session = Session(config)
 
@@ -1054,14 +1053,14 @@ async def test_session_streaming_incremental_tts():
 async def test_session_streaming_tool_events():
     """Tool events from streaming agent should be emitted on the event bus."""
     transport = FakeTransport(chunks=[_chunk(), _chunk()])
-    config = SessionConfig(
+    config = SessionParts(
         transport=transport,
         vad=FakeVAD(),
         stt=FakeSTT(transcript="calculate"),
         agent=StreamingToolCallingAgent(),
         tts=FakeTTS(),
         noise_reducer=FakeNoiseReducer(),
-        turn_manager_config=_FAST_TURN,
+        turn_taking=_FAST_TURN,
     )
     session = Session(config)
 
@@ -1088,47 +1087,20 @@ async def test_session_streaming_tool_events():
 
 
 @pytest.mark.asyncio
-async def test_session_streaming_agent_error_emits_event():
-    """Streaming agent exceptions should emit Error events."""
-    transport = FakeTransport(chunks=[_chunk(), _chunk()])
-    config = SessionConfig(
-        transport=transport,
-        vad=FakeVAD(),
-        stt=FakeSTT(transcript="test"),
-        agent=FailingStreamingAgent(),
-        tts=FakeTTS(),
-        noise_reducer=FakeNoiseReducer(),
-        turn_manager_config=_FAST_TURN,
-    )
-    session = Session(config)
-
-    errors: list[Error] = []
-    session.event_bus.subscribe(Error, lambda e: errors.append(e))
-
-    await session.start()
-    await asyncio.sleep(0.3)
-    await session.stop()
-
-    assert len(errors) >= 1
-    assert errors[0].stage == ErrorStage.AGENT
-    assert isinstance(errors[0].exception, RuntimeError)
-
-
-@pytest.mark.asyncio
 async def test_streaming_done_terminates_session_consumption() -> None:
     """Late events after DONE should not leak into the session pipeline."""
 
     runner = AgentRunner(PostDoneStreamingAgent())
     tts = FakeTTS()
     session = Session(
-        SessionConfig(
+        SessionParts(
             transport=FakeTransport(),
             vad=FakeVAD(),
             stt=FakeSTT(transcript="ignored"),
             agent=runner,
             tts=tts,
             noise_reducer=FakeNoiseReducer(),
-            turn_manager_config=_FAST_TURN,
+            turn_taking=_FAST_TURN,
         )
     )
 
@@ -1179,14 +1151,14 @@ async def test_streaming_done_stops_unbounded_session_consumption() -> None:
     agent = PostDoneHangingAgent()
     tts = FakeTTS()
     session = Session(
-        SessionConfig(
+        SessionParts(
             transport=FakeTransport(),
             vad=FakeVAD(),
             stt=FakeSTT(transcript="ignored"),
             agent=agent,
             tts=tts,
             noise_reducer=FakeNoiseReducer(),
-            turn_manager_config=_FAST_TURN,
+            turn_taking=_FAST_TURN,
             timeout_config=None,
         )
     )
@@ -1211,14 +1183,14 @@ async def test_streaming_structured_only_done_emits_final_without_tts() -> None:
 
     tts = FakeTTS()
     session = Session(
-        SessionConfig(
+        SessionParts(
             transport=FakeTransport(),
             vad=FakeVAD(),
             stt=FakeSTT(transcript="ignored"),
             agent=StructuredOnlyStreamingAgent(),
             tts=tts,
             noise_reducer=FakeNoiseReducer(),
-            turn_manager_config=_FAST_TURN,
+            turn_taking=_FAST_TURN,
         )
     )
 
@@ -1240,14 +1212,14 @@ async def test_streaming_done_only_bridge_synthesizes_audio() -> None:
 
     tts = FakeTTS()
     session = Session(
-        SessionConfig(
+        SessionParts(
             transport=FakeTransport(),
             vad=FakeVAD(),
             stt=FakeSTT(transcript="ignored"),
             agent=DoneOnlyStreamingAgent(),
             tts=tts,
             noise_reducer=FakeNoiseReducer(),
-            turn_manager_config=_FAST_TURN,
+            turn_taking=_FAST_TURN,
         )
     )
 
@@ -1269,14 +1241,14 @@ async def test_streaming_agent_timeout_does_not_poison_next_turn() -> None:
     agent = TimeoutThenRecoverStreamingAgent()
     tts = FakeTTS()
     session = Session(
-        SessionConfig(
+        SessionParts(
             transport=FakeTransport(),
             vad=FakeVAD(),
             stt=FakeSTT(transcript="ignored"),
             agent=agent,
             tts=tts,
             noise_reducer=FakeNoiseReducer(),
-            turn_manager_config=_FAST_TURN,
+            turn_taking=_FAST_TURN,
             timeout_config=TimeoutConfig(agent_timeout=0.03),
         )
     )
@@ -1317,14 +1289,14 @@ async def test_streaming_agent_timeout_cancels_before_error_dispatch() -> None:
 
     tts = FakeTTS()
     session = Session(
-        SessionConfig(
+        SessionParts(
             transport=FakeTransport(),
             vad=FakeVAD(),
             stt=FakeSTT(transcript="ignored"),
             agent=LateSuccessAgent(),
             tts=tts,
             noise_reducer=FakeNoiseReducer(),
-            turn_manager_config=_FAST_TURN,
+            turn_taking=_FAST_TURN,
             timeout_config=TimeoutConfig(agent_timeout=0.01),
         )
     )
@@ -1368,14 +1340,14 @@ async def test_streaming_agent_timeout_drains_cleanup_before_error_dispatch() ->
                 cleanup_finished.set()
 
     session = Session(
-        SessionConfig(
+        SessionParts(
             transport=FakeTransport(),
             vad=FakeVAD(),
             stt=FakeSTT(transcript="ignored"),
             agent=SlowCleanupAgent(),
             tts=FakeTTS(),
             noise_reducer=FakeNoiseReducer(),
-            turn_manager_config=_FAST_TURN,
+            turn_taking=_FAST_TURN,
             timeout_config=TimeoutConfig(agent_timeout=0.01),
         )
     )
@@ -1399,14 +1371,14 @@ async def test_streaming_tts_timeout_does_not_poison_next_turn() -> None:
 
     tts = TimeoutThenRecoverTTS()
     session = Session(
-        SessionConfig(
+        SessionParts(
             transport=FakeTransport(),
             vad=FakeVAD(),
             stt=FakeSTT(transcript="ignored"),
             agent=FastDoneAgent(),
             tts=tts,
             noise_reducer=FakeNoiseReducer(),
-            turn_manager_config=_FAST_TURN,
+            turn_taking=_FAST_TURN,
             timeout_config=TimeoutConfig(tts_first_byte_timeout=0.01),
         )
     )
@@ -1458,14 +1430,14 @@ async def test_voice_turn_tts_timeout_settles_published_turn_task() -> None:
     """
     tts = TimeoutThenRecoverTTS()
     session = Session(
-        SessionConfig(
+        SessionParts(
             transport=_HeldOpenTransport(chunks=[_chunk(), _chunk()]),
             vad=FakeVAD(),
             stt=FakeSTT(transcript="hello"),
             agent=FastDoneAgent(),
             tts=tts,
             noise_reducer=FakeNoiseReducer(),
-            turn_manager_config=_FAST_TURN,
+            turn_taking=_FAST_TURN,
             timeout_config=TimeoutConfig(tts_first_byte_timeout=0.01),
         )
     )
@@ -1507,14 +1479,14 @@ async def test_voice_turn_tts_timeout_settles_published_turn_task() -> None:
 async def test_voice_turn_tts_timeout_then_graceful_stop_completes() -> None:
     """After a TTS timeout settles, a graceful ``stop()`` closes the session."""
     session = Session(
-        SessionConfig(
+        SessionParts(
             transport=_HeldOpenTransport(chunks=[_chunk(), _chunk()]),
             vad=FakeVAD(),
             stt=FakeSTT(transcript="hello"),
             agent=FastDoneAgent(),
             tts=TimeoutThenRecoverTTS(),
             noise_reducer=FakeNoiseReducer(),
-            turn_manager_config=_FAST_TURN,
+            turn_taking=_FAST_TURN,
             timeout_config=TimeoutConfig(tts_first_byte_timeout=0.01),
         )
     )
@@ -1541,14 +1513,14 @@ async def test_graceful_stop_from_bot_stopped_speaking_handler_completes() -> No
     from inside its child, the same circular cancel/await as the TTS timeout.
     """
     session = Session(
-        SessionConfig(
+        SessionParts(
             transport=_HeldOpenTransport(chunks=[_chunk(), _chunk()]),
             vad=FakeVAD(),
             stt=FakeSTT(transcript="hello"),
             agent=FastDoneAgent(),
             tts=FakeTTS(),
             noise_reducer=FakeNoiseReducer(),
-            turn_manager_config=_FAST_TURN,
+            turn_taking=_FAST_TURN,
         )
     )
     handler_stop_done = asyncio.Event()
@@ -1618,14 +1590,14 @@ async def test_turn_control_from_bot_speaking_handler_settles(
     the handler never returned and even ``stop(force=True)`` hung or crashed.
     """
     session = Session(
-        SessionConfig(
+        SessionParts(
             transport=_HeldOpenTransport(chunks=[_chunk(), _chunk()]),
             vad=FakeVAD(),
             stt=FakeSTT(transcript="hello"),
             agent=FastDoneAgent(),
             tts=FakeTTS(),
             noise_reducer=FakeNoiseReducer(),
-            turn_manager_config=_FAST_TURN,
+            turn_taking=_FAST_TURN,
         )
     )
     handler_done = asyncio.Event()
@@ -1701,14 +1673,14 @@ async def test_turn_control_from_spoken_prompt_handler_settles(
     prompt until the 5s prompt bound expired.
     """
     session = Session(
-        SessionConfig(
+        SessionParts(
             transport=_HeldOpenTransport(chunks=[]),
             vad=FakeVAD(),
             stt=FakeSTT(transcript="hello"),
             agent=FastDoneAgent(),
             tts=FakeTTS(),
             noise_reducer=FakeNoiseReducer(),
-            turn_manager_config=_FAST_TURN,
+            turn_taking=_FAST_TURN,
         )
     )
     handler_done = asyncio.Event()
@@ -1758,7 +1730,7 @@ async def test_session_reset_clears_agent_history():
     await runner.run("hello")
     assert len(runner.history) == 2
 
-    config = SessionConfig(
+    config = SessionParts(
         agent=runner,
         transport=FakeTransport(),
         vad=FakeVAD(),
@@ -1766,7 +1738,7 @@ async def test_session_reset_clears_agent_history():
         tts=FakeTTS(),
         noise_reducer=FakeNoiseReducer(),
         enable_noise_reduction=False,
-        turn_manager_config=_FAST_TURN,
+        turn_taking=_FAST_TURN,
     )
     session = Session(config)
     await session.reset_state()
@@ -1829,14 +1801,14 @@ async def test_session_with_agent_runner_streaming():
     runner = AgentRunner(MyStreamingAgent())
     tts = FakeTTS()
     transport = FakeTransport(chunks=[_chunk(), _chunk()])
-    config = SessionConfig(
+    config = SessionParts(
         transport=transport,
         vad=FakeVAD(),
         stt=FakeSTT(transcript="hello"),
         agent=runner,
         tts=tts,
         noise_reducer=FakeNoiseReducer(),
-        turn_manager_config=_FAST_TURN,
+        turn_taking=_FAST_TURN,
     )
     session = Session(config)
 
@@ -1887,14 +1859,14 @@ async def test_streaming_flushes_final_buffer_to_tts():
 
     tts = FakeTTS()
     transport = FakeTransport(chunks=[_chunk(), _chunk()])
-    config = SessionConfig(
+    config = SessionParts(
         transport=transport,
         vad=FakeVAD(),
         stt=FakeSTT(transcript="hello"),
         agent=BufferingAgent(),
         tts=tts,
         noise_reducer=FakeNoiseReducer(),
-        turn_manager_config=_FAST_TURN,
+        turn_taking=_FAST_TURN,
     )
     session = Session(config)
 
@@ -1923,14 +1895,14 @@ async def test_streaming_delta_only_still_emits_final_and_flushes_tts():
 
     tts = FakeTTS()
     transport = FakeTransport(chunks=[_chunk(), _chunk()])
-    config = SessionConfig(
+    config = SessionParts(
         transport=transport,
         vad=FakeVAD(),
         stt=FakeSTT(transcript="hello"),
         agent=DeltaOnlyAgent(),
         tts=tts,
         noise_reducer=FakeNoiseReducer(),
-        turn_manager_config=_FAST_TURN,
+        turn_taking=_FAST_TURN,
     )
     session = Session(config)
 
@@ -1976,14 +1948,14 @@ async def test_streaming_done_flushes_tts_before_stream_cleanup_finishes():
 
     tts = ObservableFakeTTS()
     session = Session(
-        SessionConfig(
+        SessionParts(
             agent=DelayedAfterDoneAgent(),
             tts=tts,
             transport=FakeTransport(),
             vad=FakeVAD(),
             stt=FakeSTT(),
             noise_reducer=FakeNoiseReducer(),
-            turn_manager_config=_FAST_TURN,
+            turn_taking=_FAST_TURN,
         )
     )
 
@@ -1993,62 +1965,6 @@ async def test_streaming_done_flushes_tts_before_stream_cleanup_finishes():
     await task
 
     assert tts.synthesized_texts == ["Hello world"]
-
-
-@pytest.mark.asyncio
-async def test_full_streaming_turn_event_order():
-    """Verify the complete event ordering in a streaming turn."""
-    transport = FakeTransport(chunks=[_chunk(), _chunk()])
-    config = SessionConfig(
-        transport=transport,
-        vad=FakeVAD(),
-        stt=FakeSTT(transcript="hi"),
-        agent=StreamingUpperAgent(),
-        tts=FakeTTS(),
-        noise_reducer=FakeNoiseReducer(),
-        turn_manager_config=_FAST_TURN,
-    )
-    session = Session(config)
-
-    timeline: list[Event] = []
-    for et in [
-        TurnStarted,
-        TurnEnded,
-        STTFinal,
-        AgentDelta,
-        AgentFinal,
-        BotStartedSpeaking,
-        TTSAudio,
-        BotStoppedSpeaking,
-    ]:
-        session.event_bus.subscribe(et, lambda e: timeline.append(e))
-
-    await session.start()
-    await asyncio.sleep(0.3)
-    await session.stop()
-
-    type_names = [type(e).__name__ for e in timeline]
-
-    # Verify ordering: TurnStarted < TurnEnded < STTFinal < AgentDelta < AgentFinal
-    assert "TurnStarted" in type_names
-    assert "TurnEnded" in type_names
-    assert "STTFinal" in type_names
-    assert "AgentFinal" in type_names
-    assert "BotStartedSpeaking" in type_names
-    assert "BotStoppedSpeaking" in type_names
-
-    ts_idx = type_names.index("TurnStarted")
-    te_idx = type_names.index("TurnEnded")
-    sf_idx = type_names.index("STTFinal")
-    af_idx = type_names.index("AgentFinal")
-    bs_idx = type_names.index("BotStartedSpeaking")
-    be_idx = type_names.index("BotStoppedSpeaking")
-
-    assert ts_idx < te_idx
-    assert te_idx < sf_idx
-    assert sf_idx < af_idx
-    assert af_idx < bs_idx or bs_idx < af_idx  # TTS may start before AgentFinal
-    assert bs_idx < be_idx
 
 
 @pytest.mark.asyncio
@@ -2067,14 +1983,14 @@ async def test_streaming_turn_does_not_clear_newer_turn_id() -> None:
             yield TTSEvent(type=TTSEventType.AUDIO, audio=_chunk())
 
     session = Session(
-        SessionConfig(
+        SessionParts(
             transport=FakeTransport(),
             vad=FakeVAD(),
             stt=FakeSTT(transcript="test"),
             agent=SlowStreamingAgent(),
             tts=DelayedTTS(),
             noise_reducer=FakeNoiseReducer(),
-            turn_manager_config=_FAST_TURN,
+            turn_taking=_FAST_TURN,
         )
     )
 

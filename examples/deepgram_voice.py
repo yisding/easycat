@@ -18,7 +18,9 @@ except ImportError as exc:
         "uv sync --extra quickstart --extra deepgram --group dev"
     ) from exc
 
-from easycat import EasyConfig, require_env, run
+from easycat import require_env
+from easycat.config import EasyConfig
+from easycat.helpers import run
 
 require_env("OPENAI_API_KEY")
 
@@ -36,7 +38,7 @@ run(
 # Need a fixed rate (e.g. 16 kHz telephony realism)? Reach for the typed
 # config instead of the string shortcut and pin the transport to match:
 #   from easycat import PCM16_MONO_16K, LocalTransportConfig
-#   from easycat.tts.deepgram_tts import DeepgramTTSConfig
+#   from easycat.tts.deepgram import DeepgramTTSConfig
 #   stt="deepgram/nova-2",
 #   tts=DeepgramTTSConfig(sample_rate=16000, output_format=PCM16_MONO_16K),
 #   transport=LocalTransportConfig(audio_format=PCM16_MONO_16K),

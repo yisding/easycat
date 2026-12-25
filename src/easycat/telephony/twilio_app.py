@@ -3,16 +3,16 @@
 from __future__ import annotations
 
 import os
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from hmac import compare_digest
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, cast
 
-from easycat.events import CallAnswered, CallEnded, CallFailed, EventBus
-from easycat.teardown_budgets import (
+from easycat._internal.teardown_budgets import (
     SERVER_DRAIN_TIMEOUT_S,
     SERVER_FORCE_SHUTDOWN_TIMEOUT_S,
 )
+from easycat.events import EventBus
 from easycat.telephony._app_settings import (
     non_negative_float_setting,
     positive_float_setting,
@@ -48,7 +48,6 @@ class TwilioAppSettings:
     status_callback_url: str = ""
     call_api_token: str = field(default="", repr=False)
     sms_from: str = ""
-    stream_token_secret: str = field(default="", repr=False)
     max_sessions: int = 64
     start_timeout_s: float = 10.0
     public_twiml_url: str = ""
@@ -58,10 +57,6 @@ class TwilioAppSettings:
     # ``"rest"`` (default) ends the media stream, ``"in_band"`` / ``"auto"``
     # play tones on the live stream so the session keeps running.
     dtmf_mode: TwilioDTMFMode = "rest"
-
-    @property
-    def stream_token_secret_or_auth_token(self) -> str | None:
-        return self.stream_token_secret or self.auth_token or None
 
     @property
     def outbound_calling_enabled(self) -> bool:
@@ -108,52 +103,11 @@ class TwilioAppSettings:
         return manager
 
 
-class TwilioCallSessionIndex:
-    """Track active call SIDs without duplicating event wiring in app servers."""
-
-    def __init__(self) -> None:
-        self._sessions: dict[str, Any] = {}
-
-    def track(self, session: Any) -> Callable[[], None]:
-        call_sid: str | None = None
-
-        def remember(event: CallAnswered) -> None:
-            nonlocal call_sid
-            if event.call_sid:
-                if call_sid and call_sid != event.call_sid:
-                    self._sessions.pop(call_sid, None)
-                call_sid = event.call_sid
-                self._sessions[event.call_sid] = session
-
-        def forget(event: CallEnded | CallFailed) -> None:
-            nonlocal call_sid
-            if event.call_sid:
-                self._sessions.pop(event.call_sid, None)
-            if event.call_sid == call_sid:
-                call_sid = None
-
-        session.event_bus.subscribe(CallAnswered, remember)
-        session.event_bus.subscribe(CallEnded, forget)
-        session.event_bus.subscribe(CallFailed, forget)
-
-        def cleanup() -> None:
-            session.event_bus.unsubscribe(CallAnswered, remember)
-            session.event_bus.unsubscribe(CallEnded, forget)
-            session.event_bus.unsubscribe(CallFailed, forget)
-            if call_sid:
-                self._sessions.pop(call_sid, None)
-
-        return cleanup
-
-    def get(self, call_sid: str) -> Any | None:
-        return self._sessions.get(call_sid)
-
-
 def bearer_token_matches(header: str | None, token: str) -> bool:
     """Return whether an Authorization header matches without timing leaks.
 
     Fails closed on an unconfigured token: with ``token == ""`` — which is what
-    ``TwilioAppSettings.call_api_token`` holds when ``TWILIO_CALL_API_TOKEN``
+    ``TwilioAppSettings.call_api_token`` holds when ``EASYCAT_SERVE_TOKEN``
     is unset — a bare ``Authorization: Bearer`` header would otherwise compare
     equal and authenticate every such request. This mirrors
     :func:`~easycat.telephony.twiml.validate_twilio_webhook_signature`, which
@@ -212,9 +166,8 @@ def twilio_app_settings_from_env(
         voice_from=settings_value(env.get("TWILIO_VOICE_FROM")),
         twiml_url=settings_value(env.get("TWILIO_TWIML_URL")),
         status_callback_url=settings_value(env.get("TWILIO_STATUS_CALLBACK_URL")),
-        call_api_token=settings_value(env.get("TWILIO_CALL_API_TOKEN")),
+        call_api_token=settings_value(env.get("EASYCAT_SERVE_TOKEN")),
         sms_from=settings_value(env.get("TWILIO_SMS_FROM")),
-        stream_token_secret=settings_value(env.get("TWILIO_STREAM_TOKEN_SECRET")),
         max_sessions=max_sessions,
         start_timeout_s=start_timeout_s,
         public_twiml_url=settings_value(env.get("TWILIO_PUBLIC_TWIML_URL")),
@@ -234,7 +187,6 @@ def twilio_app_settings_from_env(
 
 __all__ = [
     "TwilioAppSettings",
-    "TwilioCallSessionIndex",
     "bearer_token_matches",
     "twilio_app_settings_from_env",
 ]

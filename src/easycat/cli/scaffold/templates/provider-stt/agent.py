@@ -1,7 +1,8 @@
 """Try the custom STT provider in a live mic session."""
 
 from agents import Agent
-from easycat import EasyConfig, run
+from easycat.config import EasyConfig
+from easycat.helpers import run
 
 from custom_stt import register
 

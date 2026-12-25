@@ -7,9 +7,10 @@ from collections.abc import Callable
 import pytest
 import websockets
 
-from easycat import WebSocketConnectionTransport, WebSocketTransportConfig, create_session
+from easycat.agents.base import AgentBridgeEvent
+from easycat.config import create_session
 from easycat.events import AgentDelta, Interruption, STTFinal, TurnStarted
-from easycat.integrations.agents.base import AgentBridgeEvent
+from easycat.transports import WebSocketConnectionTransport, WebSocketTransportConfig
 from tests._bridge_helpers import _TestBridgeBase
 
 from .harness import (

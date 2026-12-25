@@ -8,14 +8,14 @@ import os
 import sys
 from typing import TYPE_CHECKING, Literal
 
-from easycat._credentials import has_usable_credential
-from easycat._env import is_truthy
-from easycat._pipeline_decisions import noise_reduction_enabled
-from easycat._signals import create_shutdown_event as _create_shutdown_event
-from easycat._signals import scoped_shutdown_signal_handlers as _shutdown_signal_handler_scope
-from easycat.echo_cancellation import EchoCancellationConfig
+from easycat._internal.env import is_truthy
+from easycat._internal.event_tasks import RuntimeTaskScope
+from easycat._internal.signals import create_shutdown_event as _create_shutdown_event
+from easycat._internal.signals import (
+    scoped_shutdown_signal_handlers as _shutdown_signal_handler_scope,
+)
 from easycat.events import AgentFinal, BotStoppedSpeaking, Interruption, STTFinal, TurnStarted
-from easycat.runtime._event_tasks import RuntimeTaskScope
+from easycat.session._resolve import describe
 from easycat.session._session import Session
 
 if TYPE_CHECKING:
@@ -23,48 +23,6 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 FeedbackMode = Literal["auto", "on", "off"]
-
-
-def require_env(name: str) -> str:
-    """Load a required environment variable or exit with a clear message.
-
-    The raised ``SystemExit`` carries the same ``EASYCAT_Exxx`` ``easycat
-    doctor`` and ``easycat plan`` report for this cause — ``EASYCAT_E203`` for a
-    known provider credential, ``EASYCAT_E210`` for any other project variable —
-    under ``easycat_code`` / ``easycat_context`` and as an exception note.
-    An unset, empty, or whitespace-only value counts as missing.
-    """
-    value = os.getenv(name)
-    # Blank and whitespace-only values are missing, as in ``easycat doctor``
-    # and ``EasyConfig``; a usable value is returned unchanged.
-    if not has_usable_credential(value):
-        err = SystemExit(
-            f"{name} is required. Set it before running, for example: "
-            f"export {name}=...; verify provider keys with `uv run easycat doctor`. "
-            "With a project `.env`, run commands as `uv run --env-file .env ...` "
-            "and verify with `uv run easycat doctor --env-file .env`."
-        )
-        # NOT ``errors._attach_error_code``: that assigns ``exc.code``, which on
-        # a SystemExit is the EXIT PAYLOAD the interpreter prints and exits with
-        # — overwriting it would print "EASYCAT_E203" instead of the actionable
-        # hint and lose the message a scaffolded phone server's operator sees.
-        # The code goes under its own attribute (the one place in the tree where
-        # the attached-code convention differs) plus a note, leaving
-        # ``args``/``code`` intact. Both imports are inside this failure branch,
-        # so a successful ``require_env`` never triggers entry-point discovery.
-        from easycat._provider_registry import credential_env_vars
-        from easycat.errors import EASYCAT_E203, EASYCAT_E210
-
-        coded = (
-            EASYCAT_E203(var=name)
-            if name in set(credential_env_vars().values())
-            else EASYCAT_E210(var=name)
-        )
-        err.easycat_code = coded.code  # type: ignore[attr-defined]
-        err.easycat_context = coded.context  # type: ignore[attr-defined]
-        err.add_note(f"{coded.code}: {coded.message}")
-        raise err
-    return value
 
 
 def create_shutdown_event() -> asyncio.Event:
@@ -104,20 +62,18 @@ def attach_runtime_feedback(session: Session) -> None:
     rendered through the shared stderr console so ``NO_COLOR``/``CI`` are
     honored (a bare ``print`` would ignore them).
     """
-    from easycat._console import feedback_console
+    from easycat._internal.console import feedback_console
 
     def _say(text: str) -> None:
         # ``markup=False``/``highlight=False`` keep the literal text (emoji and
         # user/assistant content) intact rather than letting Rich reinterpret it.
         feedback_console.print(text, markup=False, highlight=False)
 
-    session.subscribe_event(TurnStarted, lambda _e: _say("\U0001f3a4 Listening\u2026"))
-    session.subscribe_event(STTFinal, lambda e: _say(f"\U0001f4dd You: {e.text}"))
-    session.subscribe_event(AgentFinal, lambda e: _say(f"\U0001f916 Assistant: {e.text}"))
-    session.subscribe_event(
-        BotStoppedSpeaking, lambda _e: _say("\u2705 Your turn \u2014 you can speak now.")
-    )
-    session.subscribe_event(Interruption, lambda _e: _say("\u26a1 Interruption detected."))
+    session.on(TurnStarted, lambda _e: _say("\U0001f3a4 Listening\u2026"))
+    session.on(STTFinal, lambda e: _say(f"\U0001f4dd You: {e.text}"))
+    session.on(AgentFinal, lambda e: _say(f"\U0001f916 Assistant: {e.text}"))
+    session.on(BotStoppedSpeaking, lambda _e: _say("\u2705 Your turn \u2014 you can speak now."))
+    session.on(Interruption, lambda _e: _say("\u26a1 Interruption detected."))
 
 
 def _feedback_enabled(
@@ -145,7 +101,7 @@ def _enable_console_logging_from_env() -> None:
     if not env_level:
         return
 
-    from easycat._logging import enable_console_logging
+    from easycat._internal.logging import enable_console_logging
 
     # Only attach a console handler when the user explicitly asked for a log
     # level; otherwise stay silent so applications that already own logging
@@ -154,7 +110,7 @@ def _enable_console_logging_from_env() -> None:
 
 
 async def _await_session_until_shutdown(session: Session) -> None:
-    """Run a prebuilt session in the current loop until signal or self-stop."""
+    """Run a prebuilt session in the current loop until it ends or a signal arrives."""
     # ``async with`` is the one public teardown idiom: __aenter__ starts the
     # session and __aexit__ tears it down with ``stop(force=True)``.
     async with session:
@@ -175,8 +131,8 @@ async def _await_session_until_shutdown(session: Session) -> None:
                     task_name="run-session-signal-waiter",
                 )
                 session_waiter = waiters.create_task(
-                    session.wait_closed(),
-                    task_name="run-session-close-waiter",
+                    session.wait_ended(),
+                    task_name="run-session-end-waiter",
                 )
                 assert signal_waiter is not None
                 assert session_waiter is not None
@@ -192,13 +148,13 @@ async def _await_session_until_shutdown(session: Session) -> None:
                     await waiters.cancel_and_drain()
             else:
                 # No signal-handler support (e.g. Windows ProactorEventLoop).
-                # Session-driven shutdown still completes normally; Ctrl+C is
+                # The end of the conversation is still noticed; Ctrl+C is
                 # propagated by the synchronous wrapper when it owns the loop.
-                await session.wait_closed()
+                await session.wait_ended()
 
 
 def _run_session_until_shutdown(session: Session) -> None:
-    """Run a prebuilt session until it closes or receives SIGINT/SIGTERM."""
+    """Run a prebuilt session until the conversation ends or on SIGINT/SIGTERM."""
 
     try:
         asyncio.run(_await_session_until_shutdown(session))
@@ -246,7 +202,9 @@ def _prepare_configured_session(config: EasyConfig, *, feedback: FeedbackMode) -
             or is_truthy(os.getenv("CI"))
         )
         if not banner_suppressed:
-            print(_wired_summary(config), file=sys.stderr)
+            parts = describe(config._resolve())
+            wired = ", ".join(f"{name}={part}" for name, part in parts.items())
+            print(f"easycat: wired {wired}", file=sys.stderr)
         attach_runtime_feedback(session)
     return session
 
@@ -268,7 +226,7 @@ async def arun(config: EasyConfig, *, feedback: FeedbackMode = "auto") -> None:
 
     This is the behavioral peer of :func:`run`: it creates the same session,
     applies the same logging and runtime-feedback policy, waits for an OS
-    shutdown signal or session-driven close, and tears down through
+    shutdown signal or the end of the conversation, and tears down through
     ``async with session:`` (which calls ``stop(force=True)`` on exit).
 
     Use ``await arun(config)`` in notebooks, ASGI lifespan hooks, async test
@@ -283,8 +241,11 @@ def run(config: EasyConfig, *, feedback: FeedbackMode = "auto") -> None:
     """Run a voice agent to completion from a synchronous entry point.
 
     Replaces the ``asyncio.run(main())`` wrapper, manual
-    ``await session.start()``, signal waiting, and teardown ceremony
-    that every example used to carry. Internally it uses the public
+    ``await session.start()``, signal waiting, and teardown ceremony.
+    Returns when the conversation is over (the caller leaves or the bot ends
+    the call) or on Ctrl+C.
+
+    Internally it uses the public
     ``async with session:`` lifecycle: entering starts the session and
     exiting calls ``stop(force=True)``. ``feedback="auto"`` preserves
     the default first-run behavior: runtime feedback (``Listening...``,
@@ -308,57 +269,3 @@ def run(config: EasyConfig, *, feedback: FeedbackMode = "auto") -> None:
     _require_sync_entry_point()
     session = _prepare_configured_session(config, feedback=feedback)
     _run_session_until_shutdown(session)
-
-
-# Transport-config type -> human label for the "what got wired" summary.
-# There is no transport-name registry (``easycat.config`` maps config types
-# type -> factory), so the summary owns this small lookup itself.
-_TRANSPORT_LABELS: dict[str, str] = {
-    "LocalTransportConfig": "local-mic",
-    "WebRTCTransportConfig": "browser",
-    "TwilioTransportConfig": "phone",
-    "WebSocketTransportConfig": "websocket",
-    "WebTransportTransportConfig": "webtransport",
-}
-
-
-def _wired_summary(config: EasyConfig) -> str:
-    """One-line "what got wired" summary for the TTY happy path.
-
-    Names the resolved STT, TTS, and transport, plus echo cancellation
-    as a resolved on/off (annotated ``(auto)`` only when the caller left
-    ``enable_echo_cancellation`` unset, i.e. the value was derived from
-    the transport default).  By the time ``run()`` sees ``config`` its
-    ``__post_init__`` has already resolved the string shortcuts and the
-    echo-cancellation tri-state, so these reads never hit ``None``.
-    """
-    from easycat.config._provider_configs import _provider_display_name
-
-    stt_label = _provider_display_name(config.stt, "STT") if config.stt is not None else "none"
-    tts_label = _provider_display_name(config.tts, "TTS") if config.tts is not None else "none"
-    transport_label = _TRANSPORT_LABELS.get(
-        type(config.transport).__name__,
-        type(config.transport).__name__.replace("Config", ""),
-    )
-
-    echo = config.echo_cancellation
-    echo_on = echo.enabled if isinstance(echo, EchoCancellationConfig) else echo is not None
-    echo_label = "on" if echo_on else "off"
-    if config.enable_echo_cancellation is None:
-        echo_label += " (auto)"
-
-    # Noise reduction is opt-in: a reducer is only wired when
-    # ``enable_noise_reduction`` is set or an explicit config is provided. This
-    # is literally the rule ``create_session`` applies — the same shared leaf
-    # function — so the banner cannot drift from what was actually wired.
-    nr_on = noise_reduction_enabled(
-        enable_noise_reduction=config.enable_noise_reduction,
-        noise_reduction=config.noise_reduction,
-    )
-    nr_label = "on" if nr_on else "off"
-
-    return (
-        f"easycat: wired stt={stt_label}, tts={tts_label}, "
-        f"transport={transport_label}, noise-reduction={nr_label}, "
-        f"echo-cancel={echo_label}"
-    )

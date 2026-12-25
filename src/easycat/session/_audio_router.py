@@ -23,20 +23,34 @@ from __future__ import annotations
 import asyncio
 import logging
 import math
-import os
+import struct
 import time
 from collections.abc import Callable, Sequence
 from typing import TYPE_CHECKING, Any, Final
 
-from easycat import _observability as observability
-from easycat._audio_utils import resample_chunk
-from easycat._bounded_queue import BoundedAudioQueue
-from easycat._concurrency import SurvivorCapacityError
-from easycat._dtmf_tones import DTMFPlaybackCancelled, DTMFPlaybackOutcome, DTMFTonePlayback
-from easycat._env import is_truthy
-from easycat._log_context import bind_turn
-from easycat._transport_pacing import StallWatch, TransportPacer
-from easycat.audio_format import AudioChunk
+from easycat._internal import telemetry
+from easycat._internal.concurrency import SurvivorCapacityError
+from easycat._internal.log_context import bind_turn
+from easycat._internal.task_scope import (
+    RuntimeMemberPolicy,
+    RuntimeScope,
+    RuntimeTaskAction,
+    RuntimeTaskPolicy,
+)
+from easycat._internal.teardown_budgets import (
+    SESSION_AUDIO_DRAIN_TIMEOUT_S as _AUDIO_DRAIN_TIMEOUT_S,
+)
+from easycat._internal.teardown_budgets import (
+    SESSION_AUDIO_PLAYOUT_MARGIN_S as _AUDIO_PLAYOUT_MARGIN_S,
+)
+from easycat._internal.teardown_budgets import (
+    SESSION_INLINE_SEND_CANCEL_GRACE_TIMEOUT_S,
+    SESSION_INLINE_SEND_TIMEOUT_S,
+)
+from easycat.audio.convert import resample_chunk
+from easycat.audio.dtmf_tones import DTMFPlaybackCancelled, DTMFPlaybackOutcome, DTMFTonePlayback
+from easycat.audio.format import AudioChunk
+from easycat.audio.queue import BoundedAudioQueue
 from easycat.events import (
     AudioIn,
     AudioOut,
@@ -51,45 +65,29 @@ from easycat.events import (
     VADStartSpeaking,
     VADStopSpeaking,
 )
-from easycat.providers import Transport
-from easycat.runtime.capabilities import (
+from easycat.providers import (
     PROTECTED_PLAYBACK_CHUNK_ATTR,
     PlaybackAcknowledgements,
     ProtectedPlayback,
+    Transport,
     drain_aec_reference_frames,
     pending_playout_ms,
     playback_acknowledgements,
     protected_playback,
     transport_reports_audio_delivery,
 )
-from easycat.runtime.context import RunContext
-from easycat.runtime.scope import (
-    RuntimeMemberPolicy,
-    RuntimeScope,
-    RuntimeTaskAction,
-    RuntimeTaskPolicy,
-)
 from easycat.session._journal_sink import SessionJournalSink
-from easycat.session.text import _chunk_has_speech_energy
-from easycat.stages._capture import audio_capture_allowed
-from easycat.stages.audio import AudioStage
-from easycat.stages.stt import STTStage
-from easycat.stages.transport import REDACT_CAPTURE_CHUNK_ATTR, TransportStage
-from easycat.stages.vad import VADStage
-from easycat.teardown_budgets import (
-    SESSION_AUDIO_DRAIN_TIMEOUT_S as _AUDIO_DRAIN_TIMEOUT_S,
-)
-from easycat.teardown_budgets import (
-    SESSION_AUDIO_PLAYOUT_MARGIN_S as _AUDIO_PLAYOUT_MARGIN_S,
-)
-from easycat.teardown_budgets import (
-    SESSION_INLINE_SEND_CANCEL_GRACE_TIMEOUT_S,
-    SESSION_INLINE_SEND_TIMEOUT_S,
-)
-from easycat.turn_manager import TurnManager, TurnManagerState
+from easycat.session._run_context import RunContext
+from easycat.session._stages.audio import AudioStage
+from easycat.session._stages.capture import REDACT_CAPTURE_CHUNK_ATTR, audio_capture_allowed
+from easycat.session._stages.stt import STTStage
+from easycat.session._stages.transport import TransportStage
+from easycat.session._stages.vad import VADStage
+from easycat.session.turn_manager import TurnManager, TurnManagerState
+from easycat.transports.pacing import StallWatch, TransportPacer
 
 if TYPE_CHECKING:
-    from easycat._turn_context import TurnContext
+    from easycat.session._turn_context import TurnContext
     from easycat.session._wiring import SessionWiringContext
 
 logger = logging.getLogger(__name__)
@@ -139,21 +137,6 @@ _TONE_CAPTURE_MASK_TAIL_S = 1.0
 # ahead of playout, and stop waiting for playout progress after this long.
 _TONE_PACING_AHEAD_MS = 500.0
 _TONE_PACING_STALL_S = 2.0
-
-
-def _aec_reference_env_override() -> bool | None:
-    """Resolve the ``EASYCAT_CAPTURE_AEC_REFERENCE`` env override.
-
-    Returns ``True``/``False`` when the env var is set to an explicit truthy or
-    falsy value, or ``None`` when it is unset so the config-derived default
-    wins. The env var lets a developer flip per-frame AEC reference capture on
-    (or force it off) without touching code or config — mirroring the
-    ``EASYCAT_DEBUGGER_AUTOLAUNCH`` escape hatch.
-    """
-    raw = os.getenv("EASYCAT_CAPTURE_AEC_REFERENCE")
-    if raw is None:
-        return None
-    return is_truthy(raw)
 
 
 class _PipelineTornDown(Exception):
@@ -219,7 +202,7 @@ class AudioRouter:
 
     # Number of *consecutive* per-chunk pipeline failures tolerated before
     # the loop gives up and lets the session tear down.  A single bad
-    # frame (malformed audio, momentary ONNX/Krisp/VAD glitch, one STT
+    # frame (malformed audio, momentary ONNX/VAD glitch, one STT
     # send failure) must not drop the call; a sustained run of failures
     # signals a genuinely broken backend.
     _MAX_CONSECUTIVE_CHUNK_ERRORS = 10
@@ -252,7 +235,7 @@ class AudioRouter:
         run_ctx: RunContext,
         no_turn: TurnContext,
         echo_canceller: Any,
-        # Outbound queue is constructed by the builder; the router receives
+        # Outbound queue is built by build_components; the router receives
         # the same instance so external supplies and the TTSSynthesizer
         # keep their references valid.
         outbound_queue: BoundedAudioQueue,
@@ -308,17 +291,13 @@ class AudioRouter:
             getattr(transport, "drain_aec_reference_frames", None)
         )
 
-        # Per-frame AEC reference *journaling* is strictly opt-in (config knob
-        # ``capture_aec_reference`` or the
-        # ``EASYCAT_CAPTURE_AEC_REFERENCE`` env override). ``debug="full"`` keeps
+        # Per-frame AEC reference *journaling* is strictly opt-in, with
+        # ``capture_aec_reference``. ``debug="full"`` keeps
         # a durable journal but must NOT add ~50 artifact writes/sec/session of
         # fsync + journal pressure to the live audio loop on its own. Feeding
         # the reference into the canceller (which makes AEC work) is unaffected;
         # only the optional debugger-track journaling is gated here.
-        env_override = _aec_reference_env_override()
-        self._capture_aec_reference: bool = (
-            env_override if env_override is not None else bool(capture_aec_reference)
-        )
+        self._capture_aec_reference = bool(capture_aec_reference)
         # Frame counter used to decimate journaled reference frames to ~1/sec
         # even when capture is enabled.
         self._aec_reference_frame_index: int = 0
@@ -333,7 +312,7 @@ class AudioRouter:
 
         self._emit = wiring.emit
         self._is_running = wiring.is_running
-        self._set_running = wiring.set_running
+        self._report_input_ended = wiring.input_ended
         self._current_turn = wiring.current_turn
         self._correlation_ids = wiring.correlation_ids
         self._is_stt_active = wiring.is_stt_active
@@ -758,10 +737,6 @@ class AudioRouter:
             return 0.0
         return self._playout_clock.remaining_s()
 
-    async def queue_outbound(self, chunk: AudioChunk) -> None:
-        """Enqueue a TTS chunk for the outbound drain loop."""
-        await self._outbound_queue.put(chunk)
-
     async def try_send_first_audio_inline(self, chunk: AudioChunk) -> bool:
         """Send an uncontended first TTS frame without a queue/task handoff."""
         outbound_task = self._outbound_task
@@ -941,7 +916,7 @@ class AudioRouter:
 
         1. wait for queued TTS to drain, so the tones follow it;
         2. take the outbound send lock, so no other audio interleaves;
-        3. on a :class:`~easycat.runtime.capabilities.ProtectedPlayback`
+        3. on a :class:`~easycat.providers.ProtectedPlayback`
            transport, send a playout fence (bounded by *fence_timeout_s*;
            a clear during the fence still passes through) and arm the clear
            guard with no await in between, tagging every frame with its token;
@@ -959,7 +934,7 @@ class AudioRouter:
         *should_continue*, when given, is checked after the drain wait and
         again after the playout fence (with no await between that check and
         arming the guard).  If it returns ``False`` no frame is sent, no guard
-        is armed and :class:`~easycat._dtmf_tones.DTMFPlaybackCancelled` is
+        is armed and :class:`~easycat.audio.dtmf_tones.DTMFPlaybackCancelled` is
         raised.  Once the first frame is sent the predicate is ignored, so a
         started burst keeps its protection.
 
@@ -1008,7 +983,7 @@ class AudioRouter:
         """Identity of the protected-playback transport's active stream.
 
         Read through the optional ``protected_playback_stream_id()`` hook of a
-        :class:`~easycat.runtime.capabilities.ProtectedPlayback` transport.
+        :class:`~easycat.providers.ProtectedPlayback` transport.
         Returns :data:`_NO_STREAM_BINDING` only when the transport has no such
         hook (the burst is then not bound to a stream), and
         :data:`_STREAM_PROBE_FAILED` when the hook raises. The value is opaque:
@@ -1496,87 +1471,29 @@ class AudioRouter:
         turn.playback_ack_log.append((event.timestamp, acked_bytes))
 
     async def on_audio_delivered(self, event: TransportAudioDelivered) -> None:
-        """Finalize accounting for buffered transports at their no-clear point."""
-        from easycat._turn_context import TurnContext as _TurnCtx
-
-        session_id, _ = self._correlation_ids()
-        if (
-            event.session_id is not None
-            and session_id is not None
-            and event.session_id != session_id
-        ):
-            return
+        """Count audio that a buffering transport has now sent for good."""
+        from easycat.session._turn_context import TurnContext as _TurnCtx
 
         if getattr(event.chunk, DTMF_TONE_CHUNK_ATTR, False):
             # Tone frames belong to the session, never to whichever turn is
-            # active.  Ownership comes from the event's session stamp (or the
-            # chunk's, when the transport forwards the original chunk).
-            owner = event.session_id or getattr(event.chunk, "_easycat_session_id", None)
-            if (owner is not None and owner == session_id) or (
-                owner is None and self._accept_unscoped_audio_delivery()
-            ):
-                await self._deliver_tone_chunk(event.chunk)
+            # active.
+            await self._deliver_tone_chunk(event.chunk)
             return
 
         active = self._current_turn()
         turn = None
         if isinstance(event.turn_ref, _TurnCtx):
-            # A turn reference proves ownership only when the transport callback
-            # is scoped to this session, or when it is literally this router's
-            # current turn.  Shared EventBus deployments otherwise expose every
-            # session to every buffered transport callback, and trusting an
-            # unscoped foreign TurnContext can leak/re-label another session's
-            # audio.
-            if event.session_id == session_id or event.turn_ref is active:
-                turn = event.turn_ref
-            else:
-                return
-        elif event.session_id == session_id:
-            if active is not None and (event.turn_id is None or active.id == event.turn_id):
-                turn = active
-        elif active is not None and event.turn_id is not None and active.id == event.turn_id:
+            turn = event.turn_ref
+        elif active is not None and event.turn_id in (None, active.id):
             turn = active
-        elif (
-            active is not None
-            and event.session_id is None
-            and event.turn_id is None
-            and event.turn_ref is None
-            and self._accept_unscoped_audio_delivery()
-        ):
-            # Fully-unscoped callback: a custom reporting transport that
-            # declares ``reports_audio_delivery = True`` and emits a bare
-            # ``TransportAudioDelivered(chunk=...)`` with no ownership
-            # metadata.  Only a private single-router bus can safely attribute
-            # that callback to this session; shared buses must require stamped
-            # session/turn metadata so one delivery cannot be relabeled by every
-            # session router subscribed to the bus.
-            turn = active
-        else:
+        elif event.session_id is None:
+            # The transport named neither a session nor the active turn, so
+            # nothing says which reply this audio was.
             return
 
         turn_id = event.turn_id or (turn.id if turn is not None else None)
         await self._handle_audio_delivery(event.chunk, turn)
         await self._emit(AudioOut(chunk=event.chunk, turn_id=turn_id))
-
-    def _accept_unscoped_audio_delivery(self) -> bool:
-        """Return whether a bare delivery callback is attributable to this router.
-
-        ``TransportAudioDelivered`` is an internal bus event, and every Session
-        installs one ``AudioRouter.on_audio_delivered`` handler.  A delivery
-        event with no session id, turn id, or turn reference has no ownership
-        proof, so it is safe to accept only when this router is the sole audio
-        delivery router on the bus.  App-level observers do not affect this
-        check; a second router means the bus is shared across sessions and bare
-        delivery callbacks must be dropped instead of relabeled.
-        """
-        routers = []
-        for handler in self._event_bus.subscribers(TransportAudioDelivered):
-            target = getattr(handler, "__wrapped__", handler)
-            if getattr(target, "__func__", None) is AudioRouter.on_audio_delivered and isinstance(
-                getattr(target, "__self__", None), AudioRouter
-            ):
-                routers.append(target)
-        return len(routers) == 1 and routers[0] == self.on_audio_delivered
 
     # ── Internal: ingress loop ─────────────────────────────────
 
@@ -1640,15 +1557,15 @@ class AudioRouter:
             await self._emit(Error(exception=exc, stage=ErrorStage.PIPELINE))
         finally:
             # When the pipeline exits (transport disconnect, cancellation, or
-            # error), the Session needs to know so callers polling
-            # ``is_running`` can detect the transport is gone.
+            # error), the Session needs to know: ``is_running`` turns false and
+            # ``wait_ended()`` returns.
             #
             # We do NOT close the outbound queue here — an in-flight turn
             # (agent + TTS) may still be producing audio that needs to drain.
             # Session.stop() handles full cleanup.
             if self._is_running():
                 logger.debug("Pipeline exited while session was running; marking session stopped")
-                self._set_running(False)
+                self._report_input_ended()
 
     async def _feed_reference_or_disable(
         self,
@@ -1765,18 +1682,18 @@ class AudioRouter:
         # (cleared to "-" while idle).
         bind_turn(None if turn is self._no_turn else turn.id)
 
-        with observability.span(
+        with telemetry.span(
             "easycat.transport.receive",
             {"easycat.surface": "stt"},
         ):
             chunk_bytes = getattr(chunk, "data", None)
             if isinstance(chunk_bytes, (bytes, bytearray)):
-                observability.increment_counter(
+                telemetry.increment_counter(
                     "easycat.audio.bytes.total",
                     value=len(chunk_bytes),
                     attributes={"easycat.surface": "stt"},
                 )
-                observability.increment_counter(
+                telemetry.increment_counter(
                     "easycat.audio.frames.total",
                     attributes={"easycat.surface": "stt"},
                 )
@@ -2206,3 +2123,36 @@ def _consume_dtmf_task_result(task: asyncio.Task[Any]) -> None:
 
 
 __all__ = ["DTMF_BURST_END_CHUNK_ATTR", "DTMF_TONE_CHUNK_ATTR", "AudioRouter"]
+
+
+def _chunk_has_speech_energy(chunk: AudioChunk, *, threshold: int = 500) -> bool:
+    """Heuristic speech gate that starts a turn when STT finals end the turns.
+
+    Computes the peak absolute PCM sample value for mono 16-bit chunks
+    and compares it to ``threshold``.  Filters continuous silent /
+    background frames (e.g. telephony keepalive silence) so they don't
+    spuriously start turns.
+
+    Runs on the audio ingress loop for every received frame while IDLE,
+    so the peak is computed with a single batch decode (numpy when
+    available, else ``struct.unpack``) rather than a per-sample Python
+    loop, matching the rest of the audio pipeline.
+    """
+    if chunk.format.sample_width != 2:
+        return bool(chunk.data)
+
+    # Drop an odd trailing byte that would otherwise split a 16-bit sample.
+    data = chunk.data
+    data = data[: len(data) // 2 * 2]
+    if not data:
+        return False
+
+    try:
+        import numpy as np
+
+        # Widen to int32 before abs so abs(-32768) does not overflow int16.
+        samples = np.frombuffer(data, dtype="<i2").astype(np.int32)
+        return bool(np.abs(samples).max() >= threshold)
+    except ImportError:
+        decoded = struct.unpack(f"<{len(data) // 2}h", data)
+        return max(abs(s) for s in decoded) >= threshold

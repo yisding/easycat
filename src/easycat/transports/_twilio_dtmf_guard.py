@@ -9,19 +9,19 @@ import time
 from collections import deque
 from typing import TYPE_CHECKING, Any
 
-from easycat._numeric import is_finite_number
-from easycat.audio_format import AudioChunk
-from easycat.runtime.capabilities import PROTECTED_PLAYBACK_CHUNK_ATTR
+from easycat._internal.numeric import is_finite_number
+from easycat.audio.format import AudioChunk
+from easycat.providers import PROTECTED_PLAYBACK_CHUNK_ATTR
 
 if TYPE_CHECKING:
-    from easycat._dtmf_tones import DTMFPlaybackOutcome
-    from easycat.transports.twilio_media import TwilioTransportConfig
+    from easycat.audio.dtmf_tones import DTMFPlaybackOutcome
+    from easycat.transports.twilio import TwilioTransportConfig
 
 logger = logging.getLogger(__name__)
 
 
 # Mark-name prefixes for in-band DTMF protected playback (see
-# ``easycat.runtime.capabilities.ProtectedPlayback``).
+# ``easycat.providers.ProtectedPlayback``).
 _DTMF_FENCE_MARK_PREFIX = "easycat_dtmf_fence_"
 _DTMF_GUARD_MARK_PREFIX = "easycat_dtmf_"
 # Twilio echoes only the mark name, so a caller-supplied mark in this
@@ -70,7 +70,7 @@ def _dtmf_clock() -> float:
 
 
 class TwilioProtectedPlaybackMixin:
-    """Implements :class:`~easycat.runtime.capabilities.ProtectedPlayback` for Twilio.
+    """Implements :class:`~easycat.providers.ProtectedPlayback` for Twilio.
 
     While a guard is armed, ``clear_audio`` is deferred (so a barge-in cannot
     cut a key sequence in half on the wire) and untagged outbound audio is

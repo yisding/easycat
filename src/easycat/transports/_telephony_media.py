@@ -18,13 +18,11 @@ import json
 import logging
 import time
 from collections.abc import Awaitable, Callable, Mapping
-from typing import TYPE_CHECKING, Any, Literal, cast, get_type_hints
+from typing import Any, Literal, cast, get_type_hints
 
 from easycat.events import CallEnded, EventBus
-from easycat.telephony._stream_tokens import StreamTokenContext
-
-if TYPE_CHECKING:
-    from easycat.session._types import CallDirection
+from easycat.telephony.call_identity import CallDirection
+from easycat.telephony.stream_tokens import StreamTokenContext
 
 logger = logging.getLogger(__name__)
 

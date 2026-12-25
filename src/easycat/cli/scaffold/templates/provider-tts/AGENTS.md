@@ -18,7 +18,6 @@ uv run pytest
 uv run pytest -m "integration_live and provider_custom and surface_tts"
 uv run ruff check agent.py custom_tts.py test_custom_tts.py
 uv run ruff check --fix agent.py custom_tts.py test_custom_tts.py
-uv run easycat docs
 ```
 
 ## Testing and evals
@@ -32,7 +31,7 @@ wired and the pipeline is healthy; it says nothing about live model quality.
 
 ## Conventions
 
-- Use `easycat.debug.testing.run_text_turn` / `run_text_turns` /
+- Use `easycat.testing.run_text_turn` / `run_text_turns` /
   `run_scripted_audio_turn` for deterministic turn regressions; reserve
   `assert_llm_judge` for an explicitly credentialed evaluation lane.
 - Keep the offline `TTSProviderContractSuite` green while adapting the SDK.

@@ -1,60 +1,52 @@
-"""Speech-to-text provider implementations for EasyCat.
+"""Speech to text: one module per provider, named after it.
 
-Exports load lazily via PEP 562 ``__getattr__`` so importing the
-package doesn't pull every provider SDK off disk — only the provider
-the caller actually touches.
+``factory`` is the table of providers, and :func:`create_stt` builds one from a name
+such as ``"deepgram/flux"`` or from a config. A provider takes audio chunks and emits
+partial and final transcripts. :class:`STTBase` in ``base`` is the class to start your
+own from.
+
+A provider is imported only when it is accessed, so that ``import easycat.stt`` stays
+light.
 """
 
 from __future__ import annotations
 
-import importlib
 from typing import TYPE_CHECKING
 
-_LAZY: dict[str, tuple[str, str]] = {
-    "CartesiaSTT": ("easycat.stt.cartesia_provider", "CartesiaSTT"),
-    "CartesiaSTTConfig": ("easycat.stt.cartesia_provider", "CartesiaSTTConfig"),
-    "DeepgramSTT": ("easycat.stt.deepgram_provider", "DeepgramSTT"),
-    "DeepgramSTTConfig": ("easycat.stt.deepgram_provider", "DeepgramSTTConfig"),
-    "ElevenLabsSTT": ("easycat.stt.elevenlabs_provider", "ElevenLabsSTT"),
-    "ElevenLabsSTTConfig": ("easycat.stt.elevenlabs_provider", "ElevenLabsSTTConfig"),
-    "OpenAIRealtimeSTT": ("easycat.stt.openai_realtime_provider", "OpenAIRealtimeSTT"),
-    "OpenAIRealtimeSTTConfig": (
-        "easycat.stt.openai_realtime_provider",
-        "OpenAIRealtimeSTTConfig",
-    ),
-    "OpenAISTT": ("easycat.stt.openai_provider", "OpenAISTT"),
-    "OpenAISTTConfig": ("easycat.stt.openai_provider", "OpenAISTTConfig"),
-    "STTBase": ("easycat.stt.base", "STTBase"),
-    "create_stt_provider": ("easycat.stt.factory", "create_stt_provider"),
-}
-
+from easycat._internal.lazy_exports import lazy_exports
 
 if TYPE_CHECKING:
-    from easycat.stt.base import STTBase
-    from easycat.stt.cartesia_provider import CartesiaSTT, CartesiaSTTConfig
-    from easycat.stt.deepgram_provider import DeepgramSTT, DeepgramSTTConfig
-    from easycat.stt.elevenlabs_provider import ElevenLabsSTT, ElevenLabsSTTConfig
-    from easycat.stt.factory import create_stt_provider
-    from easycat.stt.openai_provider import OpenAISTT, OpenAISTTConfig
-    from easycat.stt.openai_realtime_provider import (
-        OpenAIRealtimeSTT,
-        OpenAIRealtimeSTTConfig,
+    from easycat.stt.base import STTBase as STTBase
+    from easycat.stt.cartesia import CartesiaSTT as CartesiaSTT
+    from easycat.stt.cartesia import CartesiaSTTConfig as CartesiaSTTConfig
+    from easycat.stt.deepgram import DeepgramSTT as DeepgramSTT
+    from easycat.stt.deepgram import DeepgramSTTConfig as DeepgramSTTConfig
+    from easycat.stt.elevenlabs import ElevenLabsSTT as ElevenLabsSTT
+    from easycat.stt.elevenlabs import ElevenLabsSTTConfig as ElevenLabsSTTConfig
+    from easycat.stt.factory import available_stt_providers as available_stt_providers
+    from easycat.stt.factory import create_stt as create_stt
+    from easycat.stt.factory import register_stt_provider as register_stt_provider
+    from easycat.stt.openai import OpenAISTT as OpenAISTT
+    from easycat.stt.openai import OpenAISTTConfig as OpenAISTTConfig
+    from easycat.stt.openai_realtime import OpenAIRealtimeSTT as OpenAIRealtimeSTT
+    from easycat.stt.openai_realtime import OpenAIRealtimeSTTConfig as OpenAIRealtimeSTTConfig
+else:
+    __getattr__, __dir__, __all__ = lazy_exports(
+        __name__,
+        {
+            "CartesiaSTT": "easycat.stt.cartesia",
+            "CartesiaSTTConfig": "easycat.stt.cartesia",
+            "DeepgramSTT": "easycat.stt.deepgram",
+            "DeepgramSTTConfig": "easycat.stt.deepgram",
+            "ElevenLabsSTT": "easycat.stt.elevenlabs",
+            "ElevenLabsSTTConfig": "easycat.stt.elevenlabs",
+            "OpenAIRealtimeSTT": "easycat.stt.openai_realtime",
+            "OpenAIRealtimeSTTConfig": "easycat.stt.openai_realtime",
+            "OpenAISTT": "easycat.stt.openai",
+            "OpenAISTTConfig": "easycat.stt.openai",
+            "STTBase": "easycat.stt.base",
+            "available_stt_providers": "easycat.stt.factory",
+            "create_stt": "easycat.stt.factory",
+            "register_stt_provider": "easycat.stt.factory",
+        },
     )
-
-
-def __getattr__(name: str):  # PEP 562
-    try:
-        module_path, attr = _LAZY[name]
-    except KeyError:
-        raise AttributeError(f"module 'easycat.stt' has no attribute {name!r}") from None
-    module = importlib.import_module(module_path)
-    value = getattr(module, attr)
-    globals()[name] = value
-    return value
-
-
-def __dir__() -> list[str]:
-    return sorted(set(list(globals()) + list(_LAZY)))
-
-
-__all__ = sorted(_LAZY)  # noqa: PLE0605 exports are generated from the public registry

@@ -10,38 +10,13 @@ import tomllib
 from pathlib import Path
 from typing import Literal
 
-from easycat._credentials import has_usable_credential
-from easycat._provider_registry import credential_env_vars, provider_env_vars
-from easycat.cli.diagnose._requirements import SelectedApp
+from easycat._internal.credentials import has_usable_credential
+from easycat._provider_registry import (
+    credential_env_vars,
+    provider_env_vars,
+    provider_probe_urls,
+)
 from easycat.cli.diagnose._results import CheckResult, ScaffoldRequirements, _registry_fix
-
-
-def _provider_env() -> dict[str, str]:
-    """Provider → env var that holds its API key.
-
-    Used for both the env-var presence check (E203) and the reachability
-    check (E204).  Derived from the live STT/TTS provider catalogs (which
-    run entry-point discovery), so third-party providers registered via
-    ``register_stt_provider`` / ``register_tts_provider`` or the
-    ``easycat.stt_providers`` / ``easycat.tts_providers`` entry-point
-    groups get the same checks as built-ins.  Providers sharing an env
-    var are collapsed to one row (e.g. ``openai`` and ``openai-realtime``
-    both use ``OPENAI_API_KEY``).  ``--provider NAME`` scoping uses
-    :func:`_scoped_provider_env` instead, so every provider name is accepted.
-    """
-    return credential_env_vars()
-
-
-def _scoped_provider_env() -> dict[str, str]:
-    """Every credentialed provider → env var, without credential dedup.
-
-    ``doctor --provider NAME`` validates and resolves *NAME* against this
-    map so a provider that shares a credential with another (for example
-    ``openai-realtime``, which shares ``OPENAI_API_KEY`` with ``openai``)
-    is still a valid scope.
-    """
-    return provider_env_vars()
-
 
 # ``\Z``, not ``$``: ``$`` also matches before a trailing newline.
 _ENV_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*\Z")
@@ -237,26 +212,17 @@ def _missing_provider_result(
     *,
     state: str,
     requirement: Literal["required", "optional"] = "required",
-    role: str = "",
-    code: str = "EASYCAT_E203",
 ) -> CheckResult:
-    """One failed hosted-credential row.
-
-    *code* is the planner's verdict for this var when a profile was selected
-    (``SelectedApp.issue_for_env``), so a doctor row and a ``plan --json`` issue
-    for the same cause carry the same code by construction; it falls back to
-    ``EASYCAT_E203``, the code startup raises for a missing provider key.
-    """
+    """One failed hosted-credential row, with the code startup raises for it."""
     detail = f"{var} looks like a placeholder" if state == "placeholder" else f"{var} is not set"
     return CheckResult(
         name=f"env_{provider}",
         status="fail",
         detail=detail,
         requirement=requirement,
-        code=code,
-        role=role,
+        code="EASYCAT_E203",
         field=var,
-        fix=_registry_fix(code, var=var),
+        fix=_registry_fix("EASYCAT_E203", var=var),
     )
 
 
@@ -304,19 +270,8 @@ def _check_scaffold_env_var(
     var: str,
     *,
     requirement: Literal["required", "optional"],
-    code: str = "EASYCAT_E210",
-    field: str = "",
-    role: str = "",
 ) -> CheckResult:
-    """One row for a declared env var; *code* applies ONLY to the unset state.
-
-    ``code`` is the caller's answer to "what does startup raise when this var is
-    UNSET?" — ``EASYCAT_E604`` for a manifest ``bearer-env:`` reference. Every
-    other failure here (a placeholder, a non-``wss://`` stream URL, a malformed
-    number) is a value that IS set, which ``EnvReference.resolve`` accepts, so
-    those rows keep ``EASYCAT_E210`` rather than naming a code startup cannot
-    produce for that value.
-    """
+    """One row for an env var the project declares: unset, a placeholder, or malformed."""
     value = os.getenv(var)
     state = _env_value_state(value)
     detail: str | None = None
@@ -327,8 +282,7 @@ def _check_scaffold_env_var(
                 status="skip",
                 detail=f"{var} not set (optional)",
                 requirement="optional",
-                role=role,
-                field=field,
+                field=var,
             )
         detail = f"{var} is not set"
     elif state == "placeholder":
@@ -347,19 +301,16 @@ def _check_scaffold_env_var(
             status="ok",
             detail=f"{var} set",
             requirement=requirement,
-            role=role,
-            field=field,
+            field=var,
         )
-    row_code = code if state == "missing" else "EASYCAT_E210"
     return CheckResult(
         name=name,
         status="fail",
         detail=detail,
         requirement=requirement,
-        code=row_code,
-        fix=_registry_fix(row_code, var=var),
-        role=role,
-        field=field,
+        code="EASYCAT_E210",
+        fix=_registry_fix("EASYCAT_E210", var=var),
+        field=var,
     )
 
 
@@ -371,8 +322,6 @@ def _provider_env_result(
     required: bool,
     optional: bool,
     requirements_scoped: bool,
-    role: str = "",
-    code: str = "EASYCAT_E203",
 ) -> tuple[CheckResult, bool]:
     """Classify one hosted-provider credential and whether it is active."""
     if requirements_scoped and not required and not optional:
@@ -385,7 +334,6 @@ def _provider_env_result(
                 status="skip",
                 detail=detail,
                 requirement="unused",
-                role=role,
                 field=var,
             ),
             False,
@@ -397,7 +345,6 @@ def _provider_env_result(
                 status="ok",
                 detail=f"{var} set",
                 requirement="required" if required else "optional",
-                role=role,
                 field=var,
             ),
             True,
@@ -409,8 +356,6 @@ def _provider_env_result(
                 var,
                 state=state,
                 requirement="required" if required else "optional",
-                role=role,
-                code=code,
             ),
             False,
         )
@@ -421,7 +366,6 @@ def _provider_env_result(
                 status="skip",
                 detail=f"{var} not set (optional)",
                 requirement="optional",
-                role=role,
                 field=var,
             ),
             False,
@@ -432,54 +376,22 @@ def _provider_env_result(
             status="skip",
             detail=f"{var} not set",
             requirement="unused",
-            role=role,
             field=var,
         ),
         False,
     )
 
 
-def _env_role(selected: SelectedApp | None, var: str) -> str:
-    """Pipeline role that needs *var*, preferring the planner's attribution."""
-    if selected is None:
-        return ""
-    issue = selected.issue_for_env(var)
-    if issue is not None and issue.role:
-        return issue.role
-    return selected.role_for_env(var)
-
-
-def _env_code(selected: SelectedApp | None, var: str, *, fallback: str) -> str:
-    """Code for an env-var row, stamped from the planner issue when there is one.
-
-    A ``plan --json`` issue and the doctor row for the same var then carry the
-    same ``EASYCAT_Exxx`` by construction rather than by two tables agreeing.
-    A manifest ``bearer-env:`` reference still resolves to ``EASYCAT_E604`` even
-    when the planner made no issue for it (the var IS set, but the row failed a
-    value check). Otherwise the row keeps *fallback* — the code doctor has
-    always used for that scope (``EASYCAT_E203`` for a hosted provider
-    credential, ``EASYCAT_E210`` for a project-declared var).
-    """
-    if selected is None:
-        return fallback
-    issue = selected.issue_for_env(var)
-    if issue is not None:
-        return issue.code
-    if var in selected.reference_vars:
-        return "EASYCAT_E604"
-    return fallback
-
-
 def check_env_vars(
     only_provider: str | None = None,
     *,
-    selected: SelectedApp | None = None,
+    scaffold: ScaffoldRequirements | None = None,
 ) -> list[CheckResult]:
     # Scoped mode: user asked to verify a specific provider.  A missing
     # key for *that* provider must fail — otherwise `doctor --provider X`
     # can false-green when a different provider happens to be configured.
     if only_provider is not None:
-        var = _scoped_provider_env().get(only_provider)
+        var = provider_env_vars().get(only_provider)
         if var is None:
             return []
         state = _env_value_state(os.getenv(var))
@@ -494,10 +406,10 @@ def check_env_vars(
             ]
         return [_missing_provider_result(only_provider, var, state=state)]
 
-    provider_env = _provider_env()
-    required_env_names = selected.required_env if selected is not None else ()
-    optional_env_names = selected.optional_env if selected is not None else ()
-    requirements_scoped = selected is not None
+    provider_env = credential_env_vars()
+    required_env_names = scaffold.required_env if scaffold is not None else ()
+    optional_env_names = scaffold.optional_env if scaffold is not None else ()
+    requirements_scoped = scaffold is not None
 
     results: list[CheckResult] = []
     any_set = False
@@ -511,34 +423,16 @@ def check_env_vars(
             required=var in required,
             optional=var in optional,
             requirements_scoped=requirements_scoped,
-            role=_env_role(selected, var),
-            code=_env_code(selected, var, fallback="EASYCAT_E203"),
         )
         results.append(result)
         any_set = any_set or active
     provider_vars = set(provider_env.values())
     for var in required_env_names:
         if var not in provider_vars:
-            results.append(
-                _check_scaffold_env_var(
-                    var,
-                    requirement="required",
-                    code=_env_code(selected, var, fallback="EASYCAT_E210"),
-                    field=var,
-                    role=_env_role(selected, var),
-                )
-            )
+            results.append(_check_scaffold_env_var(var, requirement="required"))
     for var in optional_env_names:
         if var not in provider_vars:
-            results.append(
-                _check_scaffold_env_var(
-                    var,
-                    requirement="optional",
-                    code=_env_code(selected, var, fallback="EASYCAT_E210"),
-                    field=var,
-                    role=_env_role(selected, var),
-                )
-            )
+            results.append(_check_scaffold_env_var(var, requirement="optional"))
 
     if not any_set:
         # No hosted key is a valid generic state: local and custom providers can
@@ -555,36 +449,28 @@ def check_env_vars(
     return results
 
 
-# Provider → base URL probed with a HEAD request.  Failures here are
-# almost always network/DNS/regional, not auth — the HEAD request
-# does not include the API key.
-_PROVIDER_PROBE_URL: dict[str, str] = {
-    "openai": "https://api.openai.com/v1",
-    "deepgram": "https://api.deepgram.com",
-    "elevenlabs": "https://api.elevenlabs.io/v1",
-    "cartesia": "https://api.cartesia.ai",
-}
-
-
 def check_provider_reachability(
     only_provider: str | None = None,
     timeout: float = 2.0,
     *,
-    selected: SelectedApp | None = None,
+    scaffold: ScaffoldRequirements | None = None,
 ) -> list[CheckResult]:
     import httpx
 
     results: list[CheckResult] = []
-    requirements_scoped = selected is not None
-    required = set(selected.required_env) if selected is not None else set()
-    scoped = required | (set(selected.optional_env) if selected is not None else set())
-    provider_env = _provider_env()
+    requirements_scoped = scaffold is not None
+    required = set(scaffold.required_env) if scaffold is not None else set()
+    scoped = required | (set(scaffold.optional_env) if scaffold is not None else set())
+    provider_env = credential_env_vars()
+    # Failures here are almost always network/DNS/regional, not auth: the HEAD
+    # request carries no API key.
+    probe_urls = provider_probe_urls()
     probe_provider = only_provider
     if only_provider:
         # A scoped provider that shares its credential with another (for
         # example ``openai-realtime`` → ``OPENAI_API_KEY``) probes the
         # canonical provider that owns that credential's row (``openai``).
-        scoped_var = _scoped_provider_env().get(only_provider)
+        scoped_var = provider_env_vars().get(only_provider)
         probe_provider = next(
             (name for name, var in provider_env.items() if var == scoped_var),
             only_provider,
@@ -598,10 +484,8 @@ def check_provider_reachability(
             # Skip probes for unconfigured providers; we only care that
             # the configured ones are reachable.
             continue
-        url = _PROVIDER_PROBE_URL.get(provider)
+        url = probe_urls.get(provider)
         if url is None:
-            # Discovered third-party providers carry no probe URL; their
-            # availability is covered by the env-var check above.
             continue
         try:
             r = httpx.head(url, timeout=timeout, follow_redirects=True)
@@ -617,7 +501,6 @@ def check_provider_reachability(
                     requirement=(
                         "required" if only_provider is not None or var in required else "optional"
                     ),
-                    role=selected.role_for_env(var) if selected is not None else "",
                     field=var,
                     probe="network",
                 )
@@ -635,7 +518,6 @@ def check_provider_reachability(
                     fix=(
                         f"Check network connectivity, DNS, and provider status. HEAD {url} failed."
                     ),
-                    role=selected.role_for_env(var) if selected is not None else "",
                     field=var,
                     probe="network",
                 )
@@ -651,7 +533,6 @@ def check_provider_reachability(
                     ),
                     code="EASYCAT_E204",
                     fix="Unexpected probe error — check network connectivity.",
-                    role=selected.role_for_env(var) if selected is not None else "",
                     field=var,
                     probe="network",
                 )

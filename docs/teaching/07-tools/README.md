@@ -328,9 +328,9 @@ message needs a phone provider connected to it.
 
 | This chapter | EasyCat | What that prevents |
 |---|---|---|
-| our own loop: model, tools, model | your agent framework runs that loop. EasyCat only listens to it, through an adapter called a *bridge* (`integrations/agents/`) | writing your tools a second time for voice |
+| our own loop: model, tools, model | your agent framework runs that loop. EasyCat only listens to it, through an adapter called a *bridge* (`agents/`) | writing your tools a second time for voice |
 | text and tool pieces kept apart by hand | the bridge labels every event, and only text goes to the voice (`session/_streaming.py`) | JSON read out loud |
-| `tool.call.started` and `tool.call.result` in the journal | `tool_call_started` and `tool_call_result` in the journal, and `session.on(tool_started=..., tool_result=...)` for your own code | a slow turn that nobody can explain |
+| `tool.call.started` and `tool.call.result` in the journal | `tool_call_started` and `tool_call_result` in the journal, and `session.on(ToolCallStarted, ...)` and `session.on(ToolCallResult, ...)` for your own code | a slow turn that nobody can explain |
 | 8 seconds for each tool | 30 seconds for the whole agent run, by default (`TimeoutConfig.agent_timeout`). A limit for a single tool is up to you | a caller waiting on a stuck service |
 | a failed tool becomes text for the model | agent frameworks do much the same. If the agent itself fails, `EasyConfig(on_agent_failure="Sorry, ...")` says a line of your choice | a crash that the caller hears as silence |
 | a filler after 300 ms | **EasyCat has none.** The user hears what the agent writes, and nothing else | nothing: this one is yours to add |
@@ -844,8 +844,8 @@ make sure that you are done. [Chapter 8](../08-smart-turn/) replaces part of tha
          if v2v_gap is not None:
              print(f"  (voice-to-voice gap: {v2v_gap:.0f} ms — your last sound → first audio)")
 
-@@ -359,7 +533,7 @@
-             )
+@@ -351,7 +525,7 @@
+             tts = create_tts("openai")
              resources.push_async_callback(close_if_supported, tts)
 
 -            print("Ask for something that takes a few sentences. Ctrl-C to stop.\n")

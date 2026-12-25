@@ -11,9 +11,10 @@ import pytest
 
 import easycat.transports._webrtc_audio as webrtc_audio_mod
 import easycat.transports.webrtc as webrtc_mod
-from easycat.audio_format import PCM16_MONO_48K, AudioChunk
+from easycat.audio.format import PCM16_MONO_48K, AudioChunk
 from easycat.events import EventBus, TransportDegraded
-from easycat.testing._transport_lifecycle import (
+from easycat.transports.webrtc import WebRTCTransport, WebRTCTransportConfig
+from tests._lifecycle.transports import (
     ConnectLeadershipObservation,
     DegradedEmissionObservation,
     DisconnectDuringConnectObservation,
@@ -26,7 +27,6 @@ from easycat.testing._transport_lifecycle import (
     StartupRollbackObservation,
     TransportLifecycleScenarioSuite,
 )
-from easycat.transports.webrtc import WebRTCTransport, WebRTCTransportConfig
 from tests.transports._webrtc_fakes import (
     _FakeAiortc,
     _FakeRTCPeerConnection,

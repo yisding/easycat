@@ -58,13 +58,7 @@ fix.
 
 These pages carry the security-relevant configuration. They are the fastest
 way to check whether a deployment is exposed, and the right place for a
-reporter to confirm intended behaviour before filing. To list every
-operator-facing route from a checkout:
-
-```bash
-uv run easycat docs --audience operators
-uv run easycat docs --audience operators --json
-```
+reporter to confirm intended behaviour before filing.
 
 - **Network exposure, auth, and capacity** —
   [`docs/deployment/production-servers.md`](docs/deployment/production-servers.md):
@@ -73,8 +67,8 @@ uv run easycat docs --audience operators --json
   token, session capacity and draining, and readiness endpoints.
 - **Container and replica targets** —
   [`docs/deployment/docker.md`](docs/deployment/docker.md): passing credentials
-  by environment rather than baking them into an image, and the Litestream /
-  libSQL replica topologies.
+  by environment rather than baking them into an image, and copying journals to
+  object storage with a Litestream sidecar.
 - **Multi-caller isolation** —
   [`docs/using-easycat/09-multi-caller/README.md`](docs/using-easycat/09-multi-caller/README.md):
   per-caller session isolation and bounded rejection under load.
@@ -84,7 +78,7 @@ uv run easycat docs --audience operators --json
   an outbound-call endpoint, and the one-use media-stream token.
 - **Recording and redaction** —
   [`docs/observability.md`](docs/observability.md) and
-  [`src/easycat/runtime/DURABILITY.md`](src/easycat/runtime/DURABILITY.md):
+  [`src/easycat/journal/DURABILITY.md`](src/easycat/journal/DURABILITY.md):
   what the journal stores, `journal_redaction="secrets"` (the default) versus
   the irreversible `"pii"` mode, and what a redacted export does and does not
   remove.

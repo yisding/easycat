@@ -1,13 +1,10 @@
-"""Shared collection guard for the ``VoiceServer`` test package.
+"""Skip this package's socket tests when ``aiohttp`` is not installed.
 
-Every ``integration_socket`` test here drives a real :class:`VoiceServer`, which
-binds aiohttp-backed HTTP/WS listeners — so each one needs the optional
-``aiohttp`` dependency. Project CI's socket lane installs only ``--group dev``
-(no extras), so without this guard those tests ``ModuleNotFoundError`` at
-runtime instead of skipping. Mirror the per-file ``skipif`` used in
-``test_webrtc_routes.py``, but scope it to the socket tests so the package's
-pure-logic unit tests (capacity gate, config, lifecycle state) still run in the
-no-extras quick lane.
+The ``integration_socket`` tests here start real browser and phone servers, or
+read a server's endpoints over HTTP, so each one needs the optional ``aiohttp``
+dependency. The CI integration job installs it. A plain ``uv sync --group dev``
+does not, and there these tests skip instead of failing on the import. The
+package's other tests need no extras and always run.
 """
 
 from __future__ import annotations

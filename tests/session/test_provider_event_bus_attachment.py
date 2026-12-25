@@ -2,15 +2,17 @@
 
 from __future__ import annotations
 
+from contextlib import ExitStack
 from dataclasses import dataclass
 from types import SimpleNamespace
 
 import pytest
 
-from easycat import EventBusBindable
 from easycat.events import EventBus
+from easycat.providers import EventBusBindable
 from easycat.session._session import Session
-from easycat.session._types import SessionConfig
+from easycat.session._types import SessionParts
+from tests.config._helpers import _IdentitySinkTransport
 
 
 class _PublicHookProvider:
@@ -37,7 +39,7 @@ def test_session_attaches_public_event_bus_hook_to_every_audio_stage() -> None:
     providers = [_PublicHookProvider() for _ in range(6)]
 
     Session(
-        SessionConfig(
+        SessionParts(
             runtime_mode="text_session",
             event_bus=bus,
             stt=providers[0],
@@ -61,7 +63,7 @@ def test_session_binds_correlation_id_to_transport_and_telephony_producers() -> 
     helper = _SessionIdProducer()
 
     Session(
-        SessionConfig(
+        SessionParts(
             runtime_mode="text_session",
             session_id="session-owned-events",
             transport=transport,
@@ -156,60 +158,49 @@ class _DataclassLiveStage:
         self.event_bus = event_bus
 
 
-def test_audio_pipeline_injects_bus_into_registered_stage_configs(
+def test_build_injects_bus_into_registered_stage_configs(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from easycat.config import _factory as factory
+    from easycat.session import _build
+
+    captured: dict[str, _ConfiguredStage] = {}
+
+    def record(name: str):
+        def create(stage: _ConfiguredStage) -> object:
+            captured[name] = stage
+            return object()
+
+        return create
+
+    def build_stages(stage: object, bus: EventBus) -> _build.Providers:
+        bot = SimpleNamespace(
+            stt=stage,
+            tts=stage,
+            vad=stage,
+            noise_reduction=stage,
+            echo_cancellation=stage,
+            stt_ends_turns=False,
+            where=_IdentitySinkTransport(),
+        )
+        with ExitStack() as rollback:
+            return _build._providers(bot, bus, rollback)
+
+    names = ("create_stt", "create_tts", "create_vad", "create_noise_reducer")
+    for name in (*names, "create_echo_canceller"):
+        monkeypatch.setattr(_build, name, record(name))
 
     bus = EventBus()
-    captured: dict[str, _ConfiguredStage] = {}
-    config = SimpleNamespace(
-        stt=object(),
-        tts=object(),
-        vad=_ConfiguredStage(),
-        noise_reduction=_ConfiguredStage(),
-        enable_noise_reduction=True,
-        echo_cancellation=_ConfiguredStage(),
-        transport=object(),
-    )
-
-    monkeypatch.setattr(factory, "_create_stt", lambda _config, _bus: object())
-    monkeypatch.setattr(factory, "_create_tts", lambda _config, _bus: object())
-    monkeypatch.setattr(factory, "_should_auto_turn_from_stt_final", lambda _config: False)
-    monkeypatch.setattr(factory, "_create_transport", lambda _config, _bus: object())
-
-    def create_vad(stage: _ConfiguredStage):
-        captured["vad"] = stage
-        return object()
-
-    def create_noise(stage: _ConfiguredStage):
-        captured["noise"] = stage
-        return object()
-
-    def create_echo(stage: _ConfiguredStage):
-        captured["echo"] = stage
-        return object()
-
-    monkeypatch.setattr(factory, "_create_vad", create_vad)
-    monkeypatch.setattr(factory, "_resolve_noise_reducer", create_noise)
-    monkeypatch.setattr(factory, "_resolve_echo_canceller", create_echo)
-
-    factory._resolve_audio_pipeline(config, bus)
+    build_stages(_ConfiguredStage(), bus)
 
     assert captured == {
-        "vad": _ConfiguredStage(event_bus=bus),
-        "noise": _ConfiguredStage(event_bus=bus),
-        "echo": _ConfiguredStage(event_bus=bus),
+        name: _ConfiguredStage(event_bus=bus) for name in (*names, "create_echo_canceller")
     }
 
+    captured.clear()
     live_stage = _DataclassLiveStage()
-    config.vad = live_stage
-    config.noise_reduction = live_stage
-    config.echo_cancellation = live_stage
+    providers = build_stages(live_stage, bus)
 
-    factory._resolve_audio_pipeline(config, bus)
-
-    assert captured["vad"] is live_stage
-    assert captured["noise"] is live_stage
-    assert captured["echo"] is live_stage
+    # The builder uses a provider the caller built, so it never makes another.
+    assert providers.vad is providers.noise_reducer is providers.echo_canceller is live_stage
+    assert set(captured) == {"create_stt", "create_tts"}
     assert live_stage.event_bus is None  # Session attaches it through set_event_bus.

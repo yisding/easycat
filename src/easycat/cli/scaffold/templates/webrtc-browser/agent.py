@@ -1,7 +1,8 @@
 """Browser voice agent built on the OpenAI Agents SDK over WebRTC."""
 
 from agents import Agent, function_tool
-from easycat import EasyConfig, run
+from easycat.config import EasyConfig
+from easycat.helpers import run
 
 from tools import connection_help
 

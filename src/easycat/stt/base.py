@@ -7,20 +7,20 @@ import logging
 import math
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
-from typing import TypeVar
+from typing import Any, TypeVar
 
 import httpx
 
-from easycat._audio_utils import pcm_to_wav as _pcm_to_wav
-from easycat._concurrency import shielded_cleanup
-from easycat.audio_format import AudioChunk, AudioFormat
-from easycat.events import STTEvent
-from easycat.runtime.scope import (
+from easycat._internal.concurrency import shielded_cleanup
+from easycat._internal.task_scope import (
     RuntimeMemberPolicy,
     RuntimeScope,
     RuntimeTaskAction,
     RuntimeTaskPolicy,
 )
+from easycat.audio.convert import pcm_to_wav
+from easycat.audio.format import AudioChunk, AudioFormat
+from easycat.events import STTEvent, WordTimestamp
 
 logger = logging.getLogger(__name__)
 
@@ -99,18 +99,10 @@ class STTBase:
     def __init__(
         self,
         *,
-        expected_sample_rate: int | None = None,
         allow_end_during_audio_send: bool = False,
     ) -> None:
-        # ``expected_sample_rate`` controls the strict-rate contract enforced
-        # by ``_validate_audio``. When set, ``send_audio`` rejects any chunk
-        # whose rate differs. When ``None`` (the convention used by all
-        # EasyCat-bundled streaming providers), the provider is responsible
-        # for resampling mismatched input to its own target rate in
-        # ``_on_audio`` so callers can swap providers without crashing.
         self._event_queue: asyncio.Queue[STTEvent | None] = asyncio.Queue()
         self._running = False
-        self._expected_sample_rate = expected_sample_rate
         self._allow_end_during_audio_send = allow_end_during_audio_send
         # Serialize queue replacement/closure with provider hooks. Batch providers
         # may emit events after awaiting a cap-triggered transcription in
@@ -625,25 +617,22 @@ class STTBase:
         """
         if not self._buffer or self._audio_format is None:
             return None
-        wav_data = _pcm_to_wav(bytes(self._buffer), self._audio_format)
+        wav_data = pcm_to_wav(bytes(self._buffer), self._audio_format)
         self._buffer.clear()
         return wav_data
 
     def _validate_audio(self, chunk: AudioChunk) -> None:
+        """Reject anything but PCM16. Any sample rate is fine.
+
+        Each provider resamples to its own target rate in ``_on_audio``, so
+        callers can swap providers without matching their input rate to them.
+        """
         if chunk.format.encoding != "pcm":
             raise ValueError(f"Expected PCM encoding, got '{chunk.format.encoding}'")
         if chunk.format.sample_width != 2:
             raise ValueError(f"Expected PCM16 (sample_width=2), got {chunk.format.sample_width}")
         if chunk.format.channels <= 0:
             raise ValueError(f"Expected positive channel count, got {chunk.format.channels}")
-        if (
-            self._expected_sample_rate is not None
-            and chunk.format.sample_rate != self._expected_sample_rate
-        ):
-            raise ValueError(
-                f"Expected sample rate {self._expected_sample_rate}, "
-                f"got {chunk.format.sample_rate}"
-            )
 
     def _prepare_audio(self, chunk: AudioChunk) -> AudioChunk:
         """Normalize a validated chunk before passing it to the provider hook."""
@@ -735,8 +724,34 @@ class STTBase:
         Unknown fields are ``"unknown"`` rather than omitted.
         """
         return {
-            "provider": "unknown",
+            "provider": type(self).__name__,
             "model": "unknown",
             "api_version": "unknown",
             "sdk_version": "unknown",
         }
+
+
+def word_timestamps_from_words(words: Any) -> list[WordTimestamp] | None:
+    """Read a provider's JSON word list, skipping entries without text or usable times."""
+    if not isinstance(words, list):
+        return None
+
+    timestamps: list[WordTimestamp] = []
+    for item in words:
+        if not isinstance(item, dict):
+            continue
+        word = item.get("word")
+        if not isinstance(word, str):
+            word = item.get("text")
+        start = item.get("start")
+        end = item.get("end")
+        if not isinstance(word, str) or start is None or end is None:
+            continue
+        try:
+            start_float = float(start)
+            end_float = float(end)
+        except (TypeError, ValueError):
+            continue
+        timestamps.append(WordTimestamp(word=word, start=start_float, end=end_float))
+
+    return timestamps or None

@@ -177,12 +177,11 @@ Now the last entry holds everything that was *written*. EasyCat calls one more m
 interruption, if the agent has it:
 
 ```python
-    def apply_interruption(self, delivered_text: str, mode) -> None:
+    def apply_interruption(self, delivered_text: str) -> None:
         self.history[-1]["content"] = delivered_text
 ```
 
-`delivered_text` is the estimate of what the caller heard. `mode` says how the reply was stopped, and you
-can ignore it here. With this method the last column of the
+`delivered_text` is the estimate of what the caller heard. With this method the last column of the
 table finally agrees with the one before it. `MyWorkflow` in [`main.py`](./main.py) also adds `...`
 at the end, so that the model can see it was cut off, and it checks that it changes the reply of
 *this* turn and not an older one.
@@ -385,8 +384,11 @@ def configure_runtime(
 nothing else. Let it replace the servers that an earlier session set, so that an empty list clears
 them. Never remove the ones that the bridge or its agent was built with.
 
-The method is optional, and for that reason it is not in the `ExternalAgentBridge` protocol: EasyCat
-checks bridges with `isinstance`, which would reject every bridge without it.
+A second method, `use_session_actions(self, actions)`, gets the `SessionActions` of the session, or
+`None`. `OpenAIAgentsBridge` hands them to its tools as `ctx.context`.
+
+Both methods are optional, and for that reason they are not in the `AgentBridge` protocol: EasyCat
+checks bridges with `isinstance`, which would reject every bridge without them.
 
 ## Try breaking it
 
@@ -471,8 +473,8 @@ Compared with chapter 13's `main.py`:
  Dependencies:
      uv sync --extra quickstart --group dev
 -    For deepgram-eleven: --extra deepgram --extra elevenlabs
--    For WebRTC: --extra webrtc
--    For Twilio: --extra telephony
+-    For WebRTC: --extra browser
+-    For Twilio: --extra twilio
 -    OPENAI_API_KEY (always)
 -    DEEPGRAM_API_KEY, ELEVENLABS_API_KEY (for the deepgram-eleven mix)
 -    TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN (for the twilio transport)
@@ -480,7 +482,7 @@ Compared with chapter 13's `main.py`:
      uv run easycat doctor
      uv run easycat doctor --env-file .env         # if keys live in .env
      uv run easycat doctor --env-file .env --json  # for parseable checks
-@@ -41,22 +22,33 @@
+@@ -41,18 +22,28 @@
 
  from __future__ import annotations
 
@@ -491,24 +493,19 @@ Compared with chapter 13's `main.py`:
  import time
 +from collections.abc import AsyncIterator
  from pathlib import Path
-+from typing import TYPE_CHECKING
-
- from easycat import (
-     EasyConfig,
-     LocalTransportConfig,
-+    MarkdownStripProcessor,
-     attach_runtime_feedback,
-     create_session,
-+    default_pronunciation_processors,
-     export_debug_bundle,
-     wait_for_shutdown_signal,
- )
 -
-+from easycat.cancel import CancelToken
-+from easycat.integrations.agents.base import AgentRecorder, CancellationMode
-+from easycat.llm_output_processing import LLMOutputProcessor
-+from easycat.session.actions import EndCallAction, SessionActions
++from typing import TYPE_CHECKING
 +
++from easycat.agents.base import AgentRecorder
+ from easycat.bundles import export_debug_bundle
++from easycat.cancel import CancelToken
+ from easycat.config import EasyConfig, create_session
+ from easycat.helpers import attach_runtime_feedback, wait_for_shutdown_signal
++from easycat.session.actions import EndCallAction, SessionActions
++from easycat.text import MarkdownStripProcessor, default_pronunciation_processors
++from easycat.text.processors import LLMOutputProcessor
+ from easycat.transports import LocalTransportConfig
+
 +if TYPE_CHECKING:
 +    from openai import AsyncOpenAI
 +
@@ -516,7 +513,7 @@ Compared with chapter 13's `main.py`:
  RUNS_DIR = Path(__file__).parent / "runs"
 
 
-@@ -76,108 +68,174 @@
+@@ -72,109 +63,174 @@
      )
 
 
@@ -548,17 +545,17 @@ Compared with chapter 13's `main.py`:
 -    if name == "local":
 -        return LocalTransportConfig()
 -    if name == "webrtc":
--        # Needs `uv sync --extra webrtc --group dev`. The transport starts a small web
+-        # Needs `uv sync --extra browser --group dev`. The transport starts a small web
 -        # server on 127.0.0.1:8080. It serves the demo page, and the page and this
 -        # process use it to agree on how to exchange audio.
--        from easycat import WebRTCTransportConfig
+-        from easycat.transports import WebRTCTransportConfig
 -
 -        return WebRTCTransportConfig()
 -    if name == "twilio":
--        # Needs `uv sync --extra telephony --group dev`. Twilio opens a WebSocket to this
+-        # Needs `uv sync --extra twilio --group dev`. Twilio opens a WebSocket to this
 -        # process for each call. `examples/twilio_app.py` shows the webhook that tells
 -        # Twilio where to connect.
--        from easycat.transports.twilio_media import TwilioTransportConfig
+-        from easycat.transports.twilio import TwilioTransportConfig
 -
 -        return TwilioTransportConfig()
 -    raise SystemExit(f"Unknown transport: {name}")
@@ -573,7 +570,8 @@ Compared with chapter 13's `main.py`:
 -    if not account_sid or not auth_token:
 -        raise SystemExit("Twilio actions need TWILIO_ACCOUNT_SID + TWILIO_AUTH_TOKEN.")
 -
--    from easycat import TelephonyConfig, TwilioSessionActionConfig
+-    from easycat import TelephonyConfig
+-    from easycat.telephony import TwilioSessionActionConfig
 -
 -    return TelephonyConfig(
 -        twilio_actions=TwilioSessionActionConfig(
@@ -663,9 +661,9 @@ Compared with chapter 13's `main.py`:
 +            if full:
 +                self._history.append({"role": "assistant", "content": full})
 +
-+    def apply_interruption(self, delivered_text: str, mode: CancellationMode) -> None:
++    def apply_interruption(self, delivered_text: str) -> None:
 +        """EasyCat calls this after a barge-in with the text the caller heard."""
-+        suffix = "..." if delivered_text and mode is CancellationMode.IMMEDIATE_STOP else ""
++        suffix = "..." if delivered_text else ""
 +        self.replace_last_assistant_text(f"{delivered_text}{suffix}")
 +
 +    def replace_last_assistant_text(self, text: str) -> None:

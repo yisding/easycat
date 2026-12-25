@@ -1,17 +1,16 @@
 """Pin a specific noise-reduction backend instead of auto-selection.
 
-``NoiseReducerConfig.backend`` accepts ``"krisp"``, ``"rnnoise"``, or
-``"auto"`` (default; tries Krisp → RNNoise → passthrough).
+``NoiseReducerConfig.backend`` accepts ``"rnnoise"``, or ``"auto"``
+(default; tries RNNoise, then passes audio through unchanged).
 
 Setup: export OPENAI_API_KEY=...;
        uv sync --extra quickstart --extra rnnoise --group dev
-       uv pip install krisp_audio  # required only for --backend krisp (commercial SDK)
        uv run easycat doctor
        uv run easycat doctor --env-file .env  # if keys live in .env
        uv run easycat doctor --env-file .env --json  # for parseable checks
 Run:   uv run python examples/noise_reduction_backends.py --backend rnnoise
        uv run --env-file .env python examples/noise_reduction_backends.py --backend rnnoise
-       # Other choices: --backend krisp or --backend auto
+       # The other choice: --backend auto
 """
 
 try:
@@ -23,20 +22,19 @@ except ImportError as exc:
         "uv sync --extra quickstart --extra rnnoise --group dev"
     ) from exc
 
-from easycat import EasyConfig, run
-from easycat.noise_reduction import (
+from easycat.audio.noise_reduction import (
     NoiseReducerBackend,
     NoiseReducerConfig,
     create_noise_reducer,
 )
+from easycat.config import EasyConfig
+from easycat.helpers import run
 
 
 def main(backend: NoiseReducerBackend) -> None:
     # Probe so you can see which class actually resolved before the session starts.
-    # Close the probe afterwards: Krisp/RNNoise reducers hold native
-    # resources (and Krisp may allow only one session at a time), so
-    # leaving the probe alive would change ``auto`` fallback behavior
-    # when ``run()`` builds its own reducer from the same config.
+    # Close the probe afterwards: the RNNoise reducer holds native resources,
+    # and ``run()`` builds its own reducer from the same config.
     probe = create_noise_reducer(NoiseReducerConfig(backend=backend))
     print(f"[noise_reduction_backends] requested={backend!r} built={type(probe).__name__}")
     close = getattr(probe, "close", None)
@@ -55,5 +53,5 @@ if __name__ == "__main__":
     import argparse
 
     parser = argparse.ArgumentParser()
-    parser.add_argument("--backend", default="auto", choices=["auto", "krisp", "rnnoise"])
+    parser.add_argument("--backend", default="auto", choices=["auto", "rnnoise"])
     main(parser.parse_args().backend)

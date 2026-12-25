@@ -1,4 +1,4 @@
-"""Tests for ``TTSScheduler`` extracted from Session in Phase 3."""
+"""Tests for ``TTSScheduler``."""
 
 from __future__ import annotations
 
@@ -8,28 +8,28 @@ from typing import Any
 
 import pytest
 
-from easycat._bounded_queue import BoundedAudioQueue
-from easycat._concurrency import RuntimeSupervisor
-from easycat._epoch import Epoch
-from easycat._turn_context import TurnContext
-from easycat.audio_format import PCM16_MONO_16K, AudioChunk
+from easycat._internal.concurrency import RuntimeSupervisor
+from easycat._internal.epoch import Epoch
+from easycat._internal.task_scope import RuntimeScope
+from easycat.audio.format import PCM16_MONO_16K, AudioChunk
+from easycat.audio.queue import BoundedAudioQueue
 from easycat.cancel import CancelToken
 from easycat.events import BotStartedSpeaking, EventBus, TTSAudio
-from easycat.llm_output_processing import LLMOutputProcessor
-from easycat.runtime import InMemoryRingBuffer
-from easycat.runtime.context import RunContext
-from easycat.runtime.scope import RuntimeScope
+from easycat.journal import InMemoryRingBuffer
 from easycat.session._audio_router import AudioRouter
 from easycat.session._journal_sink import SessionJournalSink
+from easycat.session._run_context import RunContext
+from easycat.session._stages.audio import AudioStage
+from easycat.session._stages.stt import STTStage
+from easycat.session._stages.transport import TransportStage
+from easycat.session._stages.tts import TTSStage
+from easycat.session._stages.vad import VADStage
 from easycat.session._tts_scheduler import TTSScheduler
+from easycat.session._turn_context import TurnContext
 from easycat.session.actions import SessionActions
-from easycat.stages.audio import AudioStage
-from easycat.stages.stt import STTStage
-from easycat.stages.transport import TransportStage
-from easycat.stages.tts import TTSStage
-from easycat.stages.vad import VADStage
+from easycat.session.turn_manager import TurnManager, TurnManagerState, TurnTakingConfig
+from easycat.text.processors import LLMOutputProcessor
 from easycat.tts.input import TTSInput, TTSInputPolicy
-from easycat.turn_manager import TurnManager, TurnManagerConfig, TurnManagerState
 from tests.session._wiring_helpers import make_wiring
 
 # ── Test doubles ─────────────────────────────────────────────
@@ -166,7 +166,6 @@ def _build_scheduler(
     journal_sink = SessionJournalSink(
         event_bus=bus,
         journal=journal,
-        artifact_store=None,
         session_id=session_id,
         current_turn_id=lambda turn_id=None: turn_id,
     )
@@ -180,14 +179,14 @@ def _build_scheduler(
     no_turn = TurnContext("no-turn", CancelToken())
 
     transport = _FakeTransport()
-    turn_manager = TurnManager(bus, config=TurnManagerConfig())
+    turn_manager = TurnManager(bus, config=TurnTakingConfig())
     turn_manager.bind_session(session_id)
 
-    audio_stage = AudioStage(_PassthroughNR(), echo_canceller=None, journal=journal)
-    vad_stage = VADStage(_NoopVAD(), journal=journal)
-    stt_stage = STTStage(_NoopSTT(), journal=journal)
-    transport_stage = TransportStage(transport, journal=journal)
-    tts_stage = TTSStage(tts, journal=journal)
+    audio_stage = AudioStage(_PassthroughNR(), echo_canceller=None)
+    vad_stage = VADStage(_NoopVAD())
+    stt_stage = STTStage(_NoopSTT())
+    transport_stage = TransportStage(transport)
+    tts_stage = TTSStage(tts)
 
     outbound_queue = BoundedAudioQueue(max_size=200, name="outbound")
     turn_identity: Epoch[TurnContext | None] = Epoch(None)
@@ -941,7 +940,7 @@ async def test_finalize_speaking_turn_rejects_same_state_activity_republication(
 
     finalizer = asyncio.create_task(scheduler.finalize_speaking_turn(turn))
     await drain_entered.wait()
-    turn_manager._state = TurnManagerState.BOT_SPEAKING
+    turn_manager._transition(TurnManagerState.BOT_SPEAKING, reason="test", observe=False)
     release_drain.set()
 
     assert await finalizer is False
@@ -983,16 +982,3 @@ async def test_finalize_speaking_turn_does_not_stop_successor_during_action_drai
     release_drain.set()
     assert await finalizer is False
     assert turn_manager.state.value == "bot_speaking"
-
-
-# ── Tests: synthesize_sentences stub ─────────────────────────
-
-
-@pytest.mark.asyncio
-async def test_synthesize_sentences_raises_not_implemented() -> None:
-    tts = _RecordingTTS()
-    scheduler, _ = _build_scheduler(tts=tts)
-    turn = TurnContext("turn-1", CancelToken())
-
-    with pytest.raises(NotImplementedError):
-        await scheduler._synthesize_sentences(payloads=None, cancel_token=None, turn=turn)

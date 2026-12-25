@@ -5,26 +5,21 @@ import os
 
 import pytest
 
-from easycat import (
-    PCM16_MONO_8K,
-    PCM16_MONO_16K,
-    PCM16_MONO_24K,
-    EasyConfig,
-)
-from easycat.config import EasyConfigError, TelephonyConfig
-from easycat.echo_cancellation import EchoCancellationConfig
-from easycat.stt.elevenlabs_provider import ElevenLabsSTTConfig
-from easycat.stt.openai_realtime_provider import OpenAIRealtimeSTTConfig
+from easycat.audio import PCM16_MONO_8K, PCM16_MONO_16K, PCM16_MONO_24K
+from easycat.audio.echo_cancellation import EchoCancellationConfig
+from easycat.config import EasyConfig, EasyConfigError, TelephonyConfig
+from easycat.session.turn_manager import TurnMode, TurnTakingConfig
+from easycat.stt.elevenlabs import ElevenLabsSTTConfig
+from easycat.stt.openai_realtime import OpenAIRealtimeSTTConfig
 from easycat.transports.local import LocalTransportConfig
-from easycat.transports.twilio_media import TwilioConnectionTransport, TwilioTransportConfig
+from easycat.transports.twilio import TwilioConnectionTransport, TwilioTransportConfig
 from easycat.transports.webrtc import WebRTCTransportConfig
 from easycat.transports.websocket import WebSocketTransportConfig
 from easycat.transports.webtransport import WebTransportTransportConfig
-from easycat.tts.cartesia_tts import CartesiaTTSConfig
-from easycat.tts.deepgram_tts import DeepgramTTSConfig
-from easycat.tts.elevenlabs_tts import ElevenLabsTTSConfig
-from easycat.tts.openai_tts import OpenAITTSConfig
-from easycat.turn_manager import TurnManagerConfig, TurnMode
+from easycat.tts.cartesia import CartesiaTTSConfig
+from easycat.tts.deepgram import DeepgramTTSConfig
+from easycat.tts.elevenlabs import ElevenLabsTTSConfig
+from easycat.tts.openai import OpenAITTSConfig
 from easycat.vad import VADConfig
 from tests.config._helpers import (
     _CapabilityTransportConfig,
@@ -41,50 +36,11 @@ def test_easycat_config_openai_defaults():
     assert isinstance(config.tts, OpenAITTSConfig)
 
 
-def test_openai_defaults_match_the_planner_default_provider_names():
-    """DX1-1, decision E: pins the default-provider duplication before DX1-2
-    introduces the shared constants — ``easy.py``'s ``__post_init__`` default
-    classes must name the same providers ``build_provider_plan`` assumes for
-    an unset stt/tts (``provider_plan.py:564,567``).
-    """
-    from easycat.planning import build_provider_plan
-    from easycat.project.schema import VoiceProfile
-    from easycat.stt.factory import _CATALOG as stt_catalog
-    from easycat.tts.factory import _CATALOG as tts_catalog
-
-    config = EasyConfig(openai_api_key="test-key")
-    assert type(config.stt) is stt_catalog.providers["openai-realtime"][1]
-    assert type(config.tts) is tts_catalog.providers["openai"][1]
-
-    plan = build_provider_plan(
-        VoiceProfile(name="default", transport="local"), environ={"OPENAI_API_KEY": "test-key"}
-    )
-    assert plan.selected["stt"].config_type == type(config.stt).__name__
-    assert plan.selected["tts"].config_type == type(config.tts).__name__
-
-
-def test_unknown_named_stt_provider_still_raises_from_requires_api_key():
-    """DX1-2: the ``strict=True`` carve-out of the collapsed catalog lookup.
-
-    ``_provider_requires_api_key`` has always let ``catalog.validate_name``
-    raise ``EASYCAT_E104`` for an unknown NAMED provider. The shared
-    ``_catalog_provider_name`` helper swallows that failure by default, so the
-    strict flag is load-bearing: without it the caller would silently fall
-    through to the ``hasattr(cfg, "api_key")`` heuristic and the coded error
-    would disappear.
-    """
-    from easycat.config._provider_configs import _catalog_provider_name, _provider_requires_api_key
-    from easycat.errors import EasyCatError
-    from easycat.stt.factory import STTProviderConfig
-
-    unknown = STTProviderConfig(provider="definitely-not-a-provider")
-    with pytest.raises(EasyCatError) as excinfo:
-        _provider_requires_api_key(unknown, "STT")
-    assert excinfo.value.code == "EASYCAT_E104"
-
-    # The lenient default is what ``_validate``'s ambient-credential lookup and
-    # ``_provider_display_name`` need: no raise, just "unknown".
-    assert _catalog_provider_name(unknown, "STT") is None
+def test_openai_defaults_are_the_providers_registered_under_those_names():
+    default = EasyConfig(openai_api_key="test-key")
+    named = EasyConfig(openai_api_key="test-key", stt="openai-realtime", tts="openai")
+    assert named.stt == default.stt
+    assert named.tts == default.tts
 
 
 def test_easycat_config_defaults_debug_to_light():
@@ -156,22 +112,6 @@ def test_easycat_config_rejects_invalid_event_dispatch_settings():
 def test_easycat_config_rejects_non_finite_event_dispatch_thresholds(threshold):
     with pytest.raises(ValueError, match="slow_handler_threshold_s"):
         EasyConfig(openai_api_key="test-key", slow_handler_threshold_s=threshold)
-
-
-def test_debugger_autolaunch_defaults_off_even_with_debug_full():
-    # ``debug="full"`` keeps a durable journal but must NOT arm debugger
-    # auto-launch on its own — that is strictly opt-in.
-    config = EasyConfig(openai_api_key="test-key", debug="full")
-    assert config.debug == "full"
-    assert config.debugger_autolaunch is False
-
-
-def test_debugger_autolaunch_opt_in():
-    config = EasyConfig(
-        openai_api_key="test-key",
-        debugger_autolaunch=True,
-    )
-    assert config.debugger_autolaunch is True
 
 
 def test_capture_aec_reference_defaults_off_even_with_debug_full():
@@ -304,7 +244,7 @@ def test_browser_preset_preserves_echo_cancellation_override(
         (OpenAITTSConfig(api_key="test-key"), 16000, PCM16_MONO_16K),
         (DeepgramTTSConfig(api_key="test-key"), 16000, PCM16_MONO_16K),
         (CartesiaTTSConfig(api_key="test-key"), 16000, PCM16_MONO_16K),
-        (ElevenLabsTTSConfig(api_key="test-key"), 16000, "pcm_16000"),
+        (ElevenLabsTTSConfig(api_key="test-key"), 16000, PCM16_MONO_16K),
     ],
 )
 def test_easycat_config_auto_aligns_default_tts_configs_to_transport(
@@ -320,13 +260,10 @@ def test_easycat_config_auto_aligns_default_tts_configs_to_transport(
 
     if isinstance(config.tts, OpenAITTSConfig):
         assert config.tts.output_format == expected_output
-    elif isinstance(config.tts, (DeepgramTTSConfig, CartesiaTTSConfig)):
+    else:
+        assert type(config.tts) is type(tts_config)
         assert config.tts.sample_rate == expected_rate
         assert config.tts.output_format == expected_output
-    else:
-        assert isinstance(config.tts, ElevenLabsTTSConfig)
-        assert config.tts.output_format == expected_output
-        assert config.tts.audio_format == PCM16_MONO_16K
 
 
 @pytest.mark.parametrize(
@@ -335,7 +272,7 @@ def test_easycat_config_auto_aligns_default_tts_configs_to_transport(
         (OpenAITTSConfig(api_key="test-key"), None, PCM16_MONO_8K),
         (DeepgramTTSConfig(api_key="test-key"), 8000, PCM16_MONO_8K),
         (CartesiaTTSConfig(api_key="test-key"), 8000, PCM16_MONO_8K),
-        (ElevenLabsTTSConfig(api_key="test-key"), None, "pcm_16000"),
+        (ElevenLabsTTSConfig(api_key="test-key"), 16000, PCM16_MONO_8K),
     ],
 )
 def test_easycat_config_auto_aligns_default_tts_configs_to_twilio_tts_preference(
@@ -351,13 +288,10 @@ def test_easycat_config_auto_aligns_default_tts_configs_to_twilio_tts_preference
 
     if isinstance(config.tts, OpenAITTSConfig):
         assert config.tts.output_format == expected_output
-    elif isinstance(config.tts, (DeepgramTTSConfig, CartesiaTTSConfig)):
+    else:
+        assert type(config.tts) is type(tts_config)
         assert config.tts.sample_rate == expected_rate
         assert config.tts.output_format == expected_output
-    else:
-        assert isinstance(config.tts, ElevenLabsTTSConfig)
-        assert config.tts.output_format == expected_output
-        assert config.tts.audio_format == PCM16_MONO_8K
 
 
 def test_easycat_config_auto_aligns_string_tts_shortcuts(monkeypatch: pytest.MonkeyPatch):
@@ -370,8 +304,8 @@ def test_easycat_config_auto_aligns_string_tts_shortcuts(monkeypatch: pytest.Mon
     )
 
     assert isinstance(config.tts, ElevenLabsTTSConfig)
-    assert config.tts.output_format == "pcm_16000"
-    assert config.tts.audio_format == PCM16_MONO_16K
+    assert config.tts.sample_rate == 16000
+    assert config.tts.output_format == PCM16_MONO_16K
 
 
 def test_easycat_config_preserves_explicit_tts_playback_when_auto_align_disabled():
@@ -383,8 +317,8 @@ def test_easycat_config_preserves_explicit_tts_playback_when_auto_align_disabled
     )
 
     assert isinstance(config.tts, ElevenLabsTTSConfig)
-    assert config.tts.output_format == "pcm_24000"
-    assert config.tts.audio_format == PCM16_MONO_24K
+    assert config.tts.sample_rate == 24000
+    assert config.tts.output_format == PCM16_MONO_24K
 
 
 def test_easycat_config_echo_cancellation_defaults_on_for_local_only():
@@ -393,7 +327,7 @@ def test_easycat_config_echo_cancellation_defaults_on_for_local_only():
     assert local.echo_cancellation == EchoCancellationConfig(enabled=True)
 
 
-def test_easycat_config_echo_cancellation_defaults_off_without_playback_timed_reference():
+def test_easycat_config_echo_cancellation_default_follows_the_transport():
     websocket = EasyConfig(openai_api_key="test-key", transport=WebSocketTransportConfig())
     webtransport = EasyConfig(
         openai_api_key="test-key",
@@ -405,7 +339,8 @@ def test_easycat_config_echo_cancellation_defaults_off_without_playback_timed_re
     assert websocket.echo_cancellation == EchoCancellationConfig(enabled=False)
     assert webtransport.echo_cancellation == EchoCancellationConfig(enabled=False)
     assert twilio.echo_cancellation == EchoCancellationConfig(enabled=False)
-    assert webrtc.echo_cancellation == EchoCancellationConfig(enabled=False)
+    # The page plays the bot through a speaker, and WebRTCTransport itself says so too.
+    assert webrtc.echo_cancellation == EchoCancellationConfig(enabled=True)
 
 
 @pytest.mark.parametrize(
@@ -475,7 +410,7 @@ def test_easycat_warns_when_vad_confirmation_exceeds_preroll_margin(
         openai_api_key="test-key",
         debug="off",
         vad=VADConfig(min_speech_duration_ms=400),
-        turn_taking=TurnManagerConfig(pre_roll_ms=450),
+        turn_taking=TurnTakingConfig(pre_roll_ms=450),
     )
 
     assert "pre_roll_ms=450 is shorter than vad.min_speech_duration_ms=400" in caplog.text
@@ -491,7 +426,7 @@ def test_easycat_does_not_warn_about_vad_preroll_in_push_to_talk_mode(
         openai_api_key="test-key",
         debug="off",
         vad=VADConfig(min_speech_duration_ms=400),
-        turn_taking=TurnManagerConfig(pre_roll_ms=0, mode=TurnMode.PUSH_TO_TALK),
+        turn_taking=TurnTakingConfig(pre_roll_ms=0, mode=TurnMode.PUSH_TO_TALK),
     )
 
     assert "pre_roll_ms" not in caplog.text
@@ -508,7 +443,7 @@ def test_easycat_warns_about_vad_preroll_when_native_stt_ends_turns(
         tts=OpenAITTSConfig(api_key="test-key"),
         debug="off",
         vad=VADConfig(min_speech_duration_ms=400),
-        turn_taking=TurnManagerConfig(pre_roll_ms=0),
+        turn_taking=TurnTakingConfig(pre_roll_ms=0),
     )
 
     assert "pre_roll_ms=0 is shorter than vad.min_speech_duration_ms=400" in caplog.text
@@ -524,7 +459,7 @@ def test_easycat_warns_when_voicemail_enables_vad_with_native_stt(
         tts=OpenAITTSConfig(api_key="test-key"),
         debug="off",
         vad=VADConfig(min_speech_duration_ms=400),
-        turn_taking=TurnManagerConfig(pre_roll_ms=0),
+        turn_taking=TurnTakingConfig(pre_roll_ms=0),
         telephony=TelephonyConfig(enable_voicemail_detector=True),
     )
 

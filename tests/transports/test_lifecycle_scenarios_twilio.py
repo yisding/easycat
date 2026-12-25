@@ -10,9 +10,14 @@ from typing import Any, ClassVar
 
 import pytest
 
-from easycat.audio_format import PCM16_MONO_16K, AudioChunk
+from easycat.audio.format import PCM16_MONO_16K, AudioChunk
 from easycat.events import EventBus, TransportDegraded
-from easycat.testing._transport_lifecycle import (
+from easycat.transports.twilio import (
+    TwilioConnectionTransport,
+    TwilioTransportConfig,
+    pcm16_to_mulaw,
+)
+from tests._lifecycle.transports import (
     ConnectLeadershipObservation,
     DegradedEmissionObservation,
     DisconnectDuringConnectObservation,
@@ -24,11 +29,6 @@ from easycat.testing._transport_lifecycle import (
     QueueOverflowObservation,
     StartupRollbackObservation,
     TransportLifecycleScenarioSuite,
-)
-from easycat.transports.twilio_media import (
-    TwilioConnectionTransport,
-    TwilioTransportConfig,
-    pcm16_to_mulaw,
 )
 
 

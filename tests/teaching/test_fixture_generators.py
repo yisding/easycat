@@ -5,9 +5,9 @@ import sys
 import zipfile
 from pathlib import Path
 
-from easycat.debug.bundle import FORMAT_VERSION
-from easycat.debug.testing import load_bundle
-from easycat.runtime.record_contracts import BUILTIN_JOURNAL_RECORD_CONTRACTS
+from easycat.bundles.bundle import FORMAT_VERSION
+from easycat.journal.record_contracts import BUILTIN_JOURNAL_RECORD_CONTRACTS
+from easycat.testing.turns import load_bundle
 from tests.teaching import _script_runner as script_runner
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -69,19 +69,6 @@ def test_chapter_12_generator_can_write_an_isolated_chapter_root(tmp_path: Path)
         assert list(load_bundle(path).records()) == list(load_bundle(checked_in).records()), path
     for labels in ("ground_truth.csv", "bundles/golden/ground_truth.csv"):
         assert (output_root / labels).read_bytes() == (chapter / labels).read_bytes()
-
-
-def test_fixture_generator_docs_use_ignored_output_roots() -> None:
-    for slug in ("11-journal", "12-evals-and-latency"):
-        chapter = TEACHING / slug
-        readme = (chapter / "README.md").read_text(encoding="utf-8")
-        script = (chapter / "generate_bundles.py").read_text(encoding="utf-8")
-        normalized_readme = " ".join(readme.split())
-        output_root = f"--output-root .easycat/teaching/{slug}"
-
-        assert output_root in readme
-        assert output_root in script
-        assert "omit `--output-root`" in normalized_readme
 
 
 def test_checked_in_teaching_bundles_use_the_current_export_shape() -> None:

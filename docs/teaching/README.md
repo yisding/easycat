@@ -111,7 +111,7 @@ transcripts and audio.
 - From chapter 2 on, use `uv sync --extra quickstart --group dev`. It brings microphone and speaker
   access, the OpenAI providers and Agents SDK, the VAD runtime and echo cancellation. Chapters 3 to 10
   add `--extra deepgram`, and chapter 10 also `--extra rnnoise`. Chapter 13's optional
-  provider and transport mixes add `--extra elevenlabs`, `--extra webrtc` or `--extra telephony`.
+  provider and transport mixes add `--extra elevenlabs`, `--extra browser` or `--extra twilio`.
   `uv sync` removes extras you leave out, so name all the ones you still want.
 - API keys, set as environment variables:
   - `OPENAI_API_KEY`: speech to text, agent and voice.
@@ -163,16 +163,8 @@ by accident, and a full run leaves the checkout unchanged.
 The chapters are part of the test suite. After editing one:
 
 ```bash
-uv run easycat validate quick
-uv run easycat validate quick --json
-uv run easycat validate report .easycat/validation/latest.json
-uv run easycat validate report .easycat/validation/latest.json --json
+uv run pytest tests/teaching
 ```
 
-`uv run easycat docs` lists every documentation page. `uv run easycat docs --audience learners` keeps
-only the learning ones, and `uv run easycat docs --audience learners --json` prints that list for
-scripts.
-
-Coding agent? Use the root [AGENTS.md](../../AGENTS.md) for repository coding rules,
-[llms.txt](../../llms.txt) for machine-readable docs route discovery, and
+Coding agent? Use the root [AGENTS.md](../../AGENTS.md) for repository coding rules and
 `uv run easycat explain json-schema` for the JSON output format.

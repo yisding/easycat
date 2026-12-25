@@ -17,7 +17,7 @@ from easycat.debugger._aec import (
     detect_self_echo,
     frame_rms_series,
 )
-from easycat.runtime.records import AEC_REFERENCE_FRAME_NAME
+from easycat.journal.records import AEC_REFERENCE_FRAME_NAME
 
 from ._server_helpers import _SAFE_HEADERS
 
@@ -298,12 +298,12 @@ async def _aec_bundle(tmp_path):
     """
     from collections.abc import AsyncIterator
 
-    from easycat.noise_reduction import PassthroughNoiseReducer
-    from easycat.runtime import InMemoryRingBuffer
-    from easycat.runtime.artifacts import InMemoryArtifactStore
+    from easycat.audio.noise_reduction import PassthroughNoiseReducer
+    from easycat.journal import InMemoryRingBuffer
+    from easycat.journal.artifacts import InMemoryArtifactStore
     from easycat.session._session import Session
-    from easycat.session._types import SessionConfig
-    from easycat.turn_manager import TurnManagerConfig
+    from easycat.session._types import SessionParts
+    from easycat.session.turn_manager import TurnTakingConfig
 
     from ._server_helpers import (
         _DistinctiveTTS,
@@ -334,7 +334,7 @@ async def _aec_bundle(tmp_path):
     artifact_store = InMemoryArtifactStore()
     journal = InMemoryRingBuffer(capacity=2048, artifact_store=artifact_store)
     session = Session(
-        SessionConfig(
+        SessionParts(
             transport=_DeliveringTransport([_silent_chunk(), _silent_chunk()]),
             vad=_FakeVAD(),
             stt=_FakeSTT(),
@@ -343,9 +343,8 @@ async def _aec_bundle(tmp_path):
             noise_reducer=PassthroughNoiseReducer(),
             echo_canceller=_PassthroughAEC(),
             enable_noise_reduction=False,
-            enable_echo_cancellation=True,
             capture_aec_reference=True,
-            turn_manager_config=TurnManagerConfig(end_of_turn_silence_ms=1),
+            turn_taking=TurnTakingConfig(end_of_turn_silence_ms=1),
             journal=journal,
             artifact_store=artifact_store,
             session_id="aec-diag-test",
@@ -358,7 +357,7 @@ async def _aec_bundle(tmp_path):
 
 
 async def test_api_aec_reports_has_reference_true_for_aec_bundle(tmp_path):
-    from easycat.debug.bundle import RunBundle
+    from easycat.bundles.bundle import RunBundle
     from easycat.debugger.server import _bundle_source, _make_app
 
     bundle_path = await _aec_bundle(tmp_path)
@@ -402,13 +401,6 @@ async def test_api_aec_reports_has_reference_false_without_aec(tmp_path):
         assert resp.status == 200
         body = await resp.json()
         assert body["has_reference"] is False
-
-
-async def test_api_aec_is_listed_in_server_docstring():
-    from easycat.debugger import server as _server
-
-    assert "/api/aec/<turn>" in (_server.__doc__ or "")
-    assert "vad-whatif" in (_server.__doc__ or "")
 
 
 async def test_api_aec_vad_whatif_returns_false_trigger_delta(tmp_path):
@@ -534,7 +526,7 @@ def test_collect_audio_frames_stitches_reference_track():
 async def test_api_audio_reference_track_fetchable_when_reference_frames_exist(tmp_path):
     """The reference waveform/concat is fetchable on an AEC bundle whose journal
     carries ``aec_reference_frame`` records, and 404s on a bundle without them."""
-    from easycat.debug.bundle import RunBundle
+    from easycat.bundles.bundle import RunBundle
     from easycat.debugger.server import _bundle_source, _make_app
 
     bundle_path = await _aec_bundle(tmp_path)
@@ -682,7 +674,8 @@ def _flat_journal_bundle(tmp_path, rows, blobs):
     import json
     import sqlite3
 
-    from easycat.debug.bundle import RunBundle
+    from easycat.bundles.bundle import RunBundle
+    from easycat.journal.codec import _SQLITE_SCHEMA
 
     artifacts = tmp_path / "artifacts"
     refs = {}
@@ -693,14 +686,11 @@ def _flat_journal_bundle(tmp_path, rows, blobs):
         refs[key] = digest
     db = tmp_path / "journal.sqlite"
     conn = sqlite3.connect(db)
-    conn.execute(
-        "CREATE TABLE journal (sequence INTEGER, session_id TEXT, kind TEXT, name TEXT, "
-        "wall_ns INTEGER, mono_ns INTEGER, turn_id TEXT, data TEXT, error_type TEXT, "
-        "error_msg TEXT, input_ref TEXT, output_ref TEXT, tags TEXT)"
-    )
+    conn.executescript(_SQLITE_SCHEMA)
     for seq, name, mono_ns, data, output_key in rows:
         conn.execute(
-            "INSERT INTO journal VALUES (?,'s','event',?,?,?,'t1',?,NULL,NULL,NULL,?,NULL)",
+            "INSERT INTO journal (sequence, session_id, kind, name, wall_ns, mono_ns, turn_id, "
+            "data, output_ref) VALUES (?,'s','event',?,?,?,'t1',?,?)",
             (seq, name, mono_ns, mono_ns, json.dumps(data), refs.get(output_key)),
         )
     conn.commit()
@@ -808,8 +798,8 @@ def test_align_tracks_orders_flat_records_by_top_level_mono_ns():
 
 
 def test_record_mono_ns_reads_both_shapes_and_rejects_bools():
-    from easycat.debug import _turn_timeline
-    from easycat.debug._turn_timeline import record_mono_ns
+    from easycat.bundles import turn_timeline as _turn_timeline
+    from easycat.bundles.turn_timeline import record_mono_ns
 
     assert "record_mono_ns" in _turn_timeline.__all__
     assert record_mono_ns({"timing": {"mono_ns": 7}}) == 7
@@ -881,14 +871,6 @@ def _run_swimlane(records, *, wall_ms, width=1000):
         timeout=30,
     )
     return json.loads(proc.stdout)
-
-
-def test_aec_js_swimlane_does_not_read_timing_only():
-    """The swimlane must not use the old ``timing``-only timestamp lookup."""
-    text = _AEC_JS.read_text(encoding="utf-8")
-    assert "(r.timing && r.timing.mono_ns) || 0" not in text
-    assert "ns: _aecRecordMonoNs(r)" in text
-    assert "function _aecRecordMonoNs" in text
 
 
 async def test_aec_js_swimlane_spans_flat_sqlite_records(tmp_path):

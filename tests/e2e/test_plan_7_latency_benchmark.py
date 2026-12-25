@@ -71,26 +71,26 @@ widening the histogram:
   than baseline (> 800 ms), since a given fixture may not trigger
   early termination.
 
-All thresholds are overridable via env vars (see ``_SLO_*`` module
-constants) so slow hardware or known regressions can loosen them
-without editing the test.
+- P95 of the LLM, TTS and interruption-cutoff stages stays inside
+  ``_STAGE_P95_BUDGETS_MS`` in every condition.
+
+The ``_SLO_*`` thresholds are overridable via env vars so slow
+hardware or known regressions can loosen them without editing the test.
 
 Run with the usual ``OPENAI_API_KEY`` env var:
 
-    OPENAI_API_KEY=... uv run pytest tests/e2e/test_plan_7_latency_benchmark.py -s -v
+    OPENAI_API_KEY=... uv run pytest tests/e2e/test_plan_7_latency_benchmark.py -m latency -s -v
 """
 
 from __future__ import annotations
 
 import asyncio
-import json
 import math
 import os
 import pathlib
 import statistics
 import time
-import uuid
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from typing import Any
 
 import pytest
@@ -103,14 +103,7 @@ from easycat.events import (
     VADStartSpeaking,
     VADStopSpeaking,
 )
-from easycat.validation.latency import (
-    LatencySample,
-    LatencyStageDurations,
-    ReliabilitySample,
-    ReliabilitySignals,
-    append_reliability_sample,
-    classify_latency_failure,
-)
+from tests.e2e._samples import append_sample, p95_over_budget
 
 pytestmark = [
     pytest.mark.asyncio,
@@ -366,15 +359,12 @@ def _build_session_with_flags(
     from openai.types.shared import Reasoning
 
     import easycat.config as config_module
-    from easycat import (
-        EasyConfig,
-        ElevenLabsSTTConfig,
-        ElevenLabsTTSConfig,
-        OpenAIRealtimeSTTConfig,
-        OpenAITTSConfig,
-    )
+    from easycat.config import EasyConfig
     from easycat.smart_turn import SmartTurnConfig
-    from easycat.tts.elevenlabs_tts import ElevenLabsStreamMode
+    from easycat.stt.elevenlabs import ElevenLabsSTTConfig
+    from easycat.stt.openai_realtime import OpenAIRealtimeSTTConfig
+    from easycat.tts.elevenlabs import ElevenLabsTTSConfig
+    from easycat.tts.openai import OpenAITTSConfig
 
     api_key = os.environ["OPENAI_API_KEY"]
     llm_model = os.environ.get("EASYCAT_BENCHMARK_LLM_MODEL", "gpt-5.4")
@@ -390,7 +380,7 @@ def _build_session_with_flags(
         elevenlabs_api_key = os.environ.get("ELEVENLABS_API_KEY")
         if not elevenlabs_api_key:
             pytest.skip("ELEVENLABS_API_KEY required for ElevenLabs latency benchmark")
-        stt_config = ElevenLabsSTTConfig(api_key=elevenlabs_api_key, mode="realtime")
+        stt_config = ElevenLabsSTTConfig(api_key=elevenlabs_api_key)
     else:
         raise ValueError(f"Unsupported STT provider for benchmark: {stt_provider!r}")
 
@@ -409,17 +399,17 @@ def _build_session_with_flags(
         elevenlabs_api_key = os.environ.get("ELEVENLABS_API_KEY")
         if not elevenlabs_api_key:
             pytest.skip("ELEVENLABS_API_KEY required for ElevenLabs latency benchmark")
-        elevenlabs_model = os.environ.get("EASYCAT_BENCHMARK_TTS_MODEL", "eleven_v3").strip()
+        elevenlabs_model = os.environ.get(
+            "EASYCAT_BENCHMARK_TTS_MODEL", "eleven_flash_v2_5"
+        ).strip()
         tts_kwargs = {
             "api_key": elevenlabs_api_key,
-            "voice_id": tts_voice_id,
-            "model_id": elevenlabs_model,
-            "stream_mode": ElevenLabsStreamMode.HTTP,
-            "output_format": "pcm_24000",
+            "voice": tts_voice_id,
+            "model": elevenlabs_model,
         }
         if transport_fmt is not None:
-            tts_kwargs["output_format"] = f"pcm_{transport_fmt.sample_rate}"
-            tts_kwargs["audio_format"] = transport_fmt
+            tts_kwargs["sample_rate"] = transport_fmt.sample_rate
+            tts_kwargs["output_format"] = transport_fmt
         tts_config = ElevenLabsTTSConfig(**tts_kwargs)
     else:
         raise ValueError(f"Unsupported TTS provider for benchmark: {tts_provider!r}")
@@ -495,12 +485,12 @@ async def _measure_one_turn(
             enable_smart_turn=enable_smart_turn,
             stt_provider=stt_provider,
         )
-        session.subscribe_event(VADStartSpeaking, probe.on_vad_start)
-        session.subscribe_event(VADStopSpeaking, probe.on_vad_stop)
-        session.subscribe_event(STTFinal, probe.on_stt_final)
-        session.subscribe_event(AgentRequestStarted, probe.on_agent_request_started)
-        session.subscribe_event(AgentDelta, probe.on_agent_delta)
-        session.subscribe_event(TTSAudio, probe.on_tts_audio)
+        session.on(VADStartSpeaking, probe.on_vad_start)
+        session.on(VADStopSpeaking, probe.on_vad_stop)
+        session.on(STTFinal, probe.on_stt_final)
+        session.on(AgentRequestStarted, probe.on_agent_request_started)
+        session.on(AgentDelta, probe.on_agent_delta)
+        session.on(TTSAudio, probe.on_tts_audio)
         return session
 
     handle = await ws_server_factory(builder)
@@ -781,6 +771,14 @@ _SLO_NR_OVERHEAD_MS = _slo("EASYCAT_BENCHMARK_SLO_NR_OVERHEAD_MS", 500.0)
 _SLO_AEC_OVERHEAD_MS = _slo("EASYCAT_BENCHMARK_SLO_AEC_OVERHEAD_MS", 500.0)
 _SLO_SMART_TURN_SLOWDOWN_MS = _slo("EASYCAT_BENCHMARK_SLO_SMART_TURN_SLOWDOWN_MS", 800.0)
 
+# P95 budget (ms) for each stage that has one, checked for every condition. They
+# tolerate provider jitter and catch a stage that got several times slower.
+_STAGE_P95_BUDGETS_MS = {
+    "llm_ttft_ms": 2500.0,
+    "tts_ttfb_ms": 1500.0,
+    "interruption_cutoff_ms": 400.0,
+}
+
 
 def _format_ms(value: float | None) -> str:
     if value is None:
@@ -800,110 +798,24 @@ def _append_latency_sample(
     breakdown: StageBreakdown | None,
     failure: Exception | None = None,
 ) -> None:
-    samples_path = os.environ.get("EASYCAT_LATENCY_SAMPLES_PATH")
-    if not samples_path:
-        return
-
-    path = pathlib.Path(samples_path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    if path.exists():
-        try:
-            payload = json.loads(path.read_text())
-        except json.JSONDecodeError:
-            payload = []
-    else:
-        payload = []
-    if not isinstance(payload, list):
-        payload = []
-
-    sample_id = f"{condition_id.lower()}-{uuid.uuid4().hex[:12]}"
-    sample = LatencySample(
-        sample_id=sample_id,
-        condition_id=condition_id,
+    append_sample(
+        condition_id,
         warmup=warmup,
-        timestamp_source="time.monotonic",
-        provider={
-            "stt": stt_provider,
-            "tts": os.environ.get("EASYCAT_BENCHMARK_TTS_PROVIDER", "openai").strip().lower(),
-            "agent": "openai",
-        },
-        model={
-            "llm": os.environ.get("EASYCAT_BENCHMARK_LLM_MODEL", "gpt-5.4").strip(),
-            "tts": os.environ.get("EASYCAT_BENCHMARK_TTS_MODEL", "gpt-4o-mini-tts").strip(),
-        },
-        transport={"kind": "websocket"},
-        debug={
-            "journal": debug,
-            "noise_reduction": str(enable_noise_reduction).lower(),
-            "echo_cancellation": str(enable_echo_cancellation).lower(),
-            "smart_turn": str(enable_smart_turn).lower(),
-        },
-        stages=_latency_stage_durations(breakdown),
-        missing_stage_reason=_missing_stage_reason(breakdown, failure),
-        failure_class=classify_latency_failure(str(failure)) if failure is not None else None,
-    )
-    payload.append(sample.to_dict())
-    path.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n")
-
-    reliability_samples_path = os.environ.get("EASYCAT_RELIABILITY_SAMPLES_PATH")
-    if reliability_samples_path:
-        append_reliability_sample(
-            reliability_samples_path,
-            ReliabilitySample(
-                sample_id=sample_id,
-                condition_id=condition_id,
-                mode="latency",
-                informational=True,
-                eligible=False,
-                signals=ReliabilitySignals(
-                    unavailable_reason="runtime_saturation_signals_unavailable"
-                ),
-            ),
-        )
-
-
-def _latency_stage_durations(breakdown: StageBreakdown | None) -> LatencyStageDurations:
-    if breakdown is None:
-        return LatencyStageDurations()
-    return LatencyStageDurations(
-        detection_ms=breakdown.detection,
-        stt_ms=breakdown.stt,
-        stt_finalize_close_ms=breakdown.stt_finalize_close,
-        agent_request_start_ms=breakdown.agent_request_start,
-        llm_ttft_ms=breakdown.llm_ttft,
-        tts_ttfb_ms=breakdown.tts_ttfb,
-        transport_ms=breakdown.transport,
-        interruption_cutoff_ms=breakdown.interruption_cutoff,
-        total_ms=breakdown.total,
+        journal=debug,
+        noise_reduction=enable_noise_reduction,
+        echo_cancellation=enable_echo_cancellation,
+        smart_turn=enable_smart_turn,
+        stt=stt_provider,
+        tts=os.environ.get("EASYCAT_BENCHMARK_TTS_PROVIDER", "openai").strip().lower(),
+        tts_model=os.environ.get("EASYCAT_BENCHMARK_TTS_MODEL", "gpt-4o-mini-tts").strip(),
+        llm_model=os.environ.get("EASYCAT_BENCHMARK_LLM_MODEL", "gpt-5.4").strip(),
+        stages_ms=asdict(breakdown) if breakdown is not None else None,
+        failure=type(failure).__name__ if failure is not None else None,
     )
 
 
-def _missing_stage_reason(
-    breakdown: StageBreakdown | None,
-    failure: Exception | None,
-) -> str | None:
-    if failure is not None:
-        return str(failure)
-    if breakdown is None:
-        return "sample_missing"
-    missing = [
-        name
-        for name, value in (
-            ("detection", breakdown.detection),
-            ("stt", breakdown.stt),
-            ("stt_finalize_close", breakdown.stt_finalize_close),
-            ("agent_request_start", breakdown.agent_request_start),
-            ("llm_ttft", breakdown.llm_ttft),
-            ("tts_ttfb", breakdown.tts_ttfb),
-            ("transport", breakdown.transport),
-            ("interruption_cutoff", breakdown.interruption_cutoff),
-            ("total", breakdown.total),
-        )
-        if value is None
-    ]
-    return ",".join(missing) if missing else None
-
-
+# Up to 28 live turns, about 3-5 minutes in all.
+@pytest.mark.timeout(900)
 async def test_latency_benchmark_by_pipeline_flags(
     voice_fixtures: dict[str, pathlib.Path],
     ws_server_factory,
@@ -1059,6 +971,12 @@ async def test_latency_benchmark_by_pipeline_flags(
     # stage that got worse, not just the first.
     by_id = {r.name.split(":", 1)[0]: r for r in results if r.samples_ms}
     slo_violations: list[str] = []
+
+    for r in any_ran:
+        slo_violations.extend(
+            f"{r.name} {violation}"
+            for violation in p95_over_budget(asdict(r), _STAGE_P95_BUDGETS_MS)
+        )
 
     if "B" in by_id:
         baseline = by_id["B"]

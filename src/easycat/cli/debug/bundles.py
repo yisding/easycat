@@ -28,9 +28,8 @@ output; it is not a separate bundle file format.
     responses until the full redaction-policy layer lands.
 
 ``replay <path>``
-    Walk a debug bundle or SQLite journal through ``RunBundle.replay``
-    with safe defaults, including artifact fidelity and denied tool
-    side effects.
+    Read a debug bundle or SQLite journal back in order through
+    ``RunBundle.replay`` and count its records. Runs nothing.
 """
 
 from __future__ import annotations
@@ -44,6 +43,10 @@ import typer
 from rich.markup import escape
 from rich.table import Table
 
+from easycat.bundles.annotations import load_annotations
+from easycat.bundles.bundle import (
+    discover_bundles_with_status,
+)
 from easycat.cli._errors import cli_command
 from easycat.cli._output import (
     emit_command_error,
@@ -66,12 +69,6 @@ from easycat.cli.debug.grep import journal_grep
 from easycat.cli.debug.latency import latency_command
 from easycat.cli.debug.promote import promote_turn
 from easycat.cli.debug.replay import replay_bundle
-from easycat.debug._issues import build_issues
-from easycat.debug.annotations import load_annotations
-from easycat.debug.bundle import (
-    RunBundle,
-    discover_bundles_with_status,
-)
 
 bundles_app = typer.Typer(
     name="bundles",
@@ -164,7 +161,7 @@ def list_bundles(
         scan_target = str(path) if path is not None else ".easycat"
         stderr_console.print(f"No bundles found under [cyan]{escape(scan_target)}[/].")
         stderr_console.print(
-            "[dim]Use [cyan]EasyConfig(record_to=...)[/], "
+            "[dim]Use [cyan]VoiceApp(..., record_to=...)[/], "
             "[cyan]create_text_session(record_to=...)[/], or "
             "[cyan]session.export_debug_bundle()[/] to capture one.[/]"
         )
@@ -202,11 +199,6 @@ def list_bundles(
             status_fmt,
         )
     _print_wide(table, render_width)
-
-
-def _build_issue_summary(bundle: RunBundle) -> dict[str, Any]:
-    """Compute the severity-ranked issue rollup for *bundle*."""
-    return build_issues(list(bundle.records()), artifact_resolver=bundle.artifact_blobs.get)
 
 
 def _add_journal_rows(table: Table, summary: Mapping[str, Any]) -> None:
@@ -268,12 +260,6 @@ def _show_bundle_summary(bundle_path: Path, *, json_output: bool, issues: bool =
             table.add_row("failing_turn_id", escape(str(failing_turn_id)))
     _add_annotations_row(table, summary["annotations"])
     table.add_row("artifacts", str(summary["artifact_count"]))
-    entry_points = summary["replay_entry_points"]
-    if isinstance(entry_points, list) and entry_points:
-        rendered = escape(", ".join(str(ep["checkpoint_id"]) for ep in entry_points))
-        table.add_row("replay_entry_points", rendered)
-    else:
-        table.add_row("replay_entry_points", "0")
     providers = summary["provider_versions"]
     if isinstance(providers, dict) and providers:
         pv = escape(", ".join(f"{k}={v}" for k, v in sorted(providers.items())))
@@ -528,7 +514,10 @@ journal_app.command(
 
 journal_app.command(
     name="promote",
-    help="Promote one turn into a replayable, self-contained regression bundle.",
+    help=(
+        "Copy one turn into its own bundle and print a test that checks that recording. "
+        "Does not run your agent."
+    ),
 )(promote_turn)
 
 

@@ -21,8 +21,10 @@ except ImportError as exc:
         "uv add 'easycat[quickstart]'. In this repo, run: uv sync --extra quickstart --group dev"
     ) from exc
 
-from easycat import EasyConfig, SessionActions, run
-from easycat.integrations.agents.openai_agents import OpenAIAgentsBridge
+from easycat import SessionActions
+from easycat.agents.openai_agents import OpenAIAgentsBridge
+from easycat.config import EasyConfig
+from easycat.helpers import run
 
 actions = SessionActions()
 

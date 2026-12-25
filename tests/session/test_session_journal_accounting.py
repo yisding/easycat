@@ -7,17 +7,17 @@ import zipfile
 
 import pytest
 
-from easycat._bounded_queue import DropPolicy
-from easycat._turn_context import TurnContext
+from easycat.audio.queue import DropPolicy
 from easycat.cancel import CancelToken
 from easycat.events import (
     VADStopSpeaking,
 )
-from easycat.runtime import InMemoryRingBuffer, SqliteJournal
-from easycat.runtime.artifacts import FilesystemArtifactStore, InMemoryArtifactStore
-from easycat.runtime.records import JournalRecordKind
+from easycat.journal import InMemoryRingBuffer, SqliteJournal
+from easycat.journal.artifacts import FilesystemArtifactStore, InMemoryArtifactStore
+from easycat.journal.records import JournalRecordKind
 from easycat.session._session import Session
-from easycat.turn_manager import TurnManagerConfig, TurnManagerState
+from easycat.session._turn_context import TurnContext
+from easycat.session.turn_manager import TurnManagerState, TurnTakingConfig
 from tests.session._session_core_helpers import (
     FakeTransport,
     MarkerTTS,
@@ -279,7 +279,7 @@ async def test_pause_commit_journals_segment_commit_and_final():
         _full_config(
             stt=stt,
             journal=journal,
-            turn_manager_config=TurnManagerConfig(
+            turn_taking=TurnTakingConfig(
                 end_of_turn_silence_ms=1000,
                 stt_segment_silence_ms=1,
             ),
@@ -288,7 +288,7 @@ async def test_pause_commit_journals_segment_commit_and_final():
     session._turn = TurnContext("turn-segment-journal", CancelToken())
     session._turn.stt_has_uncommitted_audio = True
     session._stt_committer.mark_active()
-    session._turn_manager._state = TurnManagerState.USER_PAUSED
+    session._turn_manager._transition(TurnManagerState.USER_PAUSED, reason="test", observe=False)
     session._stt_committer.start_event_loop(session._turn)
 
     try:
@@ -329,7 +329,7 @@ async def test_force_stop_cancels_runtime_scoped_stt_pause_commit() -> None:
     session = Session(
         _full_config(
             journal=journal,
-            turn_manager_config=TurnManagerConfig(
+            turn_taking=TurnTakingConfig(
                 end_of_turn_silence_ms=1000,
                 stt_segment_silence_ms=1000,
             ),
@@ -339,7 +339,7 @@ async def test_force_stop_cancels_runtime_scoped_stt_pause_commit() -> None:
     session._turn = TurnContext("turn-runtime-scope", CancelToken())
     session._turn.stt_has_uncommitted_audio = True
     session._stt_committer.mark_active()
-    session._turn_manager._state = TurnManagerState.USER_PAUSED
+    session._turn_manager._transition(TurnManagerState.USER_PAUSED, reason="test", observe=False)
 
     session._stt_committer.schedule(VADStopSpeaking(), turn=session._turn)
     task = session._stt_committer._pause_commit_task
@@ -363,7 +363,7 @@ async def test_stop_cancels_runtime_scoped_stt_pause_commit() -> None:
     session = Session(
         _full_config(
             journal=journal,
-            turn_manager_config=TurnManagerConfig(
+            turn_taking=TurnTakingConfig(
                 end_of_turn_silence_ms=1000,
                 stt_segment_silence_ms=1000,
             ),
@@ -373,7 +373,7 @@ async def test_stop_cancels_runtime_scoped_stt_pause_commit() -> None:
     session._turn = TurnContext("turn-runtime-scope", CancelToken())
     session._turn.stt_has_uncommitted_audio = True
     session._stt_committer.mark_active()
-    session._turn_manager._state = TurnManagerState.USER_PAUSED
+    session._turn_manager._transition(TurnManagerState.USER_PAUSED, reason="test", observe=False)
 
     session._stt_committer.schedule(VADStopSpeaking(), turn=session._turn)
     task = session._stt_committer._pause_commit_task

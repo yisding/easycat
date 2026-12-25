@@ -21,18 +21,13 @@ from dataclasses import dataclass, field
 
 import websockets
 
-from easycat import (
-    AudioIn,
-    EasyConfig,
-    SessionActions,
-    VADStartSpeaking,
-    VADStopSpeaking,
-    create_session,
-)
-from easycat.stubs import ScriptedSTT, ScriptedTTS, ScriptedVAD
+from easycat import SessionActions
+from easycat.config import EasyConfig, create_session
+from easycat.events import AudioIn, VADStartSpeaking, VADStopSpeaking
+from easycat.session.turn_manager import TurnTakingConfig
 from easycat.telephony import TwilioSessionActionConfig, TwilioSessionActionExecutor
+from easycat.testing.scripted import ScriptedSTT, ScriptedTTS, ScriptedVAD
 from easycat.transports import TwilioConnectionTransport, TwilioTransportConfig
-from easycat.turn_manager import TurnManagerConfig
 
 FRAME_S = 0.02
 FRAMES = {"answer": 250, "goodbye": 150}  # five seconds and three seconds of speech
@@ -127,7 +122,7 @@ async def answer_the_phone(socket, scene: str, speed: int | None, twilio: Twilio
             stt=ScriptedSTT("hello"),
             tts=Voice(FRAMES[scene], speed),
             vad=Ears(),
-            turn_taking=TurnManagerConfig(end_of_turn_silence_ms=1),
+            turn_taking=TurnTakingConfig(end_of_turn_silence_ms=1),
             session_actions=actions,
             action_executors=[
                 TwilioSessionActionExecutor(TwilioSessionActionConfig(client=twilio))
@@ -139,13 +134,8 @@ async def answer_the_phone(socket, scene: str, speed: int | None, twilio: Twilio
     def note_frame(event: AudioIn) -> None:
         twilio.frame_inside_easycat = max(twilio.frame_inside_easycat, len(event.chunk.data))
 
-    session.subscribe_event(AudioIn, note_frame)
-    async with session:  # until the caller or the bot hangs up
-        endings = [
-            asyncio.create_task(socket.wait_closed()),
-            asyncio.create_task(session.wait_closed()),
-        ]
-        await asyncio.wait(endings, return_when=asyncio.FIRST_COMPLETED)
+    session.on(AudioIn, note_frame)
+    await session.run()  # until the caller or the bot hangs up
 
 
 def media_message() -> str:

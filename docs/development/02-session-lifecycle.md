@@ -12,12 +12,12 @@ EasyCat has two intentionally different configuration levels:
 ```mermaid
 flowchart LR
     USER["EasyConfig\nstrings + typed configs + policies"]
-    VALIDATE["validation + normalization"]
-    RESOLVE["config/_factory.py\nresolve providers and resources"]
-    LOW["SessionConfig\nlive instances"]
+    RESOLVE["session/_resolve.py\nmake every choice, build nothing"]
+    BUILD["session/_build.py\nconstruct, or roll back"]
+    LOW["SessionParts\nlive instances"]
     SESSION["Session\nunstarted"]
 
-    USER --> VALIDATE --> RESOLVE --> LOW --> SESSION
+    USER --> RESOLVE --> BUILD --> LOW --> SESSION
 ```
 
 [`EasyConfig`](../../src/easycat/config/easy.py) is an application-facing
@@ -26,19 +26,27 @@ dataclass, or a live provider. Its defaults can depend on transport and
 provider capabilities: it resolves shortcut strings before computing
 smart-turn and audio-alignment defaults.
 
-[`SessionConfig`](../../src/easycat/session/_types.py) is the low-level runtime
-input. Its provider fields contain constructed instances. Direct callers use
-it only when they need every raw field; most advanced callers should prefer
+[`SessionParts`](../../src/easycat/session/_types.py) is the private runtime
+input. Its provider fields contain constructed instances. Callers who own their
+providers reach every one of its fields through
 `Session.from_providers(...)`.
 
-[`create_session`](../../src/easycat/config/_factory.py) is the funnel between
-the two. It:
+[`create_session`](../../src/easycat/config/easy.py) is the funnel between
+the two, in two steps.
+
+[`resolve`](../../src/easycat/session/_resolve.py) decides. It checks the settings
+and makes every choice they leave open: the providers and their keys, who ends a
+turn, echo cancellation for this transport. It constructs nothing and changes
+nothing. A value that is wrong everywhere raises, and what this machine lacks comes
+back as a list of problems, such as a missing key.
+
+[`build`](../../src/easycat/session/_build.py) constructs. It:
 
 1. allocates the stable session id;
 2. constructs journal and artifact resources when debugging is enabled;
-3. resolves and validates providers, transport, turn manager, agent bridge,
-   and telephony helpers;
-4. builds a `SessionConfig` and `Session`;
+3. constructs the providers, transport, turn manager, agent bridge, and telephony
+   helpers that were chosen;
+4. builds a `SessionParts` and `Session`;
 5. wires outbound call identity and optional debugger/emergency-export hooks;
 6. rolls back owned resources if construction fails; and
 7. returns an unstarted session.
@@ -46,19 +54,19 @@ the two. It:
 That last point is important. Callers may subscribe events or attach other
 pre-start behavior before any live audio resource opens.
 
-## 2.2 Constructor Versus Builder
+## 2.2 Constructor Versus Components
 
-The `Session` constructor establishes primitive ownership. The builder
+The `Session` constructor establishes primitive ownership. `build_components`
 constructs the dependency graph:
 
 ```mermaid
 flowchart TD
     INIT["Session.__init__"]
     PRIM["providers, agent, EventBus,\nTurnManager, journal, RuntimeScope"]
-    BUILD["build_session(session, cfg)"]
+    BUILD["build_components(session, cfg)"]
     CTX["RunContext + no-turn TurnContext"]
     STAGES["7 stages"]
-    COLLAB["AudioRouter\nSTTCommitter\nTTSScheduler\nCancelOrchestrator\nTurnRunner\nGreetingController"]
+    COLLAB["AudioRouter\nSTTCommitter\nTTSScheduler\nTurnRunner\nGreetingController"]
     SUBS["EventBus subscriptions\nTurnManager bindings"]
     BUNDLE["SessionComponents"]
 
@@ -75,8 +83,8 @@ flowchart TD
 ```
 
 Read [`session/_session.py`](../../src/easycat/session/_session.py) until the
-single `build_session(self, cfg)` call, then move to
-[`session/_builder.py`](../../src/easycat/session/_builder.py). The builder is
+single `build_components(self, cfg)` call, then move to
+[`session/_components.py`](../../src/easycat/session/_components.py). It is
 the authoritative construction-order map. It returns a frozen
 `SessionComponents` bundle, which `Session._unpack()` assigns to its historical
 private field names.
@@ -89,8 +97,7 @@ The main collaborators have narrow responsibilities:
 | [`STTCommitter`](../../src/easycat/session/_stt_committer.py) | STT event consumption, segment commits, stream teardown | stream start and pre-roll priming (TurnRunner), or when a user turn semantically ends |
 | [`TTSScheduler`](../../src/easycat/session/_tts_scheduler.py) | TTS payload preparation, synthesis scheduling, TTS cancellation | agent stream grammar |
 | [`TurnRunner`](../../src/easycat/session/_turn_runner.py) | turn-start STT stream priming plus transcript-to-agent-to-TTS orchestration for voice and text turns; interruption history application on cancelled-turn unwind | raw transport receive loop |
-| [`CancelOrchestrator`](../../src/easycat/session/_cancel_orchestrator.py) | control-signal propagation; interruption policy settings and journaling | deciding that speech is a barge-in |
-| [`GreetingController`](../../src/easycat/session/_greeting.py) | one first-answer greeting task | general agent turns |
+| [`GreetingController`](../../src/easycat/session/_greeting.py) | the one greeting, at the start or when a call is answered | general agent turns |
 | [`SessionJournalSink`](../../src/easycat/session/_journal_sink.py) | event-to-record projection | application reaction to events |
 
 If new behavior spans several collaborators, first ask whether it is a new
@@ -114,14 +121,12 @@ flowchart LR
     ROUTER["AudioRouter"]
     COMMIT["STTCommitter"]
     SCHED["TTSScheduler"]
-    CANCEL["CancelOrchestrator"]
     RUNNER["TurnRunner"]
 
     SESSION --> WIRING
     WIRING --> ROUTER
     WIRING --> COMMIT
     WIRING --> SCHED
-    WIRING --> CANCEL
     WIRING --> RUNNER
 ```
 
@@ -131,14 +136,14 @@ later without observing a construction-time `None`. `_SessionTurnHandle` in
 the same module narrows turn-pointer access for the runner.
 
 When a collaborator needs one more piece of session state, extend the wiring
-context deliberately. Avoid a fresh anonymous lambda pile in the builder and
+context deliberately. Avoid a fresh anonymous lambda pile in `build_components` and
 avoid importing `Session` at runtime from a lower layer.
 
 ## 2.4 Session and Turn State
 
 Session-wide state includes providers, event bus, journal, helper list,
 runtime scope, and lifecycle flags. Turn-specific mutable state belongs in
-[`TurnContext`](../../src/easycat/_turn_context.py):
+[`TurnContext`](../../src/easycat/session/_turn_context.py):
 
 - turn id and monotonically increasing generation;
 - the turn's `CancelToken`;
@@ -155,16 +160,16 @@ sequenceDiagram
     participant T2 as TurnContext generation N+1
 
     TM->>S: TurnStarted(turn_id)
-    S->>T1: begin_turn()
+    S->>T1: _begin_turn()
     Note over T1: STT futures and playback accounting live here
     TM->>S: new turn after pause or barge-in
-    S->>T2: begin_turn()
+    S->>T2: _begin_turn()
     Note over T1: stale callbacks retain old generation
     Note over T2: successor state cannot be mutated by T1 callbacks
 ```
 
 The generation protects against stale callbacks, but only if code checks or
-retains the correct context. Never fetch `session.current_turn` after an
+retains the correct context. Never fetch `session._turn` after an
 unbounded await and assume it is the same turn that started the operation.
 Capture the `TurnContext` or generation before awaiting.
 
@@ -195,7 +200,6 @@ sequenceDiagram
     S->>T: connect()
     S->>W: warm transport
     S->>S: create fresh outbound queue
-    S->>S: start health checkers
     S->>R: start outbound drain
     S->>R: start ingress
     S->>X: start heartbeat
@@ -210,7 +214,7 @@ connection-created resources.
 
 If any step raises or startup is cancelled, `_finish_interrupted_start()`
 shields an independently owned rollback task until it releases ingress,
-outbound, health checks, helpers, and the transport. Startup cancellation is
+outbound, helpers, and the transport. Startup cancellation is
 not permission to leak partially opened resources.
 
 Read the ordering tests in
@@ -221,7 +225,7 @@ and the broader lifecycle scenarios in
 ## 2.6 Background Task Ownership
 
 Async code is not owned merely because a variable once referenced its task.
-[`RuntimeScope`](../../src/easycat/runtime/scope.py) retains named tasks until
+[`RuntimeScope`](../../src/easycat/_internal/task_scope.py) retains named tasks until
 they are drained, supports group cancellation, and can write scheduled and
 terminal journal records. It owns runtime work such as:
 
@@ -244,12 +248,9 @@ task cancellation. Each member declares graceful and force policies with a
 named cohort, optional token signal, `finish` or `cancel` task action, and
 optional grace/hard budgets. Those budgets are not literals scattered through
 the call sites: every teardown deadline is a named constant in
-[`teardown_budgets.py`](../../src/easycat/teardown_budgets.py), and
-`tests/ratchets/teardown-budget-manifest.json` requires each discovered
-timeout site to carry one reviewed classification — so adding a new bounded
-wait is a deliberate, reviewed act rather than a number someone typed. (Those
-are *teardown* budgets; the per-stage STT/agent/TTS deadlines are a different
-thing, in §4.4.) Teardown synchronously signals every member in a
+[`_internal/teardown_budgets.py`](../../src/easycat/_internal/teardown_budgets.py), so all of them
+can be read and compared in one place. (Those are *teardown* budgets; the
+per-stage STT/agent/TTS deadlines are a different thing, in §4.4.) Teardown synchronously signals every member in a
 cohort before awaiting any sibling, then drains cohorts in an explicit phase
 order. A hard deadline parks owned work in the shared survivor registry; the
 scope reports `closed_with_survivors` until that work settles. Closing a scope
@@ -294,7 +295,7 @@ concurrency.
 
 - `stop(force=False)` lets the reply in progress and confirmed application
   prompt work finish, each within a bound from
-  [`teardown_budgets.py`](../../src/easycat/teardown_budgets.py), then drains
+  [`_internal/teardown_budgets.py`](../../src/easycat/_internal/teardown_budgets.py), then drains
   and closes the pipeline. The session counts as running until the reply has
   finished, because the outbound drain exits on the first empty queue after
   that.
@@ -313,7 +314,7 @@ flowchart TD
     GATE["refuse new turns\n(graceful: finish the reply)\nmark not running"]
     TURN["finish/cancel prompt, text, preemptive, and turn work"]
     PIPE["stop ingress and STT/TTS work"]
-    HELP["stop health checks and helpers"]
+    HELP["stop helpers"]
     OUT["close outbound queue,\nstop outbound drain and heartbeat"]
     TRANS["disconnect transport"]
     TM["shutdown TurnManager"]
@@ -364,7 +365,7 @@ pins that behavior.
 
 ## 2.9 Text Sessions
 
-[`create_text_session`](../../src/easycat/config/_factory.py) builds the same
+[`create_text_session`](../../src/easycat/config/easy.py) builds the same
 agent stage, runner, event bus, and journal concepts with no-op audio
 providers and `runtime_mode="text_session"`. It supports `send_text()` and
 rejects `start()`.
@@ -383,7 +384,7 @@ should share it.
   construction, then start/use/stop on the owning loop.
 - **Sharing live instances:** a provider or stateful bridge usually belongs to
   one session.
-- **Closing only the transport:** the agent, provider clients, health checkers,
+- **Closing only the transport:** the agent, provider clients, helpers,
   journal, artifact store, and scoped tasks still need teardown.
 - **Cancelling the waiter, not the work:** shielding or retaining an owned task
   is necessary when caller cancellation must not interrupt cleanup.

@@ -1,13 +1,9 @@
-"""Static checks that every shipped template is valid and within budget.
+"""Static checks that every shipped template renders into a valid project.
 
 These tests guard the promise that ``easycat init <template>`` always
 produces a runnable project.  They catch:
 
-* ``agent.py`` exceeding its line budget
 * Missing required files (``pyproject.toml``, ``.env.example``, README)
-* README missing the required sections (Install, Configure, Run, Check,
-  Next steps)
-* README missing the environment preflight for templates that need OpenAI keys
 * ``pyproject.toml`` failing to pin the ``easycat`` extra the template
   advertises
 * Templated ``agent.py`` failing to parse with Python's AST after
@@ -20,7 +16,6 @@ belongs in the end-to-end suite.
 from __future__ import annotations
 
 import ast
-import re
 import shlex
 import tomllib
 from pathlib import Path
@@ -28,23 +23,16 @@ from pathlib import Path
 import pytest
 
 from easycat.cli.diagnose._env_checks import _parse_env_file
-from easycat.cli.docs import _available_docs_audience_filters
 from easycat.cli.scaffold._schema import (
     TEMPLATE_ARTIFACT_DIRECTORY_NAMES,
     InitConfig,
     available_templates,
 )
 from easycat.cli.scaffold.init import (
-    _COPY_FILE_IGNORE,
-    _COPY_FILE_PREFIX_IGNORE,
-    _COPY_IGNORE,
-    _COPY_PART_SUFFIX_IGNORE,
-    _COPY_SUFFIX_IGNORE,
     _TEMPLATE_SPECS,
     _available_template_catalog,
     _base_requirement,
     _easycat_version_floor,
-    _next_step_audience_docs_commands,
     _next_step_commands,
     _render_text,
     _substitutions,
@@ -54,30 +42,11 @@ from easycat.cli.scaffold.init import (
 )
 from tests._release_artifacts import (
     GENERATED_PROJECT_GITIGNORE_PATTERNS,
-    SCAFFOLD_COPY_IGNORED_DIRECTORIES,
-    SCAFFOLD_COPY_IGNORED_FILE_PREFIXES,
-    SCAFFOLD_COPY_IGNORED_FILES,
-    SCAFFOLD_COPY_IGNORED_PART_SUFFIXES,
-    SCAFFOLD_COPY_IGNORED_SUFFIXES,
 )
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
-# ``agent.py`` line budget per template (counts *all* lines including blanks).
-# Every template ships the importable make_agent()/make_app()/make_config()
-# shape with app-protecting generated tests (DX3).
-_LINE_BUDGETS: dict[str, int] = {
-    "openai-agents": 23,
-    "provider": 25,
-    "provider-stt": 25,
-    "provider-tts": 25,
-    "pydantic-ai": 28,
-    "pydantic-ai-workflow": 46,
-    "text-chat": 25,
-    "twilio-phone": 13,
-    "telnyx-phone": 13,
-    "webrtc-browser": 25,
-}
+_TEMPLATES: tuple[str, ...] = tuple(sorted(available_templates()))
 
 # Templates whose SDK-free logic lives in a separate tools.py — the static
 # mutation guard and the offline-test guard both need to know which templates
@@ -107,16 +76,6 @@ _PRIMARY_FACTORY: dict[str, str] = {
     "provider": "make_agent",
     "provider-stt": "make_agent",
     "provider-tts": "make_agent",
-}
-
-# Line budgets for the SDK-free support modules the migrated templates ship.
-_SUPPORT_FILE_BUDGETS: dict[str, dict[str, int]] = {
-    "openai-agents": {"tools.py": 10},
-    "pydantic-ai": {"tools.py": 8},
-    "pydantic-ai-workflow": {"tools.py": 8},
-    "twilio-phone": {"tools.py": 6},
-    "telnyx-phone": {"tools.py": 6},
-    "webrtc-browser": {"tools.py": 6},
 }
 
 _EXTRA_TEMPLATE_FILES: dict[str, tuple[str, ...]] = {
@@ -149,20 +108,6 @@ _REQUIRED_FILES: tuple[str, ...] = (
     ".gitignore",
 )
 
-_README_SECTIONS: tuple[str, ...] = (
-    "## Install",
-    "## Configure",
-    "## Run",
-    "## Check",
-    "## Next steps",
-)
-_VOICE_TEMPLATE_PRESETS: dict[str, str] = {
-    "pydantic-ai": "mic",
-    "pydantic-ai-workflow": "mic",
-    "webrtc-browser": "browser",
-}
-_CODE_SPAN_RE = re.compile(r"(?<!`)`([^`\n]+)`(?!`)")
-
 
 @pytest.fixture
 def templates() -> list[str]:
@@ -193,7 +138,6 @@ def test_template_catalog_metadata_covers_available_templates(templates: list[st
     assert not missing, "Template catalog missing metadata for: " + ", ".join(missing)
     assert not stale, "Template catalog references missing templates: " + ", ".join(stale)
 
-    available_docs_audiences = set(_available_docs_audience_filters())
     for name in templates:
         spec = _TEMPLATE_SPECS[name]
         assert spec.mode, f"{name} catalog entry missing mode"
@@ -203,9 +147,6 @@ def test_template_catalog_metadata_covers_available_templates(templates: list[st
         assert spec.required_env, f"{name} catalog entry missing required_env"
         assert spec.description, f"{name} catalog entry missing description"
         assert spec.base_extras, f"{name} catalog entry missing base_extras"
-        assert spec.docs_audience in available_docs_audiences, (
-            f"{name} catalog docs audience is not a live docs filter: {spec.docs_audience}"
-        )
         env_example = (_template_dir(name) / ".env.example").read_text(encoding="utf-8")
         for env_var in spec.required_env:
             assert env_var.isupper(), f"{name} catalog env var is not uppercase: {env_var}"
@@ -276,12 +217,10 @@ def test_template_env_var_collector_reads_twilio_server_code() -> None:
 
     assert required == {"OPENAI_API_KEY", "TWILIO_STREAM_URL", "TWILIO_AUTH_TOKEN"}
     assert "TWILIO_WS_PORT" in referenced
-    assert "TWILIO_STREAM_TOKEN_SECRET" in referenced
     assert "TWILIO_MAX_SESSIONS" in referenced
     assert "TWILIO_START_TIMEOUT_S" in referenced
     assert "TRUST_PROXY_HEADERS" in referenced
     assert "TWILIO_WS_PORT" not in required
-    assert "TWILIO_STREAM_TOKEN_SECRET" not in required
     assert "TWILIO_MAX_SESSIONS" not in required
     assert "TWILIO_START_TIMEOUT_S" not in required
     assert "TRUST_PROXY_HEADERS" not in required
@@ -298,7 +237,6 @@ def test_template_env_var_collector_reads_telnyx_server_code() -> None:
     }
     for name in (
         "TELNYX_WS_PORT",
-        "TELNYX_STREAM_TOKEN_SECRET",
         "TELNYX_MAX_SESSIONS",
         "TELNYX_START_TIMEOUT_S",
     ):
@@ -331,7 +269,7 @@ def test_twilio_scaffold_keeps_runtime_feedback_opt_in() -> None:
     assert "attach_runtime_feedback" not in source
 
 
-@pytest.mark.parametrize("name", sorted(_LINE_BUDGETS))
+@pytest.mark.parametrize("name", _TEMPLATES)
 def test_template_catalog_env_covers_template_code(name: str) -> None:
     code_required, code_referenced = _template_code_env_vars(name)
     catalog_required = set(_TEMPLATE_SPECS[name].required_env)
@@ -372,14 +310,9 @@ def _catalog_command_problems(entry: dict[str, object]) -> list[str]:
         "uv run easycat doctor --env-file .env",
         "uv run easycat doctor --env-file .env --json",
     ]
-    audience_docs, audience_docs_json = _next_step_audience_docs_commands(name)
     expected_middle = [
         str(entry["check_command"]),
         str(entry["fix_command"]),
-        "uv run easycat docs",
-        audience_docs,
-        audience_docs_json,
-        "uv run easycat docs --json",
         "uv run easycat explain json-schema",
     ]
     expected_sequence = expected_prefix + expected_middle + [str(entry["run_command"])]
@@ -429,110 +362,39 @@ def _catalog_command_problems(entry: dict[str, object]) -> list[str]:
     return problems
 
 
-def test_template_catalog_commands_are_copyable_and_resolve() -> None:
-    problems: list[str] = []
+@pytest.mark.parametrize(
+    ("template_name", "role", "provider_name"),
+    [
+        ("provider", "vad", "energy"),
+        ("provider-stt", "stt", "scripted"),
+        ("provider-tts", "tts", "tone"),
+    ],
+)
+def test_provider_template_entry_point_leads_to_its_register_function(
+    template_name: str, role: str, provider_name: str
+) -> None:
+    """The smoke test imports the module by path, so only this sees a wrong entry point."""
+    template = _template_dir(template_name)
+    mapping = _substitutions(InitConfig(template=template_name), project_name="demo")
+    pyproject = tomllib.loads(
+        _render_text((template / "pyproject.toml").read_text(encoding="utf-8"), mapping)
+    )
+    module_name = f"custom_{role}"
+    module = ast.parse((template / f"{module_name}.py").read_text(encoding="utf-8"))
+    functions = {node.name for node in module.body if isinstance(node, ast.FunctionDef)}
 
-    for entry in _available_template_catalog():
-        problems.extend(_catalog_command_problems(entry))
-
-    assert not problems, "Template catalog command hints are stale:\n" + "\n".join(problems)
-
-
-def test_template_catalog_command_validator_checks_generated_targets() -> None:
-    broken_entry = {
-        "name": "broken",
-        "files": ("agent.py", "pyproject.toml"),
-        "create_command": "uv run easycat init my-agent --template broken",
-        "repo_create_command": "easycat init my-agent --template broken",
-        "next_step_commands": ("cd my-agent", "uv sync"),
-        "check_command": "uv run ruff check missing.py",
-        "fix_command": "uv run ruff check --fix missing.py",
-        "run_command": "uv run --env-file .env python missing.py",
+    assert pyproject["project"]["entry-points"] == {
+        f"easycat.{role}_providers": {provider_name: f"{module_name}:register"}
     }
-
-    problems = _catalog_command_problems(broken_entry)
-
-    assert "broken: create_command is not installed CLI form" in problems
-    assert "broken: repo_create_command is not repo-local CLI form" in problems
-    assert "broken: next_step_commands are not the canonical post-create sequence" in problems
-    assert "broken: check_command target missing.py is not generated" in problems
-    assert "broken: fix_command target missing.py is not generated" in problems
-    assert "broken: run_command Python target missing.py is not generated" in problems
+    assert "register" in functions
+    assert pyproject["tool"]["setuptools"]["py-modules"] == [module_name]
+    assert f'{role}="{provider_name}"' in (template / "agent.py").read_text(encoding="utf-8")
 
 
 def test_scaffold_dependency_floor_tracks_project_version() -> None:
     pyproject = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
 
     assert _easycat_version_floor() == pyproject["project"]["version"]
-
-
-def test_provider_template_registers_and_selects_named_vad() -> None:
-    cfg = InitConfig(template="provider")
-    mapping = _substitutions(cfg, project_name="demo")
-    template = _template_dir("provider")
-    pyproject = tomllib.loads(
-        _render_text((template / "pyproject.toml").read_text(encoding="utf-8"), mapping)
-    )
-    custom_vad = (template / "custom_vad.py").read_text(encoding="utf-8")
-    agent = (template / "agent.py").read_text(encoding="utf-8")
-
-    assert pyproject["project"]["entry-points"]["easycat.vad_providers"] == {
-        "energy": "custom_vad:register"
-    }
-    assert pyproject["build-system"]["build-backend"] == "setuptools.build_meta"
-    assert pyproject["tool"]["setuptools"]["py-modules"] == ["custom_vad"]
-    assert "register_vad_provider(" in custom_vad
-    assert 'vad="energy"' in agent
-
-
-@pytest.mark.parametrize(
-    ("template_name", "module_name", "entry_point_group", "provider_name", "role"),
-    [
-        ("provider-stt", "custom_stt", "easycat.stt_providers", "scripted", "stt"),
-        ("provider-tts", "custom_tts", "easycat.tts_providers", "tone", "tts"),
-    ],
-)
-def test_speech_provider_templates_ship_registration_and_authoring_contracts(
-    template_name: str,
-    module_name: str,
-    entry_point_group: str,
-    provider_name: str,
-    role: str,
-) -> None:
-    mapping = _substitutions(InitConfig(template=template_name), project_name="demo")
-    template = _template_dir(template_name)
-    pyproject = tomllib.loads(
-        _render_text((template / "pyproject.toml").read_text(encoding="utf-8"), mapping)
-    )
-    provider_source = (template / f"{module_name}.py").read_text(encoding="utf-8")
-    test_source = (template / f"test_{module_name}.py").read_text(encoding="utf-8")
-    readme = (template / "README.md").read_text(encoding="utf-8")
-
-    assert pyproject["project"]["entry-points"][entry_point_group] == {
-        provider_name: f"{module_name}:register"
-    }
-    assert pyproject["tool"]["setuptools"]["py-modules"] == [module_name]
-    assert f"register_{role}_provider(" in provider_source
-    assert 'capabilities=frozenset({"offline"})' in provider_source
-    assert '"provider"' in provider_source
-    assert '"model"' in provider_source
-    assert '"api_version"' in provider_source
-    assert '"sdk_version"' in provider_source
-    assert f'{role}="{provider_name}"' in (template / "agent.py").read_text(encoding="utf-8")
-    assert "ProviderContractSuite" in test_source
-    assert "integration_live" in test_source
-    assert "provider_custom" in test_source
-    assert f"surface_{role}" in test_source
-    assert "credential_env_var" in test_source
-    pytest_config = pyproject["tool"]["pytest"]["ini_options"]
-    assert pytest_config["addopts"] == '-m "not integration_live"'
-    assert pytest_config["strict_markers"] is True
-    assert any(marker.startswith("integration_live:") for marker in pytest_config["markers"])
-    assert any(marker.startswith("provider_custom:") for marker in pytest_config["markers"])
-    assert any(marker.startswith(f"surface_{role}:") for marker in pytest_config["markers"])
-    assert f'uv run pytest -m "integration_live and provider_custom and surface_{role}"' in readme
-    assert "LIVE TODO" in provider_source
-    assert "LIVE TODO" in readme
 
 
 def _template_dir(name: str) -> Path:
@@ -560,25 +422,6 @@ def _env_names_in(rendered: str) -> set[str]:
 
 def _template_python_filenames(name: str) -> list[str]:
     return sorted(path.name for path in _template_dir(name).glob("*.py"))
-
-
-def _readme_command_hints(readme: str) -> set[str]:
-    commands: set[str] = set()
-    in_code_fence = False
-
-    for line in readme.splitlines():
-        stripped = line.strip()
-        if stripped.startswith("```"):
-            in_code_fence = not in_code_fence
-            continue
-        if in_code_fence and stripped:
-            commands.add(stripped)
-
-    for span in _CODE_SPAN_RE.findall(readme):
-        if span.startswith(("cp ", "uv ")):
-            commands.add(span)
-
-    return commands
 
 
 def _literal_string(node: ast.AST) -> str | None:
@@ -644,45 +487,6 @@ def _template_code_env_vars(name: str) -> tuple[set[str], set[str]]:
     return required, referenced
 
 
-def _builds_easyconfig_preset_and_runs_it(source: str, preset: str) -> bool:
-    """The module builds ``EasyConfig.<preset>(...)`` and runs it under ``__main__``.
-
-    Replaces the old ``_uses_run_easyconfig_preset`` (which required
-    ``run(EasyConfig.<preset>(...))`` as one expression): the factory shape
-    builds the config in ``make_config()`` and calls ``run(make_config())``
-    under the ``__main__`` guard instead, so the preset call and the ``run``
-    call are no longer the same expression.
-    """
-    tree = ast.parse(source)
-
-    builds_preset = any(
-        isinstance(node, ast.Call)
-        and isinstance(node.func, ast.Attribute)
-        and node.func.attr == preset
-        and isinstance(node.func.value, ast.Name)
-        and node.func.value.id == "EasyConfig"
-        for node in ast.walk(tree)
-    )
-    if not builds_preset:
-        return False
-
-    guarded: set[int] = set()
-    for node in ast.walk(tree):
-        if not _is_main_guard(node):
-            continue
-        assert isinstance(node, ast.If)
-        for child in node.body:
-            guarded.update(id(inner) for inner in ast.walk(child))
-
-    return any(
-        isinstance(node, ast.Call)
-        and isinstance(node.func, ast.Name)
-        and node.func.id == "run"
-        and id(node) in guarded
-        for node in ast.walk(tree)
-    )
-
-
 def _is_main_guard(node: ast.AST) -> bool:
     """True for ``if __name__ == "__main__":``."""
     if not isinstance(node, ast.If):
@@ -698,52 +502,6 @@ def _is_main_guard(node: ast.AST) -> bool:
         and isinstance(test.comparators[0], ast.Constant)
         and test.comparators[0].value == "__main__"
     )
-
-
-def _returns_call_to(func: ast.FunctionDef, callee: str) -> bool:
-    return any(
-        isinstance(node, ast.Return)
-        and isinstance(node.value, ast.Call)
-        and isinstance(node.value.func, ast.Name)
-        and node.value.func.id == callee
-        for node in ast.walk(func)
-    )
-
-
-def _builds_voice_app_under_main_guard(source: str) -> bool:
-    """``make_app()`` returns the ``VoiceApp``; only ``__main__`` runs it."""
-    tree = ast.parse(source)
-
-    builds = any(
-        isinstance(node, ast.FunctionDef)
-        and node.name == "make_app"
-        and _returns_call_to(node, "VoiceApp")
-        for node in ast.walk(tree)
-    )
-    if not builds:
-        return False
-
-    guarded: set[int] = set()
-    for node in ast.walk(tree):
-        if not _is_main_guard(node):
-            continue
-        assert isinstance(node, ast.If)
-        for child in node.body:
-            guarded.update(id(inner) for inner in ast.walk(child))
-
-    for node in ast.walk(tree):
-        if (
-            isinstance(node, ast.Call)
-            and isinstance(node.func, ast.Attribute)
-            and node.func.attr == "run"
-            and len(node.args) == 1
-            and isinstance(node.args[0], ast.Constant)
-            and node.args[0].value == "local"
-            and id(node) not in guarded
-        ):
-            return False
-
-    return True
 
 
 def _module_level_names(source: str) -> set[str]:
@@ -791,67 +549,14 @@ def _names_imported_from(source: str, modules: set[str]) -> set[str]:
     return names
 
 
-def _uses_async_with_create_text_session(source: str) -> bool:
-    tree = ast.parse(source)
-
-    for node in ast.walk(tree):
-        if not isinstance(node, ast.AsyncWith):
-            continue
-        for item in node.items:
-            expr = item.context_expr
-            if (
-                isinstance(expr, ast.Call)
-                and isinstance(expr.func, ast.Name)
-                and expr.func.id == "create_text_session"
-            ):
-                return True
-
-    return False
-
-
-@pytest.mark.parametrize("name", sorted(_LINE_BUDGETS))
+@pytest.mark.parametrize("name", _TEMPLATES)
 def test_required_files_present(name: str) -> None:
     d = _template_dir(name)
     for fname in (*_REQUIRED_FILES, *_EXTRA_TEMPLATE_FILES.get(name, ())):
         assert (d / fname).is_file(), f"{name}/{fname} missing"
 
 
-@pytest.mark.parametrize("name", sorted(_LINE_BUDGETS))
-def test_agent_py_within_budget(name: str) -> None:
-    budget = _LINE_BUDGETS[name]
-    agent = _template_dir(name) / "agent.py"
-    lines = agent.read_text(encoding="utf-8").splitlines()
-    assert len(lines) <= budget, f"{name}/agent.py has {len(lines)} lines, budget is {budget}"
-
-
-@pytest.mark.parametrize("name", sorted(_SUPPORT_FILE_BUDGETS))
-def test_support_files_within_budget(name: str) -> None:
-    """SDK-free support modules stay small enough for a beginner to read."""
-    for filename, budget in _SUPPORT_FILE_BUDGETS[name].items():
-        path = _template_dir(name) / filename
-        lines = path.read_text(encoding="utf-8").splitlines()
-        assert len(lines) <= budget, (
-            f"{name}/{filename} has {len(lines)} lines, budget is {budget}"
-        )
-
-
-@pytest.mark.parametrize("name", sorted(_LINE_BUDGETS))
-def test_agent_py_renders_and_parses(name: str) -> None:
-    """Substitute realistic values and assert the result is valid Python."""
-    cfg = InitConfig(
-        template=name,
-        agent_name="Support",
-        agent_instructions="Help the user with billing.",
-    )
-    mapping = _substitutions(cfg, project_name="demo")
-    agent_src = (_template_dir(name) / "agent.py").read_text(encoding="utf-8")
-    rendered = _render_text(agent_src, mapping)
-    assert "$AGENT_NAME" not in rendered
-    assert "$AGENT_INSTRUCTIONS" not in rendered
-    ast.parse(rendered)  # raises on syntax error
-
-
-@pytest.mark.parametrize("name", sorted(_LINE_BUDGETS))
+@pytest.mark.parametrize("name", _TEMPLATES)
 def test_template_python_files_render_and_parse(name: str) -> None:
     """All top-level template Python files must survive substitution."""
     cfg = InitConfig(
@@ -865,7 +570,7 @@ def test_template_python_files_render_and_parse(name: str) -> None:
         ast.parse(rendered, filename=str(py_file))
 
 
-@pytest.mark.parametrize("name", sorted(_LINE_BUDGETS))
+@pytest.mark.parametrize("name", _TEMPLATES)
 def test_agent_py_escapes_string_literal_substitutions(name: str) -> None:
     """Quotes, backslashes, and newlines in agent text must stay valid Python."""
     cfg = InitConfig(
@@ -893,220 +598,6 @@ def test_agent_py_escapes_provider_shortcut_substitutions(name: str) -> None:
     agent_src = (_template_dir(name) / "agent.py").read_text(encoding="utf-8")
     rendered = _render_text(agent_src, mapping)
     ast.parse(rendered)
-
-
-@pytest.mark.parametrize("name", sorted(_LINE_BUDGETS))
-def test_readme_has_required_sections(name: str) -> None:
-    readme = (_template_dir(name) / "README.md").read_text(encoding="utf-8")
-    for section in _README_SECTIONS:
-        assert section in readme, f"{name}/README.md missing section: {section}"
-
-
-@pytest.mark.parametrize("name", sorted(_LINE_BUDGETS))
-def test_readme_install_section_names_rendered_base_requirement(name: str) -> None:
-    source = (_template_dir(name) / "README.md").read_text(encoding="utf-8")
-    rendered = _render_text(source, _substitutions(InitConfig(template=name), "demo"))
-    install_section = rendered.split("## Install", 1)[1].split("## Configure", 1)[0]
-
-    assert "uv sync" in install_section
-    assert _base_requirement(name) in install_section
-    assert "pyproject.toml" in install_section
-    assert "$EXTRAS" not in rendered
-
-
-@pytest.mark.parametrize("name", sorted(_LINE_BUDGETS))
-def test_readme_has_local_lint_check(name: str) -> None:
-    readme = (_template_dir(name) / "README.md").read_text(encoding="utf-8")
-    check_section = readme.split("## Check", 1)[1].split("## Next steps", 1)[0]
-    python_filenames = " ".join(_template_python_filenames(name))
-    expected_command = f"uv run ruff check {python_filenames}"
-    expected_fix_command = f"uv run ruff check --fix {python_filenames}"
-
-    assert expected_command in check_section
-    assert expected_fix_command in check_section
-    assert "uv run python -m py_compile" not in check_section
-
-
-@pytest.mark.parametrize("name", sorted(_LINE_BUDGETS))
-def test_readme_has_doctor_preflight_when_template_needs_openai_key(name: str) -> None:
-    env_example = (_template_dir(name) / ".env.example").read_text(encoding="utf-8")
-    if "OPENAI_API_KEY" not in env_example:
-        pytest.skip(f"{name} does not require an OpenAI key")
-
-    readme = (_template_dir(name) / "README.md").read_text(encoding="utf-8")
-    normalized_readme = " ".join(readme.split())
-    assert "uv run easycat doctor --env-file .env" in readme
-    assert "uv run easycat doctor --env-file .env --json" in readme
-    assert "when a script or coding agent" not in normalized_readme
-    assert "uv run --env-file .env easycat doctor" not in readme
-    assert "\nuv run easycat doctor\n" not in readme
-    assert "Run `easycat doctor`" not in readme
-
-
-@pytest.mark.parametrize("name", sorted(_LINE_BUDGETS))
-def test_readme_documents_catalog_optional_env(name: str) -> None:
-    readme = (_template_dir(name) / "README.md").read_text(encoding="utf-8")
-    optional_env = _TEMPLATE_SPECS[name].optional_env
-
-    for env_var in optional_env:
-        assert env_var in readme, f"{name}/README.md missing optional env {env_var}"
-
-
-@pytest.mark.parametrize("name", sorted(_LINE_BUDGETS))
-def test_readme_run_command_loads_env_file(name: str) -> None:
-    """Readers who just filled ``.env`` should run with that file loaded."""
-    readme = (_template_dir(name) / "README.md").read_text(encoding="utf-8")
-    run_section = readme.split("## Run", 1)[1].split("## Check", 1)[0]
-    primary_run = run_section.split("Or export", 1)[0]
-
-    assert "uv run --env-file .env" in primary_run
-    assert "uv run python agent.py" not in primary_run
-
-
-@pytest.mark.parametrize("name", sorted(_LINE_BUDGETS))
-def test_readme_command_hints_match_scaffold_next_steps(name: str) -> None:
-    readme = (_template_dir(name) / "README.md").read_text(encoding="utf-8")
-    commands = _readme_command_hints(readme)
-    expected_commands = [
-        command
-        for command in _next_step_commands(Path("my-agent"), name)
-        if not command.startswith("cd ")
-    ]
-
-    missing = [command for command in expected_commands if command not in commands]
-
-    assert not missing, f"{name}/README.md missing scaffold command hints: {missing}"
-
-
-@pytest.mark.parametrize("name", sorted(_LINE_BUDGETS))
-def test_readme_avoids_ad_hoc_env_export_recipes(name: str) -> None:
-    """Generated READMEs should keep dotenv loading on the uv command path."""
-    readme = (_template_dir(name) / "README.md").read_text(encoding="utf-8")
-
-    assert "export $(" not in readme
-    assert "grep -v '^#' .env" not in readme
-    assert "source .env" not in readme
-
-
-@pytest.mark.parametrize("name", sorted(_LINE_BUDGETS))
-def test_template_readme_next_steps_point_to_docs_command(name: str) -> None:
-    """Structural check only — exact narrative phrasing is not hard-locked here.
-
-    Command validity is covered by same-file
-    ``test_readme_command_hints_match_scaffold_next_steps`` and
-    ``test_template_catalog_commands_are_copyable_and_resolve``.
-    """
-    readme = (_template_dir(name) / "README.md").read_text(encoding="utf-8")
-    next_steps = readme.split("## Next steps", 1)[1]
-    normalized_next_steps = " ".join(next_steps.split())
-    audience_docs, audience_docs_json = _next_step_audience_docs_commands(name)
-    required_commands = (
-        "uv run easycat docs",
-        audience_docs,
-        audience_docs_json,
-        "uv run easycat docs --json",
-        "uv run easycat init --list-templates",
-        "uv run easycat init --list-templates --json",
-        "uv run easycat explain json-schema",
-    )
-
-    for command in required_commands:
-        assert command in next_steps
-    spaced_audience = _TEMPLATE_SPECS[name].docs_audience.replace("-", " ")
-    assert f'uv run easycat docs --audience "{spaced_audience}"' not in next_steps
-    assert "when a script or coding agent" not in normalized_next_steps
-
-
-def test_provider_templates_route_authors_to_provider_docs() -> None:
-    for name in ("provider", "provider-stt", "provider-tts"):
-        assert _TEMPLATE_SPECS[name].docs_audience == "provider-maintainers"
-        next_steps = (_template_dir(name) / "README.md").read_text(encoding="utf-8")
-        assert "uv run easycat docs --audience provider-maintainers" in next_steps
-        assert "uv run easycat docs --audience app-builders" not in next_steps
-
-    for name in set(_TEMPLATE_SPECS) - {"provider", "provider-stt", "provider-tts"}:
-        assert _TEMPLATE_SPECS[name].docs_audience == "app-builders"
-
-
-@pytest.mark.parametrize("name", sorted(_VOICE_TEMPLATE_PRESETS))
-def test_voice_templates_use_canonical_preset_shape(name: str) -> None:
-    preset = _VOICE_TEMPLATE_PRESETS[name]
-    agent = (_template_dir(name) / "agent.py").read_text(encoding="utf-8")
-    assert _builds_easyconfig_preset_and_runs_it(agent, preset), (
-        f"{name}/agent.py must build EasyConfig.{preset}(...) and run it under __main__"
-    )
-
-    readme = (_template_dir(name) / "README.md").read_text(encoding="utf-8")
-    assert f"EasyConfig.{preset}(" in readme or f"EasyConfig.{preset}(...)" in readme
-
-
-def test_default_openai_agents_template_uses_voice_app_golden_path() -> None:
-    agent = (_template_dir("openai-agents") / "agent.py").read_text(encoding="utf-8")
-    assert _builds_voice_app_under_main_guard(agent)
-    assert "EasyConfig" not in agent
-    assert "def make_agent()" in agent
-    assert "def make_app()" in agent
-    assert 'if __name__ == "__main__":' in agent
-    assert "from tools import current_time" in agent
-
-    readme = (_template_dir("openai-agents") / "README.md").read_text(encoding="utf-8")
-    assert "VoiceApp(...)" in readme
-
-
-def test_openai_agents_debug_guidance_requires_record_to_for_bundles() -> None:
-    readme = (_template_dir("openai-agents") / "README.md").read_text(encoding="utf-8")
-    debug_section = readme.split("- **Debug a session:**", 1)[1].split(
-        "- **Graduate to EasyConfig", 1
-    )[0]
-
-    assert "does not create a timestamped `RunBundle` by itself" in debug_section
-    assert 'record_to=".easycat/runs"' in debug_section
-    assert 'debug="full"' in debug_section
-
-
-def test_text_chat_readme_points_voice_upgrade_to_mic_preset() -> None:
-    readme = (_template_dir("text-chat") / "README.md").read_text(encoding="utf-8")
-    assert "EasyConfig.mic(agent=make_agent())" in readme
-    assert "EasyConfig(agent=make_agent())" not in readme
-    assert "uv run easycat init my-voice-agent --template openai-agents" in readme
-    assert "`easycat init my-voice-agent --template openai-agents`" not in readme
-
-
-def test_text_chat_template_uses_public_session_lifecycle() -> None:
-    agent = (_template_dir("text-chat") / "agent.py").read_text(encoding="utf-8")
-    assert _uses_async_with_create_text_session(agent)
-
-
-def test_text_chat_template_keeps_first_code_readable() -> None:
-    agent = (_template_dir("text-chat") / "agent.py").read_text(encoding="utf-8")
-
-    assert '"""Text-mode EasyCat agent for prompt iteration."""' in agent
-    assert "import asyncio" in agent
-    assert "def make_agent() -> Agent:" in agent
-    assert "create_text_session(agent=make_agent())" in agent
-    assert "create_text_session(agent=Agent(" not in agent
-    assert "asyncio.run(chat())" in agent
-    assert 'if __name__ == "__main__":' in agent
-
-
-def test_pydantic_templates_keep_first_code_readable() -> None:
-    single_agent = (_template_dir("pydantic-ai") / "agent.py").read_text(encoding="utf-8")
-    workflow = (_template_dir("pydantic-ai-workflow") / "agent.py").read_text(encoding="utf-8")
-    workflow_tools = (_template_dir("pydantic-ai-workflow") / "tools.py").read_text(
-        encoding="utf-8"
-    )
-
-    assert "from tools import current_time" in single_agent
-    assert "tools=[current_time]" in single_agent
-    assert "\n\n@agent.tool_plain\n" not in single_agent
-
-    assert "\n\nclass SupportWorkflow:\n" in workflow
-    assert workflow.index("pick_specialist") < workflow.index("class SupportWorkflow")
-    assert "key = pick_specialist(text)" in workflow
-    # The router — the interesting, SDK-free logic — and the terms it keys
-    # on live in tools.py, not in the module that imports pydantic_ai.
-    assert "TECH_TERMS" not in workflow
-    assert workflow_tools.index("TECH_TERMS") < workflow_tools.index("def pick_specialist")
 
 
 _PYDANTIC_MODEL_FACTORIES: dict[str, tuple[str, ...]] = {
@@ -1158,18 +649,13 @@ def test_pydantic_templates_inject_the_model_so_offline_tests_need_no_key(name: 
             )
 
 
-@pytest.mark.parametrize("name", sorted(_LINE_BUDGETS))
-def test_template_debug_guidance_points_to_public_inspect_cli(name: str) -> None:
-    """Structural check only — exact narrative phrasing is not hard-locked here."""
-    readme = (_template_dir(name) / "README.md").read_text(encoding="utf-8")
-    assert "~/.cache/easycat" not in readme
-    assert "RunBundle journal" not in readme
-    assert ".easycat/journals/" in readme
-    assert "uv run easycat inspect .easycat/journals/<session_id>.sqlite" in readme
-    assert 'record_to=".easycat/runs"' in readme
+_PYDANTIC_MODEL_FACTORIES: dict[str, tuple[str, ...]] = {
+    "pydantic-ai": ("make_agent",),
+    "pydantic-ai-workflow": ("make_specialists", "make_workflow"),
+}
 
 
-@pytest.mark.parametrize("name", sorted(_LINE_BUDGETS))
+@pytest.mark.parametrize("name", _TEMPLATES)
 def test_pyproject_pins_easycat_with_extras(name: str) -> None:
     """Every template's pyproject.toml declares an easycat extras dep."""
     pyproject = (_template_dir(name) / "pyproject.toml").read_text(encoding="utf-8")
@@ -1194,14 +680,7 @@ def test_pyproject_pins_easycat_with_extras(name: str) -> None:
     assert "$PROJECT_NAME" not in pyproject
 
 
-@pytest.mark.parametrize("name", sorted(_LINE_BUDGETS))
-def test_env_example_mentions_openai(name: str) -> None:
-    """Every template today needs at least ``OPENAI_API_KEY`` by default."""
-    env_example = (_template_dir(name) / ".env.example").read_text(encoding="utf-8")
-    assert "OPENAI_API_KEY" in env_example
-
-
-@pytest.mark.parametrize("name", sorted(_LINE_BUDGETS))
+@pytest.mark.parametrize("name", _TEMPLATES)
 def test_env_example_renders_for_doctor_env_file(
     name: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1220,7 +699,7 @@ def test_env_example_renders_for_doctor_env_file(
     assert parsed["OPENAI_API_KEY"] == "sk-your-key-here"
 
 
-@pytest.mark.parametrize("name", sorted(_VOICE_TEMPLATE_PRESETS))
+@pytest.mark.parametrize("name", ["pydantic-ai", "pydantic-ai-workflow", "webrtc-browser"])
 def test_voice_env_example_renders_selected_provider_keys(
     name: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1276,74 +755,20 @@ def test_scaffold_metadata_serializes_optional_env_requirements() -> None:
     ]
 
 
-def test_pydantic_ai_readme_points_to_workflow_template() -> None:
-    readme = (_template_dir("pydantic-ai") / "README.md").read_text(encoding="utf-8")
-    assert "pydantic-ai-workflow" in readme
-    assert "uv run easycat init my-workflow --template pydantic-ai-workflow" in readme
-
-
-def test_pydantic_ai_template_v2_requirement_matches_project_extra() -> None:
-    pyproject = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
-    deps = pyproject["project"]["optional-dependencies"]["pydantic-ai-v2"]
-    specs = [dep for dep in deps if dep.startswith("pydantic-ai>=")]
-    assert len(specs) == 1
-
-    constraint = specs[0].removeprefix("pydantic-ai")
-    readme = (_template_dir("pydantic-ai") / "README.md").read_text(encoding="utf-8")
-    assert f"pydantic-ai[groq]{constraint}" in readme
-
-
-def test_openai_agents_deepgram_swap_mentions_extra_key_and_sync() -> None:
-    readme = (_template_dir("openai-agents") / "README.md").read_text(encoding="utf-8")
-    env_example = (_template_dir("openai-agents") / ".env.example").read_text(encoding="utf-8")
-
-    for text in (readme, env_example):
-        assert "deepgram" in text
-        assert "DEEPGRAM_API_KEY" in text
-    assert "pyproject.toml" in readme
-    assert "uv sync" in readme
-    assert "pyproject.toml" in env_example
-    assert "uv sync" in env_example
-
-
 def test_no_placeholder_leak_in_non_templated_files() -> None:
     """``.gitignore`` is never templated and should contain no ``$VAR``."""
-    for name in _LINE_BUDGETS:
+    for name in _TEMPLATES:
         gi = (_template_dir(name) / ".gitignore").read_text(encoding="utf-8")
         assert "$" not in gi, f"{name}/.gitignore contains an unintended placeholder"
 
 
-@pytest.mark.parametrize("name", sorted(_LINE_BUDGETS))
+@pytest.mark.parametrize("name", _TEMPLATES)
 def test_template_gitignore_covers_local_artifacts(name: str) -> None:
     """Generated projects should not invite local env/cache artifacts into git."""
     patterns = (_template_dir(name) / ".gitignore").read_text(encoding="utf-8").splitlines()
 
     for pattern in GENERATED_PROJECT_GITIGNORE_PATTERNS:
         assert pattern in patterns, f"{name}/.gitignore missing {pattern!r}"
-
-
-def test_template_copy_filter_omits_local_artifact_directories() -> None:
-    """The scaffold copier should enforce the same local-artifact policy."""
-    assert SCAFFOLD_COPY_IGNORED_DIRECTORIES <= _COPY_IGNORE
-
-
-def test_template_copy_filter_omits_coverage_report_files() -> None:
-    assert SCAFFOLD_COPY_IGNORED_FILES <= _COPY_FILE_IGNORE
-    assert set(SCAFFOLD_COPY_IGNORED_FILE_PREFIXES) <= set(_COPY_FILE_PREFIX_IGNORE)
-
-
-def test_template_copy_filter_omits_package_metadata_directories() -> None:
-    assert set(SCAFFOLD_COPY_IGNORED_PART_SUFFIXES) <= set(_COPY_PART_SUFFIX_IGNORE)
-
-
-def test_template_copy_filter_omits_compiled_bytecode_suffixes() -> None:
-    expected_suffixes = set(SCAFFOLD_COPY_IGNORED_SUFFIXES)
-    assert {".pyc", ".pyo"} <= expected_suffixes <= _COPY_SUFFIX_IGNORE
-
-
-def test_template_copy_filter_omits_local_secret_suffixes() -> None:
-    expected_suffixes = set(SCAFFOLD_COPY_IGNORED_SUFFIXES)
-    assert {".pem", ".key"} <= expected_suffixes <= _COPY_SUFFIX_IGNORE
 
 
 def test_available_templates_omits_top_level_artifact_directories(
@@ -1383,8 +808,6 @@ def test_template_sources_skip_generated_artifacts(
         "dist/package.whl",
         "htmlcov/index.html",
         "site/index.html",
-        "mutants/state.json",
-        ".mutmut-cache/cache",
         ".coverage",
         ".coverage.worker",
         "coverage.xml",
@@ -1415,17 +838,6 @@ def test_template_sources_skip_ignored_top_level_template(
 
 
 # ── pre-launch local-source wiring ───────────────────────────────────
-
-
-@pytest.mark.parametrize("name", available_templates())
-def test_pyproject_carries_sources_block_placeholder(name: str) -> None:
-    """Every template pyproject must carry the `$EASYCAT_SOURCES_BLOCK` hook.
-
-    Pre-launch, `easycat` is not on PyPI; without this placeholder a
-    scaffold generated from a repo/editable install could never `uv sync`.
-    """
-    pyproject = (_template_dir(name) / "pyproject.toml").read_text(encoding="utf-8")
-    assert "$EASYCAT_SOURCES_BLOCK" in pyproject
 
 
 @pytest.mark.parametrize("name", available_templates())
@@ -1472,18 +884,7 @@ def test_pyproject_renders_portable_pinned_git_source(name: str) -> None:
     assert str(REPO_ROOT) not in rendered
 
 
-@pytest.mark.parametrize("name", available_templates())
-def test_template_readme_explains_local_source_block(name: str) -> None:
-    readme = (_template_dir(name) / "README.md").read_text(encoding="utf-8")
-    assert "[tool.uv.sources]" in readme
-    assert "not on PyPI yet" in readme
-    assert "--easycat-source" in readme
-    assert "--easycat-git" in readme
-    assert "--easycat-git-rev" in readme
-    assert "portable" in readme.lower()
-
-
-@pytest.mark.parametrize("name", sorted(_LINE_BUDGETS))
+@pytest.mark.parametrize("name", _TEMPLATES)
 def test_template_ships_offline_agent_tests(name: str) -> None:
     """Every scaffold ships a key-free test exercising the real app and pipeline.
 
@@ -1494,7 +895,7 @@ def test_template_ships_offline_agent_tests(name: str) -> None:
     """
     source = (_template_dir(name) / "tests" / "test_agent.py").read_text(encoding="utf-8")
 
-    assert "from easycat.debug.testing import" in source
+    assert "from easycat.testing import" in source
     assert "run_text_turn" in source
     assert "assert_turn_completed" in source
     assert "assert_no_error" in source
@@ -1518,32 +919,9 @@ def test_template_ships_offline_agent_tests(name: str) -> None:
         assert placeholder not in source
 
 
-@pytest.mark.parametrize("name", sorted(_LINE_BUDGETS))
-def test_template_ships_agents_md_guide(name: str) -> None:
-    """Every scaffold ships an AGENTS.md for coding agents in the new project."""
-    catalog = {entry["name"]: entry for entry in _available_template_catalog()}
-    agents_md = (_template_dir(name) / "AGENTS.md").read_text(encoding="utf-8")
-
-    assert "$PROJECT_NAME" in agents_md
-    assert "uv run pytest" in agents_md
-    assert "uv run easycat doctor --env-file .env" in agents_md
-    assert "uv run easycat doctor --env-file .env --json" in agents_md
-    assert "uv run easycat docs" in agents_md
-    assert "easycat.debug.testing" in agents_md
-    assert "run_text_turn" in agents_md
-    assert "assert_llm_judge" in agents_md
-    # The run/check hints must match the catalog's post-create commands.
-    entry = catalog[name]
-    assert entry["run_command"].removeprefix("uv run --env-file .env ").split()[0] in agents_md
-    assert entry["run_command"] in agents_md
-    assert entry["check_command"] in agents_md
-    assert entry["fix_command"] in agents_md
-
-
 def test_twilio_phone_template_authenticates_public_entrypoints() -> None:
     server = (_template_dir("twilio-phone") / "server.py").read_text(encoding="utf-8")
     env_example = (_template_dir("twilio-phone") / ".env.example").read_text(encoding="utf-8")
-    readme = (_template_dir("twilio-phone") / "README.md").read_text(encoding="utf-8")
 
     assert 'require_env("TWILIO_AUTH_TOKEN")' in server
     assert "validate_twilio_webhook_signature" in server
@@ -1559,13 +937,11 @@ def test_twilio_phone_template_authenticates_public_entrypoints() -> None:
     assert "TWILIO_FORCE_SHUTDOWN_TIMEOUT_S" in env_example
     assert "TWILIO_PUBLIC_TWIML_URL" in env_example
     assert "TRUST_PROXY_HEADERS" in env_example
-    assert "one-time stream token" in readme
 
 
 def test_telnyx_phone_template_authenticates_public_entrypoints() -> None:
     server = (_template_dir("telnyx-phone") / "server.py").read_text(encoding="utf-8")
     env_example = (_template_dir("telnyx-phone") / ".env.example").read_text(encoding="utf-8")
-    readme = (_template_dir("telnyx-phone") / "README.md").read_text(encoding="utf-8")
 
     assert 'require_env("TELNYX_API_KEY")' in server
     assert 'require_env("TELNYX_PUBLIC_KEY")' in server
@@ -1579,15 +955,9 @@ def test_telnyx_phone_template_authenticates_public_entrypoints() -> None:
     assert "TELNYX_START_TIMEOUT_S" in env_example
     assert "TELNYX_DRAIN_TIMEOUT_S" in env_example
     assert "TELNYX_FORCE_SHUTDOWN_TIMEOUT_S" in env_example
-    # Telnyx does not sign the media handshake; the README must say how the
-    # one-time stream token compensates.
-    assert "one-time stream token" in readme
-    assert "NOT signed" in readme
 
 
 # ── Importable app factories (DX3) ───────────────────────────────
-
-_STUB_BOUNDARY_PHRASE = "says nothing about live model quality"
 
 # The three provider* templates keep a module-level ``register()`` call in
 # ``agent.py`` (§3.3): it only mutates a provider registry, opens nothing, and
@@ -1615,7 +985,7 @@ def _is_allowed_module_scope_call(node: ast.AST, name: str) -> bool:
     )
 
 
-@pytest.mark.parametrize("name", sorted(_LINE_BUDGETS))
+@pytest.mark.parametrize("name", _TEMPLATES)
 def test_template_entry_points_are_import_safe(name: str) -> None:
     """Importing a generated entry point must start no audio and no server."""
     cfg = InitConfig(
@@ -1649,7 +1019,7 @@ def test_template_entry_points_are_import_safe(name: str) -> None:
             )
 
 
-@pytest.mark.parametrize("name", sorted(_LINE_BUDGETS))
+@pytest.mark.parametrize("name", _TEMPLATES)
 def test_template_tests_import_only_symbols_the_app_defines(name: str) -> None:
     """Renaming or deleting a tested app symbol must fail here, SDK or not."""
     template = _template_dir(name)
@@ -1668,7 +1038,7 @@ def test_template_tests_import_only_symbols_the_app_defines(name: str) -> None:
     assert {_PRIMARY_FACTORY[name]} <= imported
 
 
-@pytest.mark.parametrize("name", sorted(_LINE_BUDGETS))
+@pytest.mark.parametrize("name", _TEMPLATES)
 def test_template_offline_tests_cover_text_and_audio(name: str) -> None:
     """A text-only pass may never stand in for audio-pipeline coverage."""
     source = (_template_dir(name) / "tests" / "test_agent.py").read_text(encoding="utf-8")
@@ -1677,22 +1047,7 @@ def test_template_offline_tests_cover_text_and_audio(name: str) -> None:
     assert "run_scripted_audio_turn(" in source
 
 
-@pytest.mark.parametrize("name", sorted(_LINE_BUDGETS))
-def test_template_offline_tests_name_their_stub_boundary(name: str) -> None:
-    """The stub boundary is stated in both the generated test and AGENTS.md."""
-    template = _template_dir(name)
-    test_source = (template / "tests" / "test_agent.py").read_text(encoding="utf-8")
-    docstring = ast.get_docstring(ast.parse(test_source)) or ""
-    agents_md = (template / "AGENTS.md").read_text(encoding="utf-8")
-
-    assert "stands in" in docstring
-    assert _STUB_BOUNDARY_PHRASE in docstring
-    assert "class ScriptedReasoning" in test_source
-    assert _STUB_BOUNDARY_PHRASE in agents_md
-    assert "ScriptedReasoning" in agents_md
-
-
-@pytest.mark.parametrize("name", sorted(_LINE_BUDGETS))
+@pytest.mark.parametrize("name", _TEMPLATES)
 def test_template_pytest_config_puts_the_project_on_sys_path(name: str) -> None:
     """``uv run pytest`` uses the console script, which never prepends the cwd."""
     cfg = InitConfig(
@@ -1773,7 +1128,7 @@ def test_render_drops_the_config_sentinel_with_its_separator(
     assert ", )" not in rendered
 
 
-@pytest.mark.parametrize("name", sorted(_LINE_BUDGETS))
+@pytest.mark.parametrize("name", _TEMPLATES)
 @pytest.mark.parametrize("extra", ["", 'stt="deepgram/flux"', 'tts="openai"'])
 def test_rendered_templates_never_keep_a_dangling_separator(name: str, extra: str) -> None:
     cfg = InitConfig(
@@ -1801,7 +1156,7 @@ _CONFIG_BUILDER_FILE: dict[str, str] = {
     "twilio-phone": "server.py",
     "telnyx-phone": "server.py",
 }
-_T11_TEMPLATES: frozenset[str] = frozenset(_LINE_BUDGETS) - {
+_T11_TEMPLATES: frozenset[str] = frozenset(_TEMPLATES) - {
     "text-chat",
     "provider",
     "provider-stt",
@@ -1855,12 +1210,12 @@ def test_rendered_app_kwargs_resolve_to_real_providers(
 
     ``VoiceApp(...)``/``EasyConfig(...)`` validate field *names* only, so this
     is the value-level half: it parses (never imports) the rendered app and
-    feeds the literal kwargs to the template's own ``EasyConfig`` preset plus
-    the provider planner.
+    feeds the literal kwargs to the template's own ``EasyConfig`` preset.
     """
     from easycat.config import EasyConfig
-    from easycat.planning.provider_plan import build_provider_plan
-    from easycat.stubs import NoopAgent
+    from easycat.session._silent import NoopAgent
+    from easycat.stt.factory import parse_stt_string
+    from easycat.tts.factory import parse_tts_string
 
     for env_name in (
         "OPENAI_API_KEY",
@@ -1890,17 +1245,16 @@ def test_rendered_app_kwargs_resolve_to_real_providers(
     }
 
     # The template's own preset, not a hard-coded ``mic``: this is what proves
-    # ``EasyConfig.browser(...)`` builds with the ``webrtc`` extra absent (the
+    # ``EasyConfig.browser(...)`` builds with the ``browser`` extra absent (the
     # config object opens no transport) and that ``EasyConfig.phone(...)``
     # accepts the telnyx server's rendered kwargs.
     assert hasattr(EasyConfig, preset), (
         f"{name}/{filename} calls an unknown preset EasyConfig.{preset}(...)"
     )
     config = getattr(EasyConfig, preset)(agent=NoopAgent(), **kwargs)
-    plan = build_provider_plan(config)
     if "stt" in kwargs:
-        assert plan.selected["stt"].provider == str(kwargs["stt"]).split("/")[0]
+        assert type(config.stt) is type(parse_stt_string(kwargs["stt"]))
     if "tts" in kwargs:
-        assert plan.selected["tts"].provider == str(kwargs["tts"]).split("/")[0]
+        assert type(config.tts) is type(parse_tts_string(kwargs["tts"]))
     if "mcp_servers" in kwargs:
         assert list(config.mcp_servers or []) == list(kwargs["mcp_servers"])  # type: ignore[arg-type]

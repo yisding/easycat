@@ -7,7 +7,7 @@ need separate treatment. `EasyConfigError` remains a `ValueError` for existing
 callers and carries code `EASYCAT_E105`.
 
 This page is the handwritten reference for every `EasyConfig` field. It is kept honest
-by `tests/docs/test_route_contracts.py::test_easyconfig_reference_tracks_config_fields`,
+by `tests/docs/test_reference_sync.py::test_easyconfig_reference_tracks_config_fields`,
 which compares each section against the live dataclass fields — the same
 pattern that keeps [public-api.md](../public-api.md) in sync with
 `easycat.__all__`.
@@ -15,18 +15,12 @@ pattern that keeps [public-api.md](../public-api.md) in sync with
 `EasyConfig` is keyword-only. The zero-config path is
 `EasyConfig(agent=my_agent)` with `OPENAI_API_KEY` set; everything else below
 is opt-in. Build the session with `create_session(config)`.
-Run `uv run easycat docs --audience app-builders` for the surrounding route
-map, and see the [session lifecycle reference](session-lifecycle.md) for what
-happens after construction.
+See the [session lifecycle reference](session-lifecycle.md) for what happens
+after construction.
 
-For the app-first path, `VoiceApp` wraps this surface: it resolves the matching
-`EasyConfig` preset (`EasyConfig.mic()` / `.browser()` / `.phone()`) per
-deployment mode — the `websocket` mode has no dedicated preset, so it builds a
-bare `EasyConfig` bound to the per-connection transport — then builds and runs
-the session through `create_session`. The
-high-level `VoiceApp(agent=..., stt=..., tts=...)` fields below are forwarded
-into the chosen preset. See the [public API contract](../public-api.md) for the
-`from easycat import VoiceApp` entry point.
+`VoiceApp` has the same settings without the transport, and runs in every place. Start
+there, and see the [public API contract](../public-api.md) for the
+`from easycat import VoiceApp` entry point. The defaults below are the same for both.
 
 `create_session(config)` treats the mutable dataclass as a specification: it
 copies build-normalized fields and per-session collections before allocating
@@ -41,7 +35,7 @@ Every keyword `EasyConfig(...)` accepts as a real (stored) field:
 
 - `agent` — the conversational brain: an OpenAI Agents SDK / PydanticAI /
   LangChain / LangGraph / LlamaAgents object, a plain
-  `async run(text) -> str` object, an `ExternalAgentBridge`, or a remote
+  `async run(text) -> str` object, an `AgentBridge`, or a remote
   Responses API URL string. Auto-adapted to the right bridge.
 - `agent_model` — model identifier for remote Responses API agents; required
   when `agent` is a URL string.
@@ -62,17 +56,12 @@ Every keyword `EasyConfig(...)` accepts as a real (stored) field:
 - `debug` — journal mode: `"off"` (no journal), `"light"` (default), or
   `"full"`. The default keeps the journal and audio artifacts in memory so
   per-frame capture does not touch disk on the live audio loop. Use `"full"`
-  for a crash-survivable on-disk journal and artifacts, or `"off"` to disable
-  recording.
-- `journal_backend` — `"sqlite"` (default), `"sqlite+litestream"`, or
-  `"libsql"`. The in-process `"sqlite+litestream"` backend starts one
-  `litestream replicate` subprocess per session; for multi-call production
-  servers, prefer `"sqlite"` plus the sidecar pattern in
-  [docker.md](../deployment/docker.md#litestream-and-libsql-replicas-in-a-container).
+  for a crash-survivable on-disk journal (a SQLite file) and artifacts, or
+  `"off"` to disable recording.
 - `journal_capacity` — maximum records retained by the bounded in-memory
   `"light"` journal (default `10_000`). Evictions are counted on
   `session.journal.dropped_records` and carried into exported bundle metadata.
-  Persistent `"full"` backends ignore this value.
+  The `"full"` journal keeps every record and ignores this value.
 - `journal_redaction` — `"secrets"` (default) preserves replay-relevant
   transcripts and other customer content while scrubbing credentials;
   `"pii"` also redacts phone numbers, URLs, request IDs, home paths, prompts,
@@ -90,9 +79,6 @@ Every keyword `EasyConfig(...)` accepts as a real (stored) field:
   this root in either mode. Unset falls back to `EASYCAT_DATA_DIR` or
   `.easycat`.
 - `warmup` — run provider warmup hooks at session start (default `True`).
-- `debugger_autolaunch` — opt in to auto-opening the local debugger UI in an
-  interactive terminal (default `False`). The
-  `EASYCAT_DEBUGGER_AUTOLAUNCH` env var also enables it.
 - `capture_audio` — persist live STT, TTS, VAD, transport, and AEC audio
   artifacts when `True` (default). Pass `False` to keep journal events and
   transcripts without audio blobs, or a zero-argument predicate for a dynamic
@@ -108,17 +94,16 @@ Every keyword `EasyConfig(...)` accepts as a real (stored) field:
 - `openai_api_key` — explicit OpenAI key for the default STT/TTS chain;
   falls back to the `OPENAI_API_KEY` environment variable.
 - `stt` — speech-to-text selection: a shortcut string such as
-  `"deepgram/flux"`, a provider config dataclass, a named
-  `STTProviderConfig`, or a live `STTProvider` instance. Unset → OpenAI
-  realtime STT.
-- `tts` — text-to-speech selection: shortcut string, config dataclass, named
-  `TTSProviderConfig`, or live `TTSProvider` instance. Unset → OpenAI TTS.
+  `"deepgram/flux"`, a provider config dataclass, or a live `STTProvider`
+  instance. Unset → OpenAI realtime STT.
+- `tts` — text-to-speech selection: shortcut string, config dataclass, or live
+  `TTSProvider` instance. Unset → OpenAI TTS.
 - `vad` — a registered shortcut string, `VADConfig`, or a live
-  `VADProvider`; backend auto-resolves Silero → FunASR → TEN → Krisp unless
+  `VADProvider`; backend auto-resolves Silero → FunASR → TEN unless
   forced via `VADConfig.backend`. With an STT that ends turns itself, the VAD
   only detects barge-in (see `smart_turn`).
 - `noise_reduction` — a registered shortcut string, `NoiseReducerConfig`, or a
-  live `NoiseReducer`; backend auto-resolves Krisp → RNNoise → passthrough.
+  live `NoiseReducer`; backend auto-resolves RNNoise → passthrough.
 - `echo_cancellation` — a registered shortcut string,
   `EchoCancellationConfig`, or a live `EchoCanceller`; LiveKitAEC when enabled
   and available, else passthrough.
@@ -140,8 +125,6 @@ Every keyword `EasyConfig(...)` accepts as a real (stored) field:
   the turns. EasyCat still runs the configured VAD, but only to notice the
   caller speaking while the bot thinks or speaks; it never ends a turn. If no
   VAD can be built, the session logs a warning and runs without barge-in.
-  `easycat plan` and `/health/ready` therefore report the missing VAD extra as
-  a warning, not a blocking gap.
 - `smart_turn_sensitivity` — beginner-facing 0–1 shortcut; higher values end
   turns on lower completion probabilities. When `smart_turn` is unset, supplying
   sensitivity enables smart turn; combining it with explicit
@@ -149,7 +132,7 @@ Every keyword `EasyConfig(...)` accepts as a real (stored) field:
 - `transport` — where audio comes from and goes to: local microphone
   (default), WebSocket, WebRTC, WebTransport, Twilio, or a live `Transport`
   instance.
-- `turn_taking` — `TurnManagerConfig` controlling the turn FSM: VAD vs
+- `turn_taking` — `TurnTakingConfig` controlling the turn FSM: VAD vs
   push-to-talk mode, silence timeouts, and pre-roll buffering.
 - `timeouts` — `TimeoutConfig` with per-stage deadlines (STT, agent, TTS).
   `agent_timeout` (default 30 seconds) covers the whole agent run, tool calls
@@ -162,7 +145,8 @@ Every keyword `EasyConfig(...)` accepts as a real (stored) field:
   `TelephonyConfig.telnyx_actions` configures the session action executor for
   native transfer/send-DTMF/hangup commands and SMS. Outbound calls select the provider via
   `OutboundCallConfig(provider=...)` (`"twilio"` default; `"telnyx"` uses
-  `telnyx_connection_id` / `telnyx_webhook_url`). IVR key presses follow
+  `telnyx_connection_id` / `telnyx_stream_url`, see
+  [Place a call](telnyx-setup.md#place-a-call)). IVR key presses follow
   `OutboundCallConfig.ivr_dtmf_mode`:
   - `"auto"` (default): a stock Twilio `DTMFDelivery` in `ivr_dtmf_delivery`
     is swapped for a per-session `InBandDTMFDelivery`, which plays the tones
@@ -201,7 +185,8 @@ Every keyword `EasyConfig(...)` accepts as a real (stored) field:
   side effects (end call, transfer, …).
 - `action_executors` — extra `SessionActionExecutor` implementations for
   custom session actions.
-- `greeting` — text spoken once when the call is answered.
+- `greeting` — what the bot says first, once: when the session starts, or on a phone
+  when the call is answered.
 - `dnc_list` — do-not-call store checked before placing outbound calls.
 - `caller_id_exposure` — how the callee identity reaches the agent:
   `"off"`, `"system_message"`, or `"tools_only"` (default).

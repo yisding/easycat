@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import fields
 
-from easycat import EasyConfig
+from easycat.config import EasyConfig
 from easycat.config.easy import _EasyConfigPresetKwargs
 
 
