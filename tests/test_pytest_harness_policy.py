@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import shlex
 import subprocess
 import sys
@@ -78,6 +79,25 @@ def test_fail_on_skip_turns_a_skipped_test_into_a_failed_run(
 
     assert "1 skipped" in result.stdout
     assert result.returncode == exit_code, result.stdout
+
+
+@pytest.mark.parametrize(("profile", "expected"), [("dev", "True 100"), ("ci", "False 500")])
+def test_the_nightly_property_tests_try_new_examples(profile: str, expected: str) -> None:
+    program = (
+        "import tests.conftest, hypothesis\n"
+        "settings = hypothesis.settings.default\n"
+        "print(settings.derandomize, settings.max_examples)"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", program],
+        cwd=REPO_ROOT,
+        env={**os.environ, "CI": "true", "HYPOTHESIS_PROFILE": profile},
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+
+    assert result.stdout.strip() == expected
 
 
 def test_sync_tests_do_not_start_an_asyncio_runner(request: pytest.FixtureRequest) -> None:
