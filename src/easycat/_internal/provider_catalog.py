@@ -344,8 +344,8 @@ class ProviderCatalog:
             else:
                 problem = f"Unsupported {self.kind} configuration type: {type(config).__name__!r}."
             raise ValueError(
-                f"{problem} Pass a provider name, a {self.kind} provider config, or a built "
-                f"{self.kind} provider."
+                f"{problem} Pass the name of the {self.kind} provider, its config, or the "
+                "provider itself."
             )
         config = self.with_credential(config)
         with self._readable_errors("Could not construct", name):
