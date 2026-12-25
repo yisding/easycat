@@ -30,7 +30,8 @@ from easycat.telephony._outbound_helpers import (
 from easycat.telephony.call_state import OutboundCallState
 from easycat.telephony.config import OutboundCallConfig, VoicemailDetectionConfig
 from easycat.telephony.ivr import DTMFDelivery, InBandDTMFDelivery, IVRNavigator
-from easycat.telephony.outbound import OutboundCallManager, TelnyxOutboundClient
+from easycat.telephony.outbound import OutboundCallManager
+from easycat.telephony.outbound_clients import TelnyxOutboundClient
 from easycat.telephony.screening import CallScreeningDetector, ScreeningState
 from easycat.telephony.voicemail import (
     PostScreeningVoicemailDetector,

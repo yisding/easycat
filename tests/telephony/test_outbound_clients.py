@@ -1,4 +1,4 @@
-"""Tests for the OutboundCallClient seam and provider adapters."""
+"""The clients that place calls: Twilio, Telnyx, and one of your own."""
 
 from __future__ import annotations
 
@@ -20,12 +20,13 @@ from easycat.events import (
 )
 from easycat.telephony.call_state import OutboundCallState, OutboundCallStateMachine
 from easycat.telephony.outbound import (
-    OutboundCallClient,
     OutboundCallManager,
     OutboundCallManagerState,
+)
+from easycat.telephony.outbound_clients import (
+    OutboundCallClient,
     TelnyxOutboundClient,
     TwilioRestOutboundClient,
-    emit_telnyx_call_event,
     telnyx_dial_payload_from_create_kwargs,
 )
 from easycat.telephony.telnyx_webhooks import decode_client_state
@@ -508,42 +509,3 @@ async def test_streamed_dial_start_frame_drives_outbound_state_machine() -> None
     ]
     assert machine.state is OutboundCallState.ENDED
     machine.stop()
-
-
-class TestEmitTelnyxCallEvent:
-    async def test_answered_envelope_emits_neutral_event(self) -> None:
-        bus = EventBus()
-        emitted: list[Any] = []
-        bus.subscribe(CallAnswered, emitted.append)
-
-        event = await emit_telnyx_call_event(
-            {"event_type": "call.answered", "payload": {"call_control_id": "CC9"}},
-            bus,
-        )
-
-        assert isinstance(event, CallAnswered)
-        assert event.call_sid == "CC9"
-        assert len(emitted) == 1
-
-    async def test_initiated_envelope_carries_parties(self) -> None:
-        bus = EventBus()
-        emitted: list[Any] = []
-        bus.subscribe(CallInitiated, emitted.append)
-
-        event = await emit_telnyx_call_event(
-            {
-                "event_type": "call.initiated",
-                "payload": {"call_control_id": "CC1", "to": "+1555", "from": "+1999"},
-            },
-            bus,
-        )
-
-        assert isinstance(event, CallInitiated)
-        assert (event.to, event.from_) == ("+1555", "+1999")
-
-    async def test_unsupported_event_emits_nothing(self) -> None:
-        bus = EventBus()
-
-        event = await emit_telnyx_call_event({"event_type": "other.thing"}, bus)
-
-        assert event is None

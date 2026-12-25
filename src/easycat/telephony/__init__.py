@@ -177,7 +177,6 @@ else:
             # Telnyx app settings
             "TelnyxAppSettings": "easycat.telephony.telnyx_app",
             "telnyx_app_settings_from_env": "easycat.telephony.telnyx_app",
-            # Voicemail
             # Outbound calls
             "OutboundCallManager": "easycat.telephony.outbound",
             "OutboundCallManagerState": "easycat.telephony.outbound",

@@ -23,6 +23,7 @@ from easycat.telephony.ivr import (
     _await_ivr_sender_call,
 )
 from easycat.telephony.outbound import OutboundCallManager
+from easycat.telephony.outbound_clients import TelnyxOutboundClient
 from easycat.telephony.screening import (
     CallScreeningDetector,
     ScreeningPatternSet,
@@ -252,20 +253,12 @@ class _OutboundHelperBuilder:
             if not (self._config.telnyx_api_key and self._config.telnyx_connection_id):
                 self._warn_that_no_call_can_be_placed("telnyx_api_key and telnyx_connection_id")
                 return None
-            try:
-                from easycat.telephony.outbound import TelnyxOutboundClient
-
-                client = TelnyxOutboundClient(
-                    self._config.telnyx_api_key,
-                    connection_id=self._config.telnyx_connection_id,
-                    stream_url=self._config.telnyx_stream_url,
-                    webhook_url=self._config.telnyx_webhook_url,
-                )
-            except ImportError:
-                logger.warning(
-                    "cryptography/aiohttp missing — Telnyx OutboundCallManager disabled"
-                )
-                return None
+            client = TelnyxOutboundClient(
+                self._config.telnyx_api_key,
+                connection_id=self._config.telnyx_connection_id,
+                stream_url=self._config.telnyx_stream_url,
+                webhook_url=self._config.telnyx_webhook_url,
+            )
             manager = self._manager_cls(
                 self._event_bus,
                 from_number=self._config.from_number,
