@@ -8,22 +8,14 @@ from collections.abc import Callable
 
 import pytest
 
-from easycat.text.markdown import _MarkdownReferenceScanner, strip_markdown
-
-# ── Adversarial DoS payloads ───────────────────────────────────────
-#
-# Unbalanced brackets, where a naive scan looks for the partner of every opener
-# up to the end of the string. The builders cover these malformed shapes
-# without wall-clock assertions.
-_ADVERSARIAL_PAYLOADS: tuple[tuple[str, Callable[[int], str]], ...] = (
-    ("open_brackets", lambda n: "[" * n),
-    ("open_brackets_then_paren", lambda n: "[" * n + ")"),
-    ("open_brackets_then_close", lambda n: "[" * n + "]"),
+from easycat.text.markdown import (
+    _CODE_TOKEN_CLOSE,
+    _CODE_TOKEN_OPEN,
+    _SENTINEL_CHARS_RE,
+    _MarkdownReferenceScanner,
+    _restore_code_spans,
+    strip_markdown,
 )
-
-
-def _malformed_destinations(count: int) -> str:
-    return " ".join("[label](()" for _ in range(count))
 
 
 class TestMarkdownReferenceScanner:
@@ -181,332 +173,198 @@ class TestMarkdownReferenceScanner:
 # ── strip_markdown ─────────────────────────────────────────────────
 
 
-class TestStripMarkdown:
-    def test_empty_string(self) -> None:
-        assert strip_markdown("") == ""
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("", ""),
+        # Emphasis
+        ("This is **bold** text", "This is bold text"),
+        ("This is __bold__ text", "This is bold text"),
+        ("This is *italic* text", "This is italic text"),
+        ("This is _italic_ text", "This is italic text"),
+        ("This is ***bold italic*** text", "This is bold italic text"),
+        ("This is ~~deleted~~ text", "This is deleted text"),
+        # Inline code
+        ("Use `print()` for output", "Use print() for output"),
+        ("Use `__init__` and `*args*` literally", "Use __init__ and *args* literally"),
+        # Links and images
+        (
+            "Visit [Google](https://google.com) for search",
+            "Visit Google https://google.com for search",
+        ),
+        (
+            "See [Function](https://en.wikipedia.org/wiki/Function_(mathematics)).",
+            "See Function https://en.wikipedia.org/wiki/Function_(mathematics).",
+        ),
+        ("Look at this: ![photo](image.jpg)", "Look at this: photo"),
+        ("Diagram: ![plot](https://example.com/a(b)).", "Diagram: plot."),
+        # Blocks
+        ("# Main Title", "Main Title"),
+        ("### Sub Title", "Sub Title"),
+        ("> Important note", "Important note"),
+        (">> Nested quote", "Nested quote"),
+        ("- First item\n- Second item", "First item\nSecond item"),
+        ("* First item\n* Second item", "First item\nSecond item"),
+        ("1. First\n2. Second\n3. Third", "First\nSecond\nThird"),
+        ("100. First\n101. Second", "First\nSecond"),
+        ("Code:\n```python\nprint('hello')\n```", "Code:\nprint('hello')"),
+        ("```\nsome code\n```", "some code"),
+        ("Line one\n\n\n\nLine two", "Line one\n\nLine two"),
+        # Together
+        (
+            "# Welcome\n\nThis is **bold** and *italic* with a [link](http://x.com).",
+            "Welcome\n\nThis is bold and italic with a link http://x.com.",
+        ),
+        (
+            "1. Go to the **Settings** page\n2. Click on *Security*\n3. Select `Reset`\n\nDone.",
+            "Go to the Settings page\nClick on Security\nSelect Reset\n\nDone.",
+        ),
+    ],
+)
+def test_markup_is_removed_and_its_text_stays(text: str, expected: str) -> None:
+    assert strip_markdown(text) == expected
 
-    def test_plain_text_unchanged(self) -> None:
-        text = "Hello, how can I help you today?"
-        assert strip_markdown(text) == text
 
-    def test_bold_asterisks(self) -> None:
-        assert strip_markdown("This is **bold** text") == "This is bold text"
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Hello, how can I help you today?",
+        "2026. We launched globally.",
+        "Set my_variable to 5",
+        "foo__bar__baz",
+        "Files test__one.py and test__two.py",
+        "a__b c__d",
+        "a__b\nc__d",
+    ],
+)
+def test_text_that_only_looks_like_markup_stays(text: str) -> None:
+    assert strip_markdown(text) == text
 
-    def test_bold_underscores(self) -> None:
-        assert strip_markdown("This is __bold__ text") == "This is bold text"
 
-    def test_italic_asterisk(self) -> None:
-        assert strip_markdown("This is *italic* text") == "This is italic text"
+def test_the_space_at_the_end_stays_without_trim() -> None:
+    assert strip_markdown("Then ") == "Then"
+    assert strip_markdown("Then ", trim=False) == "Then "
 
-    def test_italic_underscore(self) -> None:
-        assert strip_markdown("This is _italic_ text") == "This is italic text"
 
-    def test_bold_italic(self) -> None:
-        assert strip_markdown("This is ***bold italic*** text") == "This is bold italic text"
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("Run my__script and __real bold__ ok", "Run my__script and real bold ok"),
+        ("(__bold__)", "(bold)"),
+        ("__bold__.", "bold."),
+        ("__init__", "init"),
+        ("call obj.__init__() now", "call obj.init() now"),
+        ("a**b**c", "abc"),
+        # Without its ``**``, the first one would look like ``left__right__``.
+        ("**left**__right__", "leftright"),
+        ("__left__**right**", "leftright"),
+        ("**__x__**", "x"),
+        ("__**x**__", "x"),
+        ("**__init__**", "init"),
+        ("[__x__](u)", "x u"),
+    ],
+)
+def test_underscores_are_bold_only_around_a_word(text: str, expected: str) -> None:
+    assert strip_markdown(text) == expected
+    assert strip_markdown(text, trim=False) == expected
 
-    def test_strikethrough(self) -> None:
-        assert strip_markdown("This is ~~deleted~~ text") == "This is deleted text"
 
-    def test_inline_code(self) -> None:
-        assert strip_markdown("Use `print()` for output") == "Use print() for output"
+@pytest.mark.parametrize("rule", ["---", "___", "_____", "_ _ _", "***", "****", "* * *"])
+def test_a_horizontal_rule_is_removed(rule: str) -> None:
+    """It goes before the emphasis, which would take a part of it and leave a ``**`` to speak."""
+    assert strip_markdown(f"Above\n{rule}\nBelow").split() == ["Above", "Below"]
+    assert strip_markdown(f"A\n\n{rule}\n\nB\n\n{rule}\n\nC") == "A\n\nB\n\nC"
 
-    def test_inline_code_preserves_literal_markdown_chars(self) -> None:
-        text = "Use `__init__` and `*args*` literally"
-        assert strip_markdown(text) == "Use __init__ and *args* literally"
 
-    def test_inline_code_tts_normalization(self) -> None:
-        text = "Use `print()` and `__init__`."
-        assert (
-            strip_markdown(text, normalize_code_spans=True)
-            == "Use print open paren close paren and dunder init."
-        )
+# ── Inline code, written or spoken ─────────────────────────────────
 
-    @pytest.mark.parametrize(
-        "text",
-        ["Use `a !== b` here.", "The `!==` operator.", "```js\nx !== y\n```"],
-    )
-    def test_strict_inequality_code_tts_normalization_keeps_negation(self, text: str) -> None:
-        # ``!=`` reads "not equals" and ``===`` reads "triple equals"; ``!==``
-        # must not degrade to an unspeakable ``!`` followed by "equals equals",
-        # which a TTS engine voices as plain equality.
-        spoken = strip_markdown(text, normalize_code_spans=True)
-        equality = strip_markdown(text.replace("!==", "=="), normalize_code_spans=True)
 
-        assert "!" not in spoken
-        assert spoken != equality
+@pytest.mark.parametrize(
+    ("text", "spoken"),
+    [
+        ("Use `print()` and `__init__`.", "Use print open paren close paren and dunder init."),
+        ("Use `quite_a_long_identifier_name_for_it`.", "Use quite_a_long_identifier_name_for_it."),
+        *((f"say `hello{space}world` now", "say hello world now") for space in ("  ", "\t", "\v")),
+        ("say `hello\N{NO-BREAK SPACE}world` now", "say hello world now"),
+    ],
+)
+def test_short_code_is_written_the_way_it_is_spoken(text: str, spoken: str) -> None:
+    assert strip_markdown(text, normalize_code_spans=True) == spoken
 
-    @pytest.mark.parametrize("whitespace", ["  ", "\t", "\v", "\N{NO-BREAK SPACE}"])
-    def test_plain_inline_code_still_collapses_whitespace(self, whitespace: str) -> None:
-        text = f"say `hello{whitespace}world` now"
 
-        assert strip_markdown(text, normalize_code_spans=True) == "say hello world now"
+@pytest.mark.parametrize(
+    "text", ["Use `a !== b` here.", "The `!==` operator.", "```js\nx !== y\n```"]
+)
+def test_strict_inequality_does_not_sound_like_equality(text: str) -> None:
+    spoken = strip_markdown(text, normalize_code_spans=True)
 
-    def test_long_inline_code_not_tts_normalized(self) -> None:
-        text = "Use `very_long_identifier_name_for_internal_config`."
-        assert (
-            strip_markdown(text, normalize_code_spans=True)
-            == "Use very_long_identifier_name_for_internal_config."
-        )
+    assert "!" not in spoken
+    assert spoken != strip_markdown(text.replace("!==", "=="), normalize_code_spans=True)
 
-    def test_many_inline_code_spans_are_restored(self) -> None:
-        text = " ".join("`x`" for _ in range(1_000))
-        result = strip_markdown(text, normalize_code_spans=True)
 
-        assert result == " ".join("x" for _ in range(1_000))
+def test_many_code_spans_are_all_restored() -> None:
+    text = " ".join(["`x`"] * 1_000)
+    assert strip_markdown(text, normalize_code_spans=True) == " ".join(["x"] * 1_000)
 
-    def test_oversized_token_shaped_digits_left_unchanged(self) -> None:
-        # A real code span stashes one placeholder (index 0), then the input
-        # carries a token-shaped substring with a 5000-digit run. The digit run
-        # exceeds the largest stashed index width, so restoration must leave it
-        # untouched without raising (int() caps very long digit strings).
-        #
-        # The delimiters are removed from the input before that, so only a direct
-        # call of ``_restore_code_spans`` can show this.
-        from easycat.text.markdown import (
-            _CODE_TOKEN_CLOSE,
-            _CODE_TOKEN_OPEN,
-            _restore_code_spans,
-        )
 
-        oversized_token = _CODE_TOKEN_OPEN + ("1" * 5000) + _CODE_TOKEN_CLOSE
-        placeholder = f"{_CODE_TOKEN_OPEN}0{_CODE_TOKEN_CLOSE}"
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("EASYCATCODETOKEN0X literal plus `code`", "EASYCATCODETOKEN0X literal plus code"),
+        # The characters around a placeholder are dropped from the input.
+        (f"{_CODE_TOKEN_OPEN}0{_CODE_TOKEN_CLOSE} literal plus `code`", "0 literal plus code"),
+    ],
+)
+def test_the_input_cannot_name_a_code_span(text: str, expected: str) -> None:
+    assert strip_markdown(text) == expected
 
-        result = _restore_code_spans(f"{placeholder} {oversized_token}", ["code"])
 
-        assert result == f"code {oversized_token}"
+def test_a_placeholder_with_too_many_digits_is_left_alone() -> None:
+    """``int()`` refuses that many. Only a direct call can show it, see the test above."""
+    oversized = _CODE_TOKEN_OPEN + "1" * 5000 + _CODE_TOKEN_CLOSE
+    placeholder = f"{_CODE_TOKEN_OPEN}0{_CODE_TOKEN_CLOSE}"
 
-    def test_literal_plaintext_token_text_is_preserved(self) -> None:
-        # A placeholder made of plain text could also occur in what the model says.
-        text = "EASYCATCODETOKEN0X literal plus `code`"
+    assert _restore_code_spans(f"{placeholder} {oversized}", ["code"]) == f"code {oversized}"
 
-        assert strip_markdown(text) == "EASYCATCODETOKEN0X literal plus code"
 
-    def test_preexisting_sentinel_delimiters_cannot_collide(self) -> None:
-        # A private-use delimiter arriving in the input is dropped before
-        # stashing, so it can never be read back as a placeholder index.
-        from easycat.text.markdown import _CODE_TOKEN_CLOSE, _CODE_TOKEN_OPEN
+# ── Links and images inside each other ─────────────────────────────
 
-        injected = f"{_CODE_TOKEN_OPEN}0{_CODE_TOKEN_CLOSE}"
 
-        assert strip_markdown(f"{injected} literal plus `code`") == "0 literal plus code"
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        (
+            "[![build](https://img.shields.io/b.svg)](https://ci.example.com)",
+            "build https://ci.example.com",
+        ),
+        ("See [![logo](a.png)](https://x.com) here", "See logo https://x.com here"),
+        ("[![moon](moon.jpg)](/uri)", "moon /uri"),
+        ("[a ![b](c) d](e)", "a b d e"),
+        ("[a [b](c) d](e)", "a b c d e"),
+        ("![alt [x](y)](img.png)", "alt x y"),
+        ("[outer [inner]](url)", "outer [inner] url"),
+    ],
+)
+def test_a_label_can_hold_links_and_images(text: str, expected: str) -> None:
+    assert strip_markdown(text) == expected
 
-    def test_link(self) -> None:
-        assert (
-            strip_markdown("Visit [Google](https://google.com) for search")
-            == "Visit Google https://google.com for search"
-        )
 
-    def test_image_removed(self) -> None:
-        assert strip_markdown("Look at this: ![photo](image.jpg)") == "Look at this: photo"
+def test_deeply_nested_link_labels_do_not_exhaust_the_stack() -> None:
+    """Only the outer levels are read as links. What is deeper stays as it is written."""
+    depth = 2000
+    result = strip_markdown("[" * depth + "x" + "](u)" * depth)
+    assert result.endswith(")](u) u u u u u")
+    assert result.count("u") == depth
 
-    def test_link_with_parenthesized_url(self) -> None:
-        text = "See [Function](https://en.wikipedia.org/wiki/Function_(mathematics))."
-        assert (
-            strip_markdown(text)
-            == "See Function https://en.wikipedia.org/wiki/Function_(mathematics)."
-        )
 
-    def test_image_with_parenthesized_url(self) -> None:
-        text = "Diagram: ![plot](https://example.com/a(b))."
-        assert strip_markdown(text) == "Diagram: plot."
-
-    @pytest.mark.parametrize(
-        ("text", "expected"),
-        [
-            (
-                "[![build](https://img.shields.io/b.svg)](https://ci.example.com)",
-                "build https://ci.example.com",
-            ),
-            ("See [![logo](a.png)](https://x.com) here", "See logo https://x.com here"),
-            ("[![moon](moon.jpg)](/uri)", "moon /uri"),
-            ("[a ![b](c) d](e)", "a b d e"),
-        ],
-        ids=["badge", "badge-in-sentence", "commonmark-moon", "image-mid-label"],
-    )
-    def test_image_nested_in_link_label_renders_as_alt_text(
-        self, text: str, expected: str
-    ) -> None:
-        assert strip_markdown(text) == expected
-
-    @pytest.mark.parametrize(
-        ("text", "expected"),
-        [
-            ("[a [b](c) d](e)", "a b c d e"),
-            ("![alt [x](y)](img.png)", "alt x y"),
-            ("[outer [inner]](url)", "outer [inner] url"),
-        ],
-        ids=["link-in-link-label", "link-in-image-alt", "bare-brackets-in-label"],
-    )
-    def test_nested_references_in_labels_are_rendered(self, text: str, expected: str) -> None:
-        """Links nested in labels render too; bracket pairs without a destination stay."""
-        assert strip_markdown(text) == expected
-
-    def test_deeply_nested_link_labels_do_not_exhaust_the_stack(self) -> None:
-        """Only the outer levels are read as links. What is deeper stays as it is written."""
-        depth = 2000
-        payload = "[" * depth + "x" + "](u)" * depth
-        result = strip_markdown(payload)
-        assert result.endswith(")](u) u u u u u")
-        assert result.count("u") == depth
-
-    @pytest.mark.parametrize(
-        "build", [b for _, b in _ADVERSARIAL_PAYLOADS], ids=[n for n, _ in _ADVERSARIAL_PAYLOADS]
-    )
-    def test_adversarial_brackets_left_intact(self, build: Callable[[int], str]) -> None:
-        payload = build(2000)
-        assert strip_markdown(payload) == payload
-
-    def test_malformed_destinations_are_left_intact(self) -> None:
-        payload = _malformed_destinations(100)
-        assert strip_markdown(payload) == payload
-
-    def test_heading_h1(self) -> None:
-        assert strip_markdown("# Main Title") == "Main Title"
-
-    def test_heading_h3(self) -> None:
-        assert strip_markdown("### Sub Title") == "Sub Title"
-
-    def test_blockquote(self) -> None:
-        assert strip_markdown("> Important note") == "Important note"
-
-    def test_nested_blockquote(self) -> None:
-        assert strip_markdown(">> Nested quote") == "Nested quote"
-
-    def test_unordered_list_dash(self) -> None:
-        text = "- First item\n- Second item"
-        expected = "First item\nSecond item"
-        assert strip_markdown(text) == expected
-
-    def test_unordered_list_asterisk(self) -> None:
-        text = "* First item\n* Second item"
-        expected = "First item\nSecond item"
-        assert strip_markdown(text) == expected
-
-    def test_ordered_list(self) -> None:
-        text = "1. First\n2. Second\n3. Third"
-        expected = "First\nSecond\nThird"
-        assert strip_markdown(text) == expected
-
-    def test_ordered_list_up_to_three_digits(self) -> None:
-        text = "100. First\n101. Second"
-        expected = "First\nSecond"
-        assert strip_markdown(text) == expected
-
-    def test_numeric_sentence_with_year_preserved(self) -> None:
-        text = "2026. We launched globally."
-        assert strip_markdown(text) == text
-
-    def test_horizontal_rule_dashes(self) -> None:
-        text = "Above\n---\nBelow"
-        result = strip_markdown(text)
-        assert "---" not in result
-        assert "Above" in result
-        assert "Below" in result
-
-    def test_multiple_underscore_horizontal_rules_are_removed(self) -> None:
-        text = "A\n\n___\n\nB\n\n___\n\nC"
-        assert strip_markdown(text) == "A\n\nB\n\nC"
-
-    @pytest.mark.parametrize("rule", ["___", "_____", "_ _ _", "***", "****", "* * *"])
-    def test_horizontal_rule_underscores_and_asterisks_removed(self, rule: str) -> None:
-        # HR lines are stripped before the emphasis passes, which would otherwise
-        # eat part of the rule and leave a stray "_" / "**" that TTS would speak.
-        result = strip_markdown(f"Above\n{rule}\nBelow")
-        assert "_" not in result
-        assert "*" not in result
-        assert result.split() == ["Above", "Below"]
-
-    def test_fenced_code_block(self) -> None:
-        text = "Here is code:\n```python\nprint('hello')\n```"
-        result = strip_markdown(text)
-        assert "```" not in result
-        assert "print('hello')" in result
-
-    def test_fenced_code_block_no_language(self) -> None:
-        text = "```\nsome code\n```"
-        result = strip_markdown(text)
-        assert "```" not in result
-        assert "some code" in result
-
-    def test_snake_case_preserved(self) -> None:
-        """Underscores inside words (snake_case) should not be stripped."""
-        text = "Set my_variable to 5"
-        assert strip_markdown(text) == "Set my_variable to 5"
-
-    @pytest.mark.parametrize(
-        "text",
-        ["foo__bar__baz", "Files test__one.py and test__two.py", "a__b c__d", "a__b\nc__d"],
-    )
-    def test_intraword_double_underscores_preserved(self, text: str) -> None:
-        assert strip_markdown(text) == text
-
-    @pytest.mark.parametrize(
-        ("text", "expected"),
-        [
-            ("Run my__script and __real bold__ ok", "Run my__script and real bold ok"),
-            ("(__bold__)", "(bold)"),
-            ("__bold__.", "bold."),
-            ("__init__", "init"),
-            ("call obj.__init__() now", "call obj.init() now"),
-            ("a**b**c", "abc"),
-        ],
-    )
-    def test_word_bounded_bold_still_stripped(self, text: str, expected: str) -> None:
-        """Bold delimiters at word boundaries (and intraword ``**``) still strip."""
-        assert strip_markdown(text) == expected
-
-    @pytest.mark.parametrize(
-        ("text", "expected"),
-        [
-            ("**left**__right__", "leftright"),
-            ("__left__**right**", "leftright"),
-            ("**__x__**", "x"),
-            ("__**x**__", "x"),
-            ("**__init__**", "init"),
-            ("[__x__](u)", "x u"),
-        ],
-    )
-    def test_bold_underscore_beside_other_markup_still_stripped(
-        self, text: str, expected: str
-    ) -> None:
-        """Without its ``**``, ``**left**__right__`` would look like ``left__right__``."""
-        assert strip_markdown(text) == expected
-        assert strip_markdown(text, trim=False) == expected
-
-    def test_multiple_formatting_combined(self) -> None:
-        text = "# Welcome\n\nThis is **bold** and *italic* with a [link](http://x.com)."
-        result = strip_markdown(text)
-        assert result == "Welcome\n\nThis is bold and italic with a link http://x.com."
-
-    def test_blank_lines_collapsed(self) -> None:
-        text = "Line one\n\n\n\nLine two"
-        assert strip_markdown(text) == "Line one\n\nLine two"
-
-    def test_trim_false_preserves_boundary_whitespace(self) -> None:
-        text = "Then "
-        assert strip_markdown(text, trim=False) == "Then "
-
-    def test_typical_llm_response(self) -> None:
-        """Simulate a typical LLM markdown response for voice output."""
-        text = (
-            "## How to Reset Your Password\n\n"
-            "Here are the steps:\n\n"
-            "1. Go to the **Settings** page\n"
-            "2. Click on *Security*\n"
-            "3. Select `Reset Password`\n\n"
-            "For more info, visit [our help page](https://example.com/help)."
-        )
-        result = strip_markdown(text)
-        assert "##" not in result
-        assert "**" not in result
-        assert "*Security*" not in result
-        assert "`" not in result
-        assert "[our help page]" not in result
-        assert "Settings" in result
-        assert "Security" in result
-        assert "Reset Password" in result
-        assert "our help page" in result
-        assert "https://example.com/help" in result
+@pytest.mark.parametrize(
+    "text",
+    ["[" * 2000, "[" * 2000 + ")", "[" * 2000 + "]", " ".join(["[label](()"] * 100)],
+    ids=["open", "open and a parenthesis", "open and one closed", "destinations"],
+)
+def test_brackets_without_a_partner_stay(text: str) -> None:
+    """A scan that looks for the partner of each one to the end of the text would take minutes."""
+    assert strip_markdown(text) == text
 
 
 # ── GFM task-list items ────────────────────────────────────────────
@@ -880,8 +738,6 @@ def test_strip_markdown_code_scan_stays_fast_on_fence_runs_after_ticks() -> None
 def test_strip_markdown_nested_backtick_runs_never_leak_placeholders(
     text: str, expected: str, normalize_code_spans: bool
 ) -> None:
-    from easycat.text.markdown import _SENTINEL_CHARS_RE
-
     result = strip_markdown(text, normalize_code_spans=normalize_code_spans)
 
     assert _SENTINEL_CHARS_RE.search(result) is None

@@ -1,467 +1,217 @@
-"""Barge-in surface: milestone delta, interruption count, and issue cards."""
+"""A user talks over the bot: how long until the bot is quiet, and what counts as an issue."""
 
 from __future__ import annotations
+
+from typing import Any
 
 import pytest
 
 from easycat.bundles.issues import IssueThresholds, build_issues
 from easycat.bundles.turn_timeline import drain_ack_indices, turn_milestones, turn_waterfall
 
+BOT = "bot_started_speaking"
+USER = "vad_start_speaking"
+INTERRUPTED = "interruption"
+STOPPED = "bot_stopped_speaking"
+PLAYED = "playback_mark_ack"
+"""The transport confirms played audio, about every 125 ms. Only the last one of a reply says that
+the bot is quiet now."""
 
-def _rec(seq: int, name: str, *, turn_id: str = "t1", wall_ms: float = 0.0, **data) -> dict:
-    record: dict = {
-        "sequence": seq,
-        "name": name,
-        "turn_id": turn_id,
-        "timing": {"wall_ns": int(wall_ms * 1_000_000)},
-    }
-    if data:
-        record["data"] = data
-    return record
+_CUTOFF = "user_speech_start_to_bot_stopped_ms"
+_BUDGET_MS = IssueThresholds().barge_in_cutoff_ms
+_WINDOW_MS = IssueThresholds().missed_barge_in_window_ms
 
-
-# ── Milestone: user_speech_start_to_bot_stopped_ms ───────────────
-
-
-def test_milestone_key_always_present_in_waterfall() -> None:
-    """Both the per-turn and the empty milestone dicts carry the new key."""
-    record = _rec(1, "stt_final", text="hi")
-    (turn,) = turn_waterfall([record])
-    assert "user_speech_start_to_bot_stopped_ms" in turn["milestones"]
-    # A text-only turn never barged in, so the delta is None.
-    assert turn["milestones"]["user_speech_start_to_bot_stopped_ms"] is None
+Moments = list[tuple[float, str]]
 
 
-def test_barge_in_milestone_computes_cutoff_delta() -> None:
-    records = [
-        _rec(1, "bot_started_speaking", wall_ms=0),
-        _rec(2, "vad_start_speaking", wall_ms=100),
-        _rec(3, "bot_stopped_speaking", wall_ms=400),
+def _played(first_ms: int, last_ms: int) -> Moments:
+    return [(ms, PLAYED) for ms in range(first_ms, last_ms + 1, 125)]
+
+
+def _records(moments: Moments) -> list[dict[str, Any]]:
+    """The records of one turn, in the order of the list."""
+    return [
+        {"sequence": i, "name": name, "turn_id": "t1", "timing": {"wall_ns": int(ms * 1_000_000)}}
+        for i, (ms, name) in enumerate(moments, start=1)
     ]
-    milestones = turn_milestones(records)
-    assert milestones["t1"]["user_speech_start_to_bot_stopped_ms"] == 300.0
 
 
-def test_barge_in_milestone_uses_playback_mark_ack_as_stop() -> None:
-    records = [
-        _rec(1, "bot_started_speaking", wall_ms=0),
-        _rec(2, "vad_start_speaking", wall_ms=200),
-        _rec(3, "playback_mark_ack", wall_ms=450),
-    ]
-    milestones = turn_milestones(records)
-    assert milestones["t1"]["user_speech_start_to_bot_stopped_ms"] == 250.0
+def _issue(moments: Moments, code: str) -> dict[str, Any] | None:
+    found = [issue for issue in build_issues(_records(moments))["issues"] if issue["code"] == code]
+    assert len(found) <= 1
+    return found[0] if found else None
 
 
-def test_barge_in_milestone_ignores_user_speech_before_bot_started() -> None:
-    """A user utterance before any playback window is not a barge-in."""
-    records = [
-        _rec(1, "vad_start_speaking", wall_ms=0),
-        _rec(2, "bot_started_speaking", wall_ms=100),
-        _rec(3, "bot_stopped_speaking", wall_ms=500),
-    ]
-    milestones = turn_milestones(records)
-    assert milestones["t1"]["user_speech_start_to_bot_stopped_ms"] is None
+# ── The milestone of a turn ──────────────────────────────────────
 
 
-def test_barge_in_milestone_ignores_second_window_after_clean_stop() -> None:
-    """A first reply that nobody interrupted must not hide the barge-in into the second."""
-    records = [
-        _rec(1, "bot_started_speaking", wall_ms=0),
-        _rec(2, "bot_stopped_speaking", wall_ms=1000),  # window 1 ends cleanly
-        _rec(3, "vad_start_speaking", wall_ms=3000),  # unrelated speech, bot is quiet
-        _rec(4, "bot_started_speaking", wall_ms=5000),  # window 2 opens
-        _rec(5, "vad_start_speaking", wall_ms=6100),  # the real barge-in
-        _rec(6, "bot_stopped_speaking", wall_ms=6200),  # real cutoff, 100ms later
-    ]
-    milestones = turn_milestones(records)
-    assert milestones["t1"]["user_speech_start_to_bot_stopped_ms"] == 100.0
+@pytest.mark.parametrize(
+    ("moments", "cutoff_ms"),
+    [
+        pytest.param([(0, BOT), (100, USER), (400, STOPPED)], 300, id="stopped"),
+        pytest.param([(400, STOPPED), (0, BOT), (100, USER)], 300, id="records in another order"),
+        pytest.param([(0, BOT), (200, USER), (450, PLAYED)], 250, id="the last audio"),
+        pytest.param(
+            [(0, BOT), *_played(125, 375), (2000, USER), (2125, PLAYED)],
+            125,
+            id="audio before the user does not count",
+        ),
+        pytest.param(
+            [(0, BOT), *_played(125, 3000), (2000, USER), (3125, STOPPED)],
+            1000,
+            id="audio in the middle does not count",
+        ),
+        pytest.param(
+            # An interrupted reply has no record that the bot stopped.
+            [(0, BOT), (1000, USER), (1040, INTERRUPTED)],
+            40,
+            id="interrupted",
+        ),
+        pytest.param(
+            [(0, BOT), (1000, USER), (1040, INTERRUPTED), (1090, PLAYED)],
+            90,
+            id="the last audio after an interruption",
+        ),
+        pytest.param([(0, USER), (100, BOT), (500, STOPPED)], None, id="the user came first"),
+        pytest.param(
+            [(0, BOT), (1000, STOPPED), (3000, USER), (5000, BOT), (7000, STOPPED)],
+            None,
+            id="between two replies",
+        ),
+        pytest.param(
+            [
+                (0, BOT),
+                (1000, STOPPED),
+                (3000, USER),
+                (5000, BOT),
+                (6100, USER),
+                (6200, STOPPED),
+            ],
+            100,
+            id="in the second reply",
+        ),
+    ],
+)
+def test_the_time_from_the_voice_of_the_user_to_silence(
+    moments: Moments, cutoff_ms: float | None
+) -> None:
+    assert turn_milestones(_records(moments))["t1"][_CUTOFF] == cutoff_ms
 
 
-def test_barge_in_milestone_ignores_second_window_without_barge_in() -> None:
-    """Two clean windows and stray speech between them are not a barge-in."""
-    records = [
-        _rec(1, "bot_started_speaking", wall_ms=0),
-        _rec(2, "bot_stopped_speaking", wall_ms=1000),
-        _rec(3, "vad_start_speaking", wall_ms=3000),  # bot is quiet here
-        _rec(4, "bot_started_speaking", wall_ms=5000),
-        _rec(5, "bot_stopped_speaking", wall_ms=7000),  # nobody interrupted
-    ]
-    milestones = turn_milestones(records)
-    assert milestones["t1"]["user_speech_start_to_bot_stopped_ms"] is None
-
-
-def test_barge_in_milestone_survives_mark_acks_during_playback() -> None:
-    """A transport confirms played audio about every 125 ms, while the bot still talks."""
-    records = [
-        _rec(1, "bot_started_speaking", wall_ms=0),
-        _rec(2, "playback_mark_ack", wall_ms=125),
-        _rec(3, "playback_mark_ack", wall_ms=250),
-        _rec(4, "playback_mark_ack", wall_ms=375),
-        _rec(5, "vad_start_speaking", wall_ms=2000),  # the real barge-in
-        _rec(6, "playback_mark_ack", wall_ms=2125),  # the bot going quiet
-    ]
-    milestones = turn_milestones(records)
-    assert milestones["t1"]["user_speech_start_to_bot_stopped_ms"] == 125.0
-
-
-def test_barge_in_milestone_is_robust_to_record_order() -> None:
-    """Detection is pure wall ordering, not arrival order."""
-    records = [
-        _rec(3, "bot_stopped_speaking", wall_ms=400),
-        _rec(1, "bot_started_speaking", wall_ms=0),
-        _rec(2, "vad_start_speaking", wall_ms=100),
-    ]
-    milestones = turn_milestones(records)
-    assert milestones["t1"]["user_speech_start_to_bot_stopped_ms"] == 300.0
-
-
-# ── interruption_count as a top-level turn key ───────────────────
-
-
-def test_waterfall_carries_interruption_count_top_level() -> None:
-    records = [
-        _rec(1, "turn_started", wall_ms=0),
-        _rec(2, "interruption", wall_ms=100),
-        _rec(3, "turn_ended", wall_ms=200),
-    ]
-    (turn,) = turn_waterfall(records)
+def test_a_turn_counts_its_interruptions() -> None:
+    [turn] = turn_waterfall(_records([(0, "turn_started"), (100, INTERRUPTED)]))
     assert turn["interruption_count"] == 1
-    # The count is a TOP-LEVEL turn key, never inside milestones.
     assert "interruption_count" not in turn["milestones"]
 
-
-def test_waterfall_interruption_count_defaults_to_zero() -> None:
-    (turn,) = turn_waterfall([_rec(1, "stt_final", text="hi")])
+    [turn] = turn_waterfall(_records([(0, "stt_final")]))
     assert turn["interruption_count"] == 0
+    assert turn["milestones"][_CUTOFF] is None
 
 
-# ── slow_barge_in card ───────────────────────────────────────────
+@pytest.mark.parametrize(
+    ("names", "last"),
+    [
+        ([BOT, PLAYED, PLAYED, STOPPED, BOT, PLAYED, USER, PLAYED], {2, 7}),
+        ([BOT, STOPPED], set()),
+    ],
+)
+def test_only_the_last_confirmation_of_each_reply_means_silence(
+    names: list[str], last: set[int]
+) -> None:
+    assert drain_ack_indices(names) == last
 
 
-def test_slow_barge_in_fires_when_cutoff_exceeds_budget() -> None:
-    # Interruption at 0ms, bot did not stop until 900ms > 600ms budget.
-    records = [
-        _rec(1, "bot_started_speaking", wall_ms=0),
-        _rec(2, "interruption", wall_ms=100),
-        _rec(3, "bot_stopped_speaking", wall_ms=900),
-    ]
-    report = build_issues(records)
-    slow = [i for i in report["issues"] if i["code"] == "slow_barge_in"]
-    assert len(slow) == 1
-    issue = slow[0]
+# ── slow_barge_in: the bot was interrupted, but late ─────────────
+
+
+@pytest.mark.parametrize(
+    ("moments", "delay_ms"),
+    [
+        pytest.param([(0, BOT), (100, INTERRUPTED), (900, STOPPED)], 800, id="stopped"),
+        pytest.param([(0, BOT), (100, INTERRUPTED), (1000, PLAYED)], 900, id="the last audio"),
+        pytest.param(
+            [(0, BOT), (100, INTERRUPTED), *_played(125, 3000)], 2900, id="audio goes on"
+        ),
+    ],
+)
+def test_a_bot_that_talks_on_after_the_interruption_is_slow(
+    moments: Moments, delay_ms: float
+) -> None:
+    issue = _issue(moments, "slow_barge_in")
+    assert issue is not None
     assert issue["severity"] == "warning"
     assert issue["metric"] == "barge_in_cutoff_ms"
-    assert issue["value"] == 800.0
-    assert issue["threshold"] == IssueThresholds().barge_in_cutoff_ms
-    assert issue["stage"] == "tts"
-    assert issue["turn_id"] == "t1"
+    assert issue["value"] == delay_ms
+    assert issue["threshold"] == _BUDGET_MS
+    assert (issue["stage"], issue["turn_id"]) == ("tts", "t1")
 
 
-def test_slow_barge_in_does_not_fire_on_fast_cutoff() -> None:
-    records = [
-        _rec(1, "bot_started_speaking", wall_ms=0),
-        _rec(2, "interruption", wall_ms=100),
-        _rec(3, "bot_stopped_speaking", wall_ms=300),  # 200ms < 600ms budget
-    ]
-    report = build_issues(records)
-    assert not [i for i in report["issues"] if i["code"] == "slow_barge_in"]
+def test_a_bot_that_stops_soon_after_the_interruption_is_not_slow() -> None:
+    assert _issue([(0, BOT), (100, INTERRUPTED), (300, STOPPED)], "slow_barge_in") is None
 
 
-def test_slow_barge_in_measures_to_a_drain_ack() -> None:
-    records = [
-        _rec(1, "bot_started_speaking", wall_ms=0),
-        _rec(2, "interruption", wall_ms=100),
-        _rec(3, "playback_mark_ack", wall_ms=1000),
-    ]
-    report = build_issues(records)
-    slow = [i for i in report["issues"] if i["code"] == "slow_barge_in"]
-    assert len(slow) == 1
-    assert slow[0]["value"] == 900.0
+# ── missed_barge_in: the bot was not interrupted in time ─────────
+
+_LATE = 500 + _WINDOW_MS + 100
 
 
-# ── missed_barge_in card ─────────────────────────────────────────
-
-
-def test_missed_barge_in_fires_when_bot_never_stops() -> None:
-    # User speaks over the bot; nothing interrupts or stops it in the window.
-    records = [
-        _rec(1, "bot_started_speaking", wall_ms=0),
-        _rec(2, "vad_start_speaking", wall_ms=100),
-    ]
-    report = build_issues(records)
-    missed = [i for i in report["issues"] if i["code"] == "missed_barge_in"]
-    assert len(missed) == 1
-    issue = missed[0]
+@pytest.mark.parametrize(
+    ("moments", "delay_ms"),
+    [
+        pytest.param([(0, BOT), (100, USER)], None, id="never stopped"),
+        pytest.param(
+            [(0, BOT), *_played(125, 375), (500, USER)], None, id="audio before the user"
+        ),
+        pytest.param([(0, BOT), (500, USER), (_LATE, STOPPED)], _LATE - 500, id="stopped late"),
+        pytest.param([(0, BOT), (500, USER), (_LATE, PLAYED)], _LATE - 500, id="last audio late"),
+        pytest.param(
+            [(0, BOT), (500, USER), (_LATE, INTERRUPTED)], _LATE - 500, id="interrupted late"
+        ),
+        pytest.param(
+            # The interruption comes before the silence, so the silence is what counts.
+            [(0, BOT), (500, USER), (_LATE, INTERRUPTED), (_LATE + 400, STOPPED)],
+            _LATE - 100,
+            id="interrupted late and stopped later",
+        ),
+        pytest.param(
+            [(0, BOT), *_played(125, 5000), (2000, USER)], 3000, id="audio goes on for seconds"
+        ),
+        pytest.param(
+            [(0, BOT), *_played(125, 5000), (2000, USER), (5125, STOPPED)],
+            3000,
+            id="audio goes on for seconds and stops",
+        ),
+    ],
+)
+def test_a_bot_that_does_not_stop_in_time_has_missed_the_user(
+    moments: Moments, delay_ms: float | None
+) -> None:
+    issue = _issue(moments, "missed_barge_in")
+    assert issue is not None
     assert issue["severity"] == "warning"
     assert issue["metric"] == "missed_barge_in_window_ms"
-    assert issue["threshold"] == IssueThresholds().missed_barge_in_window_ms
-    assert issue["stage"] == "vad"
-    assert issue["turn_id"] == "t1"
-    # No stop record exists anywhere in the journal, so "never stopped" is true.
-    assert issue["value"] is None
-    assert "the bot never stopped" in issue["detail"]
+    assert issue["threshold"] == _WINDOW_MS
+    assert (issue["stage"], issue["turn_id"]) == ("vad", "t1")
+    assert issue["value"] == (None if delay_ms is None else pytest.approx(delay_ms))
+    if delay_ms is None:
+        assert "the bot never stopped" in issue["detail"]
+    else:
+        assert "never stopped" not in issue["detail"]
+        assert f"{delay_ms:.0f}ms" in issue["detail"]
 
 
-def test_missed_barge_in_reports_the_actual_delay_when_the_bot_did_stop() -> None:
-    """A late ``bot_stopped_speaking`` proves the bot stopped; say so, not "never"."""
-    thresholds = IssueThresholds()
-    stop_ms = 500 + thresholds.missed_barge_in_window_ms + 100
-    records = [
-        _rec(1, "bot_started_speaking", wall_ms=0),
-        _rec(2, "vad_start_speaking", wall_ms=500),
-        _rec(3, "bot_stopped_speaking", wall_ms=stop_ms),
-    ]
-    report = build_issues(records)
-    missed = [i for i in report["issues"] if i["code"] == "missed_barge_in"]
-    assert len(missed) == 1
-    issue = missed[0]
-    # The journal proves the bot stopped 1600ms after the user spoke, so the
-    # card must not claim it "never stopped" and must carry the real delay.
-    assert issue["value"] == 1600.0
-    assert "never stopped" not in issue["detail"]
-    assert "1600ms" in issue["detail"]
-
-
-def test_missed_barge_in_keeps_scanning_past_a_late_interruption_for_the_real_stop() -> None:
-    """The interruption is recorded before the audio stops, so it is not the time of silence."""
-    thresholds = IssueThresholds()
-    interrupt_ms = 500 + thresholds.missed_barge_in_window_ms + 50
-    stop_ms = interrupt_ms + 400
-    records = [
-        _rec(1, "bot_started_speaking", wall_ms=0),
-        _rec(2, "vad_start_speaking", wall_ms=500),
-        _rec(3, "interruption", wall_ms=interrupt_ms),  # fires late
-        _rec(4, "bot_stopped_speaking", wall_ms=stop_ms),  # audio stops later still
-    ]
-    report = build_issues(records)
-    missed = [i for i in report["issues"] if i["code"] == "missed_barge_in"]
-    assert len(missed) == 1
-    issue = missed[0]
-    assert issue["value"] == pytest.approx(stop_ms - 500)
-    assert "never stopped" not in issue["detail"]
-    assert f"{stop_ms - 500:.0f}ms" in issue["detail"]
-
-
-def test_missed_barge_in_reports_the_interruption_delay_when_no_stop_marker_follows() -> None:
-    """A late interruption with no confirmed stop still avoids "never stopped"."""
-    thresholds = IssueThresholds()
-    interrupt_ms = 500 + thresholds.missed_barge_in_window_ms + 50
-    records = [
-        _rec(1, "bot_started_speaking", wall_ms=0),
-        _rec(2, "vad_start_speaking", wall_ms=500),
-        _rec(3, "interruption", wall_ms=interrupt_ms),  # fires late, nothing after it
-    ]
-    report = build_issues(records)
-    missed = [i for i in report["issues"] if i["code"] == "missed_barge_in"]
-    assert len(missed) == 1
-    issue = missed[0]
-    assert issue["value"] == pytest.approx(interrupt_ms - 500)
-    assert "never stopped" not in issue["detail"]
-
-
-def test_missed_barge_in_does_not_fire_when_interruption_acted() -> None:
-    records = [
-        _rec(1, "bot_started_speaking", wall_ms=0),
-        _rec(2, "vad_start_speaking", wall_ms=100),
-        _rec(3, "interruption", wall_ms=300),  # acted within the window
-    ]
-    report = build_issues(records)
-    assert not [i for i in report["issues"] if i["code"] == "missed_barge_in"]
-
-
-def test_missed_barge_in_does_not_fire_when_bot_stops_in_window() -> None:
-    records = [
-        _rec(1, "bot_started_speaking", wall_ms=0),
-        _rec(2, "vad_start_speaking", wall_ms=100),
-        _rec(3, "bot_stopped_speaking", wall_ms=500),  # stopped within window
-    ]
-    report = build_issues(records)
-    assert not [i for i in report["issues"] if i["code"] == "missed_barge_in"]
-
-
-def test_missed_barge_in_does_not_fire_outside_playback_window() -> None:
-    # No bot playback open when the user spoke — that is just a normal turn.
-    records = [
-        _rec(1, "vad_start_speaking", wall_ms=0),
-        _rec(2, "stt_final", wall_ms=200, text="hello"),
-    ]
-    report = build_issues(records)
-    assert not [i for i in report["issues"] if i["code"] == "missed_barge_in"]
-
-
-def test_missed_barge_in_survives_mark_acks_during_playback() -> None:
-    """A confirmation of played audio does not mean that the bot has stopped."""
-    records = [
-        _rec(1, "bot_started_speaking", wall_ms=0),
-        _rec(2, "playback_mark_ack", wall_ms=125),
-        _rec(3, "playback_mark_ack", wall_ms=250),
-        _rec(4, "playback_mark_ack", wall_ms=375),
-        _rec(5, "vad_start_speaking", wall_ms=500),  # the bot talks over the user
-    ]
-    report = build_issues(records)
-    missed = [i for i in report["issues"] if i["code"] == "missed_barge_in"]
-    assert len(missed) == 1
-    assert missed[0]["stage"] == "vad"
-    assert missed[0]["turn_id"] == "t1"
-
-
-def test_missed_barge_in_resolved_by_mark_ack_after_the_barge_in() -> None:
-    """An ack AFTER the barge-in still counts as the bot going quiet."""
-    records = [
-        _rec(1, "bot_started_speaking", wall_ms=0),
-        _rec(2, "playback_mark_ack", wall_ms=125),
-        _rec(3, "playback_mark_ack", wall_ms=250),
-        _rec(4, "vad_start_speaking", wall_ms=500),
-        _rec(5, "playback_mark_ack", wall_ms=625),  # bot went quiet in the window
-    ]
-    report = build_issues(records)
-    assert not [i for i in report["issues"] if i["code"] == "missed_barge_in"]
-
-
-def test_missed_barge_in_fires_when_ack_lands_after_the_window() -> None:
-    """An ack later than the miss window does not rescue the barge-in."""
-    thresholds = IssueThresholds()
-    late_ms = 500 + thresholds.missed_barge_in_window_ms + 100
-    records = [
-        _rec(1, "bot_started_speaking", wall_ms=0),
-        _rec(2, "playback_mark_ack", wall_ms=125),
-        _rec(3, "vad_start_speaking", wall_ms=500),
-        _rec(4, "playback_mark_ack", wall_ms=late_ms),
-    ]
-    report = build_issues(records)
-    missed = [i for i in report["issues"] if i["code"] == "missed_barge_in"]
-    assert len(missed) == 1
-    assert missed[0]["metric"] == "missed_barge_in_window_ms"
-    # The ack proves the bot did go quiet, just after the window closed.
-    assert missed[0]["value"] == pytest.approx(late_ms - 500)
-    assert "never stopped" not in missed[0]["detail"]
-
-
-def test_missed_barge_in_ignores_speech_after_the_window_closed() -> None:
-    """``bot_stopped_speaking`` still closes the window for later speech."""
-    records = [
-        _rec(1, "bot_started_speaking", wall_ms=0),
-        _rec(2, "playback_mark_ack", wall_ms=125),
-        _rec(3, "bot_stopped_speaking", wall_ms=1000),
-        _rec(4, "vad_start_speaking", wall_ms=3000),  # bot is quiet here
-    ]
-    report = build_issues(records)
-    assert not [i for i in report["issues"] if i["code"] == "missed_barge_in"]
-
-
-# ── mid-playback progress acks vs the drain ack ──────────────────
-
-
-def _ack_stream(
-    start_seq: int, *, first_ms: float, last_ms: float, every_ms: float = 125.0
-) -> list[dict]:
-    """A transport's ``playback_mark_ack`` run, one ack every *every_ms*."""
-    records: list[dict] = []
-    wall_ms = first_ms
-    seq = start_seq
-    while wall_ms <= last_ms:
-        records.append(_rec(seq, "playback_mark_ack", wall_ms=wall_ms))
-        wall_ms += every_ms
-        seq += 1
-    return records
-
-
-def test_drain_ack_indices_marks_only_the_last_ack_of_each_run() -> None:
-    names = [
-        "bot_started_speaking",
-        "playback_mark_ack",
-        "playback_mark_ack",  # drain of run 1
-        "bot_stopped_speaking",
-        "bot_started_speaking",
-        "playback_mark_ack",
-        "vad_start_speaking",
-        "playback_mark_ack",  # drain of run 2
-    ]
-    assert drain_ack_indices(names) == frozenset({2, 7})
-
-
-def test_drain_ack_indices_ignores_journals_without_acks() -> None:
-    assert drain_ack_indices(["bot_started_speaking", "bot_stopped_speaking"]) == frozenset()
-
-
-def test_missed_barge_in_fires_while_the_ack_stream_keeps_running() -> None:
-    """The bot talks on for three seconds, and each confirmation on the way looks like progress."""
-    records = [
-        _rec(1, "bot_started_speaking", wall_ms=0),
-        *_ack_stream(2, first_ms=125, last_ms=5000),
-        _rec(100, "vad_start_speaking", wall_ms=2000),  # the bot talks over the user
-    ]
-    report = build_issues(records)
-    missed = [i for i in report["issues"] if i["code"] == "missed_barge_in"]
-    assert len(missed) == 1
-    assert missed[0]["stage"] == "vad"
-
-
-def test_missed_barge_in_fires_when_playback_only_drains_after_the_window() -> None:
-    """A drain ack (and stop) far past the window does not rescue the barge-in."""
-    records = [
-        _rec(1, "bot_started_speaking", wall_ms=0),
-        *_ack_stream(2, first_ms=125, last_ms=5000),
-        _rec(100, "vad_start_speaking", wall_ms=2000),
-        _rec(101, "bot_stopped_speaking", wall_ms=5125),
-    ]
-    report = build_issues(records)
-    missed = [i for i in report["issues"] if i["code"] == "missed_barge_in"]
-    assert len(missed) == 1
-
-
-def test_missed_barge_in_resolved_when_the_ack_stream_drains_in_window() -> None:
-    """Playback that really drains just after the barge-in is not a miss."""
-    records = [
-        _rec(1, "bot_started_speaking", wall_ms=0),
-        *_ack_stream(2, first_ms=125, last_ms=2125),  # last ack = the drain ack
-        _rec(100, "vad_start_speaking", wall_ms=2000),
-    ]
-    report = build_issues(records)
-    assert not [i for i in report["issues"] if i["code"] == "missed_barge_in"]
-
-
-def test_slow_barge_in_fires_while_the_ack_stream_keeps_running() -> None:
-    """Progress acks must not stop the cutoff clock for an acted barge-in."""
-    records = [
-        _rec(1, "bot_started_speaking", wall_ms=0),
-        _rec(2, "interruption", wall_ms=100),
-        *_ack_stream(3, first_ms=125, last_ms=3000),
-    ]
-    report = build_issues(records)
-    slow = [i for i in report["issues"] if i["code"] == "slow_barge_in"]
-    assert len(slow) == 1
-    # The clock runs to the drain ack at 3000ms, not the 125ms progress ack.
-    assert slow[0]["value"] == 2900.0
-
-
-def test_barge_in_milestone_skips_mid_playback_acks_after_the_barge_in() -> None:
-    """The milestone and the issue card read the same journal the same way."""
-    records = [
-        _rec(1, "bot_started_speaking", wall_ms=0),
-        *_ack_stream(2, first_ms=125, last_ms=3000),
-        _rec(100, "vad_start_speaking", wall_ms=2000),
-        _rec(101, "bot_stopped_speaking", wall_ms=3125),
-    ]
-    milestones = turn_milestones(records)
-    assert milestones["t1"]["user_speech_start_to_bot_stopped_ms"] == 1000.0
-
-
-def test_interruption_is_the_cutoff_when_nothing_later_marks_the_bot_quiet() -> None:
-    """An interrupted reply never writes ``bot_stopped_speaking``."""
-    records = [
-        _rec(1, "bot_started_speaking", wall_ms=0),
-        _rec(2, "vad_start_speaking", wall_ms=1000),
-        _rec(3, "interruption", wall_ms=1040),
-    ]
-    assert turn_milestones(records)["t1"]["user_speech_start_to_bot_stopped_ms"] == 40.0
-
-
-def test_drain_ack_after_an_interruption_is_the_later_cutoff() -> None:
-    records = [
-        _rec(1, "bot_started_speaking", wall_ms=0),
-        _rec(2, "vad_start_speaking", wall_ms=1000),
-        _rec(3, "interruption", wall_ms=1040),
-        _rec(4, "playback_mark_ack", wall_ms=1090),
-    ]
-    assert turn_milestones(records)["t1"]["user_speech_start_to_bot_stopped_ms"] == 90.0
+@pytest.mark.parametrize(
+    "moments",
+    [
+        pytest.param([(0, BOT), (100, USER), (300, INTERRUPTED)], id="interrupted"),
+        pytest.param([(0, BOT), (100, USER), (500, STOPPED)], id="stopped"),
+        pytest.param([(0, BOT), *_played(125, 250), (500, USER), (625, PLAYED)], id="last audio"),
+        pytest.param([(0, BOT), *_played(125, 2125), (2000, USER)], id="audio ends soon"),
+        pytest.param([(0, USER), (200, "stt_final")], id="the bot is quiet"),
+        pytest.param(
+            [(0, BOT), (125, PLAYED), (1000, STOPPED), (3000, USER)], id="after the reply"
+        ),
+    ],
+)
+def test_a_bot_that_is_quiet_in_time_has_not_missed_the_user(moments: Moments) -> None:
+    assert _issue(moments, "missed_barge_in") is None
