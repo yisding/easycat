@@ -209,13 +209,13 @@ async def test_failed_start_retains_socket_when_close_fails_then_retries(monkeyp
     assert str(exc_info.value.__cause__) == "socket close failed"
     assert probe._ws is first
     assert probe._receive_task is not None
-    assert probe._failed_start_cleanup_pending is True
+    assert probe._start_cleanup.pending is True
 
     await probe.start_stream()
 
     assert first.close_calls >= 2
     assert probe._ws is second
-    assert probe._failed_start_cleanup_pending is False
+    assert probe._start_cleanup.pending is False
     await probe.end_stream()
 
 
@@ -274,7 +274,7 @@ async def test_failed_end_retains_exact_socket_and_retries_without_refinalizing(
         await probe.end_stream()
 
     assert probe._ws is first
-    assert probe._failed_end_cleanup_pending is True
+    assert probe._end_cleanup.pending is True
     assert probe.finalize_calls == 1
 
     await probe.start_stream()
@@ -283,7 +283,7 @@ async def test_failed_end_retains_exact_socket_and_retries_without_refinalizing(
     # drain helper's finally block.
     assert first.close_calls == 3
     assert probe._ws is second
-    assert probe._failed_end_cleanup_pending is False
+    assert probe._end_cleanup.pending is False
     assert probe.finalize_calls == 1
     await probe.end_stream()
 
@@ -329,7 +329,7 @@ async def test_failed_start_error_observer_can_close_after_resource_cleanup() ->
     assert emitted[0].exception is startup_error
     assert socket.close_calls == 2
     assert probe._ws is None
-    assert probe._failed_start_cleanup_pending is False
+    assert probe._start_cleanup.pending is False
     assert not probe._event_tasks.tasks()
     assert probe._lifecycle_lock.locked() is False
 
@@ -382,8 +382,7 @@ async def test_failed_end_error_observer_can_close_and_retry_exact_cleanup() -> 
     assert socket.close_calls == 3
     assert probe.finalize_calls == 1
     assert probe._ws is None
-    assert probe._failed_end_cleanup_pending is False
-    assert probe._failed_end_cleanup_error is None
+    assert probe._end_cleanup.pending is False
     assert not probe._event_tasks.tasks()
     assert probe._lifecycle_lock.locked() is False
 

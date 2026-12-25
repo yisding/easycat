@@ -13,7 +13,7 @@ import websockets
 
 from easycat._internal.json import decode_json_object
 from easycat._internal.provider_errors import ProviderErrorEmitter
-from easycat.audio.convert import to_mono_chunk, validate_pcm16_format
+from easycat.audio.convert import to_mono_chunk
 from easycat.audio.format import AudioChunk, AudioFormat
 from easycat.errors import EASYCAT_E304, EASYCAT_E305
 from easycat.events import ErrorStage, STTEvent, STTEventType
@@ -60,10 +60,6 @@ class WebSocketSTTBase(ProviderErrorEmitter, STTBase):
         self._source_frame_carry_format: AudioFormat | None = None
         self._source_frame_generation = -1
         self._init_emit_tasks()
-
-    def _validate_audio(self, chunk: AudioChunk) -> None:
-        super()._validate_audio(chunk)
-        validate_pcm16_format("Streaming STT input", chunk.format)
 
     def _prepare_audio(self, chunk: AudioChunk) -> AudioChunk:
         """Frame-align and downmix before provider-specific resampling."""

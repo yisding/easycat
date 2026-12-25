@@ -25,7 +25,7 @@ from typing import Any
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from easycat._internal.extras import get_package_version
-from easycat._internal.numeric import is_finite_number
+from easycat._internal.numeric import require_positive_number
 from easycat.audio.convert import PCM16StreamResampler
 from easycat.audio.format import AudioChunk
 from easycat.events import STTEvent, STTEventType
@@ -69,15 +69,9 @@ class OpenAIRealtimeSTTConfig:
     event_bus: Any = field(default=None, repr=False)
 
     def __post_init__(self) -> None:
-        if (
-            not is_finite_number(self.final_transcript_timeout_s)
-            or self.final_transcript_timeout_s <= 0
-        ):
-            raise ValueError(
-                "OpenAIRealtimeSTTConfig.final_transcript_timeout_s must be a finite "
-                "positive number"
-            )
-        self.final_transcript_timeout_s = float(self.final_transcript_timeout_s)
+        require_positive_number(
+            "OpenAIRealtimeSTTConfig.final_transcript_timeout_s", self.final_transcript_timeout_s
+        )
 
 
 class OpenAIRealtimeSTT(PersistentWebSocketSTT):

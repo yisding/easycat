@@ -10,16 +10,12 @@ from dataclasses import dataclass, field
 import httpx
 
 from easycat._internal.extras import get_package_version
-from easycat._internal.numeric import is_finite_number
+from easycat._internal.numeric import require_positive_int, require_positive_number
 from easycat._internal.provider_errors import ProviderErrorEmitter
+from easycat.audio.convert import pcm_to_wav
 from easycat.audio.format import AudioChunk, AudioFormat
 from easycat.events import ErrorStage, STTEvent, STTEventType
-from easycat.stt.base import (
-    DEFAULT_MAX_AUDIO_BUFFER_BYTES,
-    DEFAULT_MAX_AUDIO_CHUNK_BYTES,
-    DEFAULT_MAX_AUDIO_DURATION_MS,
-    STTBase,
-)
+from easycat.stt.base import STTBase
 
 logger = logging.getLogger(__name__)
 
@@ -30,21 +26,9 @@ class OpenAISTTStreamLimitError(RuntimeError):
 
 @dataclass
 class OpenAISTTConfig:
-    """Configuration for the OpenAI STT provider.
+    """Settings for OpenAI's speech-to-text over HTTP.
 
-    .. note::
-
-       ``api_key`` defaults to ``""`` to support the inject-the-key-later
-       workflow (e.g. constructing the config first and assigning the key
-       before use).  A missing key is therefore *not* validated at
-       construction time — it surfaces on the first live transcription
-       request rather than eagerly.  The :func:`easycat.stt.factory` path
-       still fail-fasts on an empty key.
-
-    ``max_retries`` is the *total* number of transcription attempts; the
-    request path always runs at least once, so ``max_retries=0`` (or any
-    value below 1) is clamped to a single attempt rather than sending zero
-    requests.
+    ``max_retries`` counts all attempts. The first one always runs, also with 0.
     """
 
     api_key: str = field(default="", repr=False)
@@ -54,9 +38,11 @@ class OpenAISTTConfig:
     base_url: str = "https://api.openai.com/v1"
     max_retries: int = 3
     timeout: float = 30.0
-    max_audio_chunk_bytes: int | None = DEFAULT_MAX_AUDIO_CHUNK_BYTES
-    max_audio_buffer_bytes: int | None = DEFAULT_MAX_AUDIO_BUFFER_BYTES
-    max_audio_duration_ms: float | None = DEFAULT_MAX_AUDIO_DURATION_MS
+    # A turn that grows over the buffer or duration limit is transcribed in parts. ``None``
+    # is no limit.
+    max_audio_chunk_bytes: int | None = 1024 * 1024
+    max_audio_buffer_bytes: int | None = 25 * 1024 * 1024
+    max_audio_duration_ms: float | None = 5 * 60 * 1000.0
     stream_timeout: float | None = None
     max_stream_events: int = 1_000
     max_stream_line_bytes: int = 65_536
@@ -75,25 +61,13 @@ class OpenAISTTConfig:
                 f"(got {self.max_retries}); it is the total attempt count, "
                 "where 0 is clamped to a single attempt"
             )
-        STTBase._validate_positive_limit(
-            "OpenAISTTConfig.max_audio_chunk_bytes", self.max_audio_chunk_bytes
-        )
-        STTBase._validate_positive_limit(
-            "OpenAISTTConfig.max_audio_buffer_bytes", self.max_audio_buffer_bytes
-        )
-        STTBase._validate_positive_limit(
-            "OpenAISTTConfig.max_audio_duration_ms", self.max_audio_duration_ms
-        )
-        if not is_finite_number(self.timeout) or self.timeout <= 0:
-            raise ValueError("OpenAISTTConfig.timeout must be a finite positive number")
-        if self.stream_timeout is not None and (
-            not is_finite_number(self.stream_timeout) or self.stream_timeout <= 0
-        ):
-            raise ValueError(
-                "OpenAISTTConfig.stream_timeout must be a finite positive number when set"
-            )
-        # NaN/inf would pass a bare ``<= 0`` check and make every later
-        # ``count > cap`` comparison False, silently disabling the limit.
+        require_positive_number("OpenAISTTConfig.timeout", self.timeout)
+        for name in ("max_audio_duration_ms", "stream_timeout"):
+            if getattr(self, name) is not None:
+                require_positive_number(f"OpenAISTTConfig.{name}", getattr(self, name))
+        for name in ("max_audio_chunk_bytes", "max_audio_buffer_bytes"):
+            if getattr(self, name) is not None:
+                require_positive_int(f"OpenAISTTConfig.{name}", getattr(self, name))
         for name in (
             "max_stream_events",
             "max_stream_line_bytes",
@@ -101,28 +75,14 @@ class OpenAISTTConfig:
             "max_transcript_chars",
             "max_partial_events",
         ):
-            value = getattr(self, name)
-            # The shared validator treats ``None`` as "unset" for optional audio
-            # caps; these caps are required, so ``None`` is rejected here.
-            if value is None:
-                raise ValueError(f"OpenAISTTConfig.{name} must be a positive finite number")
-            STTBase._validate_positive_limit(f"OpenAISTTConfig.{name}", value)
+            require_positive_int(f"OpenAISTTConfig.{name}", getattr(self, name))
 
 
 class OpenAISTT(ProviderErrorEmitter, STTBase):
-    """Turn-based STT using OpenAI Audio API streaming transcriptions.
+    """Speech-to-text with OpenAI's Audio API, one request per turn.
 
-    Buffers all audio received via ``send_audio``, then submits the complete
-    buffer as a WAV file to the transcription API when ``end_stream`` is called.
-    The transcription response is streamed and emitted as partial events, with
-    a final transcript emitted at the end of the stream.
-
-    The buffered PCM is wrapped into one WAV header built from the first
-    chunk's :class:`AudioFormat`, so every chunk in a single utterance must
-    share that format. ``_on_audio`` raises ``ValueError`` on a mid-stream
-    format change rather than silently mislabeling the WAV. Bundled transports
-    resample inbound audio to a fixed pipeline rate before STT, so this only
-    guards against custom transports that emit varying formats.
+    The audio of a turn is kept until the turn ends, and then goes out as one WAV file.
+    The transcript comes back in pieces, which become partials, and then the final.
     """
 
     _error_stage = ErrorStage.STT
@@ -140,44 +100,49 @@ class OpenAISTT(ProviderErrorEmitter, STTBase):
         self._audio_format = None
 
     async def _on_audio(self, chunk: AudioChunk) -> None:
-        self._audio_format = self._latch_uniform_format(
-            self._audio_format, chunk, provider_label="OpenAI STT"
-        )
-        await self._buffer_batch_audio_or_finalize(
-            self._buffer,
-            chunk,
-            max_chunk_bytes=self._config.max_audio_chunk_bytes,
-            max_buffer_bytes=self._config.max_audio_buffer_bytes,
-            max_duration_ms=self._config.max_audio_duration_ms,
-            provider_label="OpenAI STT",
-            finalize=self._flush_buffer,
-        )
+        # One WAV header describes the whole turn, so another format would change the pitch.
+        if self._audio_format not in (None, chunk.format):
+            raise ValueError(
+                "OpenAI STT received a mid-stream audio format change "
+                f"({self._audio_format} -> {chunk.format}); every chunk of a turn needs the "
+                "same format"
+            )
+        limit = self._config.max_audio_chunk_bytes
+        if limit is not None and len(chunk.data) > limit:
+            raise ValueError(
+                f"OpenAI STT audio chunk exceeds the configured limit "
+                f"({len(chunk.data)} > {limit} bytes)"
+            )
+        self._audio_format = chunk.format
+        if not self._fits_in_buffer(chunk):
+            logger.info("OpenAI STT: the turn reached the audio limit, so transcribe it in parts")
+            await self._flush_buffer()
+            if not self._fits_in_buffer(chunk):
+                logger.warning("OpenAI STT dropped a chunk that is over the audio limit by itself")
+                return
+        self._buffer.extend(chunk.data)
+
+    def _fits_in_buffer(self, chunk: AudioChunk) -> bool:
+        size = len(self._buffer) + len(chunk.data)
+        max_bytes = self._config.max_audio_buffer_bytes
+        if max_bytes is not None and size > max_bytes:
+            return False
+        max_ms = self._config.max_audio_duration_ms
+        return max_ms is None or size * 1000 <= max_ms * chunk.format.bytes_per_second
 
     async def _flush_buffer(self) -> None:
-        """Transcribe and emit whatever is buffered, then reset for a fresh stream.
-
-        Used both when the stream ends normally and when a cumulative buffer
-        cap forces an early finalize mid-stream (long-talking caller). The
-        latched format is preserved so the next utterance keeps the same
-        first-seen format contract.
-        """
-        wav_data = self._drain_buffer_to_wav()
-        if wav_data is None:
+        """Transcribe the audio so far, and start over with an empty buffer."""
+        if not self._buffer or self._audio_format is None:
             return
+        wav_data = pcm_to_wav(bytes(self._buffer), self._audio_format)
+        self._buffer.clear()
         await self._transcribe_streaming(wav_data)
 
     async def _on_end(self) -> None:
         await self._flush_buffer()
 
     async def _transcribe_streaming(self, wav_data: bytes) -> str:
-        """Submit *wav_data* with retries; returns the final transcript text.
-
-        ``max_retries`` is the total attempt count; the shared helper clamps
-        it to at least one so a misconfigured ``max_retries=0`` still sends a
-        single request rather than raising a causeless "no attempts" error.
-        Each attempt buffers its events internally and only emits on success,
-        preserving the emit-on-success-only semantics across retries.
-        """
+        """Submit *wav_data* with retries, and return the final transcript."""
         # Client construction stays *inside* the reporting ``try``: a failed
         # ``AsyncClient(...)`` (bad transport/proxy configuration) is a provider
         # failure and must still reach ``_emit_provider_error``.
@@ -191,11 +156,7 @@ class OpenAISTT(ProviderErrorEmitter, STTBase):
                 # provider is already slow or rate-limited (matches the
                 # ElevenLabs provider).
                 client = owned_client = httpx.AsyncClient(timeout=self._config.timeout)
-            return await self._run_with_bounded_retry(
-                lambda: self._attempt_streaming_transcription(wav_data, client),
-                max_retries=self._config.max_retries,
-                provider_label="OpenAI STT",
-            )
+            return await self._transcribe_with_retries(wav_data, client)
         except Exception as exc:
             context: dict[str, object] = {}
             if isinstance(exc, httpx.HTTPStatusError):
@@ -205,6 +166,25 @@ class OpenAISTT(ProviderErrorEmitter, STTBase):
         finally:
             if owned_client is not None:
                 await owned_client.aclose()
+
+    async def _transcribe_with_retries(self, wav_data: bytes, client: httpx.AsyncClient) -> str:
+        """Try again after a rate limit or a network failure, and wait longer each time."""
+        attempts = max(1, self._config.max_retries)
+        attempt = 1
+        while True:
+            try:
+                return await self._attempt_streaming_transcription(wav_data, client)
+            except (httpx.HTTPStatusError, httpx.TransportError) as exc:
+                refused = (
+                    isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code != 429
+                )
+                if refused or attempt == attempts:
+                    raise
+                logger.warning(
+                    "OpenAI STT request failed (attempt %d/%d): %s", attempt, attempts, exc
+                )
+            await asyncio.sleep(2 ** (attempt - 1))
+            attempt += 1
 
     def _request_form_data(self) -> dict[str, str]:
         """Multipart form fields for the streaming transcription request."""

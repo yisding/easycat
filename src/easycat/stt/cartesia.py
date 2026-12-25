@@ -45,7 +45,9 @@ class CartesiaSTTConfig:
     event_bus: Any = field(default=None, repr=False)
 
     def __post_init__(self) -> None:
-        require_positive_number("final_transcript_timeout_s", self.final_transcript_timeout_s)
+        require_positive_number(
+            "CartesiaSTTConfig.final_transcript_timeout_s", self.final_transcript_timeout_s
+        )
 
     @property
     def resolved_model(self) -> str:

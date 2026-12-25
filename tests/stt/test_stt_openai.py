@@ -271,28 +271,6 @@ async def test_openai_stt_finalizes_utterance_when_duration_cap_hit():
 
 
 @pytest.mark.asyncio
-async def test_openai_stt_rejects_nonpositive_byte_rate_for_duration_cap():
-    """A corrupted format must raise a clear error, not divide by zero."""
-    config = OpenAISTTConfig(
-        api_key="test-key",
-        max_audio_duration_ms=1000,
-        http_client=_make_mock_client(),
-    )
-    stt = OpenAISTT(config)
-    bad_format = object.__new__(AudioFormat)
-    object.__setattr__(bad_format, "sample_rate", 0)
-    object.__setattr__(bad_format, "channels", 1)
-    object.__setattr__(bad_format, "sample_width", 2)
-    object.__setattr__(bad_format, "encoding", "pcm")
-
-    await stt.start_stream()
-    with pytest.raises(ValueError, match="non-positive byte rate"):
-        await stt.send_audio(AudioChunk(data=b"\x00" * 4, format=bad_format))
-
-    assert len(stt._buffer) == 0
-
-
-@pytest.mark.asyncio
 async def test_openai_stt_no_event_on_empty_audio():
     mock_client = _make_mock_client()
     config = OpenAISTTConfig(api_key="test-key", http_client=mock_client)
@@ -627,7 +605,7 @@ def test_openai_stt_config_rejects_nonfinite_audio_limits(
     limit_name: str,
     value: float | bool,
 ) -> None:
-    with pytest.raises(ValueError, match="positive finite number"):
+    with pytest.raises(ValueError, match=f"{limit_name} must be a positive"):
         OpenAISTTConfig(api_key="test-key", **{limit_name: value})
 
 
@@ -804,15 +782,12 @@ _STREAM_RESPONSE_CAPS = [
 
 
 @pytest.mark.parametrize("limit_name", _STREAM_RESPONSE_CAPS)
-# ``None`` too: these caps are required, unlike the optional audio caps whose
-# shared validator treats ``None`` as unset.
+# ``None`` too, because the response always needs a limit.
 @pytest.mark.parametrize("value", [float("nan"), float("inf"), None])
 def test_openai_stt_config_rejects_nonfinite_stream_response_caps(
     limit_name: str,
     value: float,
 ) -> None:
-    # The sibling audio caps (max_audio_*) already reject these values via
-    # STTBase._validate_positive_limit; the stream-response caps should too.
     with pytest.raises(ValueError, match=limit_name):
         OpenAISTTConfig(api_key="test-key", **{limit_name: value})
 
@@ -846,8 +821,6 @@ async def test_openai_stt_nan_stream_event_cap_does_not_disable_limit():
 
 @pytest.mark.asyncio
 async def test_openai_stt_rejects_mid_stream_format_change():
-    from easycat.audio.format import AudioChunk, AudioFormat
-
     mock_client = _make_mock_client()
     config = OpenAISTTConfig(api_key="test-key", http_client=mock_client)
     stt = OpenAISTT(config)

@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from easycat._internal.extras import get_package_version
-from easycat._internal.numeric import is_finite_number
+from easycat._internal.numeric import require_positive_number
 from easycat.audio.convert import PCM16StreamResampler
 from easycat.audio.format import AudioChunk
 from easycat.events import STTEvent, STTEventType
@@ -104,14 +104,9 @@ class ElevenLabsSTTConfig:
             )
         self.commit_strategy = normalized_commit_strategy
 
-        if (
-            not is_finite_number(self.final_transcript_timeout_s)
-            or self.final_transcript_timeout_s <= 0
-        ):
-            raise ValueError(
-                "ElevenLabsSTTConfig.final_transcript_timeout_s must be a finite positive number"
-            )
-        self.final_transcript_timeout_s = float(self.final_transcript_timeout_s)
+        require_positive_number(
+            "ElevenLabsSTTConfig.final_transcript_timeout_s", self.final_transcript_timeout_s
+        )
 
         if (
             isinstance(self.sample_rate, bool)

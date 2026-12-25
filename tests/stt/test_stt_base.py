@@ -18,36 +18,6 @@ from tests.stt.helpers import (
     make_audio_chunks,
 )
 
-# ── _drain_buffer_to_wav tests ────────────────────────────────────
-
-
-def test_drain_buffer_to_wav_returns_none_when_empty():
-    stt = STTBase()
-    stt._buffer = bytearray()
-    stt._audio_format = PCM16_MONO_16K
-    assert stt._drain_buffer_to_wav() is None
-
-
-def test_drain_buffer_to_wav_returns_none_when_no_format():
-    stt = STTBase()
-    stt._buffer = bytearray(b"\x00\x00" * 10)
-    stt._audio_format = None
-    assert stt._drain_buffer_to_wav() is None
-
-
-def test_drain_buffer_to_wav_wraps_and_clears_in_place():
-    stt = STTBase()
-    buf = bytearray(b"\x00\x00" * 10)
-    stt._buffer = buf
-    stt._audio_format = PCM16_MONO_16K
-    wav = stt._drain_buffer_to_wav()
-    assert wav is not None and wav[:4] == b"RIFF" and wav[8:12] == b"WAVE"
-    assert wav[44:] == b"\x00\x00" * 10
-    assert len(buf) == 0  # cleared
-    assert stt._buffer is buf  # same object (in-place clear, not rebind)
-    assert stt._audio_format == PCM16_MONO_16K  # latched format preserved
-
-
 # ── STTBase lifecycle tests ───────────────────────────────────────
 
 
@@ -257,19 +227,19 @@ async def test_failed_start_cleanup_is_retained_and_retried_before_reuse() -> No
     assert first.value is startup_error
     assert isinstance(first.value.__cause__, RuntimeError)
     assert str(first.value.__cause__) == "cleanup one"
-    assert stt._failed_start_cleanup_pending is True
+    assert stt._start_cleanup.pending is True
 
     with pytest.raises(RuntimeError, match="cleanup is incomplete") as second:
         await stt.start_stream()
 
     assert str(second.value.__cause__) == "cleanup two"
     assert stt.start_calls == 1
-    assert stt._failed_start_cleanup_pending is True
+    assert stt._start_cleanup.pending is True
 
     await stt.start_stream()
     assert stt.start_calls == 2
     assert stt.cleanup_calls == 3
-    assert stt._failed_start_cleanup_pending is False
+    assert stt._start_cleanup.pending is False
     await stt.end_stream()
 
 
@@ -306,8 +276,7 @@ async def test_failed_end_cleanup_finishes_under_repeated_cancellation() -> None
         await closing
 
     assert stt.cleanup_finished is True
-    assert stt._failed_end_cleanup_pending is False
-    assert stt._failed_end_cleanup_error is None
+    assert stt._end_cleanup.pending is False
 
 
 @pytest.mark.asyncio
@@ -349,8 +318,7 @@ async def test_end_stream_ignores_preexisting_cancel_count_for_owned_send_cancel
     assert cancellation_requests == 1
     assert stt.end_calls == 1
     assert stt._active_audio_send_task is None
-    assert stt._failed_end_cleanup_pending is False
-    assert stt._failed_end_cleanup_error is None
+    assert stt._end_cleanup.pending is False
 
 
 @pytest.mark.asyncio
@@ -406,7 +374,7 @@ async def test_failed_end_close_waits_for_retained_cancellation_resistant_send()
     retained_send = stt._active_audio_send_task
     assert retained_send is not None
     assert not retained_send.done()
-    assert stt._failed_end_cleanup_pending is True
+    assert stt._end_cleanup.pending is True
 
     closing = asyncio.create_task(stt.close())
     await stt.second_cancel.wait()
@@ -419,7 +387,7 @@ async def test_failed_end_close_waits_for_retained_cancellation_resistant_send()
     assert retained_send.done()
     assert stt._active_audio_send_task is None
     assert stt.cleanup_calls == 1
-    assert stt._failed_end_cleanup_pending is False
+    assert stt._end_cleanup.pending is False
 
 
 @pytest.mark.asyncio
@@ -492,7 +460,7 @@ async def test_base_validates_pcm_encoding():
         data=b"\x00\x00",
         format=AudioFormat(sample_rate=16000, channels=1, sample_width=2, encoding="mulaw"),
     )
-    with pytest.raises(ValueError, match="PCM encoding"):
+    with pytest.raises(ValueError, match="PCM16 audio"):
         await stt.send_audio(bad_chunk)
     await stt.end_stream()
 

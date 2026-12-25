@@ -10,7 +10,7 @@ from typing import Any
 from urllib.parse import urlencode
 
 from easycat._internal.extras import get_package_version
-from easycat._internal.numeric import is_finite_number
+from easycat._internal.numeric import require_positive_number
 from easycat._internal.task_scope import RuntimeScope
 from easycat.audio.convert import PCM16StreamResampler
 from easycat.audio.format import AudioChunk
@@ -74,9 +74,7 @@ class DeepgramSTTConfig:
             "warmup_timeout_s",
             "final_transcript_timeout_s",
         ):
-            value = getattr(self, name)
-            if not is_finite_number(value) or value <= 0:
-                raise ValueError(f"Deepgram {name} must be positive and finite")
+            require_positive_number(f"DeepgramSTTConfig.{name}", getattr(self, name))
 
     @property
     def is_flux(self) -> bool:

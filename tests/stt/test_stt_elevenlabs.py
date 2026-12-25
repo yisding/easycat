@@ -231,13 +231,13 @@ async def test_elevenlabs_realtime_close_failure_blocks_restart_until_cleanup_re
     with pytest.raises(RuntimeError, match="socket close failed"):
         await stt.end_stream()
 
-    assert stt._failed_end_cleanup_pending is True
+    assert stt._end_cleanup.pending is True
     assert close_calls == 1
 
     await stt.start_stream()
 
     assert close_calls == 2
-    assert stt._failed_end_cleanup_pending is False
+    assert stt._end_cleanup.pending is False
     assert stt._running is True
     await stt.end_stream()
 
