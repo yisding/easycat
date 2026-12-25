@@ -31,14 +31,14 @@ raise RuntimeError("model unavailable")
 ```
 
 Predict the last event you will see, then run `turn` again. Now add this line in
-`build_scripted_call`, next to `config.session_actions`:
+`build_scripted_call`, next to `session_actions=actions`:
 
 ```python
-config.on_agent_failure = "Sorry, I hit a problem. Say that again?"
+on_agent_failure = ("Sorry, I hit a problem. Say that again?",)
 ```
 
 Run it once more. Which event tells your code that something went wrong in the first run? (The script does
-not print it. Import `Error` from `easycat` and add it to `TIMELINE`.) And which one shows that the caller
+not print it. Add `Error` to `TIMELINE`.) And which one shows that the caller
 heard something in the second?
 
 <details markdown="1">

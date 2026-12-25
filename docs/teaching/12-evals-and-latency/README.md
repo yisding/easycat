@@ -76,12 +76,8 @@ caller's side and look at the gap in the recording.
 - If you come from an earlier chapter, install nothing. In a fresh checkout, `uv sync --group dev` is enough.
   Everything except the language-model judge runs from recordings, without a key.
 - [Chapter 11](../11-journal/), or some practice in reading a journal.
-- Only for the judge: `OPENAI_API_KEY`. Check it with `uv run easycat doctor`, or with
-  `uv run easycat doctor --env-file .env` if the key lives in `.env`
-  (`uv run easycat doctor --env-file .env --json` makes the output parseable). In that case
-  also add `--env-file .env` after `uv run` in the judge command. The call goes to a live provider and
-  may incur charges, so review your billing and usage limits first. It sends the transcript, so use
-  non-sensitive test data and review provider data-handling policies.
+- Only for the judge: `OPENAI_API_KEY`. The judge costs a little money and sends the transcript to
+  OpenAI, so use nothing private. If the key lives in `.env`, add `--env-file .env` after `uv run`.
 
 ## Run it
 
@@ -402,7 +398,7 @@ failure into a test.
 **1. Keep the turn.** You found a bad turn in a long call. Cut it out:
 
 ```bash
-uv run easycat journal promote docs/teaching/12-evals-and-latency/bundles/turn_05_medium.bundle \
+uv run easycat promote docs/teaching/12-evals-and-latency/bundles/turn_05_medium.bundle \
     turn_05_medium-turn --out .easycat/milk.zip
 ```
 
@@ -444,7 +440,7 @@ In one combined "quality score", a faster agent can hide more mishearings.
 
 | In this chapter | In EasyCat |
 |---|---|
-| `latency_budget.py` | `easycat latency BUNDLE` and `easycat bundles show BUNDLE` print the same spans for every turn of a call |
+| `latency_budget.py` | `easycat latency BUNDLE` and `easycat show BUNDLE` print the same spans for every turn of a call |
 | P50 and P95 in `evals.py` | the same code, `LatencyPercentileStats`, is behind `easycat latency` and `assert_latency` |
 | word error rate | nothing built in. It needs your labels |
 | `llm_judge.py` | `assert_llm_judge` in `easycat.testing`, with the same rubric. Pass your own `judge=` to use another model |

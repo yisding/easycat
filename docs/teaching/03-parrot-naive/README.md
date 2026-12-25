@@ -48,13 +48,10 @@ It sounds reasonable. Let us build it and listen.
 ## Prerequisites
 
 - [Chapter 2](../02-transcribe/), for partial and final transcripts.
-- `uv sync --extra quickstart --extra deepgram --group dev`
-- `OPENAI_API_KEY` and `DEEPGRAM_API_KEY`. Check them with `uv run easycat doctor`, or
-  `uv run easycat doctor --env-file .env` if they live in `.env`; in that case also
-  add `--env-file .env` after `uv run` in the commands below.
-- Live runs may incur charges and send your audio and transcripts to those providers: review your
-  billing and usage limits and their provider data-handling policies, and use non-sensitive test
-  content.
+- `uv sync --extra quickstart --group dev`
+- `OPENAI_API_KEY` and `DEEPGRAM_API_KEY`. If they live in `.env`, add `--env-file .env`
+  after `uv run` in the commands below.
+- Live runs cost money and send your voice to these providers, so say nothing private.
 
 No keys or no microphone? Skip to [What goes wrong](#what-goes-wrong). That part and everything
 after it runs offline.
@@ -120,7 +117,7 @@ seconds ahead of the speaker.
 ## What goes wrong
 
 Here is the whole decision, from
-<!-- auto:linkhash src=main.py symbol=parrot_events -->[`parrot_events`](./main.py#L49-L82) with the
+<!-- auto:linkhash src=main.py symbol=parrot_events -->[`parrot_events`](./main.py#L46-L79) with the
 printing and record-keeping removed:
 
 ```python
@@ -357,7 +354,7 @@ speaker, and it creates a new problem with the first syllable of every sentence.
 ```diff
 --- docs/teaching/02-transcribe/streaming.py
 +++ docs/teaching/03-parrot-naive/main.py
-@@ -1,116 +1,261 @@
+@@ -1,112 +1,258 @@
 -"""Chapter 2 — streaming transcription.
 -
 -Send microphone audio to a speech-to-text (STT) provider while you talk,
@@ -375,17 +372,12 @@ speaker, and it creates a new problem with the first syllable of every sentence.
 +    uv run python docs/teaching/03-parrot-naive/main.py
 
  Dependencies:
--    uv sync --extra quickstart --group dev
--    uv sync --extra quickstart --extra deepgram --group dev  # for --provider deepgram
+     uv sync --extra quickstart --group dev
 -    export OPENAI_API_KEY=...
 -    export DEEPGRAM_API_KEY=...  # for --provider deepgram
-+    uv sync --extra quickstart --extra deepgram --group dev
 +    export OPENAI_API_KEY=...      # OpenAI TTS
 +    export DEEPGRAM_API_KEY=...    # mid-speech STT partials
-     uv run easycat doctor
-     uv run easycat doctor --env-file .env         # if keys live in .env
-     uv run easycat doctor --env-file .env --json  # for parseable checks
-     Add `--env-file .env` after `uv run` on script commands if keys live in `.env`.
+     If the keys live in `.env`, add `--env-file .env` after `uv run`.
 -
 -Run:
 -    uv run python docs/teaching/02-transcribe/streaming.py
@@ -703,7 +695,7 @@ speaker, and it creates a new problem with the first syllable of every sentence.
          resources.push_async_callback(transport.disconnect)
          resources.push_async_callback(close_if_supported, stt)
          await transport.connect()
-@@ -118,91 +263,20 @@
+@@ -114,91 +260,20 @@
          await stt.start_stream()
          resources.push_async_callback(stt.end_stream)
 
@@ -808,7 +800,7 @@ speaker, and it creates a new problem with the first syllable of every sentence.
 
 
  def write_bundle(journal: InMemoryRingBuffer, session_id: str) -> None:
-@@ -213,42 +287,32 @@
+@@ -209,42 +284,32 @@
      print(f"\nWrote bundle → {path}")
 
 

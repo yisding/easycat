@@ -9,13 +9,10 @@ longer the silence. After each turn it draws where that silence went.
 ``gap_decomposition_probe.py`` shows the same drawing without a key or microphone.
 
 Dependencies:
-    uv sync --extra quickstart --extra deepgram --group dev
+    uv sync --extra quickstart --group dev
     export OPENAI_API_KEY=...
     export DEEPGRAM_API_KEY=...
-    uv run easycat doctor
-    uv run easycat doctor --env-file .env         # if keys live in .env
-    uv run easycat doctor --env-file .env --json  # for parseable checks
-    Add `--env-file .env` after `uv run` on script commands if keys live in `.env`.
+    If the keys live in `.env`, add `--env-file .env` after `uv run`.
 """
 
 from __future__ import annotations

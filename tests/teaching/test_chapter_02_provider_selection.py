@@ -9,8 +9,8 @@ from pathlib import Path
 
 import pytest
 
+from easycat import VoiceApp
 from easycat.audio.format import PCM16_MONO_24K, AudioChunk
-from easycat.config import EasyConfig
 from easycat.events import STTEvent, STTEventType
 from easycat.journal import InMemoryRingBuffer
 from easycat.testing.turns import load_bundle
@@ -154,8 +154,7 @@ def test_selector_names_the_missing_provider_credential(
 def test_streaming_defaults_to_easycats_own_default_provider() -> None:
     first = load_script(CHAPTER / "streaming.py").PROVIDERS[0]
 
-    default = EasyConfig(openai_api_key="test").stt
-    assert EasyConfig(openai_api_key="test", stt=first).stt == default
+    assert first == VoiceApp(lambda text: text).stt
 
 
 @pytest.mark.asyncio

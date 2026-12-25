@@ -28,17 +28,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, cast
 
-from easycat import AudioChunk, RunBundle
+from easycat import AudioChunk, RunBundle, TurnTakingConfig, VoiceApp
 from easycat.audio import PCM16_MONO_16K
-from easycat.config import create_session, create_text_session
 from easycat.events import BotStoppedSpeaking, Error
-from easycat.session.turn_manager import TurnTakingConfig
-from easycat.testing.scripted import (
-    ScriptedTransport,
-    ScriptedTTS,
-    ScriptedVAD,
-    scripted_turn_config,
-)
+from easycat.testing import scripted_session
+from easycat.testing.scripted import ScriptedTransport, ScriptedTTS, ScriptedVAD
 
 Mode = Literal["incidents", "read", "pair", "record"]
 Variant = Literal["baseline", "candidate"]
@@ -147,7 +141,7 @@ def parse_options() -> Options:
 
 
 async def record_bundle(path: Path, variant: Variant) -> None:
-    session = create_text_session(agent=SupportWorkflow(variant), debug="full")
+    session = VoiceApp(SupportWorkflow(variant), debug="full").session("text")
     async with session:
         await session.send_text("What are your support hours?")
         await session.send_text("How do I contact support?")
@@ -159,13 +153,15 @@ async def record_bundle(path: Path, variant: Variant) -> None:
 
 
 async def record_call(path: Path, call: Call) -> None:
-    config = scripted_turn_config(agent=SupportDesk(call), transcript=call.heard, debug="full")
-    config.transport = PhoneLine()
-    config.vad = ScriptedVAD(start_chunk=1, stop_chunk=50)
-    config.tts = Voice([tone()] * 50)
-    config.turn_taking = TurnTakingConfig()  # the normal wait: 500 ms of silence
-
-    session = create_session(config)
+    session = scripted_session(
+        SupportDesk(call),
+        transcript=call.heard,
+        transport=PhoneLine(),
+        vad=ScriptedVAD(start_chunk=1, stop_chunk=50),
+        tts=Voice([tone()] * 50),
+        turn_taking=TurnTakingConfig(),  # the normal wait: 500 ms of silence
+        debug="full",
+    )
     over = asyncio.Event()
     session.on((BotStoppedSpeaking, Error), lambda _event: over.set())
     async with session:

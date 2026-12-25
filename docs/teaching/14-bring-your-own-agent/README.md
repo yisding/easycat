@@ -52,8 +52,7 @@ bridge needs.
 - `uv sync --extra quickstart --group dev`
 - `OPENAI_API_KEY`. If it lives in `.env`, add `--env-file .env` after `uv run` in the commands
   below.
-- Live runs may incur charges and send your audio and transcripts to OpenAI: review your billing and
-  usage limits and the provider data-handling policies, and use non-sensitive test content.
+- Live runs cost money and send your voice to OpenAI, so say nothing private.
 
 The three probes in this chapter need no key and no microphone.
 

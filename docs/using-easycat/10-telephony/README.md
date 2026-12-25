@@ -158,9 +158,7 @@ app.run(
 when the call is answered. On a microphone or in a browser it is spoken when the session starts.
 Callers can talk over it, and many will, so put nothing in it that they must hear.
 
-The server takes 64 calls by default (`max_sessions`). An extra call is refused only when its audio
-connects. By then Twilio has already picked up, so the caller hears the line drop. For a proper busy signal,
-write your own `/twiml` route, starting from `examples/twilio_app.py`, and return `twiml_reject("busy")`.
+The server takes 64 calls by default (`max_sessions`). One more caller hears a busy signal.
 
 ### Validate the public URL Twilio signed
 
@@ -174,8 +172,9 @@ first. Fix it in one of two ways:
 - `public_twiml_url="https://voice.example.com/twiml"` (or `TWILIO_PUBLIC_TWIML_URL`), which ignores
   the headers. This is the safer one.
 
-If you write your own routes, validate every Twilio request and pass `public_url=` to
-`twilio_form_items_from_request(...)`. Without it, that helper believes the forwarded headers.
+If you write your own routes, starting from [`examples/twilio_app.py`](../../../examples/twilio_app.py),
+validate every Twilio request and pass `public_url=` to `twilio_form_items_from_request(...)`. Without it,
+that helper believes the forwarded headers.
 
 ### Preserve call identity across callbacks and media
 
@@ -183,8 +182,8 @@ Twilio's `CallSid` names the phone call. `StreamSid` names one audio connection 
 to connect status messages, sessions and logs.
 
 The caller's number is personal data, and callers can fake it, so it identifies nobody by itself. With
-the default `caller_id_exposure="tools_only"`, your tools can read it and the model does not see it.
-The other choices are `"system_message"` and `"off"`.
+the default `TelephonyConfig(caller_id_exposure="tools_only")`, your tools can read it and the model does
+not see it. The other choices are `"system_message"` and `"off"`.
 
 ## Status callbacks drive call lifecycle
 
@@ -322,31 +321,22 @@ seconds by default.
    API key for that. In a server of your own, set `TelephonyConfig.telnyx_actions`, and end the calls that
    get no session with `CallSessionIndex`.
 
-[Telnyx setup](../../reference/telnyx-setup.md) lists the settings, and shows how to place a call.
+[Phone calls](../../reference/telephony.md) lists the settings of both, and shows how to
+[place a call](../../reference/telephony.md#place-a-call).
 
 ## Graduate to a live phone last
 
 You need an account, a phone number, and a public HTTPS and WSS address. This part costs money.
-Install one of these. `uv sync` removes what you do not name, so the second replaces the first:
+[Phone calls](../../reference/telephony.md) has the steps in the console of [Twilio](../../reference/telephony.md#twilio)
+or [Telnyx](../../reference/telephony.md#telnyx), and the variables that belong in `.env`. Then install, and
+start the bot that you built, with `telnyx` instead of `twilio` if that is where your number is:
 
 ```bash
-# both providers
-uv sync --extra openai --extra twilio --extra telnyx --extra openai-agents --group dev
-# or Telnyx alone
-uv sync --extra openai --extra telnyx --extra openai-agents --group dev
+uv sync --extra quickstart --extra twilio --group dev
+uv run easycat serve bot.py twilio
 ```
 
-```bash
-uv run easycat doctor --env-file .env
-uv run easycat doctor --env-file .env --json
-uv run --env-file .env uvicorn examples.twilio_app:create_app --factory --host 0.0.0.0
-```
-
-For Telnyx, start the other example:
-
-```bash
-uv run --env-file .env uvicorn examples.telnyx_app:create_app --factory --host 0.0.0.0
-```
+`bot.py` is any file with a `VoiceApp` called `app`.
 
 Call it yourself and check in this order: it answers, both voices are clear, an interruption stops the
 bot, the goodbye is complete, the session ends when you hang up. Fix each before you go on.
@@ -401,9 +391,9 @@ expect on Twilio while the bot sends tones:
 
 Telnyx sends keys with its own command, and its stream always continues.
 
-For menus, `OutboundCallConfig.ivr_dtmf_mode` makes the same choice. The
-[configuration reference](../../reference/easyconfig.md) describes it, with the rules for a custom
-sender.
+For menus, `OutboundCallConfig.ivr_dtmf_mode` makes the same choice. See
+[Key tones for a phone menu](../../reference/telephony.md#key-tones-for-a-phone-menu), which has the rules for a
+sender of your own.
 
 In-band tones need a route that carries them as sound. Some phone routes compress the audio too much, or
 accept keys only as separate signals. This billable test calls one of your Twilio numbers from another
@@ -427,9 +417,9 @@ many calls at once or too quickly, when carriers have blocked it `block_count_th
 and 608), or when too few people answer: a rate below `answer_rate_threshold` over at least
 `answer_rate_min_calls` calls. It looks only at calls within `record_ttl_s`.
 
-**Your own token check.** For several customers on one media server, `stream_token_validator` can accept a
-`StreamTokenContext` (from `easycat.transports`). Annotate the parameter with that type, and it receives
-the token, `CallSid`, `StreamSid` and custom parameters. Without the annotation it receives only the
-token text. A mapping that it returns is added to `session.call_identity.custom_fields`.
+**Your own token check.** For several customers on one media server, set `stream_token_validator` of the
+transport to a function of your own. It receives a `StreamTokenContext` (from `easycat.transports`) with the
+token, `CallSid`, `StreamSid` and custom parameters. A mapping that it returns is added to
+`session.call_identity.custom_fields`.
 
 </details>

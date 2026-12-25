@@ -10,14 +10,11 @@ hears is its own. Here every microphone chunk first goes through an echo cancell
 if you ask for it, through a noise reducer (NR). Only then does the VAD listen.
 
 Dependencies:
-    uv sync --extra quickstart --extra deepgram --extra rnnoise --group dev
+    uv sync --extra quickstart --extra rnnoise --group dev
     # quickstart brings the echo canceller, rnnoise the noise reducer
     export OPENAI_API_KEY=...
     export DEEPGRAM_API_KEY=...
-    uv run easycat doctor
-    uv run easycat doctor --env-file .env         # if keys live in .env
-    uv run easycat doctor --env-file .env --json  # for parseable checks
-    Add `--env-file .env` after `uv run` on script commands if keys live in `.env`.
+    If the keys live in `.env`, add `--env-file .env` after `uv run`.
 """
 
 from __future__ import annotations

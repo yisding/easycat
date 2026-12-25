@@ -325,14 +325,6 @@ EXERCISE_HINTS_RE = re.compile(
     r"(?P<end><!-- END auto:exercise-hints -->)",
     re.DOTALL,
 )
-LEGACY_EXERCISE_HINTS_RE = re.compile(
-    r"<details(?: markdown=\"1\")?>\n"
-    r"<summary>[^\n]*</summary>\n\n"
-    r"\*\*Hints\*\*\n\n"
-    r"(?P<body>.*?)\n\n?"
-    r"</details>",
-    re.DOTALL,
-)
 HINT_DISCLOSURE_RE = re.compile(
     r"<details markdown=\"1\">\n"
     r"<summary>Hint (?P<number>\d+) of (?P<total>\d+)</summary>\n\n"
@@ -663,8 +655,6 @@ def _split_numbered_hints(body: str) -> list[str]:
 
 def _exercise_hint_source(rendered_body: str) -> str:
     rendered_body = rendered_body.strip()
-    if legacy := LEGACY_EXERCISE_HINTS_RE.fullmatch(rendered_body):
-        return legacy.group("body").strip()
     disclosures = list(HINT_DISCLOSURE_RE.finditer(rendered_body))
     if disclosures:
         hints = []

@@ -43,13 +43,10 @@ first one, which is less simple than it looks.
 ## Prerequisites
 
 - [Chapter 3](../03-parrot-naive/), for endpointing and for the feeling of being interrupted.
-- `uv sync --extra quickstart --extra deepgram --group dev`
-- `OPENAI_API_KEY` and `DEEPGRAM_API_KEY`. Check them with `uv run easycat doctor`, or
-  `uv run easycat doctor --env-file .env` if they live in `.env`; in that case also
-  add `--env-file .env` after `uv run` in the commands below.
-- Live runs may incur charges and send your audio and transcripts to those providers: review your
-  billing and usage limits and their provider data-handling policies, and use non-sensitive test
-  content.
+- `uv sync --extra quickstart --group dev`
+- `OPENAI_API_KEY` and `DEEPGRAM_API_KEY`. If they live in `.env`, add `--env-file .env`
+  after `uv run` in the commands below.
+- Live runs cost money and send your voice to these providers, so say nothing private.
 
 `vad_trace.py` and `preroll_probe.py` need no microphone and no keys. `naive_threshold.py` needs
 only a microphone.
@@ -399,7 +396,7 @@ tuned.
 ```diff
 --- docs/teaching/03-parrot-naive/main.py
 +++ docs/teaching/04-vad-preroll/main.py
-@@ -1,17 +1,19 @@
+@@ -1,222 +1,111 @@
 -"""Chapter 3 — Parrot, the naive way.
 -
 -A bot that says back whatever it thinks you just said. It decides that you have
@@ -422,14 +419,12 @@ tuned.
 +``vad_trace.py`` shows the same ideas without a microphone or any key.
 
  Dependencies:
-     uv sync --extra quickstart --extra deepgram --group dev
+     uv sync --extra quickstart --group dev
      export OPENAI_API_KEY=...      # OpenAI TTS
 -    export DEEPGRAM_API_KEY=...    # mid-speech STT partials
 +    export DEEPGRAM_API_KEY=...    # Streaming STT
-     uv run easycat doctor
-     uv run easycat doctor --env-file .env         # if keys live in .env
-     uv run easycat doctor --env-file .env --json  # for parseable checks
-@@ -20,206 +22,93 @@
+     If the keys live in `.env`, add `--env-file .env` after `uv run`.
+ """
 
  from __future__ import annotations
 
@@ -690,7 +685,7 @@ tuned.
          },
      )
      if rejected_chunks:
-@@ -229,54 +118,78 @@
+@@ -226,54 +115,78 @@
          )
 
 
@@ -813,7 +808,7 @@ tuned.
 
 
  def write_bundle(journal: InMemoryRingBuffer, session_id: str) -> None:
-@@ -288,27 +201,52 @@
+@@ -285,27 +198,52 @@
 
 
  async def main() -> None:

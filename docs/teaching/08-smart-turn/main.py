@@ -10,13 +10,10 @@ model whether the user sounds finished, and answers at once if the model says ye
 ``endpoint_wait_probe.py --table`` compares the two rules without one.
 
 Dependencies:
-    uv sync --extra quickstart --extra deepgram --group dev     # includes smart-turn
+    uv sync --extra quickstart --group dev     # includes smart-turn
     export OPENAI_API_KEY=...
     export DEEPGRAM_API_KEY=...
-    uv run easycat doctor
-    uv run easycat doctor --env-file .env         # if keys live in .env
-    uv run easycat doctor --env-file .env --json  # for parseable checks
-    Add `--env-file .env` after `uv run` on script commands if keys live in `.env`.
+    If the keys live in `.env`, add `--env-file .env` after `uv run`.
 """
 
 from __future__ import annotations

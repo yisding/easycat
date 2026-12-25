@@ -11,8 +11,8 @@ Maintainers intentionally refreshing the checked-in fixtures can omit
 
 Nothing is recorded live. ``record_turn`` writes down what EasyCat would have journaled
 for a turn with the given delays, using ``Recording`` from chapter 11, which accepts only
-record names that EasyCat itself writes. That is why ``easycat bundles show``,
-``easycat latency`` and ``easycat journal promote`` can read these files.
+record names that EasyCat itself writes. That is why ``easycat show``,
+``easycat latency`` and ``easycat promote`` can read these files.
 """
 
 from __future__ import annotations

@@ -44,9 +44,7 @@ follows from everything a transport brings along besides the sound.
   `--extra twilio` for the phone.
 - `OPENAI_API_KEY`, and for the second mix `DEEPGRAM_API_KEY` and `ELEVENLABS_API_KEY`. If they live
   in `.env`, add `--env-file .env` after `uv run` in the commands below.
-- Live runs may incur charges and send your audio and transcripts to those providers: review your
-  billing and usage limits and their provider data-handling policies, and use non-sensitive test
-  content.
+- Live runs cost money and send your voice to these providers, so say nothing private.
 
 Without keys you can still do the checkpoint, the three other probes and two of the exercises.
 

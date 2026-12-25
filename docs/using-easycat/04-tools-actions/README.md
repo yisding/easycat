@@ -15,11 +15,8 @@ interrupts it, and the odd things a voice does with the result.
 
 - Python 3.11+, a microphone, and headphones.
 - `uv sync --extra quickstart --group dev` from the repository root.
-- `OPENAI_API_KEY` for `run`. Check it with `uv run easycat doctor`, or
-  `uv run easycat doctor --env-file .env` if it lives in `.env`; in that case also
-  add `--env-file .env` after `uv run` in the commands below.
-- In a script, `uv run easycat doctor --json` or
-  `uv run easycat doctor --env-file .env --json` prints the same checks as JSON.
+- `OPENAI_API_KEY` for `run`. If it lives in `.env`, add `--env-file .env` after `uv run`
+  in the commands below.
 - Live runs send audio and transcripts to OpenAI and may cost money.
 
 The `preview` command needs no key and no microphone.
@@ -28,12 +25,6 @@ The `preview` command needs no key and no microphone.
 
 ```bash
 uv run python docs/using-easycat/04-tools-actions/main.py run
-```
-
-With the key in a project `.env`:
-
-```bash
-uv run --env-file .env python docs/using-easycat/04-tools-actions/main.py run
 ```
 
 Ask "What is Siobhan Nguyen's phone number?" The directory is made up. The terminal
@@ -91,16 +82,20 @@ changes the call, and it has to wait until the caller has heard the goodbye.
 For that, EasyCat gives the agent a queue called `SessionActions`:
 
 ```python
-actions = SessionActions()
+app = VoiceApp(agent, session_actions=SessionActions)
 
-bridge = OpenAIAgentsBridge(agent=agent, context=actions)
-app = VoiceApp(bridge, session_actions=actions)
+
+@function_tool
+def finish_conversation(ctx: RunContextWrapper[SessionActions]) -> str:
+    ctx.context.end_call(reason="user said goodbye")
+    return "I'll end our conversation after this response."
 ```
 
-Inside the tool, `ctx.context.end_call(reason=...)` puts a request into the queue. At
-the end of the turn EasyCat waits until the goodbye has been played, then takes the
-request out and stops the session. Both lines must get the *same* object. With two
-different ones, the tool fills a queue that nobody reads.
+You pass the class, and EasyCat makes a queue for each conversation. Your tools find it in
+`ctx.context`. ([Chapter 5](../05-agent-bridges/#give-the-tools-the-session-actions) says where
+the tools of other frameworks find it.) `end_call` puts a request into the queue. At the end of the
+turn EasyCat waits until the goodbye has been played, then takes the request out and stops the
+session.
 
 The queue keeps the live session out of reach of a function that a language model calls.
 The model can ask to end the call. When and how that happens stays with EasyCat.
@@ -224,7 +219,7 @@ For the caller, an MCP tool is a tool like any other, silent while it runs. It a
 way to fail. If EasyCat cannot connect to the server, the agent does not answer at all in
 that turn, and the caller hears your `on_agent_failure` line. The next turn tries again.
 
-The [EasyConfig reference](../../reference/easyconfig.md#mcp-servers) lists the accepted
+The [VoiceApp reference](../../reference/voice-app.md#mcp-servers) lists the accepted
 addresses and shows what to do when a server needs a header or a key.
 
 In the source, `session/actions.py` holds the queue and `text/processors.py` holds

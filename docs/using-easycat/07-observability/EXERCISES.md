@@ -13,7 +13,7 @@ Which one column of the latency table will grow, and what will `vad→tts` be, r
 record again, and check with:
 
 ```bash
-uv run easycat bundles show .easycat/tutorial/ch07/good.bundle
+uv run easycat show .easycat/tutorial/ch07/good.bundle
 ```
 
 <details markdown="1">
@@ -39,7 +39,7 @@ For each complaint, name the first command you would run and what in its output 
 <details markdown="1">
 <summary>One set of answers</summary>
 
-1. `inspect --issues`: an error on that turn, or an empty transcript. 2. The conversation. A question
+1. `show --issues`: an error on that turn, or an empty transcript. 2. The conversation. A question
 split over two turns, or a reply to half a sentence, means the turn ended too early
 ([chapter 3](../03-conversation-controls/)). 3. `latency`: compare P50 with P95, then open a slow
 turn and see which column differs. 4. The conversation again. If the transcript is right, the agent
@@ -56,7 +56,7 @@ conversation from `read`? Which of the three complaints in the README could you 
 ## 4. Follow one word
 
 ```bash
-uv run easycat journal grep .easycat/tutorial/ch07/wrong.bundle --query offers
+uv run easycat grep .easycat/tutorial/ch07/wrong.bundle --query offers
 ```
 
 The matches show where the word is stored without showing the text around it. Which record is the
@@ -88,7 +88,7 @@ uv run python docs/using-easycat/07-observability/main.py record .easycat/tutori
 ```
 
 In `record_bundle`, drop the explicit `export_debug_bundle(...)` call and pass `record_to=path.parent`
-to `create_text_session(...)` instead. Look at the file name you get. When do you want that, and when
+to `VoiceApp(...)` instead. Look at the file name you get. When do you want that, and when
 do you want to choose the name yourself?
 
 ## Done when

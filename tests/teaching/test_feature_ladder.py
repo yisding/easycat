@@ -11,9 +11,10 @@ from pathlib import Path
 
 import pytest
 
-from easycat import RunBundle
-from easycat.config import EasyConfig
+from easycat import RunBundle, VoiceApp
+from easycat.session._resolve import resolve
 from easycat.smart_turn import SmartTurnConfig
+from tests._fakes import FakeTransport
 from tests.teaching import _script_runner as script_runner
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -101,9 +102,8 @@ def test_provider_chapter_says_who_ends_the_turn(stt: str, monkeypatch) -> None:
     readme = (FEATURE_LADDER / "02-providers-and-voices" / "README.md").read_text(encoding="utf-8")
     row = next(line for line in readme.splitlines() if line.startswith(f"| `{stt}`"))
 
-    # The local preset turns smart turn off exactly when the STT ends turns itself.
-    provider_ends_turns = not EasyConfig.mic(agent=None, stt=stt).smart_turn.enabled
-    assert ("**the provider**" in row) is provider_ends_turns
+    parts = resolve(VoiceApp(lambda text: text, stt=stt), FakeTransport(), os.environ)
+    assert ("**the provider**" in row) is parts.stt_ends_turns
 
 
 def test_provider_chapter_lists_builtin_providers_without_credentials() -> None:

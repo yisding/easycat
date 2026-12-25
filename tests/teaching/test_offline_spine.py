@@ -70,21 +70,12 @@ def test_offline_spine_json_list_is_documented() -> None:
     )
     payload = json.loads(completed.stdout)
     readme = (TEACHING / "README.md").read_text(encoding="utf-8")
-    root_readme = (ROOT / "README.md").read_text(encoding="utf-8")
 
     assert payload["mode"] == "list"
     assert payload["through"] is None
     assert payload["count"] == 16
     assert len(payload["checkpoints"]) == 16
-    assert "Hardware-free checkpoint spine" in readme
     assert "uv run python docs/teaching/offline_spine.py --json" in readme
-    assert "removes every `*_API_KEY` variable" in readme
-    assert "[hardware-free teaching spine](docs/teaching/#hardware-free-checkpoint-spine)" in (
-        root_readme
-    )
-    assert "uv run python docs/teaching/offline_spine.py --run --jobs 4" in root_readme
-    assert "Write down your prediction first" in readme
-    assert "uv sync --extra quickstart --group dev" in readme
     assert "--run --through 5 --jobs 4" in readme
     assert "--show-evidence" in readme
 

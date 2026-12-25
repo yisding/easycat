@@ -4,12 +4,6 @@ Dependencies:
     uv sync --extra quickstart --group dev
     OPENAI_API_KEY (not needed for timeline)
 
-Preflight:
-    uv run easycat doctor
-    uv run easycat doctor --json
-    uv run easycat doctor --env-file .env
-    uv run easycat doctor --env-file .env --json
-
 Run:
     uv run python docs/using-easycat/03-conversation-controls/main.py timeline
     uv run python docs/using-easycat/03-conversation-controls/main.py balanced

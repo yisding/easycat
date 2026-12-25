@@ -204,19 +204,7 @@ builds the measurements.
 
 ## Go live last
 
-Check the environment first:
-
-```bash
-uv run easycat doctor --json
-```
-
-If the keys are in `.env`:
-
-```bash
-uv run easycat doctor --env-file .env --json
-```
-
-Then record a real conversation, as in [chapter 7](../07-observability/), and read its percentiles with
+Check your keys and packages with `uv run easycat doctor`. Then record a real conversation, as in [chapter 7](../07-observability/), and read its percentiles with
 `easycat latency`.
 
 Run the text and scripted turns on every commit, and a live conversation before a release or when you

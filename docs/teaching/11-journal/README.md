@@ -261,10 +261,10 @@ The recording is `bug_03_ghost_interruption.bundle`. Find
 
 ### Compare with EasyCat's own check
 
-`easycat inspect` looks for known problems:
+`easycat show` looks for known problems:
 
 ```bash
-uv run easycat inspect docs/teaching/11-journal/bundles/bug_01_empty_final.bundle --issues
+uv run easycat show docs/teaching/11-journal/bundles/bug_01_empty_final.bundle --issues
 ```
 
 ```text
@@ -354,7 +354,7 @@ Save a bundle and see whether EasyCat's check agrees with you:
 
 ```bash
 uv run python docs/teaching/11-journal/real_turn.py --save .easycat/real_turn.bundle
-uv run easycat inspect .easycat/real_turn.bundle --issues
+uv run easycat show .easycat/real_turn.bundle --issues
 ```
 
 <!-- BEGIN auto:practice-handoff -->

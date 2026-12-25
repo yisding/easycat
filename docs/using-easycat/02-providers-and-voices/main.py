@@ -1,18 +1,10 @@
 """Chapter 2 — Select STT/TTS providers and voices.
 
 Dependencies:
-    uv sync --extra quickstart --extra deepgram --extra elevenlabs --group dev
+    uv sync --extra quickstart --group dev
     OPENAI_API_KEY
     DEEPGRAM_API_KEY (deepgram-stt and elevenlabs-voice profiles)
     ELEVENLABS_API_KEY (elevenlabs-voice profile)
-
-Preflight:
-    uv run easycat doctor
-    uv run easycat doctor --json
-    uv run easycat doctor --env-file .env
-    uv run easycat doctor --env-file .env --json
-    uv run easycat doctor --provider deepgram
-    uv run easycat doctor --provider elevenlabs
 
 Run:
     uv run python docs/using-easycat/02-providers-and-voices/main.py list
@@ -29,9 +21,9 @@ import argparse
 from dataclasses import dataclass
 from typing import Literal, cast
 
-from easycat import VoiceApp, require_env
+from easycat import Session, VoiceApp, require_env
 from easycat.events import STTPartial
-from easycat.helpers import run_session
+from easycat.providers import Transport
 from easycat.stt import available_stt_providers
 from easycat.tts import available_tts_providers
 from easycat.tts.elevenlabs import ElevenLabsTTSConfig
@@ -86,7 +78,7 @@ def build_app(options: Options) -> VoiceApp:
     except ImportError as exc:
         raise SystemExit(
             "This chapter needs the quickstart dependencies. Run "
-            "`uv sync --extra quickstart --extra deepgram --extra elevenlabs --group dev`."
+            "`uv sync --extra quickstart --group dev`."
         ) from exc
 
     def app(*, stt: str, tts: OpenAITTSConfig | ElevenLabsTTSConfig) -> VoiceApp:
@@ -121,16 +113,19 @@ def build_app(options: Options) -> VoiceApp:
     raise ValueError("The list profile does not build a VoiceApp.")
 
 
+def print_partials(app: VoiceApp, transport: Transport) -> Session:
+    """EasyCat calls this for each conversation, before the conversation begins."""
+    session = app.session(transport)
+    session.on(STTPartial, lambda event: print(f"   ... {event.text}"))
+    return session
+
+
 def main() -> None:
     options = parse_options()
     if options.profile == "list":
         list_providers()
         return
-
-    session = build_app(options).session("local")
-    if options.partials:
-        session.on(STTPartial, lambda event: print(f"   ... {event.text}"))
-    run_session(session)
+    build_app(options).run("local", per_session=print_partials if options.partials else None)
 
 
 if __name__ == "__main__":

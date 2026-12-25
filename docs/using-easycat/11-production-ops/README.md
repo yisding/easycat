@@ -168,7 +168,7 @@ crashed calls set aside          1, in crash-dumps/call-1.sqlite
 
 EasyCat collects records and saves them together, at the latest after 100 ms or 100 records, and at
 once when a turn starts or ends. So a crash costs you at most the last tenth of a second. When the next
-session starts, it moves the journals of crashed calls to `crash-dumps/`, where `easycat inspect` can open
+session starts, it moves the journals of crashed calls to `crash-dumps/`, where `easycat show` can open
 them.
 
 | What dies | `light` | `full` (SQLite) | `full` with a copy elsewhere |
@@ -180,19 +180,19 @@ them.
 For the last column, run [Litestream beside your
 app](../../deployment/docker.md#copying-journals-to-object-storage-with-litestream). Then restore a journal
 from the copy once, on purpose. The exact guarantees are in
-[the durability notes](../../../src/easycat/journal/DURABILITY.md).
+[Observability](../../observability.md#when-the-program-dies).
 
 You can keep the script's own journal and open it, as you would after an incident:
 
 ```bash
 uv run python docs/using-easycat/11-production-ops/main.py --data-dir .easycat/tutorial/ch11
-uv run easycat inspect .easycat/tutorial/ch11/journals/chapter-11-ops-checkpoint.sqlite
-uv run easycat inspect .easycat/tutorial/ch11/journals/chapter-11-ops-checkpoint.sqlite --json
+uv run easycat show .easycat/tutorial/ch11/journals/chapter-11-ops-checkpoint.sqlite
+uv run easycat show .easycat/tutorial/ch11/journals/chapter-11-ops-checkpoint.sqlite --json
 ```
 
 **These files are recordings of people.** EasyCat keeps at most 50 journals, 2 GiB and 14 days in
 `journals/`, whichever is reached first. By default it does not delete the older ones. It packs them into
-`archive/`, where they stay until you remove them. `journal_retention="delete"` deletes them instead.
+`archive/`, where they stay until you remove them. `debug=DebugConfig(level="full", retention="delete")` deletes them instead.
 Decide how long you may keep them, who may read them, and how you delete one person's calls when they
 ask. In many places you must tell callers that they are recorded. Ask somebody who knows the law where
 you operate.

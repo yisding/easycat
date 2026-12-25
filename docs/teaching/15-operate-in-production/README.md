@@ -48,8 +48,7 @@ The rest of this chapter follows from that list.
   view of a recorded call.
 - `OPENAI_API_KEY`. If it lives in `.env`, add `--env-file .env` after `uv run` in the commands
   below.
-- Live runs may incur charges and send your audio and transcripts to OpenAI: review your billing and
-  usage limits and the provider data-handling policies, and use non-sensitive test content.
+- Live runs cost money and send your voice to OpenAI, so say nothing private.
 
 Only `main.py` needs the key. The probes and the incident below run with `uv sync --group dev`
 alone.

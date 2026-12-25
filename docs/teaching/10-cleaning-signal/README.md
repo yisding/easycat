@@ -56,16 +56,11 @@ cancellation**, or AEC, and it is what the `--aec` option below turns on and off
 ## Prerequisites
 
 - [Chapter 9](../09-interruption/), because the program here is chapter 9's with cleaning added.
-- `uv sync --extra quickstart --extra deepgram --group dev`
-- `OPENAI_API_KEY` and `DEEPGRAM_API_KEY` for the live version. Check them with
-  `uv run easycat doctor`, or `uv run easycat doctor --env-file .env` if they live in `.env`; in
-  that case also add `--env-file .env` after `uv run` in the commands below. If a program is to read
-  the result, use `uv run easycat doctor --env-file .env --json`.
-- Live runs may incur charges and send your audio and transcripts to those providers: review your
-  billing and usage limits and their provider data-handling policies, and use non-sensitive test
-  content.
+- `uv sync --extra quickstart --group dev`
+- `OPENAI_API_KEY` and `DEEPGRAM_API_KEY` for the live version. If they live in `.env`, add
+  `--env-file .env` after `uv run` in the commands below.
+- Live runs cost money and send your voice to these providers, so say nothing private.
 - Only for noise reduction (`--nr on`): `uv sync --extra quickstart --extra rnnoise --group dev`.
-  Add `--extra deepgram` as well for live runs, since `uv sync` removes every extra you do not name.
 
 ## Run it
 
@@ -468,13 +463,13 @@ Compared with chapter 9's `estimate.py`:
 +if you ask for it, through a noise reducer (NR). Only then does the VAD listen.
 
  Dependencies:
--    uv sync --extra quickstart --extra deepgram --group dev
-+    uv sync --extra quickstart --extra deepgram --extra rnnoise --group dev
+-    uv sync --extra quickstart --group dev
++    uv sync --extra quickstart --extra rnnoise --group dev
 +    # quickstart brings the echo canceller, rnnoise the noise reducer
      export OPENAI_API_KEY=...
      export DEEPGRAM_API_KEY=...
-     uv run easycat doctor
-@@ -20,6 +22,7 @@
+     If the keys live in `.env`, add `--env-file .env` after `uv run`.
+@@ -17,6 +19,7 @@
 
  from __future__ import annotations
 
@@ -482,7 +477,7 @@ Compared with chapter 9's `estimate.py`:
  import asyncio
  import collections
  import os
-@@ -32,6 +35,8 @@
+@@ -29,6 +32,8 @@
  from openai import AsyncOpenAI
 
  from easycat.audio import PCM16_MONO_24K, AudioChunk
@@ -491,7 +486,7 @@ Compared with chapter 9's `estimate.py`:
  from easycat.bundles import export_debug_bundle
  from easycat.cancel import CancelToken
  from easycat.events import (
-@@ -61,7 +66,7 @@
+@@ -58,7 +63,7 @@
  END_SILENCE_MS = 500  # quiet the VAD needs before it says "stopped"
  PREROLL_FRAMES = 23  # 23 x 20 ms = 460 ms of audio kept from *before* VAD fires
  RUNS_DIR = Path(__file__).parent / "runs"
@@ -500,7 +495,7 @@ Compared with chapter 9's `estimate.py`:
 
  MAX_QUEUED_MS = 2_000  # stop sending while this much audio is waiting to play
  PLAYOUT_POLL_S = 0.02
-@@ -125,22 +130,60 @@
+@@ -122,22 +127,60 @@
          return " ".join(part for part in heard if part)
 
 
@@ -562,7 +557,7 @@ Compared with chapter 9's `estimate.py`:
 
      async def frames(self, audio_iter):
          async for chunk in audio_iter:
-@@ -148,11 +191,13 @@
+@@ -145,11 +188,13 @@
              for ev in vad_events:
                  if isinstance(ev, VADStartSpeaking):
                      self._speaking = True
@@ -576,7 +571,7 @@ Compared with chapter 9's `estimate.py`:
                      # VAD speaks up only after the wait, so the user's last
                      # sound was that long ago.
                      yield "speech_ended", time.monotonic() - self._silence_wait_ms / 1000
-@@ -162,9 +207,9 @@
+@@ -159,9 +204,9 @@
                  self._preroll.append(chunk)
 
 
@@ -588,7 +583,7 @@ Compared with chapter 9's `estimate.py`:
          await queue.put((tag, chunk))
 
 
-@@ -425,13 +470,30 @@
+@@ -422,13 +467,30 @@
      print(f"\nWrote bundle → {path}")
 
 
@@ -622,7 +617,7 @@ Compared with chapter 9's `estimate.py`:
 
      def stt_factory():
          return create_stt("deepgram", sample_rate=24000, event_bus=EventBus())
-@@ -441,31 +503,48 @@
+@@ -438,31 +500,48 @@
              resources.push_async_callback(transport.disconnect)
              await transport.connect()
 

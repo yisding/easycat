@@ -20,11 +20,8 @@ chapter is to know which mistake you are hearing and which way to push.
 - Python 3.11+, a microphone, and headphones.
 - `uv sync --extra quickstart --group dev` from the repository root. Add
   `--extra rnnoise` if you want to run the `clean` profile with real noise reduction.
-- `OPENAI_API_KEY`. Check it with `uv run easycat doctor`, or
-  `uv run easycat doctor --env-file .env` if it lives in `.env`; in that case also
-  add `--env-file .env` after `uv run` in the commands below.
-- In a script, `uv run easycat doctor --json` or
-  `uv run easycat doctor --env-file .env --json` prints the same checks as JSON.
+- `OPENAI_API_KEY`. If it lives in `.env`, add `--env-file .env` after `uv run`
+  in the commands below.
 - Live runs send audio and transcripts to OpenAI and may cost money.
 
 The `timeline` command needs no key and no microphone.
@@ -87,12 +84,6 @@ uv run python docs/using-easycat/03-conversation-controls/main.py vad-only
 uv run python docs/using-easycat/03-conversation-controls/main.py fast
 uv run python docs/using-easycat/03-conversation-controls/main.py clean
 uv run python docs/using-easycat/03-conversation-controls/main.py raw
-```
-
-With the key in a project `.env`:
-
-```bash
-uv run --env-file .env python docs/using-easycat/03-conversation-controls/main.py fast
 ```
 
 | Profile | Smart turn | Silence clock | Echo cancellation | Noise reduction | Use it to hear |
@@ -291,7 +282,7 @@ VoiceApp(
 
 Silero comes with the `quickstart` extra, and RNNoise with `--extra rnnoise`. The
 [install guide](../../install.md) lists the rest, and the
-[EasyConfig reference](../../reference/easyconfig.md) lists every field.
+[VoiceApp reference](../../reference/voice-app.md) lists every setting.
 
 In the source, `session/turn_manager.py` makes the decisions in this chapter, `smart_turn/` runs
 the model, and `session/_session.py` stops everything after an interruption.

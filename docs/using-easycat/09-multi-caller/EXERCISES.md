@@ -4,19 +4,19 @@ You need no key and no microphone. Predict first, change one thing, then restore
 
 ## 1. Forget to make it fresh
 
-In `three_callers.py`, build the agent once for all callers. Add this line above `def config_for`:
+In `three_callers.py`, build the agent once for all callers. Add this line above `app = VoiceApp(`, and pass
+`shared` in place of `next_receptionist`:
 
 ```python
 shared = Receptionist(0)
 ```
 
-and pass `agent=shared` in the config. Predict the output of the "Two slots" part, then run:
-
 ```bash
 uv run python docs/using-easycat/09-multi-caller/three_callers.py
 ```
 
-Now imagine that `Receptionist` stored the caller's name when they said it. What would caller B hear?
+EasyCat sees one object where it needs one per caller. What does it do? Now hide the mistake from it: pass
+`lambda: shared`. Predict the output of the "Two slots" part before you run it. Then imagine that `Receptionist` stored the caller's name when they said it. What would caller B hear?
 
 ## 2. Change the limit
 
@@ -38,8 +38,9 @@ many callers are refused, and does "later" still get through?
 <details markdown="1">
 <summary>Answers to 1 to 3</summary>
 
-1. A, B and "later" all say "This is conversation 0." If `Receptionist` had stored A's name, B would hear
-   it.
+1. The server refuses to start, because one agent cannot serve several callers. With the function it starts,
+   and A, B and "later" all say "This is conversation 0." If `Receptionist` had stored A's name, B would
+   hear it.
 2. With 3 slots, C gets conversation 3 and "later" gets conversation 4. With 1 slot, B and C are refused.
    "Later" still gets through, because the first caller has hung up by then.
 3. `await asyncio.to_thread(time.sleep, 1)`. The longest silence goes back to a little over 20 ms.

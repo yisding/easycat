@@ -34,8 +34,8 @@ Start with the summary. The last table is the useful part. These are its main co
 and the slow call:
 
 ```bash
-uv run easycat bundles show .easycat/tutorial/ch07/good.bundle
-uv run easycat bundles show .easycat/tutorial/ch07/slow.bundle
+uv run easycat show .easycat/tutorial/ch07/good.bundle
+uv run easycat show .easycat/tutorial/ch07/slow.bundle
 ```
 
 ```text
@@ -73,10 +73,10 @@ uv run easycat latency .easycat/tutorial/ch07/slow.bundle
 
 ## "It went silent"
 
-`inspect --issues` adds a list of things that look wrong, most serious first:
+`show --issues` adds a list of things that look wrong, most serious first:
 
 ```bash
-uv run easycat inspect .easycat/tutorial/ch07/silent.bundle --issues
+uv run easycat show .easycat/tutorial/ch07/silent.bundle --issues
 ```
 
 ```text
@@ -177,7 +177,7 @@ with enough samples to trust.
 ## Open the browser debugger locally
 
 ```bash
-uv run easycat debugger serve .easycat/tutorial/ch07/wrong.bundle --no-open-browser
+uv run easycat debug .easycat/tutorial/ch07/wrong.bundle --no-open-browser
 ```
 
 Open the address it prints. You get the same waterfall drawn as bars, the transcript, the raw records
@@ -190,11 +190,15 @@ While developing, `app.run(dev=True)` or `EASYCAT_DEV=1` runs the same view next
 A caller has not agreed to be recorded just because your framework can do it. You have three controls,
 and all of them act before anything is written:
 
+```python
+VoiceApp(agent, debug=DebugConfig(level="full", capture_audio=False, redaction="pii"))
+```
+
 - **Audio.** `capture_audio=False` keeps the events and transcripts and never stores sound. Pass a
   function instead of `False` to ask your own consent state each time. During a call,
   `session.set_audio_capture_enabled(False)` pauses it.
-- **Words.** `journal_redaction="secrets"` (the default) removes credentials and keeps transcripts.
-  `journal_redaction="pii"` also removes transcripts, prompts, phone numbers and URLs. That is
+- **Words.** `redaction="secrets"` (the default) removes credentials and keeps transcripts.
+  `redaction="pii"` also removes transcripts, prompts, phone numbers and URLs. That is
   permanent, and you will not be able to diagnose a "wrong answer" complaint from such a record.
 - **Nothing at all.** `debug="off"`.
 
@@ -203,7 +207,7 @@ untouched. Output redaction is not bundle redaction. When someone outside your t
 recording, export a reduced copy, and read it before you send it:
 
 ```bash
-uv run easycat bundles export .easycat/tutorial/ch07/wrong.bundle --output .easycat/tutorial/ch07/context
+uv run easycat export .easycat/tutorial/ch07/wrong.bundle --output .easycat/tutorial/ch07/context
 ```
 
 ## Replay a recording
@@ -227,17 +231,18 @@ one.
 
 | Question | Command |
 |---|---|
-| What is in this recording, and where did the time go? | `easycat bundles show PATH` |
-| Does anything look wrong? | `easycat inspect PATH --issues` |
+| Which recordings do I have? | `easycat list` |
+| What is in this recording, and where did the time go? | `easycat show PATH` |
+| Does anything look wrong? | `easycat show PATH --issues` |
 | What changed between two runs? | `easycat diff A B` |
 | What are P50 and P95 over many turns? | `easycat latency PATH` |
-| Where does this word or event occur? | `easycat journal grep PATH --query offers` |
-| What is a running session doing right now? | `easycat journal follow JOURNAL.sqlite` |
-| Can I cut one turn out of a long call? | `easycat journal promote PATH TURN_ID --out one.zip` |
-| Can I look at it in a browser? | `easycat debugger serve PATH` |
+| Where does this word or event occur? | `easycat grep PATH --query offers` |
+| What is a running session doing right now? | `easycat tail JOURNAL.sqlite` |
+| Can I cut one turn out of a long call? | `easycat promote PATH TURN_ID --out one.zip` |
+| Can I look at it in a browser? | `easycat debug PATH` |
 
 Put `uv run` in front when you work from this repository. Most take `--json` for scripts, for example
-`uv run easycat bundles show .easycat/tutorial/ch07/baseline.bundle --json`. With `debug="full"` they
+`uv run easycat show .easycat/tutorial/ch07/baseline.bundle --json`. With `debug="full"` they
 also accept the `.sqlite` file a session is writing.
 
 ## What you should be able to answer now

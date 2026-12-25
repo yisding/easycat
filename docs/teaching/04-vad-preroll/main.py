@@ -11,13 +11,10 @@ and stops, and a small buffer keeps the sound from just before it noticed.
 ``vad_trace.py`` shows the same ideas without a microphone or any key.
 
 Dependencies:
-    uv sync --extra quickstart --extra deepgram --group dev
+    uv sync --extra quickstart --group dev
     export OPENAI_API_KEY=...      # OpenAI TTS
     export DEEPGRAM_API_KEY=...    # Streaming STT
-    uv run easycat doctor
-    uv run easycat doctor --env-file .env         # if keys live in .env
-    uv run easycat doctor --env-file .env --json  # for parseable checks
-    Add `--env-file .env` after `uv run` on script commands if keys live in `.env`.
+    If the keys live in `.env`, add `--env-file .env` after `uv run`.
 """
 
 from __future__ import annotations
