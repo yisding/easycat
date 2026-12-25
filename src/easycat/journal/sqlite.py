@@ -158,15 +158,16 @@ class SqliteJournal(SqlJournalQueries, WritableJournal):
         self._batch_generation = 0
         self._batch_deadline: float | None = None
 
+        # Sessions that crashed under another id are never opened again. This moves them to
+        # crash-dumps/. It does not fail or block the start. It needs the claims of those
+        # journals, and one of them can be the same lock file as ours below.
+        _sweep_crashed_journals_if_due(root, skip=self._db_path)
+
         # Held from before the file is opened until ``live_pid`` is committed. The crash sweep
         # and retention take the same claim before they remove a file, so they cannot remove
         # this one while it opens.
         with journal_file_claim(self._db_path, blocking=True) as claimed:
             assert claimed
-            # Sessions that crashed under another id are never opened again. This moves them
-            # to crash-dumps/. It does not fail or block the start.
-            _sweep_crashed_journals_if_due(root, skip=self._db_path)
-
             existed = self._db_path.exists()
             touch_private_file(self._db_path)
             self._conn = self._open_connection()

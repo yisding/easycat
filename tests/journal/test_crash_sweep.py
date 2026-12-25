@@ -949,6 +949,19 @@ def test_sweep_runs_on_next_sqlite_open(tmp_path) -> None:
         j2.close()
 
 
+def test_a_new_session_sweeps_a_journal_with_the_same_lock_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Many journals share a lock file, so opening one must not hold it during the sweep."""
+    monkeypatch.setattr("easycat.journal._lock._LOCK_BUCKET_COUNT", 1)
+    _crash_one("ghost", tmp_path)
+    forget_sweeps()
+
+    SqliteJournal("fresh", data_dir=tmp_path).close()
+
+    assert (tmp_path / "crash-dumps" / "ghost.sqlite").exists()
+
+
 def test_sweep_does_not_promote_own_journal_on_open(tmp_path) -> None:
     # Re-opening the same crashed id must go through the same-id recovery
     # path (which writes a recovery marker), not the orphan sweep.
