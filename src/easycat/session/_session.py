@@ -2336,45 +2336,22 @@ class Session:
     # ── Internal helpers ───────────────────────────────────────
 
     def _maybe_attach_event_bus(self, provider: Any) -> None:
-        """Attach the session bus through the public hook or legacy attributes."""
+        """Hand the session bus to a provider that emits events of its own."""
         set_event_bus = getattr(provider, "set_event_bus", None)
-        if callable(set_event_bus):
-            try:
-                result = set_event_bus(self.event_bus)
-                if inspect.isawaitable(result):
-                    if inspect.iscoroutine(result):
-                        result.close()
-                    raise TypeError("set_event_bus() must be synchronous")
-                return
-            except Exception:
-                logger.warning(
-                    "Provider %r rejected set_event_bus(); trying legacy EventBus attachment",
-                    provider,
-                    exc_info=True,
-                )
-
-        attached = False
-        cfg = getattr(provider, "_config", None)
-        if cfg is not None and hasattr(cfg, "event_bus") and cfg.event_bus is None:
-            try:
-                cfg.event_bus = self.event_bus
-                attached = True
-            except Exception:
-                logger.warning(
-                    "Failed to attach session EventBus to %r; provider-scoped events may be muted",
-                    provider,
-                    exc_info=True,
-                )
-        has_unset_bus = hasattr(provider, "_event_bus") and provider._event_bus is None
-        if not attached and has_unset_bus:
-            try:
-                provider._event_bus = self.event_bus
-            except Exception:
-                logger.warning(
-                    "Failed to attach session EventBus to %r; provider-scoped events may be muted",
-                    provider,
-                    exc_info=True,
-                )
+        if not callable(set_event_bus):
+            return
+        try:
+            result = set_event_bus(self.event_bus)
+            if inspect.isawaitable(result):
+                if inspect.iscoroutine(result):
+                    result.close()
+                raise TypeError("set_event_bus() must be synchronous")
+        except Exception:
+            logger.warning(
+                "Provider %r rejected set_event_bus(); this session does not see its events",
+                provider,
+                exc_info=True,
+            )
 
     def _maybe_bind_session_id(self, provider: Any) -> None:
         """Give an EasyCat-event producer this Session's correlation id."""

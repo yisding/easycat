@@ -91,10 +91,8 @@ def set_event_bus(self, event_bus: EventBus) -> None:
         self._event_bus = event_bus
 ```
 
-Session calls `set_event_bus()` before provider work starts. This is the
-instance-injection contract; the provider may store its config as `config`,
-`_settings`, or anything else. Private `_config` / `_event_bus` probing remains
-only for compatibility with older providers.
+Session calls `set_event_bus()` before provider work starts, and looks nowhere
+else for a place to put the bus.
 
 ## Verifying conformance
 

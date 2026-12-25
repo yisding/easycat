@@ -219,19 +219,6 @@ def test_provider_catalog_rejects_missing_key_and_invalid_options(
         catalog.create("known", {"api_key": "given", "unknown": True})
 
 
-def test_provider_catalog_keeps_an_error_that_the_config_explains_itself():
-    explained = EasyConfigError("choose a model that speaks French")
-
-    def config_cls(**_options: object) -> _CatalogConfig:
-        raise explained
-
-    catalog = _catalog({"known": ProviderSpec(_CatalogProvider, config_cls)})
-
-    with pytest.raises(EasyConfigError) as raised:
-        catalog.create("known", {"api_key": "given"})
-    assert raised.value is explained
-
-
 def test_provider_catalog_options_win_over_the_config_and_leave_it_unchanged():
     catalog = _known_catalog()
     config = _CatalogConfig(api_key="key", option="old")

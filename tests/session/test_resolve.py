@@ -237,6 +237,22 @@ def test_an_unknown_provider_name_raises() -> None:
         resolve(_bot(stt="nobody"), SOCKET, KEYS)
 
 
+def test_an_error_that_a_provider_explains_itself_is_not_wrapped(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    explained = EasyConfigError("choose a model that speaks French")
+
+    def config_cls(**_options: object) -> DeepgramSTTConfig:
+        raise explained
+
+    specs = _resolve.STT_PROVIDERS.specs
+    monkeypatch.setitem(specs, "deepgram", replace(specs["deepgram"], config_cls=config_cls))
+
+    with pytest.raises(EasyConfigError) as raised:
+        resolve(_bot(stt="deepgram"), SOCKET, KEYS)
+    assert raised.value is explained
+
+
 def test_providers_the_caller_built_pass_through() -> None:
     providers = {
         "stt": NoopSTT(),

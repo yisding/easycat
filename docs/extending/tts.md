@@ -87,9 +87,8 @@ def set_event_bus(self, event_bus: EventBus) -> None:
         self._event_bus = event_bus
 ```
 
-Session calls it before synthesis starts. This contract is independent of how
-the provider stores its config; private `_config` / `_event_bus` probing remains
-only as a compatibility fallback.
+Session calls it before synthesis starts, and looks nowhere else for a place to
+put the bus.
 
 ## Verifying conformance
 
