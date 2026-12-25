@@ -35,12 +35,6 @@ EXIT_CODES: dict[int, tuple[str, str]] = {
 }
 
 
-# Backwards-compatible alias: the color policy now lives in ``easycat._internal.console``
-# (the single source of truth shared with the logging handler and runtime
-# feedback lines).  Kept under the original name for CLI modules that import it.
-_color_enabled = color_enabled
-
-
 # Primary output console (stdout; what scripts capture).
 _stdout_color_enabled = color_enabled()
 stdout_console = Console(force_terminal=_stdout_color_enabled, no_color=not _stdout_color_enabled)

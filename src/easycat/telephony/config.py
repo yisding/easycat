@@ -107,9 +107,8 @@ class VoicemailDetectionConfig:
 
     def to_twilio_params(self) -> dict[str, Any]:
         """Render as the kwargs :class:`OutboundCallManager` expects today."""
-        # The dataclass is intentionally mutable for back-compat. Revalidate at
-        # this external-policy boundary so a post-construction typo cannot fall
-        # through to Twilio's more aggressive ``Enable`` mode.
+        # A caller may change a field after construction. Validate again here, so
+        # that a typo cannot fall through to Twilio's more aggressive ``Enable`` mode.
         self.validate()
         twilio_mode = "DetectMessageEnd" if self.mode == "detect_end_of_greeting" else "Enable"
         return {
