@@ -1,9 +1,4 @@
-"""Shared PydanticAI event translator.
-
-Maps ``pydantic_ai`` streaming events to ``AgentBridgeEvent`` and records
-tool phases to the ``AgentRecorder``.  Used by both Agent mode and Graph
-mode in ``PydanticAIBridge``.
-"""
+"""Translate the stream events of PydanticAI, and record its tool calls."""
 
 from __future__ import annotations
 
@@ -21,7 +16,7 @@ def _translate_part_start(
     _recorder: AgentRecorder | None,
 ) -> AgentBridgeEvent | None:
     part = getattr(event, "part", None)
-    if type(event).__name__ != "PartStartEvent" or type(part).__name__ != "TextPart":
+    if type(part).__name__ != "TextPart":
         return None
     content = getattr(part, "content", "") or ""
     part_index = getattr(event, "index", None)
