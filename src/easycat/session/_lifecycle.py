@@ -105,7 +105,6 @@ class SessionLifecycle:
             # this can take seconds, and nothing reads the transport's audio until
             # ``start_ingress()`` below, so its queue would overflow meanwhile.
             await session._warmup.run(select=lambda name: name != "transport")
-            self._raise_if_start_interrupted()
 
             # Before ``connect()``, which can already emit events they listen to.
             for helper in session.telephony.helpers:
@@ -113,11 +112,13 @@ class SessionLifecycle:
 
             await session.transport.connect()
             transport_connected = True
-            self._raise_if_start_interrupted()
+            if session._closed or session._stopping:
+                # ``stop(force=True)`` cancelled this task, and the transport swallowed
+                # it. Going on would bring a closed session back to life.
+                raise asyncio.CancelledError("Session startup was interrupted by stop()")
 
             # A transport's own warmup can need what ``connect()`` opened.
             await session._warmup.run(select=lambda name: name == "transport")
-            self._raise_if_start_interrupted()
 
             session._is_running = True
             session._ended.clear()
@@ -150,16 +151,6 @@ class SessionLifecycle:
                 session._unsubscribe_session_event_handlers()
                 raise startup_error from cleanup_error
             raise
-
-    def _raise_if_start_interrupted(self) -> None:
-        """Abort the start when ``stop(force=True)`` has run during an await.
-
-        A provider can swallow the cancellation and return as if nothing happened.
-        Going on would then bring a closed session back to life.
-        """
-        session = self._session
-        if session._closed or session._stopping:
-            raise asyncio.CancelledError("Session startup was interrupted by stop()")
 
     async def _finish_interrupted_start(
         self,

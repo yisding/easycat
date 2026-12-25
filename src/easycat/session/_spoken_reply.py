@@ -415,22 +415,14 @@ class SpokenReply:
             payload = await st.queue.get()
             if payload is None:
                 st.sentinel_received = True
-                st.first_tts_lifecycle_ready.set()
                 break
-            if not self._streaming_turn_is_current(st):
-                st.first_tts_lifecycle_ready.set()
+            if (
+                not self._streaming_turn_is_current(st)
+                or (st.token and st.token.is_cancelled)
+                or self._tts.is_playback_suppressed
+            ):
                 st.chunks.append(TtsChunk.for_payload(payload, 0, False))
                 break
-            if st.token and st.token.is_cancelled:
-                st.first_tts_lifecycle_ready.set()
-                st.chunks.append(TtsChunk.for_payload(payload, 0, False))
-                break
-            if self._tts.is_playback_suppressed:
-                # Keep reading: after ``cancel_tts_playback`` the agent goes on
-                # writing, and would block once the queue is full.
-                st.first_tts_lifecycle_ready.set()
-                st.chunks.append(TtsChunk.for_payload(payload, 0, False))
-                continue
 
             progress = TTSSynthResult()
             try:

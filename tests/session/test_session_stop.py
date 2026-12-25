@@ -18,6 +18,7 @@ from easycat.events import AgentFinal, CallEnded, Error, ErrorStage, Interruptio
 from easycat.session._session import Session
 from easycat.session._turn_context import TurnContext
 from easycat.session._types import TurnState
+from easycat.session.actions import SessionActionExecutor
 from tests.session._session_core_helpers import (
     FakeSTT,
     FakeTransport,
@@ -416,6 +417,27 @@ async def test_a_caller_that_waits_for_a_stop_can_be_cancelled() -> None:
     running.cancel()
     with pytest.raises(asyncio.CancelledError):
         await running
+
+
+async def test_the_phone_call_ends_although_its_connection_does_not_close() -> None:
+    calls: list[str] = []
+
+    class Phone(SessionActionExecutor):
+        async def leave_call(self, session: Session) -> None:
+            calls.append("hang up")
+
+    class Transport(FakeTransport):
+        async def disconnect(self) -> None:
+            calls.append("disconnect")
+            raise OSError("the socket is broken")
+
+    session = Session(_full_config(transport=Transport(), action_executors=[Phone()]))
+    await session.start()
+
+    with pytest.raises(OSError, match="the socket is broken"):
+        await session.stop()
+
+    assert calls == ["hang up", "disconnect"]
 
 
 async def test_a_handler_that_the_stop_calls_can_stop_the_session() -> None:
