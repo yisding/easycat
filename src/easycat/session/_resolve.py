@@ -27,7 +27,7 @@ from easycat._internal.env import is_truthy
 from easycat._internal.extras import is_installed
 from easycat._internal.net import is_loopback_host, normalize_auth_token
 from easycat._internal.provider_catalog import ProviderCatalog
-from easycat.agents.factory import is_reusable_agent_spec
+from easycat.agents.factory import is_reusable_agent_spec, why_not_an_agent
 from easycat.agents.runner import AgentRunnerConfig
 from easycat.audio.echo_cancellation import _CATALOG as ECHO_CANCELLERS
 from easycat.audio.echo_cancellation import EchoCancellationConfig
@@ -248,7 +248,8 @@ def resolve(
     problems += _unsafe_bind(where)
     problems += _pre_roll_too_short(resolved)
     if shared:
-        problems += [_not_shareable(bot, setting) for setting in unshareable_settings(bot)]
+        wrong = {problem.setting for problem in problems if problem.kind == "settings"}
+        problems += [_not_shareable(bot, s) for s in unshareable_settings(bot) if s not in wrong]
     return replace(resolved, problems=tuple(problems))
 
 
@@ -544,6 +545,8 @@ def _unusable_agent(agent: Any, *, shared: bool) -> Iterator[Problem]:
             f"agent={agent!r} is text, not an agent. For a remote agent, pass "
             "easycat.agents.RemoteResponsesAPIBridge(base_url=..., model=...).",
         )
+    elif not is_factory(agent) and (reason := why_not_an_agent(agent)):
+        yield _wrong_value("agent", reason)
 
 
 #: The settings that take a factory: a class or a function that makes the part.
@@ -684,12 +687,7 @@ def unshareable_settings(bot: VoiceApp) -> list[str]:
     So is an agent of a known framework, because EasyCat keeps its history outside it.
     """
     settings = []
-    if not (
-        bot.agent is None
-        or isinstance(bot.agent, str)
-        or is_factory(bot.agent)
-        or is_reusable_agent_spec(bot.agent)
-    ):
+    if not (bot.agent is None or is_factory(bot.agent) or is_reusable_agent_spec(bot.agent)):
         settings.append("agent")
     if bot.session_actions is not None and not is_factory(bot.session_actions):
         settings.append("session_actions")

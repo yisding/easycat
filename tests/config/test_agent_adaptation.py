@@ -176,7 +176,7 @@ def test_create_session_rejects_bogus_agent(monkeypatch: pytest.MonkeyPatch):
 
     _stub_audio_backends(monkeypatch)
     config = EasyConfig(openai_api_key="test-key", agent=object())
-    with pytest.raises(EasyConfigError, match=r"async run"):
+    with pytest.raises(EasyConfigError, match=r"async def run"):
         create_session(config)
 
 
@@ -190,7 +190,7 @@ def test_create_session_rejects_sync_run_agent(monkeypatch: pytest.MonkeyPatch):
             return text
 
     config = EasyConfig(openai_api_key="test-key", agent=SyncRunAgent())
-    with pytest.raises(EasyConfigError, match=r"async run"):
+    with pytest.raises(EasyConfigError, match=r"async def run"):
         create_session(config)
 
 

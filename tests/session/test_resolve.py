@@ -418,6 +418,33 @@ def test_an_address_is_not_an_agent() -> None:
     assert "RemoteResponsesAPIBridge(base_url=" in str(problem["agent"])
 
 
+class _SyncAgent:
+    def run(self, text: str) -> str:
+        return text
+
+
+class _TenantWorkflow:
+    async def on_user_turn(self, text: str, tenant: str) -> str:
+        return text
+
+
+@pytest.mark.parametrize(
+    ("agent", "message"),
+    [
+        (3, "int is not an agent. Pass an agent of"),
+        (_SyncAgent(), "_SyncAgent.run must be async"),
+        (_TenantWorkflow(), "2 required positional parameters"),
+    ],
+    ids=["int", "sync", "workflow"],
+)
+@pytest.mark.parametrize("shared", [False, True])
+def test_an_object_that_cannot_answer_is_a_problem(agent: Any, message: str, shared: bool) -> None:
+    problems = resolve(_bot(agent=agent), "text", {}, shared=shared).problems
+
+    assert [(p.kind, p.setting) for p in problems] == [("settings", "agent")]
+    assert message in str(problems[0])
+
+
 def _make_agent(model: str) -> _Agent:
     raise AssertionError("resolving calls no factory")
 
