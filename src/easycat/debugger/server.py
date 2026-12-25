@@ -193,9 +193,9 @@ def _check_host(host: str, allow_remote: bool) -> None:
         return
     if not allow_remote:
         raise RuntimeError(
-            f"Refusing to serve the debugger on the non-loopback host {host!r}: it asks nobody "
-            "for a password. Pass allow_remote=True if everybody who can reach this address "
-            "may read and hear the calls."
+            f"Refusing to bind debugger to non-loopback host {host!r}: it asks nobody for a "
+            "password. Pass allow_remote=True if everybody who can reach this address may read "
+            "and hear the calls."
         )
     logger.warning(
         "The debugger is open on %s. Everybody who can reach it can read and hear the calls.", host
