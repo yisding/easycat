@@ -6,7 +6,6 @@ from pathlib import Path
 
 import pytest
 
-from easycat.agents import journal_interruption
 from easycat.agents.base import (
     AgentBridgeEvent,
     AgentRecorder,
@@ -232,67 +231,3 @@ class TestDeferredIdentityAgentBridgeContractSuite(AgentBridgeContractSuite):
 
     async def settle_interruption(self, provider: _DeferredIdentityContractBridge) -> None:
         await provider.aclose()
-
-
-def test_journal_interruption_swallows_a_failure_after_the_change() -> None:
-    """A journal failure after the change must not escape or undo it.
-
-    Once ``record_state_committed`` has succeeded and the mutation has been
-    applied, a degraded journal raising on the post-snapshot /
-    ``record_cancellation_boundary`` write must be logged and swallowed —
-    the mutation already stands, so re-raising would surface a spurious
-    error for a barge-in that actually completed.
-    """
-
-    class _FailingBoundaryRecorder(RecordingAgentRecorder):
-        def record_cancellation_boundary(self, reason: str | None = None) -> None:
-            raise RuntimeError("journal degraded")
-
-    recorder = _FailingBoundaryRecorder()
-    applied: list[bool] = []
-
-    # Must not raise even though record_cancellation_boundary blows up.
-    changed = journal_interruption(
-        recorder,
-        kind="interrupt_truncate",
-        state_ref="contract",
-        serialize_state=lambda: b"{}",
-        change=lambda: applied.append(True),
-    )
-
-    # The mutation applied and the commit was journaled before the failure.
-    assert changed is True
-    assert applied == [True]
-    record_kinds = recorder.kinds()
-    assert "state_committed" in record_kinds
-    # The post-mutation snapshot write precedes the failing boundary write,
-    # so it is recorded; the boundary write raised and was swallowed.
-    assert record_kinds == ["state_snapshot", "state_committed", "state_snapshot"]
-
-
-def test_journal_interruption_skips_the_change_when_the_commit_fails() -> None:
-    """A degraded journal at the commit step skips the mutation entirely."""
-
-    class _FailingCommitRecorder(RecordingAgentRecorder):
-        def record_state_committed(
-            self,
-            mutation_kind: str,
-            pre_state_ref: str | None = None,
-            post_state_ref: str | None = None,
-        ) -> None:
-            raise RuntimeError("journal degraded")
-
-    recorder = _FailingCommitRecorder()
-    applied: list[bool] = []
-
-    changed = journal_interruption(
-        recorder,
-        kind="interrupt_truncate",
-        state_ref="contract",
-        serialize_state=lambda: b"{}",
-        change=lambda: applied.append(True),
-    )
-
-    # Commit failed → mutation must not have been applied.
-    assert changed is False
-    assert applied == []

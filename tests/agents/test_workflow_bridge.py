@@ -1,4 +1,4 @@
-"""AC2.6e, AC2.6f, AC2A.7b: GenericWorkflowBridge shallow + deep mode."""
+"""GenericWorkflowBridge: shallow workflows take the text, deep ones also a recorder."""
 
 from __future__ import annotations
 
@@ -69,11 +69,13 @@ class _DeepWorkflow:
 class _InterruptibleShallowWorkflow:
     """Shallow workflow that opts into interruption."""
 
+    heard: str | None = None
+
     async def on_user_turn(self, text: str) -> str:
         return f"Echo: {text}"
 
     def apply_interruption(self, delivered_text: str) -> None:
-        pass  # Accept interruption.
+        self.heard = delivered_text
 
 
 class _ShallowRequiredCancelTokenWorkflow:
@@ -102,19 +104,12 @@ class _NoOnUserTurn:
     """Invalid workflow — no on_user_turn."""
 
 
-# ── Tests ────────────────────────────────────────────────────────
-
-
 class TestShallowMode:
-    """AC2.6e — shallow mode."""
-
     def test_detected_as_shallow(self):
         bridge = GenericWorkflowBridge(workflow=_ShallowWorkflow())
         assert not bridge.deep_mode
 
     def test_required_cancel_token_without_recorder_rejected_at_construction(self):
-        """Shallow mode calls on_user_turn(text) only, so a required cancel_token
-        used to fail every turn with TypeError; construction now fails instead."""
         with pytest.raises(BridgeInputError, match="cancel_token.*only in deep mode"):
             GenericWorkflowBridge(workflow=_ShallowRequiredCancelTokenWorkflow())
 
@@ -167,14 +162,13 @@ class TestShallowMode:
             pass
 
         records = journal.read()
-        names = [r.name for r in records]
-        assert "unit_entered" in names
-        assert "unit_exited" in names
+        [entered] = [r for r in records if r.name == "unit_entered"]
+        [left] = [r for r in records if r.name == "unit_exited"]
+        assert entered.data["committable"] is False
+        assert left.data["committable"] is True
 
 
 class TestDeepMode:
-    """AC2.6f — deep mode."""
-
     def test_detected_as_deep(self):
         bridge = GenericWorkflowBridge(workflow=_DeepWorkflow())
         assert bridge.deep_mode
@@ -210,22 +204,60 @@ class TestDeepMode:
         assert ("unit_exited", "classifier") in steps
 
 
-class TestInterruption:
-    """AC2A.7b — ShallowModeInterruptionError."""
+def _shallow_mcp_warnings(journal: InMemoryRingBuffer) -> int:
+    return sum(
+        record.error is not None and "MCPShallowModeWarning" in record.error.type
+        for record in journal.read()
+        if record.name == "framework_error"
+    )
 
+
+class TestMcpServers:
+    @pytest.mark.parametrize("servers", [(), ("stdio://mock-server",)])
+    async def test_a_shallow_workflow_that_cannot_see_them_warns_once(self, servers):
+        bridge = GenericWorkflowBridge(workflow=_ShallowWorkflow())
+        journal = InMemoryRingBuffer(capacity=1000)
+        recorder = make_recorder(journal, mcp_servers=servers)
+
+        for _turn in range(2):
+            async for _ in bridge.invoke(AgentTurnInput.from_text("hello"), recorder):
+                pass
+
+        assert _shallow_mcp_warnings(journal) == len(servers)
+
+    async def test_a_deep_workflow_reads_them_from_the_recorder(self):
+        servers = ("stdio://test-server", "https://remote.example.com/mcp")
+        seen = []
+
+        class _MCPAwareWorkflow:
+            async def on_user_turn(self, text: str, *, recorder=None, cancel_token=None) -> str:
+                seen.append(recorder.context.mcp_servers)
+                return "ok"
+
+        bridge = GenericWorkflowBridge(workflow=_MCPAwareWorkflow())
+        recorder = make_recorder(mcp_servers=servers)
+        async for _ in bridge.invoke(AgentTurnInput.from_text("hello"), recorder):
+            pass
+
+        assert seen == [servers]
+
+
+class TestInterruption:
     def test_shallow_without_apply_raises(self):
         bridge = GenericWorkflowBridge(workflow=_ShallowWorkflow())
+        journal = InMemoryRingBuffer(capacity=1000)
         with pytest.raises(ShallowModeInterruptionError, match="shallow mode"):
-            bridge.apply_interruption("hello")
+            bridge.apply_interruption("hello", recorder=make_recorder(journal))
+        assert journal.read() == []
 
-    def test_shallow_with_explicit_opt_in(self):
-        bridge = GenericWorkflowBridge(workflow=_InterruptibleShallowWorkflow())
-        # Should not raise.
-        bridge.apply_interruption("hello")
+    def test_shallow_with_apply_gets_the_heard_text(self):
+        workflow = _InterruptibleShallowWorkflow()
+        GenericWorkflowBridge(workflow=workflow).apply_interruption("hello")
+        assert workflow.heard == "hello"
 
     def test_deep_without_apply_does_not_raise(self):
         bridge = GenericWorkflowBridge(workflow=_DeepWorkflow())
-        # Should not raise — falls back to cancel_token.
+        # The cancel token already told the workflow.
         bridge.apply_interruption("hello")
 
     def test_note_reaches_a_hook_that_takes_one(self):
@@ -390,13 +422,7 @@ class _DeepIteratorWorkflow:
 
 
 class TestStreamingStructuredOutput:
-    """Finding 2 — streaming shallow mode leaves structured_output as None.
-
-    Streamed chunks are inherently unstructured text. Emitting the joined
-    text as ``structured_output`` would merely duplicate the ``done`` event's
-    ``text`` field (and could surface a partial value on barge-in cancel), so
-    the bridge leaves it ``None`` — matching deep-mode streaming.
-    """
+    """Streamed text is no structured value: it would only repeat the ``text`` of ``done``."""
 
     async def test_streaming_variant_leaves_structured_output_none(self):
         bridge = GenericWorkflowBridge(workflow=_ShallowStreamingWorkflow())
@@ -409,16 +435,12 @@ class TestStreamingStructuredOutput:
             elif ev.kind == "done":
                 done = ev
         assert done is not None
-        # Streaming chunks are unstructured: text is delivered but
-        # structured_output stays None rather than duplicating the text.
         assert text == "hello world "
         assert done.text == "hello world "
         assert done.structured_output is None
 
 
 class TestCursorCleanupOnCancel:
-    """Finding 1 — cursor stack stays balanced on GeneratorExit/cancel."""
-
     async def test_shallow_streaming_aclose_balances_cursor(self):
         bridge = GenericWorkflowBridge(workflow=_SlowStreamingWorkflow())
         journal = InMemoryRingBuffer(capacity=1000)

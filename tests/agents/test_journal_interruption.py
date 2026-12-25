@@ -58,3 +58,34 @@ def test_the_change_runs_without_a_recorder() -> None:
 
     assert _interrupt(None, lambda: applied.append(True)) is True
     assert applied == [True]
+
+
+def test_a_failing_boundary_record_leaves_the_change_in_place() -> None:
+    class _FailingBoundaryRecorder(RecordingAgentRecorder):
+        def record_cancellation_boundary(self, reason: str | None = None) -> None:
+            raise RuntimeError("journal degraded")
+
+    recorder = _FailingBoundaryRecorder()
+    applied: list[bool] = []
+
+    assert _interrupt(recorder, lambda: applied.append(True)) is True
+
+    assert applied == [True]
+    assert recorder.kinds() == ["state_snapshot", "state_committed", "state_snapshot"]
+
+
+def test_a_failing_commit_record_prevents_the_change() -> None:
+    class _FailingCommitRecorder(RecordingAgentRecorder):
+        def record_state_committed(
+            self,
+            mutation_kind: str,
+            pre_state_ref: str | None = None,
+            post_state_ref: str | None = None,
+        ) -> None:
+            raise RuntimeError("journal degraded")
+
+    applied: list[bool] = []
+
+    assert _interrupt(_FailingCommitRecorder(), lambda: applied.append(True)) is False
+
+    assert applied == []

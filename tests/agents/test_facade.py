@@ -140,30 +140,16 @@ class TestAutoAdaptLangChain:
         assert isinstance(adapted, LangChainBridge)
         assert adapted._messages_input is True
 
-    def test_retried_chat_model_uses_messages_input(self):
-        """``.with_retry()`` returns a ``RunnableRetry`` (a
-        ``RunnableBindingBase`` sibling of ``RunnableBinding``, *not* a
-        subclass).  Its ``.bound`` must still be peeled so the bare chat
-        model is recognised and fed messages, not the dict payload that
-        crashes with ``Invalid input type <class 'dict'>``."""
+    @pytest.mark.parametrize("bound", [False, True])
+    def test_a_chat_model_inside_wrappers_gets_messages(self, bound):
+        """``.with_retry()`` returns a sibling of ``RunnableBinding``, not a subclass of it."""
         pytest.importorskip("langchain_core")
         from langchain_core.language_models.fake_chat_models import FakeListChatModel
 
         from easycat.agents.langchain import LangChainBridge
 
-        model = FakeListChatModel(responses=["hi"]).with_retry()
-        adapted = auto_adapt_agent(model)
-        assert isinstance(adapted, LangChainBridge)
-        assert adapted._messages_input is True
-
-    def test_bound_then_retried_chat_model_uses_messages_input(self):
-        """Nested wrappers (``.bind(...).with_retry()``) must all peel."""
-        pytest.importorskip("langchain_core")
-        from langchain_core.language_models.fake_chat_models import FakeListChatModel
-
-        from easycat.agents.langchain import LangChainBridge
-
-        model = FakeListChatModel(responses=["hi"]).bind(stop=["x"]).with_retry()
+        model = FakeListChatModel(responses=["hi"])
+        model = (model.bind(stop=["x"]) if bound else model).with_retry()
         adapted = auto_adapt_agent(model)
         assert isinstance(adapted, LangChainBridge)
         assert adapted._messages_input is True

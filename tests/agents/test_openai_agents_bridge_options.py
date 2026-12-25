@@ -300,17 +300,22 @@ async def test_previous_response_id_is_passed_on_second_turn(monkeypatch):
     }
 
 
-async def test_agent_mcp_list_untouched_when_runner_call_fails(monkeypatch):
+@pytest.mark.parametrize("fails", ["the runner", "the stream"])
+async def test_a_failure_leaves_the_mcp_servers_of_the_agent_alone(monkeypatch, fails):
     import easycat.agents.openai_agents as openai_agents_module
 
     agent_server, bridge_server = _McpServer("agent"), _McpServer("bridge")
     original_mcp_servers = [agent_server]
     agent = _Agent(mcp_servers=original_mcp_servers)
-    runner = _FakeRunner(call_error=RuntimeError("runner failed"))
+    error = RuntimeError("sdk failed")
+    if fails == "the runner":
+        runner = _FakeRunner(call_error=error)
+    else:
+        runner = _FakeRunner([_RunResult(last_agent=agent, stream_error=error)])
     monkeypatch.setattr(openai_agents_module, "Runner", runner)
     bridge = OpenAIAgentsBridge(agent, mcp_servers=[bridge_server])
 
-    with pytest.raises(RuntimeError, match="runner failed"):
+    with pytest.raises(RuntimeError, match="sdk failed"):
         async for _ in bridge.invoke(AgentTurnInput.from_text("hello"), make_recorder()):
             pass
 
@@ -346,32 +351,6 @@ async def test_runner_start_failure_keeps_chained_interruption_note_for_retry(mo
 
     assert runner.calls[1].input_data == runner.calls[0].input_data
     assert bridge._pending_interruption is None
-
-
-async def test_agent_mcp_list_untouched_when_stream_iteration_fails(monkeypatch):
-    import easycat.agents.openai_agents as openai_agents_module
-
-    agent_server, bridge_server = _McpServer("agent"), _McpServer("bridge")
-    original_mcp_servers = [agent_server]
-    agent = _Agent(mcp_servers=original_mcp_servers)
-    runner = _FakeRunner(
-        [
-            _RunResult(
-                last_agent=agent,
-                stream_error=RuntimeError("stream failed"),
-            )
-        ]
-    )
-    monkeypatch.setattr(openai_agents_module, "Runner", runner)
-    bridge = OpenAIAgentsBridge(agent, mcp_servers=[bridge_server])
-
-    with pytest.raises(RuntimeError, match="stream failed"):
-        async for _ in bridge.invoke(AgentTurnInput.from_text("hello"), make_recorder()):
-            pass
-
-    assert runner.calls[0].mcp_servers_at_call == [agent_server, bridge_server]
-    assert agent.mcp_servers is original_mcp_servers
-    assert original_mcp_servers == [agent_server]
 
 
 async def test_openai_agents_warmup_primes_models_not_runner(monkeypatch):
