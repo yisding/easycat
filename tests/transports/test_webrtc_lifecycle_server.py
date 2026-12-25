@@ -32,7 +32,6 @@ from ._webrtc_fakes import (
     _HAS_WEBRTC_DEPS,
     _FakeAudioFrame,
     _FakeInboundTrack,
-    _FakeJsonRequest,
     _FakeOfferRequest,
     _FakeRTCPeerConnection,
     _FakeSessionDescription,
@@ -43,25 +42,12 @@ from ._webrtc_fakes import (
 from .conftest import make_chunk
 
 
-class _FakeSameOriginJsonRequest(_FakeJsonRequest):
-    scheme = "http"
-    host = "127.0.0.1:8080"
-
-    def __init__(self, payload: object) -> None:
-        super().__init__(payload)
-        self.headers = {"Origin": "http://127.0.0.1:8080"}
-
-
 class TestWebRTCIngressQueueOwnership:
     @pytest.mark.asyncio
     async def test_repeated_offer_keeps_active_receive_audio_on_same_queue(self, monkeypatch):
         _install_fake_webrtc_modules(monkeypatch)
         transport = WebRTCTransport()
-        transport._web = _FakeWeb
-        # The signaling server is live (an /offer can only reach the handler
-        # once connect() has started it); offers received after teardown begins
-        # are rejected with 503 instead.
-        transport._connected = True
+        transport._prepare_external_signaling(_FakeWeb)
         original_queue = transport._in_queue
 
         audio_iter = transport.receive_audio()
@@ -88,8 +74,7 @@ class TestWebRTCIngressQueueOwnership:
     async def test_repeated_offer_drains_stale_audio_without_replacing_queue(self, monkeypatch):
         _install_fake_webrtc_modules(monkeypatch)
         transport = WebRTCTransport()
-        transport._web = _FakeWeb
-        transport._connected = True  # signaling server live (see test above)
+        transport._prepare_external_signaling(_FakeWeb)
 
         first_response = await transport._handle_offer(_FakeOfferRequest())
         assert first_response.status == 200
@@ -121,8 +106,7 @@ class TestWebRTCIngressQueueOwnership:
         owned by the replaced source would otherwise survive indefinitely."""
         _install_fake_webrtc_modules(monkeypatch)
         transport = WebRTCTransport()
-        transport._web = _FakeWeb
-        transport._connected = True
+        transport._prepare_external_signaling(_FakeWeb)
 
         first_response = await transport._handle_offer(_FakeOfferRequest())
         assert first_response.status == 200
@@ -152,8 +136,7 @@ class TestWebRTCIngressQueueOwnership:
     ) -> None:
         _install_fake_webrtc_modules(monkeypatch)
         transport = WebRTCTransport()
-        transport._web = _FakeWeb
-        transport._connected = True
+        transport._prepare_external_signaling(_FakeWeb)
         record_disconnect = Mock()
         transport._record_transport_disconnect = record_disconnect  # type: ignore[method-assign]
 
@@ -177,8 +160,7 @@ class TestWebRTCIngressQueueOwnership:
     @pytest.mark.asyncio
     async def test_disconnect_does_not_hold_offer_lock_during_http_cleanup(self):
         transport = WebRTCTransport()
-        transport._web = _FakeWeb
-        transport._connected = True
+        transport._prepare_external_signaling(_FakeWeb)
         offer_task: asyncio.Task[object] | None = None
 
         class _OfferDuringStopSite:
@@ -210,8 +192,7 @@ class TestWebRTCIngressQueueOwnership:
     ) -> None:
         _install_fake_webrtc_modules(monkeypatch)
         transport = WebRTCTransport()
-        transport._web = _FakeWeb
-        transport._connected = True
+        transport._prepare_external_signaling(_FakeWeb)
         body_read_started = asyncio.Event()
         body_read_cancelled = asyncio.Event()
 
@@ -248,8 +229,7 @@ class TestWebRTCIngressQueueOwnership:
         import easycat.transports.webrtc as webrtc_module
 
         transport = WebRTCTransport()
-        transport._web = _FakeWeb
-        transport._connected = True
+        transport._prepare_external_signaling(_FakeWeb)
         offer_started = asyncio.Event()
         offer_cancelled = asyncio.Event()
         release_offer = asyncio.Event()
@@ -295,8 +275,7 @@ class TestWebRTCIngressQueueOwnership:
     ) -> None:
         _install_fake_webrtc_modules(monkeypatch)
         transport = WebRTCTransport()
-        transport._web = _FakeWeb
-        transport._connected = True
+        transport._prepare_external_signaling(_FakeWeb)
         negotiation_started = asyncio.Event()
 
         async def cancellation_resistant_remote_description(
@@ -333,8 +312,7 @@ class TestWebRTCIngressQueueOwnership:
     ) -> None:
         _install_fake_webrtc_modules(monkeypatch)
         transport = WebRTCTransport()
-        transport._web = _FakeWeb
-        transport._connected = True
+        transport._prepare_external_signaling(_FakeWeb)
 
         assert (await transport._handle_offer(_FakeOfferRequest())).status == 200
         old_peer = _FakeRTCPeerConnection.instances[0]
@@ -423,8 +401,7 @@ class TestWebRTCIngressQueueOwnership:
     @pytest.mark.asyncio
     async def test_disconnect_cleanup_failures_are_best_effort_and_retryable(self):
         transport = WebRTCTransport()
-        transport._web = _FakeWeb
-        transport._connected = True
+        transport._prepare_external_signaling(_FakeWeb)
         pc = SimpleNamespace(
             close=AsyncMock(side_effect=[RuntimeError("peer close failed"), None])
         )
@@ -529,6 +506,7 @@ class TestWebRTCIngressQueueOwnership:
             if guard_calls == 2:
                 raise error
 
+        monkeypatch.setattr(webrtc_module, "enforce_bind_guard", guard)
         monkeypatch.setattr(auth_module, "enforce_bind_guard", guard)
         transport = WebRTCTransport(WebRTCTransportConfig(static_dir=None))
 
@@ -760,8 +738,7 @@ class TestWebRTCIngressQueueOwnership:
     async def test_failed_replacement_offer_keeps_existing_peer_and_receiver(self, monkeypatch):
         _install_fake_webrtc_modules(monkeypatch)
         transport = WebRTCTransport()
-        transport._web = _FakeWeb
-        transport._connected = True  # signaling server live (see tests above)
+        transport._prepare_external_signaling(_FakeWeb)
 
         first_response = await transport._handle_offer(_FakeOfferRequest())
         assert first_response.status == 200
@@ -802,8 +779,7 @@ class TestWebRTCIngressQueueOwnership:
     ) -> None:
         _install_fake_webrtc_modules(monkeypatch)
         transport = WebRTCTransport()
-        transport._web = _FakeWeb
-        transport._connected = True
+        transport._prepare_external_signaling(_FakeWeb)
 
         async def fail_negotiation(self: _FakeRTCPeerConnection) -> _FakeSessionDescription:
             raise RuntimeError("sdp boom")
@@ -846,8 +822,7 @@ class TestWebRTCIngressQueueOwnership:
     ) -> None:
         _install_fake_webrtc_modules(monkeypatch)
         transport = WebRTCTransport()
-        transport._web = _FakeWeb
-        transport._connected = True
+        transport._prepare_external_signaling(_FakeWeb)
         remote_description_started = asyncio.Event()
 
         async def block_remote_description(
@@ -906,8 +881,7 @@ class TestWebRTCIngressQueueOwnership:
     ) -> None:
         _install_fake_webrtc_modules(monkeypatch)
         transport = WebRTCTransport()
-        transport._web = _FakeWeb
-        transport._connected = True
+        transport._prepare_external_signaling(_FakeWeb)
 
         assert (await transport._handle_offer(_FakeOfferRequest())).status == 200
         first_peer = transport._peer_epoch.capture()
@@ -946,8 +920,7 @@ class TestWebRTCIngressQueueOwnership:
     ) -> None:
         _install_fake_webrtc_modules(monkeypatch)
         transport = WebRTCTransport()
-        transport._web = _FakeWeb
-        transport._connected = True
+        transport._prepare_external_signaling(_FakeWeb)
 
         assert (await transport._handle_offer(_FakeOfferRequest())).status == 200
         first_peer = transport._peer_epoch.capture()
@@ -987,8 +960,7 @@ class TestWebRTCIngressQueueOwnership:
         # forward the captured track's frames to receive_audio().
         _install_fake_webrtc_modules(monkeypatch)
         transport = WebRTCTransport()
-        transport._web = _FakeWeb
-        transport._connected = True  # signaling server live (see tests above)
+        transport._prepare_external_signaling(_FakeWeb)
 
         # Frame already at the pipeline target rate (16 kHz mono) so the consume
         # path forwards the raw PCM without resampling/downmixing.
@@ -1080,8 +1052,7 @@ class TestWebRTCIngressQueueOwnership:
     async def test_replacing_connected_peer_clears_wait_for_client(self, monkeypatch):
         _install_fake_webrtc_modules(monkeypatch)
         transport = WebRTCTransport()
-        transport._web = _FakeWeb
-        transport._connected = True  # signaling server live (see test above)
+        transport._prepare_external_signaling(_FakeWeb)
 
         first_response = await transport._handle_offer(_FakeOfferRequest())
         assert first_response.status == 200
@@ -1107,40 +1078,6 @@ class TestWebRTCIngressQueueOwnership:
             await second_connected
         assert transport.has_client
         assert transport._client_connected.is_set()
-
-
-class TestWebRTCStatsArtifact:
-    @pytest.mark.asyncio
-    async def test_stats_endpoint_requires_same_origin_for_unauthenticated_stats_path(
-        self, tmp_path
-    ):
-        stats_path = tmp_path / "webrtc-stats.jsonl"
-        transport = WebRTCTransport(WebRTCTransportConfig(stats_path=str(stats_path)))
-        transport._web = _FakeWeb
-
-        response = await transport._handle_stats(_FakeJsonRequest({"kind": "webrtc_client_stats"}))
-
-        assert response.status == 403
-        assert not stats_path.exists()
-
-    @pytest.mark.asyncio
-    async def test_stats_endpoint_rate_limits_requests(self, tmp_path):
-        stats_path = tmp_path / "webrtc-stats.jsonl"
-        transport = WebRTCTransport(
-            WebRTCTransportConfig(stats_path=str(stats_path), stats_max_requests_per_minute=1)
-        )
-        transport._web = _FakeWeb
-
-        first = await transport._handle_stats(
-            _FakeSameOriginJsonRequest({"kind": "webrtc_client_stats", "sequence": 1})
-        )
-        second = await transport._handle_stats(
-            _FakeSameOriginJsonRequest({"kind": "webrtc_client_stats", "sequence": 2})
-        )
-
-        assert first.status == 200
-        assert second.status == 429
-        assert len(stats_path.read_text(encoding="utf-8").splitlines()) == 1
 
 
 class TestWebRTCOutboundNormalization:
@@ -1321,7 +1258,6 @@ class TestWebRTCTransportLifecycle(_UsesPytestTcpPortFactory):
 
         monkeypatch.undo()
 
-        assert transport._has_bundled_client is False
         assert transport._app is None
         assert transport._runner is None
         assert transport._site is None
@@ -1446,8 +1382,7 @@ class TestWebRTCTransportLifecycle(_UsesPytestTcpPortFactory):
             ICEServer(urls=["turn:anonymous.example.com:3478"]),
         ]
         transport = WebRTCTransport(WebRTCTransportConfig(ice_servers=servers))
-        transport._web = _FakeWeb
-        transport._connected = True
+        transport._prepare_external_signaling(_FakeWeb)
 
         response = await transport._handle_offer(_FakeOfferRequest())
 
@@ -2217,8 +2152,7 @@ class TestWebRTCDegradedEvents:
 
         monkeypatch.setattr(_FakeRTCPeerConnection, "createAnswer", _boom)
         transport = WebRTCTransport()
-        transport._web = _FakeWeb
-        transport._connected = True  # signaling server live (see ingress tests)
+        transport._prepare_external_signaling(_FakeWeb)
         bus = EventBus()
         received: list[TransportDegraded] = []
         bus.subscribe(TransportDegraded, lambda e: received.append(e))

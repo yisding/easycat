@@ -6,11 +6,15 @@ import asyncio
 import importlib
 import importlib.util
 from collections.abc import Callable
+from typing import Any
 
 import pytest
 
 import easycat.transports._webrtc_audio as webrtc_audio_mod
 import easycat.transports.webrtc as webrtc_mod
+from easycat._internal.auth import BearerTokenAuth
+from easycat.transports.webrtc_config import WebRTCTransportConfig
+from easycat.transports.webrtc_signaling import WebRTCSignalingHandlers
 
 _HAS_AIORTC = importlib.util.find_spec("aiortc") is not None
 _HAS_AIOHTTP = importlib.util.find_spec("aiohttp") is not None
@@ -61,6 +65,28 @@ class _FakeJsonRequest:
 
     async def json(self) -> object:
         return self._payload
+
+
+class _FakeSameOriginJsonRequest(_FakeJsonRequest):
+    """A POST from the page that the signaling server itself served."""
+
+    scheme = "http"
+    host = "127.0.0.1:8080"
+
+    def __init__(self, payload: object) -> None:
+        super().__init__(payload)
+        self.headers = {"Origin": "http://127.0.0.1:8080"}
+
+
+def _signaling_handlers(
+    *,
+    token: str | None = None,
+    allow_query_token: bool = False,
+    web: type[_FakeWeb] = _FakeWeb,
+    **config: Any,
+) -> WebRTCSignalingHandlers:
+    policy = BearerTokenAuth(token=token, allow_query_token=allow_query_token) if token else None
+    return WebRTCSignalingHandlers(WebRTCTransportConfig(**config), web=web, auth=policy)
 
 
 class _FakeSessionDescription:

@@ -24,6 +24,8 @@ from easycat._internal.net import constant_time_strings_equal, is_loopback_host
 
 EASYCAT_SERVE_TOKEN_ENV = "EASYCAT_SERVE_TOKEN"
 
+MISSING_TOKEN_MESSAGE = "Missing or invalid bearer token"
+
 AuthReason = Literal["allowed", "missing", "invalid"]
 _BindResult = TypeVar("_BindResult")
 

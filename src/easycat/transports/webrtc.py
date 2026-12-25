@@ -24,9 +24,14 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from pathlib import Path
-from typing import TYPE_CHECKING, Any, NoReturn
+from typing import Any, NoReturn
 
+from easycat._internal.auth import (
+    AuthPolicy,
+    BearerTokenAuth,
+    authorized_bind,
+    enforce_bind_guard,
+)
 from easycat._internal.concurrency import LifecycleGate, shielded_cleanup
 from easycat._internal.epoch import Epoch, Lease
 from easycat._internal.event_tasks import RuntimeTaskScope
@@ -54,7 +59,7 @@ from easycat.transports.webrtc_config import (
     webrtc_ice_servers_from_env,
     webrtc_transport_config_from_env,
 )
-from easycat.transports.webrtc_stats import WebRTCStatsState
+from easycat.transports.webrtc_signaling import WebRTCSignalingHandlers
 
 __all__ = [
     "ICEServer",
@@ -63,10 +68,6 @@ __all__ = [
     "webrtc_ice_servers_from_env",
     "webrtc_transport_config_from_env",
 ]
-
-if TYPE_CHECKING:
-    from easycat._internal.auth import AuthPolicy
-    from easycat.transports.webrtc_signaling import WebRTCSignalingHandlers
 
 logger = logging.getLogger(__name__)
 
@@ -78,14 +79,6 @@ _WEBRTC_RECEIVE_COHORT = "transport-receive"
 
 # Browser-created data channel carrying session events to the playground.
 _EVENTS_CHANNEL_LABEL = "events"
-
-
-def _inspect_static_dir(static_dir: str | Path) -> tuple[Path, bool, bool]:
-    """Resolve static-directory state away from the asyncio event loop."""
-    static_path = Path(static_dir)
-    is_dir = static_path.is_dir()
-    has_client = is_dir and (static_path / "webrtc_client.html").is_file()
-    return static_path, is_dir, has_client
 
 
 async def _wait_for_ice_gathering(pc: Any, completed: asyncio.Event) -> None:
@@ -153,11 +146,11 @@ class WebRTCTransport(AudioQueueMixin):
         # ``TransportAudioDelivered``) once a peer connects.
 
         # HTTP signaling server (aiohttp).
-        self._web: Any = None  # cached aiohttp.web module
+        # Set by connect(), or by the server that owns this peer.
+        self._signaling: WebRTCSignalingHandlers
         self._app: Any | None = None
         self._runner: Any | None = None
         self._site: Any | None = None
-        self._has_bundled_client = False
 
         # Background task that consumes the inbound audio track.
         self._consume_task: asyncio.Task[None] | None = None
@@ -194,9 +187,6 @@ class WebRTCTransport(AudioQueueMixin):
         # old-peer retirement and the candidate close itself fails, disconnect()
         # retains an exact handle for a later cleanup retry.
         self._pending_peer_cleanup: Any | None = None
-        # Per-server stats rate-limit / record state, shared with each lazily
-        # built signaling-handlers instance (see ``_signaling``).
-        self._stats_state = WebRTCStatsState()
 
     def _bind_task_scopes(self, scope: RuntimeScope) -> None:
         self._outbound._bind_event_scope(scope)
@@ -209,39 +199,6 @@ class WebRTCTransport(AudioQueueMixin):
 
     # ── Helpers ─────────────────────────────────────────────────
 
-    def _auth_policy(self) -> AuthPolicy | None:
-        """Build the unified bearer-token policy, or ``None`` for open access.
-
-        No configured token maps to ``None`` (open); otherwise a
-        :class:`~easycat._internal.auth.BearerTokenAuth` carrying ``allow_query_token``
-        is returned. Imported lazily so ``import easycat.transports.webrtc`` pulls
-        no server package.
-        """
-        from easycat._internal.auth import BearerTokenAuth
-
-        token = normalize_auth_token(self._config.auth_token)
-        if token is None:
-            return None
-        return BearerTokenAuth(token=token, allow_query_token=self._config.allow_query_token)
-
-    def _signaling(self) -> WebRTCSignalingHandlers:
-        """Build the shared stateless signaling surface from current state.
-
-        Imported LAZILY (the optional ``webrtc`` server deps stay optional) and
-        built fresh each call so it always reflects the live ``_web`` /
-        ``_has_bundled_client``; the per-server rate-limit / record state persists
-        across calls via the shared ``self._stats_state`` object passed in.
-        """
-        from easycat.transports.webrtc_signaling import WebRTCSignalingHandlers
-
-        return WebRTCSignalingHandlers(
-            self._config,
-            web=self._web,
-            auth=self._auth_policy(),
-            stats=self._stats_state,
-            has_bundled_client=self._has_bundled_client,
-        )
-
     @staticmethod
     def _is_current_peer(peer: Lease[Any | None] | None) -> bool:
         return peer is None or peer.guard()
@@ -250,8 +207,12 @@ class WebRTCTransport(AudioQueueMixin):
         if self._is_current_peer(peer):
             self._enqueue_sentinel()
 
-    def _cors_headers(self, request: Any) -> dict[str, str]:
-        return self._signaling().cors_headers(request)
+    def _auth_policy(self) -> AuthPolicy | None:
+        """Return the bearer-token check, or ``None`` when no token is set."""
+        token = normalize_auth_token(self._config.auth_token)
+        if token is None:
+            return None
+        return BearerTokenAuth(token=token, allow_query_token=self._config.allow_query_token)
 
     # ── Transport protocol ────────────────────────────────────────
 
@@ -272,59 +233,24 @@ class WebRTCTransport(AudioQueueMixin):
                 "again before reconnecting"
             ) from self._disconnect_cleanup_error
 
-        from easycat._internal.auth import authorized_bind, enforce_bind_guard
-
         auth_policy = self._auth_policy()
         try:
-            enforce_bind_guard(
-                self._config.host,
-                auth=auth_policy,
-            )
+            enforce_bind_guard(self._config.host, auth=auth_policy)
         except ValueError:
-            # This transport intentionally has no unsafe public-bind escape
-            # hatch. Preserve its established actionable error instead of the
-            # shared guard's generic advice to pass an unavailable option.
+            # The guard's own message advises an option that this transport does not have.
             raise ValueError(
                 "WebRTCTransportConfig.auth_token is required when binding WebRTC "
                 "signaling to a non-loopback host"
             ) from None
 
-        self._web = require_module("aiohttp.web", extra="browser", purpose="WebRTC signaling")
-        web = self._web
+        web = require_module("aiohttp.web", extra="browser", purpose="WebRTC signaling")
 
         self._reset_audio_queue()
-        self._has_bundled_client = False
         self._peer_closed.set()
 
         app = web.Application()
-        app.router.add_post("/offer", self._handle_offer)
-        app.router.add_post("/stats", self._handle_stats)
-        app.router.add_get("/config", self._handle_config)
-        app.router.add_get("/health", self._handle_health)
-        app.router.add_get("/", self._handle_root)
-        app.router.add_options("/offer", self._handle_cors_preflight)
-        app.router.add_options("/stats", self._handle_cors_preflight)
-        app.router.add_options("/config", self._handle_cors_preflight)
-
-        # Serve static files — resolve the bundled-client sentinel first.
-        static_dir = self._config.static_dir
-        if static_dir == WebRTCTransportConfig._USE_BUNDLED:
-            static_dir = WebRTCTransportConfig._BUNDLED_STATIC_DIR
-        if static_dir is not None:
-            static_path, is_dir, has_client = await asyncio.to_thread(
-                _inspect_static_dir,
-                static_dir,
-            )
-            if is_dir:
-                self._has_bundled_client = has_client
-                app.router.add_static("/", static_path)
-                logger.info("Serving static files from %s", static_path)
-            else:
-                logger.warning(
-                    "Configured static_dir '%s' does not exist or is not a directory; "
-                    "static file serving is disabled",
-                    static_path,
-                )
+        self._signaling = WebRTCSignalingHandlers(self._config, web=web, auth=auth_policy)
+        self._signaling.register(app, offer=self._handle_offer)
 
         runner = web.AppRunner(app)
         site: Any | None = None
@@ -420,10 +346,8 @@ class WebRTCTransport(AudioQueueMixin):
             self._disconnect_cleanup_error = cleanup_errors[0]
             raise cleanup_errors[0]
 
-        # Use the lock only as a short barrier after cancelling the active owner.
-        # Previously disconnect waited here while an unbounded request.json() or
-        # SDP operation still owned the lock. Do not hold it across aiohttp
-        # cleanup: cleanup itself waits for request handlers to finish.
+        # A short barrier after cancelling the offer. Never hold the lock across aiohttp
+        # cleanup, which waits for the handlers that may own it.
         async with self._offer_lock:
             pass
 
@@ -437,7 +361,6 @@ class WebRTCTransport(AudioQueueMixin):
         )
         await self._close_signaling_for_disconnect(cleanup_errors)
 
-        self._has_bundled_client = False
         self._enqueue_sentinel()
         self._client_connected.clear()
         self._peer_closed.set()
@@ -474,7 +397,6 @@ class WebRTCTransport(AudioQueueMixin):
                 retained_error,
                 cleanup_errors,
             )
-        self._has_bundled_client = False
         self._disconnect_cleanup_error = cleanup_errors[0] if cleanup_errors else None
         return self._disconnect_cleanup_error
 
@@ -899,12 +821,8 @@ class WebRTCTransport(AudioQueueMixin):
 
     def _unavailable_response(self, request: Any) -> Any:
         """Build a 503 response for offers received while disconnected."""
-        web = self._web
-        return web.Response(
-            status=503,
-            text=json.dumps({"error": "Transport is shutting down"}),
-            content_type="application/json",
-            headers=self._cors_headers(request),
+        return self._signaling.json_response(
+            request, {"error": "Transport is shutting down"}, status=503
         )
 
     async def _discard_unpublished_offer_during_shutdown(
@@ -924,15 +842,14 @@ class WebRTCTransport(AudioQueueMixin):
 
     async def _handle_offer_locked(self, request: Any) -> Any:
         """Handle an SDP offer with peer replacement serialized."""
-        web = self._web
-        handlers = self._signaling()
+        signaling = self._signaling
         # Bail before doing any work if teardown has already begun. ``disconnect``
         # clears ``_connected`` before cancelling the active offer and waiting on
         # ``_offer_lock``, so queued/new handlers observe terminal state here.
         if not self._connected:
             return self._unavailable_response(request)
-        if not handlers.authorized(request):
-            return handlers.unauthorized_response(request)
+        if not signaling.authorized(request):
+            return signaling.unauthorized_response(request)
         aiortc = require_module("aiortc", extra="browser", purpose="WebRTC transport")
         RTCPeerConnection = aiortc.RTCPeerConnection
         RTCSessionDescription = aiortc.RTCSessionDescription
@@ -942,12 +859,7 @@ class WebRTCTransport(AudioQueueMixin):
         try:
             params = await request.json()
         except Exception:  # noqa: BLE001 intentional boundary or best-effort cleanup
-            return web.Response(
-                status=400,
-                text=json.dumps({"error": "Invalid JSON"}),
-                content_type="application/json",
-                headers=self._cors_headers(request),
-            )
+            return signaling.json_response(request, {"error": "Invalid JSON"}, status=400)
 
         # A request-body implementation may swallow Task.cancel(). Avoid
         # allocating a peer after disconnect has already closed admission.
@@ -957,17 +869,10 @@ class WebRTCTransport(AudioQueueMixin):
         sdp = params.get("sdp") if isinstance(params, dict) else None
         sdp_type = params.get("type") if isinstance(params, dict) else None
         if not isinstance(sdp, str) or not sdp.strip() or sdp_type != "offer":
-            return web.Response(
+            return signaling.json_response(
+                request,
+                {"error": "Expected JSON body with non-empty 'sdp' and 'type' set to 'offer'"},
                 status=400,
-                text=json.dumps(
-                    {
-                        "error": (
-                            "Expected JSON body with non-empty 'sdp' and 'type' set to 'offer'"
-                        )
-                    }
-                ),
-                content_type="application/json",
-                headers=self._cors_headers(request),
             )
 
         # Negotiate the replacement peer without publishing it first. Do not
@@ -979,7 +884,7 @@ class WebRTCTransport(AudioQueueMixin):
         # Build ICE configuration from the shared serializer.
         ice_servers = [
             RTCIceServer(**entry)
-            for entry in handlers.ice_servers_as_dicts(include_credentials=True)
+            for entry in signaling.ice_servers_as_dicts(include_credentials=True)
         ]
         rtc_config = RTCConfiguration(iceServers=ice_servers)
 
@@ -1093,13 +998,10 @@ class WebRTCTransport(AudioQueueMixin):
                         RuntimeError("WebRTC failed-offer peer cleanup failed")
                     )
                     raise exc from cleanup_error
-            return web.Response(
-                status=400,
-                # Exception details stay in the log and degraded event; the
-                # external client only learns that negotiation failed.
-                text=json.dumps({"error": "SDP negotiation failed"}),
-                content_type="application/json",
-                headers=self._cors_headers(request),
+            # Exception details stay in the log and degraded event; the
+            # external client only learns that negotiation failed.
+            return signaling.json_response(
+                request, {"error": "SDP negotiation failed"}, status=400
             )
 
         assert pc is not None
@@ -1122,7 +1024,6 @@ class WebRTCTransport(AudioQueueMixin):
         captured_track: Any | None,
     ) -> tuple[Any, Lease[Any | None] | None]:
         """Atomically install a negotiated candidate or discard it on shutdown."""
-        web = self._web
         # A third-party SDP await can consume Task.cancel() and return normally.
         # Re-check the state disconnect published before retiring the current peer
         # or committing this candidate.
@@ -1197,29 +1098,9 @@ class WebRTCTransport(AudioQueueMixin):
             assert consume_task is not None
             self._consume_task = consume_task
 
-        response = web.Response(
-            content_type="application/json",
-            text=json.dumps({"sdp": pc.localDescription.sdp, "type": pc.localDescription.type}),
-            headers=self._cors_headers(request),
-        )
+        answer = pc.localDescription
+        response = self._signaling.json_response(request, {"sdp": answer.sdp, "type": answer.type})
         return response, published_peer
-
-    # ── Stateless signaling handlers (shared) ─────────────────────
-
-    async def _handle_config(self, request: Any) -> Any:
-        return await self._signaling().handle_config(request)
-
-    async def _handle_stats(self, request: Any) -> Any:
-        return await self._signaling().handle_stats(request)
-
-    async def _handle_health(self, request: Any) -> Any:
-        return await self._signaling().handle_health(request)
-
-    async def _handle_root(self, request: Any) -> Any:
-        return await self._signaling().handle_root(request)
-
-    async def _handle_cors_preflight(self, request: Any) -> Any:
-        return await self._signaling().handle_cors_preflight(request)
 
     # ── Audio track consumer ──────────────────────────────────────
 
@@ -1293,12 +1174,11 @@ class WebRTCTransport(AudioQueueMixin):
         await self._peer_closed.wait()
 
     def _prepare_external_signaling(self, web: Any) -> None:
-        """Mark this transport as owned by an outer multi-session signaling app."""
-        self._web = web
+        """Let another server's ``/offer`` route use this peer, without a listener here."""
+        self._signaling = WebRTCSignalingHandlers(self._config, web=web, auth=self._auth_policy())
         self._connected = True
         self._reset_audio_queue()
         self._peer_closed.set()
-        self._has_bundled_client = False
 
     # ── Properties ────────────────────────────────────────────────
 

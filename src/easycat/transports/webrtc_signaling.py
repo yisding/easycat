@@ -1,25 +1,31 @@
-"""The WebRTC signaling handlers that need no peer connection.
+"""The WebRTC signaling routes and the browser client next to them.
 
 :class:`WebRTCSignalingHandlers` answers config, stats, health, root and CORS
 requests for both the single-peer :class:`~easycat.transports.webrtc.WebRTCTransport`
-and the multi-session :class:`~easycat.server.browser.WebRTCRoutes`. The
-``/offer`` negotiation stays with each owner, because it differs between them.
+and the multi-session :class:`~easycat.server.browser.WebRTCRoutes`. Each owner
+negotiates ``/offer`` itself, because it differs between them.
 
 aiohttp is never imported here: the owner passes its ``web`` module in, so the
-``browser`` extra stays optional. The transport imports this module lazily, so
-importing the transport pulls in no server package.
+``browser`` extra stays optional.
 """
 
 from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import time
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import Any
 from urllib.parse import parse_qsl, urlencode
 
+from easycat._internal.auth import (
+    MISSING_TOKEN_MESSAGE,
+    AuthPolicy,
+    AuthReason,
+    from_aiohttp_request,
+)
 from easycat._internal.net import is_loopback_host
 from easycat.transports.webrtc_config import (
     _CORS_ALLOW_HEADERS,
@@ -33,8 +39,7 @@ from easycat.transports.webrtc_stats import (
     sanitize_webrtc_stats_snapshot,
 )
 
-if TYPE_CHECKING:
-    from easycat._internal.auth import AuthPolicy, AuthReason
+logger = logging.getLogger(__name__)
 
 
 def _origin_matches_request(origin: str, request: Any) -> bool:
@@ -47,13 +52,10 @@ def _origin_matches_request(origin: str, request: Any) -> bool:
 
 
 class WebRTCSignalingHandlers:
-    """The stateless config / stats / health / root / cors signaling surface, once.
+    """The signaling routes of one server. Only ``/offer`` needs a peer connection.
 
-    Parameterized by the shared :class:`WebRTCTransportConfig`, an optional
-    unified :class:`AuthPolicy` (``None`` == open access), a per-server
-    :class:`WebRTCStatsState`, and the small per-surface knobs that legitimately
-    differ (``has_bundled_client`` for the root redirect, and a
-    ``health_payload`` builder). Holds NO peer-connection state.
+    Without an ``auth`` policy the routes are open. ``health_payload`` builds the body
+    of ``/health``.
     """
 
     def __init__(
@@ -62,18 +64,61 @@ class WebRTCSignalingHandlers:
         *,
         web: Any,
         auth: AuthPolicy | None,
-        stats: WebRTCStatsState,
-        has_bundled_client: bool = False,
         health_payload: Callable[[], dict[str, Any]] | None = None,
     ) -> None:
         self._config = config
         self._web = web
         self._auth = auth
-        self._stats = stats
-        self.has_bundled_client = has_bundled_client
+        self._stats = WebRTCStatsState()
         self._health_payload = health_payload
+        self._has_bundled_client = False
 
-    # ── CORS ──────────────────────────────────────────────────────────
+    # ── Registration ──────────────────────────────────────────────────
+
+    def register(self, app: Any, *, offer: Callable[[Any], Awaitable[Any]]) -> None:
+        """Add every route and the browser client to ``app``. ``offer`` answers ``/offer``."""
+        app.router.add_post("/offer", offer)
+        app.router.add_post("/stats", self.handle_stats)
+        app.router.add_get("/config", self.handle_config)
+        app.router.add_get("/health", self.handle_health)
+        for path in ("/offer", "/stats", "/config"):
+            app.router.add_options(path, self.handle_cors_preflight)
+        # The root redirect comes before the catch-all static mount.
+        app.router.add_get("/", self.handle_root)
+        self._add_static_client(app)
+
+    def _add_static_client(self, app: Any) -> None:
+        """Serve ``static_dir``, or the bundled browser client, from ``/``."""
+        static_dir = self._config.static_dir
+        if static_dir == WebRTCTransportConfig._USE_BUNDLED:
+            static_dir = WebRTCTransportConfig._BUNDLED_STATIC_DIR
+        if static_dir is None:
+            return
+        static_path = Path(static_dir)
+        if not static_path.is_dir():
+            logger.warning(
+                "Configured static_dir '%s' does not exist or is not a directory; "
+                "static file serving is disabled",
+                static_path,
+            )
+            return
+        self._has_bundled_client = (static_path / "webrtc_client.html").is_file()
+        app.router.add_static("/", static_path)
+        logger.info("Serving static files from %s", static_path)
+
+    # ── Responses ─────────────────────────────────────────────────────
+
+    def json_response(self, request: Any, payload: dict[str, Any], *, status: int = 200) -> Any:
+        """Answer ``request`` with JSON and its CORS headers."""
+        return self._web.Response(
+            status=status,
+            text=json.dumps(payload),
+            content_type="application/json",
+            headers=self.cors_headers(request),
+        )
+
+    def unauthorized_response(self, request: Any) -> Any:
+        return self.json_response(request, {"error": MISSING_TOKEN_MESSAGE}, status=401)
 
     def cors_headers(self, request: Any) -> dict[str, str]:
         """Build CORS headers for ``request`` from ``config.cors_allowed_origins``."""
@@ -96,32 +141,14 @@ class WebRTCSignalingHandlers:
             "Access-Control-Allow-Headers": _CORS_ALLOW_HEADERS,
         }
 
-    def unauthorized_response(self, request: Any) -> Any:
-        return self._web.Response(
-            status=401,
-            text=json.dumps({"error": "Missing or invalid bearer token"}),
-            content_type="application/json",
-            headers=self.cors_headers(request),
-        )
-
     # ── Auth (unified AuthPolicy) ─────────────────────────────────────
 
     def authorized(self, request: Any) -> bool:
-        """Authorize ``request`` through the unified :class:`AuthPolicy` (bool shim)."""
         return self.auth_reason(request) == "allowed"
 
     def auth_reason(self, request: Any) -> AuthReason:
-        """Return the ``AuthReason`` for ``request`` (``None`` policy == open access).
-
-        Routing through :class:`BearerTokenAuth` guards the attacker-controlled
-        credential against a non-ASCII value (``hmac.compare_digest`` raises
-        ``TypeError`` on non-ASCII), so a non-ASCII credential is a clean deny,
-        never an HTTP 500.
-        """
         if self._auth is None:
             return "allowed"
-        from easycat._internal.auth import from_aiohttp_request
-
         return self._auth.authorize(from_aiohttp_request(request)).reason
 
     # ── ICE ───────────────────────────────────────────────────────────
@@ -164,14 +191,10 @@ class WebRTCSignalingHandlers:
     # ── Stats ─────────────────────────────────────────────────────────
 
     def stats_write_permitted(self, request: Any) -> bool:
-        """Return whether an unauthenticated stats write is validation-local.
+        """Return whether ``request`` may append to the stats file.
 
-        The CANONICAL reconciliation of the previously diverged copies: a
-        configured :class:`AuthPolicy` always authorizes through
-        :meth:`authorized`; without a policy, stats artifacts are only writable
-        for loopback-bound validation / demo servers and same-origin browser
-        requests, keeping a non-loopback signaling server from exposing an
-        unauthenticated append sink.
+        Without an auth policy only a page of a loopback server may, so that no
+        public server lets strangers write to the disk.
         """
         if self._auth is not None:
             return self.authorized(request)
@@ -179,29 +202,6 @@ class WebRTCSignalingHandlers:
             return False
         origin = getattr(request, "headers", {}).get("Origin")
         return bool(origin and _origin_matches_request(origin, request))
-
-    def stats_forbidden_response(self, request: Any) -> Any:
-        return self._web.Response(
-            status=403,
-            text=json.dumps(
-                {
-                    "error": (
-                        "WebRTC stats collection requires a bearer token for non-loopback "
-                        "servers or a same-origin loopback validation request"
-                    )
-                }
-            ),
-            content_type="application/json",
-            headers=self.cors_headers(request),
-        )
-
-    def stats_quota_response(self, request: Any, message: str) -> Any:
-        return self._web.Response(
-            status=429,
-            text=json.dumps({"error": message}),
-            content_type="application/json",
-            headers=self.cors_headers(request),
-        )
 
     def stats_quota_error(self, stats_path: Path, snapshot: dict[str, object]) -> str | None:
         """Per-server rate-limit / size / record quota check."""
@@ -246,41 +246,38 @@ class WebRTCSignalingHandlers:
 
     async def handle_config(self, request: Any) -> Any:
         """``GET /config`` — browser-safe ICE servers; TURN is explicit opt-in."""
-        web = self._web
         if not self.authorized(request):
             return self.unauthorized_response(request)
-        return web.Response(
-            content_type="application/json",
-            text=json.dumps(
-                {
-                    "iceServers": self.ice_servers_as_dicts(
-                        include_credentials=self._config.expose_ice_credentials,
-                        browser_safe=True,
-                    )
-                }
-            ),
-            headers=self.cors_headers(request),
+        ice_servers = self.ice_servers_as_dicts(
+            include_credentials=self._config.expose_ice_credentials,
+            browser_safe=True,
         )
+        return self.json_response(request, {"iceServers": ice_servers})
 
     async def handle_stats(self, request: Any) -> Any:
         """``POST /stats`` — sanitize + (optionally) persist a stats snapshot."""
-        web = self._web
         if not self.authorized(request):
             return self.unauthorized_response(request)
         try:
             payload = await request.json()
             snapshot = sanitize_webrtc_stats_snapshot(payload)
         except Exception as exc:  # noqa: BLE001 intentional boundary or best-effort cleanup
-            return web.Response(
-                status=400,
-                text=json.dumps({"error": f"Invalid WebRTC stats payload: {exc}"}),
-                content_type="application/json",
-                headers=self.cors_headers(request),
+            return self.json_response(
+                request, {"error": f"Invalid WebRTC stats payload: {exc}"}, status=400
             )
 
         if self._config.stats_path:
             if not self.stats_write_permitted(request):
-                return self.stats_forbidden_response(request)
+                return self.json_response(
+                    request,
+                    {
+                        "error": (
+                            "WebRTC stats collection requires a bearer token for non-loopback "
+                            "servers or a same-origin loopback validation request"
+                        )
+                    },
+                    status=403,
+                )
             stats_path = Path(self._config.stats_path)
             # Hold the per-server lock across check + append + counter update:
             # ``to_thread`` yields the loop, and without the lock concurrent
@@ -289,24 +286,16 @@ class WebRTCSignalingHandlers:
             async with self._stats.write_lock:
                 quota_error = self.stats_quota_error(stats_path, snapshot)
                 if quota_error is not None:
-                    return self.stats_quota_response(request, quota_error)
+                    return self.json_response(request, {"error": quota_error}, status=429)
                 await asyncio.to_thread(append_webrtc_stats_record, stats_path, snapshot)
                 self.record_stats_write()
 
-        return web.Response(
-            content_type="application/json",
-            text=json.dumps({"status": "ok"}),
-            headers=self.cors_headers(request),
-        )
+        return self.json_response(request, {"status": "ok"})
 
     async def handle_health(self, request: Any) -> Any:
         """``GET /health`` — the caller-supplied payload (defaults to ``status: ok``)."""
         payload = self._health_payload() if self._health_payload is not None else {"status": "ok"}
-        return self._web.Response(
-            content_type="application/json",
-            text=json.dumps(payload),
-            headers=self.cors_headers(request),
-        )
+        return self.json_response(request, payload)
 
     async def handle_root(self, request: Any) -> Any:
         """``GET /`` — redirect to the bundled client, else a JSON endpoint hint.
@@ -316,8 +305,7 @@ class WebRTCSignalingHandlers:
         dropped. ``?token=`` is dropped too, so the redirect does not copy a
         secret into another request or browser-history entry.
         """
-        web = self._web
-        if self.has_bundled_client:
+        if self._has_bundled_client:
             location = "/webrtc_client.html"
             query_string = getattr(request, "query_string", "")
             params: list[tuple[str, str]] = []
@@ -335,20 +323,17 @@ class WebRTCSignalingHandlers:
                 params.append(("webrtc", base))
             if params:
                 location = f"{location}?{urlencode(params, doseq=True, safe='/')}"
-            raise web.HTTPFound(location)
-        return web.Response(
-            content_type="application/json",
-            text=json.dumps(
-                {
-                    "service": "easycat-webrtc-signaling",
-                    "endpoints": ["/offer", "/stats", "/config", "/health"],
-                    "note": (
-                        "Set WebRTCTransportConfig.static_dir to serve "
-                        "the demo browser client from this server."
-                    ),
-                }
-            ),
-            headers=self.cors_headers(request),
+            raise self._web.HTTPFound(location)
+        return self.json_response(
+            request,
+            {
+                "service": "easycat-webrtc-signaling",
+                "endpoints": ["/offer", "/stats", "/config", "/health"],
+                "note": (
+                    "Set WebRTCTransportConfig.static_dir to serve "
+                    "the demo browser client from this server."
+                ),
+            },
         )
 
     async def handle_cors_preflight(self, request: Any) -> Any:

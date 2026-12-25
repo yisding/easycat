@@ -31,6 +31,8 @@ if TYPE_CHECKING:
 KeyT = TypeVar("KeyT", bound=Hashable)
 logger = logging.getLogger(__name__)
 
+SESSION_LIMIT_MESSAGE = "Server is at the configured session limit"
+
 _CAPACITY_DRAIN_TASK = "capacity_gate_drain"
 _CAPACITY_DRAIN_COHORT = "capacity-gate-drain"
 

@@ -106,44 +106,6 @@ async def test_config_handler_runs_without_a_transport_instance() -> None:
     assert data["iceServers"] == [{"urls": ["stun:stun.example.com:3478"]}]
 
 
-def test_public_ice_config_filters_incomplete_turn_but_server_config_keeps_it() -> None:
-    routes = _make_routes(
-        WebRTCTransportConfig(
-            static_dir=None,
-            ice_servers=[
-                ICEServer(urls="turn:missing-user.example.com", credential="pass"),
-                ICEServer(urls="turns:missing-credential.example.com", username="user"),
-                ICEServer(
-                    urls=["stun:stun.example.com", "turn:turn.example.com"],
-                    username="user",
-                    credential="pass",
-                ),
-            ],
-        )
-    )
-
-    signaling = routes._signaling()
-    assert signaling.ice_servers_as_dicts(include_credentials=True) == [
-        {"urls": ["turn:missing-user.example.com"], "credential": "pass"},
-        {"urls": ["turns:missing-credential.example.com"], "username": "user"},
-        {
-            "urls": ["stun:stun.example.com", "turn:turn.example.com"],
-            "username": "user",
-            "credential": "pass",
-        },
-    ]
-    assert signaling.ice_servers_as_dicts(
-        include_credentials=True,
-        browser_safe=True,
-    ) == [
-        {
-            "urls": ["stun:stun.example.com", "turn:turn.example.com"],
-            "username": "user",
-            "credential": "pass",
-        },
-    ]
-
-
 @pytest.mark.integration_socket
 async def test_stats_handler_sanitizes_without_a_transport_instance(tmp_path: object) -> None:
     from aiohttp.test_utils import TestClient, TestServer

@@ -21,7 +21,7 @@ from typing import TYPE_CHECKING, Any
 from websockets.datastructures import Headers
 from websockets.http11 import Request, Response
 
-from easycat._internal.auth import from_aiohttp_request, from_websocket
+from easycat._internal.auth import MISSING_TOKEN_MESSAGE, from_aiohttp_request, from_websocket
 from easycat.server.metrics import ROUTE_TEMPLATES, record_request
 
 if TYPE_CHECKING:
@@ -96,7 +96,7 @@ class OperationalEndpoints:
         if path != "/metrics":
             return HTTPStatus.OK, {"status": "ok"}
         if self._auth is not None and not self._auth.authorize(request).allowed:
-            return HTTPStatus.UNAUTHORIZED, {"error": "Missing or invalid bearer token"}
+            return HTTPStatus.UNAUTHORIZED, {"error": MISSING_TOKEN_MESSAGE}
         return HTTPStatus.OK, {
             "active_sessions": self._gate.reserved_count,
             "max_sessions": self._gate.max_sessions,

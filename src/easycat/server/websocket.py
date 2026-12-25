@@ -12,7 +12,7 @@ from websockets.asyncio.server import ServerConnection
 from websockets.datastructures import Headers
 from websockets.http11 import Request, Response
 
-from easycat._internal.auth import authorized_bind, from_websocket
+from easycat._internal.auth import MISSING_TOKEN_MESSAGE, authorized_bind, from_websocket
 from easycat._internal.concurrency import RuntimeSupervisor
 from easycat._internal.logging import WEBSOCKET_SERVER_LOGGER
 from easycat.server._open_session import open_session
@@ -80,9 +80,7 @@ async def serve(
             result = auth.authorize(from_websocket(request.headers, request.path))
             if not result.allowed:
                 runtime.gate.reject(result.reason)
-                return _plain_response(
-                    HTTPStatus.UNAUTHORIZED, "Missing or invalid bearer token.\n"
-                )
+                return _plain_response(HTTPStatus.UNAUTHORIZED, f"{MISSING_TOKEN_MESSAGE}.\n")
         return None
 
     server = await authorized_bind(

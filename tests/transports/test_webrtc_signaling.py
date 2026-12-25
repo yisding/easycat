@@ -8,16 +8,21 @@ the header, permission and quota rules are stated once here. The HTTP tests in
 from __future__ import annotations
 
 import json
+import re
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 
-from easycat._internal.auth import BearerTokenAuth
-from easycat.transports.webrtc_config import WebRTCTransportConfig
-from easycat.transports.webrtc_signaling import WebRTCSignalingHandlers
-from easycat.transports.webrtc_stats import WebRTCStatsState
+from easycat.transports.webrtc_config import ICEServer
 
-from ._webrtc_fakes import _FakeWeb
+from ._webrtc_fakes import (
+    _FakeJsonRequest,
+    _FakeQueryTokenStatsRequest,
+    _FakeSameOriginJsonRequest,
+    _FakeWeb,
+    _signaling_handlers,
+)
 
 _APP = "https://app.example.com"
 _OWN = "http://127.0.0.1:8080"
@@ -30,15 +35,6 @@ def _request(origin: str | None = None, *, scheme="http", host="127.0.0.1:8080",
     if token is not None:
         headers["Authorization"] = f"Bearer {token}"
     return SimpleNamespace(headers=headers, query={}, scheme=scheme, host=host)
-
-
-def _handlers(*, token: str | None = None, **config) -> WebRTCSignalingHandlers:
-    return WebRTCSignalingHandlers(
-        WebRTCTransportConfig(**config),
-        web=_FakeWeb,
-        auth=BearerTokenAuth(token=token) if token is not None else None,
-        stats=WebRTCStatsState(),
-    )
 
 
 @pytest.mark.parametrize(
@@ -60,7 +56,7 @@ def _handlers(*, token: str | None = None, **config) -> WebRTCSignalingHandlers:
     ],
 )
 def test_cors_allow_origin(allowed, request_, expected) -> None:
-    headers = _handlers(cors_allowed_origins=allowed).cors_headers(request_)
+    headers = _signaling_handlers(cors_allowed_origins=allowed).cors_headers(request_)
 
     assert headers.get("Access-Control-Allow-Origin") == expected
     assert set(headers) == (
@@ -90,27 +86,133 @@ def test_cors_allow_origin(allowed, request_, expected) -> None:
     ],
 )
 def test_stats_write_permission(host, token, request_, expected) -> None:
-    handlers = _handlers(token=token, host=host)
+    handlers = _signaling_handlers(token=token, host=host)
 
     assert handlers.stats_write_permitted(request_) is expected
 
 
 @pytest.mark.parametrize(
-    ("response", "status", "error"),
+    ("config", "status", "error"),
     [
-        (lambda h, r: h.unauthorized_response(r), 401, "Missing or invalid bearer token"),
-        (lambda h, r: h.stats_forbidden_response(r), 403, "requires a bearer token"),
-        (lambda h, r: h.stats_quota_response(r, "too many"), 429, "too many"),
+        ({"token": "s3cret"}, 401, "Missing or invalid bearer token"),
+        ({"host": "0.0.0.0"}, 403, "requires a bearer token"),
+        ({"stats_max_requests_per_minute": 0}, 429, "rate limit exceeded"),
     ],
     ids=["401", "403", "429"],
 )
-def test_refusals_are_json_and_readable_across_origins(response, status, error) -> None:
-    result = response(_handlers(cors_allowed_origins=(_APP,)), _request(_APP))
+async def test_refused_stats_are_json_and_readable_across_origins(
+    tmp_path, config, status, error
+) -> None:
+    path = tmp_path / "stats.ndjson"
+    handlers = _signaling_handlers(stats_path=str(path), cors_allowed_origins=(_OWN,), **config)
+
+    result = await handlers.handle_stats(_FakeSameOriginJsonRequest({"kind": "x"}))
 
     assert result.status == status
     assert result.content_type == "application/json"
     assert error in json.loads(result.text)["error"]
-    assert result.headers["Access-Control-Allow-Origin"] == _APP
+    assert result.headers["Access-Control-Allow-Origin"] == _OWN
+    assert not path.exists()
+
+
+async def test_unauthenticated_stats_need_a_same_origin_request(tmp_path) -> None:
+    path = tmp_path / "stats.ndjson"
+    handlers = _signaling_handlers(stats_path=str(path))
+
+    assert (await handlers.handle_stats(_FakeJsonRequest({"kind": "x"}))).status == 403
+    assert not path.exists()
+
+
+async def test_config_needs_the_token_and_returns_the_ice_servers() -> None:
+    handlers = _signaling_handlers(
+        token="sekrit", ice_servers=[ICEServer(urls="stun:stun.example.com:3478")]
+    )
+
+    refused = await handlers.handle_config(_request())
+    accepted = await handlers.handle_config(_request(token="sekrit"))
+
+    assert refused.status == 401
+    assert accepted.status == 200
+    assert json.loads(accepted.text) == {"iceServers": [{"urls": ["stun:stun.example.com:3478"]}]}
+
+
+@pytest.mark.parametrize(
+    ("allow_query_token", "token", "allowed"),
+    [(False, "sekrit", False), (True, "sekrit", True), (True, "wrong", False)],
+    ids=["off-by-default", "opted-in", "wrong-token"],
+)
+async def test_stats_with_a_query_token(tmp_path, allow_query_token, token, allowed) -> None:
+    path = tmp_path / "stats.ndjson"
+    handlers = _signaling_handlers(
+        token="sekrit", allow_query_token=allow_query_token, stats_path=str(path)
+    )
+
+    response = await handlers.handle_stats(
+        _FakeQueryTokenStatsRequest({"kind": "webrtc_client_stats"}, token)
+    )
+
+    assert response.status == (200 if allowed else 401)
+    assert path.exists() is allowed
+
+
+def test_no_token_means_open_access() -> None:
+    assert _signaling_handlers().authorized(_request()) is True
+
+
+@pytest.mark.parametrize(
+    ("query", "location"),
+    [
+        ("", "/webrtc_client.html"),
+        ("token=sekrit&view=compact", "/webrtc_client.html?view=compact"),
+    ],
+)
+async def test_root_redirect_drops_a_token(tmp_path, query, location) -> None:
+    class Redirect(Exception):
+        pass
+
+    class Web(_FakeWeb):
+        HTTPFound = Redirect
+
+    (tmp_path / "webrtc_client.html").write_text("<html></html>", encoding="utf-8")
+    handlers = _signaling_handlers(web=Web, static_dir=str(tmp_path))
+    handlers.register(Mock(), offer=Mock())
+
+    with pytest.raises(Redirect, match=re.escape(location) + "$"):
+        await handlers.handle_root(SimpleNamespace(query_string=query))
+
+
+def test_public_ice_config_filters_incomplete_turn_but_server_config_keeps_it() -> None:
+    signaling = _signaling_handlers(
+        ice_servers=[
+            ICEServer(urls="turn:missing-user.example.com", credential="pass"),
+            ICEServer(urls="turns:missing-credential.example.com", username="user"),
+            ICEServer(
+                urls=["stun:stun.example.com", "turn:turn.example.com"],
+                username="user",
+                credential="pass",
+            ),
+        ],
+    )
+
+    assert signaling.ice_servers_as_dicts(include_credentials=True) == [
+        {"urls": ["turn:missing-user.example.com"], "credential": "pass"},
+        {"urls": ["turns:missing-credential.example.com"], "username": "user"},
+        {
+            "urls": ["stun:stun.example.com", "turn:turn.example.com"],
+            "username": "user",
+            "credential": "pass",
+        },
+    ]
+    assert signaling.ice_servers_as_dicts(
+        include_credentials=True,
+        browser_safe=True,
+    ) == [
+        {
+            "urls": ["stun:stun.example.com", "turn:turn.example.com"],
+            "username": "user",
+            "credential": "pass",
+        },
+    ]
 
 
 @pytest.mark.parametrize(
@@ -148,7 +250,7 @@ def test_stats_quota(tmp_path, limits, existing, writes, expected) -> None:
     path = tmp_path / "stats.ndjson"
     if existing is not None:
         path.write_text(existing, encoding="utf-8")
-    handlers = _handlers(**limits)
+    handlers = _signaling_handlers(**limits)
     snapshot = {"client_id": "c"}
     for _ in range(writes):
         assert handlers.stats_quota_error(path, snapshot) is None
@@ -167,7 +269,7 @@ def test_stats_rate_limit_looks_back_one_minute(tmp_path, monkeypatch) -> None:
     monkeypatch.setattr(
         "easycat.transports.webrtc_signaling.time", SimpleNamespace(monotonic=lambda: clock.now)
     )
-    handlers = _handlers(stats_max_requests_per_minute=1)
+    handlers = _signaling_handlers(stats_max_requests_per_minute=1)
     handlers.record_stats_write()
 
     clock.now += 59.0
@@ -179,7 +281,7 @@ def test_stats_rate_limit_looks_back_one_minute(tmp_path, monkeypatch) -> None:
 def test_stats_record_count_restarts_when_the_file_is_removed(tmp_path) -> None:
     path = tmp_path / "stats.ndjson"
     path.write_text("{}\n", encoding="utf-8")
-    handlers = _handlers(stats_max_records=1)
+    handlers = _signaling_handlers(stats_max_records=1)
     assert handlers.stats_quota_error(path, {}) is not None
 
     path.unlink()

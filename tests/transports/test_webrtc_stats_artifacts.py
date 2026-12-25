@@ -9,29 +9,18 @@ from pathlib import Path
 import pytest
 
 import easycat.transports.webrtc as webrtc_mod
-from easycat.transports.webrtc import WebRTCTransport, WebRTCTransportConfig
 from easycat.transports.webrtc_stats import append_webrtc_stats_record
 
-from ._webrtc_fakes import _FakeJsonRequest, _FakeWeb
-
-
-class _FakeSameOriginJsonRequest(_FakeJsonRequest):
-    scheme = "http"
-    host = "127.0.0.1:8080"
-
-    def __init__(self, payload: object) -> None:
-        super().__init__(payload)
-        self.headers = {"Origin": "http://127.0.0.1:8080"}
+from ._webrtc_fakes import _FakeSameOriginJsonRequest, _signaling_handlers
 
 
 class TestWebRTCStatsArtifact:
     @pytest.mark.asyncio
     async def test_stats_endpoint_persists_sanitized_snapshots(self, tmp_path):
         stats_path = tmp_path / "webrtc-stats.jsonl"
-        transport = WebRTCTransport(WebRTCTransportConfig(stats_path=str(stats_path)))
-        transport._web = _FakeWeb
+        handlers = _signaling_handlers(stats_path=str(stats_path))
 
-        response = await transport._handle_stats(
+        response = await handlers.handle_stats(
             _FakeSameOriginJsonRequest(
                 {
                     "kind": "webrtc_client_stats",
@@ -71,26 +60,23 @@ class TestWebRTCStatsArtifact:
         self, tmp_path, monkeypatch
     ):
         stats_path = tmp_path / "webrtc-stats.jsonl"
-        transport = WebRTCTransport(
-            WebRTCTransportConfig(stats_path=str(stats_path), stats_max_records=2)
-        )
-        transport._web = _FakeWeb
+        handlers = _signaling_handlers(stats_path=str(stats_path), stats_max_records=2)
 
         # The append must run off the event loop via ``asyncio.to_thread`` and the
         # record-count quota must be served from an in-memory counter without
         # re-reading the whole JSONL artifact on every request.
         to_thread_calls = 0
-        real_to_thread = webrtc_mod.asyncio.to_thread
+        real_to_thread = asyncio.to_thread
 
         async def _counting_to_thread(func, *args, **kwargs):
             nonlocal to_thread_calls
             to_thread_calls += 1
             return await real_to_thread(func, *args, **kwargs)
 
-        monkeypatch.setattr(webrtc_mod.asyncio, "to_thread", _counting_to_thread)
+        monkeypatch.setattr(asyncio, "to_thread", _counting_to_thread)
 
         def _post():
-            return transport._handle_stats(
+            return handlers.handle_stats(
                 _FakeSameOriginJsonRequest({"kind": "webrtc_client_stats", "schema_version": 1})
             )
 
@@ -107,10 +93,7 @@ class TestWebRTCStatsArtifact:
     @pytest.mark.asyncio
     async def test_stats_endpoint_quota_check_is_atomic_under_concurrency(self, tmp_path):
         stats_path = tmp_path / "webrtc-stats.jsonl"
-        transport = WebRTCTransport(
-            WebRTCTransportConfig(stats_path=str(stats_path), stats_max_records=2)
-        )
-        transport._web = _FakeWeb
+        handlers = _signaling_handlers(stats_path=str(stats_path), stats_max_records=2)
 
         # The append is offloaded via ``asyncio.to_thread``, so each handler
         # yields the loop between the quota check and the counter update.
@@ -118,7 +101,7 @@ class TestWebRTCStatsArtifact:
         # same pre-write counters and appends, blowing past ``stats_max_records``.
         responses = await asyncio.gather(
             *(
-                transport._handle_stats(
+                handlers.handle_stats(
                     _FakeSameOriginJsonRequest(
                         {"kind": "webrtc_client_stats", "schema_version": 1}
                     )
@@ -134,13 +117,10 @@ class TestWebRTCStatsArtifact:
     @pytest.mark.asyncio
     async def test_stats_endpoint_record_cap_resets_after_external_rotation(self, tmp_path):
         stats_path = tmp_path / "webrtc-stats.jsonl"
-        transport = WebRTCTransport(
-            WebRTCTransportConfig(stats_path=str(stats_path), stats_max_records=1)
-        )
-        transport._web = _FakeWeb
+        handlers = _signaling_handlers(stats_path=str(stats_path), stats_max_records=1)
 
         def _post():
-            return transport._handle_stats(
+            return handlers.handle_stats(
                 _FakeSameOriginJsonRequest({"kind": "webrtc_client_stats", "schema_version": 1})
             )
 
@@ -156,12 +136,9 @@ class TestWebRTCStatsArtifact:
     @pytest.mark.asyncio
     async def test_stats_endpoint_rejects_non_object_payload(self, tmp_path):
         stats_path = tmp_path / "webrtc-stats.jsonl"
-        transport = WebRTCTransport(WebRTCTransportConfig(stats_path=str(stats_path)))
-        transport._web = _FakeWeb
+        handlers = _signaling_handlers(stats_path=str(stats_path))
 
-        response = await transport._handle_stats(
-            _FakeSameOriginJsonRequest(["not", "an", "object"])
-        )
+        response = await handlers.handle_stats(_FakeSameOriginJsonRequest(["not", "an", "object"]))
 
         assert response.status == 400
         assert not stats_path.exists()
@@ -169,10 +146,9 @@ class TestWebRTCStatsArtifact:
     @pytest.mark.asyncio
     async def test_stats_endpoint_drops_nonfinite_numbers(self, tmp_path):
         stats_path = tmp_path / "webrtc-stats.jsonl"
-        transport = WebRTCTransport(WebRTCTransportConfig(stats_path=str(stats_path)))
-        transport._web = _FakeWeb
+        handlers = _signaling_handlers(stats_path=str(stats_path))
 
-        response = await transport._handle_stats(
+        response = await handlers.handle_stats(
             _FakeSameOriginJsonRequest(
                 {
                     "sequence": float("nan"),

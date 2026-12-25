@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import gc
+from unittest.mock import Mock
 
 import pytest
 
@@ -525,7 +526,7 @@ async def test_cancelled_webrtc_offer_disconnects_and_releases_capacity(
         gate=gate,
         manager=SessionManager(),
     )
-    routes._web = object()
+    routes.register(Mock(), web=object())
 
     with pytest.raises(asyncio.CancelledError):
         await routes.handle_offer(object())
@@ -583,9 +584,7 @@ async def test_webrtc_offer_crossing_drain_during_negotiation_is_rejected(
         gate=gate,
         manager=manager,
     )
-    routes._web = _Web()
-    routes._auth_reason = lambda _request: "allowed"  # type: ignore[method-assign]
-    routes._cors_headers = lambda _request: {}  # type: ignore[method-assign]
+    routes.register(Mock(), web=_Web())
 
     offer = asyncio.create_task(routes.handle_offer(object()))
     await negotiation_started.wait()
@@ -661,9 +660,7 @@ async def test_webrtc_offer_crossing_drain_during_session_start_is_rolled_back(
         gate=gate,
         manager=manager,
     )
-    routes._web = _Web()
-    routes._auth_reason = lambda _request: "allowed"  # type: ignore[method-assign]
-    routes._cors_headers = lambda _request: {}  # type: ignore[method-assign]
+    routes.register(Mock(), web=_Web())
 
     offer = asyncio.create_task(routes.handle_offer(object()))
     await session_started.wait()

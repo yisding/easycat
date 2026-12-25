@@ -10,32 +10,18 @@ import pytest
 
 import easycat.transports.webrtc as webrtc_mod
 from easycat.events import EventBus
-from easycat.transports.webrtc import ICEServer, WebRTCTransport, WebRTCTransportConfig
+from easycat.transports.webrtc import WebRTCTransport, WebRTCTransportConfig
 
 from ._webrtc_fakes import (
     _HAS_WEBRTC_DEPS,
     _FakeAuthorizedOfferRequest,
     _FakeEventsChannel,
-    _FakeJsonRequest,
     _FakeOfferRequest,
-    _FakeQueryTokenStatsRequest,
     _FakeRTCPeerConnection,
     _FakeWeb,
     _install_fake_webrtc_modules,
     _UsesPytestTcpPortFactory,
 )
-
-
-class _FakeRootRequest:
-    def __init__(self, query_string: str = "") -> None:
-        self.query_string = query_string
-
-
-class _FakeRootWeb(_FakeWeb):
-    class HTTPFound(Exception):
-        def __init__(self, location: str) -> None:
-            super().__init__(location)
-            self.location = location
 
 
 class TestWebRTCBrowserEventChannel:
@@ -45,8 +31,7 @@ class TestWebRTCBrowserEventChannel:
     async def test_offer_captures_events_data_channel(self, monkeypatch):
         _install_fake_webrtc_modules(monkeypatch)
         transport = WebRTCTransport()
-        transport._web = _FakeWeb
-        transport._connected = True
+        transport._prepare_external_signaling(_FakeWeb)
 
         response = await transport._handle_offer(_FakeOfferRequest())
         assert response.status == 200
@@ -65,8 +50,7 @@ class TestWebRTCBrowserEventChannel:
     async def test_replacement_offer_drops_stale_events_channel(self, monkeypatch):
         _install_fake_webrtc_modules(monkeypatch)
         transport = WebRTCTransport()
-        transport._web = _FakeWeb
-        transport._connected = True
+        transport._prepare_external_signaling(_FakeWeb)
 
         await transport._handle_offer(_FakeOfferRequest())
         stale_pc = _FakeRTCPeerConnection.instances[-1]
@@ -111,8 +95,7 @@ class TestWebRTCAuthToken:
     @pytest.mark.asyncio
     async def test_offer_rejects_missing_token(self):
         transport = WebRTCTransport(WebRTCTransportConfig(auth_token="sekrit"))
-        transport._web = _FakeWeb
-        transport._connected = True
+        transport._prepare_external_signaling(_FakeWeb)
 
         response = await transport._handle_offer(_FakeOfferRequest())
 
@@ -122,8 +105,7 @@ class TestWebRTCAuthToken:
     async def test_offer_accepts_bearer_token(self, monkeypatch):
         _install_fake_webrtc_modules(monkeypatch)
         transport = WebRTCTransport(WebRTCTransportConfig(auth_token="sekrit"))
-        transport._web = _FakeWeb
-        transport._connected = True
+        transport._prepare_external_signaling(_FakeWeb)
 
         response = await transport._handle_offer(_FakeAuthorizedOfferRequest("sekrit"))
 
@@ -132,127 +114,11 @@ class TestWebRTCAuthToken:
     @pytest.mark.asyncio
     async def test_offer_rejects_wrong_bearer_token(self):
         transport = WebRTCTransport(WebRTCTransportConfig(auth_token="sekrit"))
-        transport._web = _FakeWeb
-        transport._connected = True
+        transport._prepare_external_signaling(_FakeWeb)
 
         response = await transport._handle_offer(_FakeAuthorizedOfferRequest("wrong"))
 
         assert response.status == 401
-
-    @pytest.mark.asyncio
-    async def test_config_rejects_missing_token(self):
-        transport = WebRTCTransport(WebRTCTransportConfig(auth_token="sekrit"))
-        transport._web = _FakeWeb
-
-        response = await transport._handle_config(_FakeOfferRequest())
-
-        assert response.status == 401
-
-    @pytest.mark.asyncio
-    async def test_config_accepts_bearer_token_and_returns_ice_servers(self):
-        transport = WebRTCTransport(
-            WebRTCTransportConfig(
-                auth_token="sekrit",
-                ice_servers=[ICEServer(urls="stun:stun.example.com:3478")],
-            )
-        )
-        transport._web = _FakeWeb
-
-        response = await transport._handle_config(_FakeAuthorizedOfferRequest("sekrit"))
-
-        assert response.status == 200
-        assert json.loads(response.text) == {
-            "iceServers": [{"urls": ["stun:stun.example.com:3478"]}]
-        }
-
-    @pytest.mark.asyncio
-    async def test_stats_rejects_missing_token(self, tmp_path):
-        stats_path = tmp_path / "webrtc-stats.jsonl"
-        transport = WebRTCTransport(
-            WebRTCTransportConfig(auth_token="sekrit", stats_path=str(stats_path))
-        )
-        transport._web = _FakeWeb
-
-        response = await transport._handle_stats(_FakeJsonRequest({"kind": "x"}))
-
-        assert response.status == 401
-        assert not stats_path.exists()
-
-    @pytest.mark.asyncio
-    async def test_stats_accepts_query_token_when_opted_in(self, tmp_path):
-        # Query-token auth is now gated behind ``allow_query_token=True`` (the
-        # default-off browser/dev opt-in). The bundled WebRTC client sends the
-        # ``Authorization`` header and is unaffected.
-        stats_path = tmp_path / "webrtc-stats.jsonl"
-        transport = WebRTCTransport(
-            WebRTCTransportConfig(
-                auth_token="sekrit", allow_query_token=True, stats_path=str(stats_path)
-            )
-        )
-        transport._web = _FakeWeb
-
-        response = await transport._handle_stats(
-            _FakeQueryTokenStatsRequest({"kind": "webrtc_client_stats"}, "sekrit")
-        )
-
-        assert response.status == 200
-        assert stats_path.exists()
-
-    @pytest.mark.asyncio
-    async def test_stats_rejects_query_token_by_default(self, tmp_path):
-        # Default-OFF: a correct ``?token=`` value is rejected because
-        # ``allow_query_token`` defaults False. Only the Bearer header authorizes.
-        stats_path = tmp_path / "webrtc-stats.jsonl"
-        transport = WebRTCTransport(
-            WebRTCTransportConfig(auth_token="sekrit", stats_path=str(stats_path))
-        )
-        transport._web = _FakeWeb
-
-        response = await transport._handle_stats(
-            _FakeQueryTokenStatsRequest({"kind": "webrtc_client_stats"}, "sekrit")
-        )
-
-        assert response.status == 401
-        assert not stats_path.exists()
-
-    def test_query_token_rejected_by_default_but_accepted_when_opted_in(self):
-        rejecting = WebRTCTransport(WebRTCTransportConfig(auth_token="sekrit"))
-        assert (
-            rejecting._signaling().authorized(_FakeQueryTokenStatsRequest({}, "sekrit")) is False
-        )
-
-        accepting = WebRTCTransport(
-            WebRTCTransportConfig(auth_token="sekrit", allow_query_token=True)
-        )
-        assert accepting._signaling().authorized(_FakeQueryTokenStatsRequest({}, "sekrit")) is True
-        # A wrong query token is still rejected even when opted in.
-        assert accepting._signaling().authorized(_FakeQueryTokenStatsRequest({}, "wrong")) is False
-
-    def test_no_token_means_open_access(self):
-        transport = WebRTCTransport()
-        assert transport._signaling().authorized(_FakeOfferRequest()) is True
-
-    @pytest.mark.asyncio
-    async def test_root_redirect_drops_token_query_for_bundled_client(self):
-        transport = WebRTCTransport()
-        transport._web = _FakeRootWeb
-        transport._has_bundled_client = True
-
-        with pytest.raises(_FakeRootWeb.HTTPFound) as exc_info:
-            await transport._handle_root(_FakeRootRequest("token=sekrit&view=compact"))
-
-        assert exc_info.value.location == "/webrtc_client.html?view=compact"
-
-    @pytest.mark.asyncio
-    async def test_root_redirect_without_query_keeps_existing_location(self):
-        transport = WebRTCTransport()
-        transport._web = _FakeRootWeb
-        transport._has_bundled_client = True
-
-        with pytest.raises(_FakeRootWeb.HTTPFound) as exc_info:
-            await transport._handle_root(_FakeRootRequest())
-
-        assert exc_info.value.location == "/webrtc_client.html"
 
 
 def test_bundled_client_renders_playground_ui():
