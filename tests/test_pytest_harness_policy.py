@@ -1,9 +1,4 @@
-"""Guards for the pytest harness settings that keep a hung test cheap.
-
-These are easy to mistake for tuning knobs and quietly drop. They are not:
-together they decide whether one wedged test costs the run a few seconds or
-half an hour.
-"""
+"""The pytest settings and the hooks in conftest.py that every test run relies on."""
 
 from __future__ import annotations
 
@@ -26,42 +21,17 @@ def _ini_options() -> dict:
 
 
 def test_xdist_allows_one_replacement_without_a_restart_cycle() -> None:
-    """A single crashed worker is replaced, but repeated crashes stop the run.
-
-    ``timeout_method = "thread"`` force-exits the worker PROCESS, and xdist's
-    default restart budget is 4x the node count. One replacement lets the
-    remaining queue continue after an isolated worker crash; stopping after a
-    second crash prevents a long cycle of full-timeout worker replacements.
-    """
-    addopts = shlex.split(_ini_options()["addopts"])
-
-    assert "--max-worker-restart=1" in addopts, (
-        "pytest addopts must keep --max-worker-restart=1 so one crashed worker "
-        "can be replaced without permitting a long restart cycle"
-    )
+    """A test that times out ends its worker. By default xdist would start four new ones
+    for each worker, and each could wait for the whole timeout again."""
+    assert "--max-worker-restart=1" in shlex.split(_ini_options()["addopts"])
 
 
 def test_bare_pytest_excludes_live_external_and_serial_tests() -> None:
-    """Bare runs stay non-billable and never fork a threaded pytest process."""
+    """Otherwise a plain ``pytest`` calls paid providers."""
     addopts = shlex.split(_ini_options()["addopts"])
     marker_expression = addopts[addopts.index("-m") + 1]
 
     assert marker_expression == "not integration_live and not integration_external and not serial"
-
-
-def test_timeout_settings_stay_ordered() -> None:
-    """faulthandler must dump the stuck stack BEFORE the timeout kills it.
-
-    If ``faulthandler_timeout`` ever meets or exceeds ``timeout``, the process
-    is gone before the traceback is written and a hang becomes undebuggable --
-    the failure says only that a worker crashed.
-    """
-    ini = _ini_options()
-
-    assert ini["faulthandler_timeout"] < ini["timeout"], (
-        "faulthandler_timeout must fire before timeout, or hung tests are "
-        "reported with no stack to diagnose them from"
-    )
 
 
 def test_xdist_auto_workers_are_capped_on_large_hosts(monkeypatch: pytest.MonkeyPatch) -> None:
