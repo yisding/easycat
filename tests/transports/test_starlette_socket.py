@@ -149,6 +149,23 @@ async def test_the_bot_can_hang_up() -> None:
                     await client.recv()
 
 
+async def test_the_client_learns_that_the_session_did_not_start() -> None:
+    class NoSTT(ScriptedSTT):
+        async def warmup(self) -> None:
+            raise ConnectionError("no speech to text today")
+
+    async def route(websocket: Any) -> None:
+        await websocket.accept()
+        session = app.replace(stt=NoSTT).session(WebSocketTransport.from_starlette(websocket))
+        with pytest.raises(ConnectionError, match="no speech to text today"):
+            await session.run()
+
+    async with serving(route) as url, dial(url) as client:
+        await asyncio.wait_for(client.wait_closed(), 5)
+
+    assert client.close_code == 1011
+
+
 async def test_the_client_can_choose_its_sample_rate() -> None:
     line = Line()
     rates: list[int] = []

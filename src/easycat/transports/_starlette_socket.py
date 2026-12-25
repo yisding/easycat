@@ -58,10 +58,10 @@ class StarletteSocket:
             data = message.get("bytes")
             yield message["text"] if data is None else data
 
-    async def close(self) -> None:
+    async def close(self, code: int = CloseCode.NORMAL_CLOSURE) -> None:
         """Hang up, unless the connection is closed already."""
         if self._is_open():
-            await self._socket.close()
+            await self._socket.close(code)
 
     def _is_open(self) -> bool:
         states = (self._socket.client_state, self._socket.application_state)
