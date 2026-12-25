@@ -7,7 +7,7 @@ Covers:
 - AC2C.5:  drain_current_unit on SSE stream
 - AC2C.6:  Capability discovery via metadata
 - AC2C.7:  Graceful degradation on server error
-- AC2C.8:  EasyConfig URL detection
+- AC2C.8:  an address is no agent
 - AC2C.9:  API key not in journal
 - AC2C.11: No WebSocket protocol
 - AC2C.12: All tests pass
@@ -1227,7 +1227,7 @@ class TestGracefulDegradation:
         assert len(error_records) >= 1
 
 
-# ── AC2C.8: EasyConfig URL detection ─────────────────────────
+# ── AC2C.8: an address is no agent ─────────────────────────
 
 
 class TestURLDetection:

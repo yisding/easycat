@@ -217,8 +217,7 @@ class TestAutoAdaptLangChain:
 
     @pytest.mark.asyncio
     async def test_bare_chat_model_invokes_without_dict_crash(self):
-        """End-to-end: ``EasyConfig.mic(agent=ChatOpenAI(...))`` shape —
-        the first turn must not raise ``Invalid input type``."""
+        """A chat model that is the agent itself gets messages it accepts."""
         pytest.importorskip("langchain_core")
         from langchain_core.language_models.fake_chat_models import FakeListChatModel
 

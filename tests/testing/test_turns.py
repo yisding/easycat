@@ -14,7 +14,6 @@ import pytest
 
 from easycat import DebugConfig, VoiceApp
 from easycat.bundles.bundle import FORMAT_VERSION, RunBundle
-from easycat.config import TextSessionConfig, create_text_session
 from easycat.testing.turns import (
     JUDGE_RUBRIC,
     TurnResult,
@@ -36,6 +35,7 @@ from easycat.testing.turns import (
     run_text_turns,
     turn_records,
 )
+from tests._sessions import make_text_session
 
 
 def _make_bundle(tmp_path: Path, records: list[dict]) -> Path:
@@ -212,33 +212,8 @@ async def test_run_text_turn_result_works_with_bundle_assert_helpers():
     assert_regex(result, pattern=r"^echo: ")
 
 
-async def test_run_text_turn_with_text_session_config():
-    cfg = TextSessionConfig(agent=_EchoAgent())  # debug defaults to "light"
-
-    result = await run_text_turn(cfg, "config path")
-
-    assert result.response == "echo: config path"
-    assert_turn_completed(result, result.turn_id)
-    # The caller's config must not be mutated to get a journal; the default
-    # debug="light" already journals, so run_text_turn uses it as-is.
-    assert cfg.debug == "light"
-
-
-async def test_run_text_turn_with_debug_off_config_upgrades_without_mutation():
-    # When the caller explicitly opted out (debug="off"), run_text_turn must
-    # upgrade a *copy* to "light" so the TurnResult is assertable, leaving the
-    # caller's config untouched.
-    cfg = TextSessionConfig(agent=_EchoAgent(), debug="off")
-
-    result = await run_text_turn(cfg, "off path")
-
-    assert result.response == "echo: off path"
-    assert_turn_completed(result, result.turn_id)
-    assert cfg.debug == "off"
-
-
 async def test_run_text_turn_with_caller_owned_session_runs_many_turns():
-    session = create_text_session(agent=_EchoAgent(), debug="light")
+    session = make_text_session(_EchoAgent())
     async with session:
         first = await run_text_turn(session, "one")
         second = await run_text_turn(session, "two")
@@ -277,7 +252,7 @@ def test_a_bundle_needs_to_know_which_turn(tmp_path: Path):
 
 
 async def test_run_text_turn_rejects_session_without_journal():
-    session = create_text_session(agent=_EchoAgent(), debug="off")
+    session = make_text_session(_EchoAgent(), debug="off")
     async with session:
         with pytest.raises(RuntimeError, match='debug="light"'):
             await run_text_turn(session, "hi")
@@ -320,7 +295,7 @@ async def test_run_text_turns_runs_every_turn_on_one_session():
 async def test_run_text_turns_scopes_records_after_ring_buffer_wraps():
     # A small ring buffer wraps within a few turns; each result must still
     # carry its own turn's records rather than an empty or stale tail.
-    session = create_text_session(agent=_EchoAgent(), debug="light", journal_capacity=30)
+    session = make_text_session(_EchoAgent(), debug=DebugConfig(journal_capacity=30))
     async with session:
         results = await run_text_turns(session, [f"hi {i}" for i in range(6)])
 
@@ -336,7 +311,7 @@ async def test_run_text_turns_scopes_records_after_ring_buffer_wraps():
 
 
 async def test_run_text_turns_with_caller_owned_session_keeps_it_open():
-    session = create_text_session(agent=_EchoAgent(), debug="light")
+    session = make_text_session(_EchoAgent())
     async with session:
         await run_text_turns(session, ["a", "b"])
         # The helper never stops a session it does not own.

@@ -1,93 +1,19 @@
-"""Tests for ``EasyConfig(record_to=...)`` auto-capture."""
+"""``record_to``: write a debug bundle of each session when it stops."""
 
 from __future__ import annotations
 
 import logging
 from pathlib import Path
+from typing import Any
 
 import pytest
 
-from easycat.audio.format import AudioChunk
-from easycat.config import (
-    EasyConfig,
-    TextSessionConfig,
-    create_session,
-    create_text_session,
-)
+from easycat import DebugConfig
 from easycat.journal import InMemoryRingBuffer
 from easycat.session._session import Session
 from easycat.session._types import SessionParts
-
-
-class _DummyAgent:
-    async def run(self, text: str) -> str:
-        return text
-
-
-class _CustomSTT:
-    async def start_stream(self) -> None:
-        pass
-
-    async def send_audio(self, chunk: AudioChunk) -> None:
-        pass
-
-    async def commit_segment(self) -> bool:
-        return False
-
-    async def end_stream(self) -> None:
-        pass
-
-    async def events(self):
-        if False:
-            yield None
-
-    def version_info(self) -> dict[str, str]:
-        return {"provider": "custom-stt"}
-
-
-class _CustomTTS:
-    async def synthesize(self, payload):
-        if False:
-            yield None
-
-    async def stop(self) -> None:
-        pass
-
-    async def cancel(self) -> None:
-        pass
-
-    def version_info(self) -> dict[str, str]:
-        return {"provider": "custom-tts"}
-
-
-class _CustomVAD:
-    def configure(self, **kwargs) -> None:
-        pass
-
-    async def process(self, chunk: AudioChunk):
-        if False:
-            yield None
-
-    def version_info(self) -> dict[str, str]:
-        return {"provider": "custom-vad"}
-
-
-class _CustomTransport:
-    async def connect(self) -> None:
-        pass
-
-    async def disconnect(self) -> None:
-        pass
-
-    async def receive_audio(self):
-        if False:
-            yield None
-
-    async def send_audio(self, chunk: AudioChunk) -> bool:
-        return True
-
-    def version_info(self) -> dict[str, str]:
-        return {"provider": "custom-transport"}
+from tests._fakes import FakeTransport
+from tests._sessions import make_app, make_session, make_text_session
 
 
 def _bundles(path: Path, session_id: str) -> list[Path]:
@@ -108,85 +34,45 @@ def _restore_easycat_logger():
         logger.propagate = propagate
 
 
-@pytest.mark.asyncio
-async def test_easy_config_session_id_and_data_dir_drive_runtime_storage(tmp_path: Path) -> None:
-    data_dir = tmp_path / "tenant-a"
-    session = create_session(
-        EasyConfig(
-            agent=_DummyAgent(),
-            stt=_CustomSTT(),
-            tts=_CustomTTS(),
-            vad=_CustomVAD(),
-            transport=_CustomTransport(),
-            debug="full",
-            session_id="call-tenant-a-1",
-            data_dir=data_dir,
-        )
-    )
+@pytest.mark.parametrize("where", ["text", FakeTransport()], ids=["text", "voice"])
+async def test_the_journal_is_in_the_data_directory_under_the_session_id(
+    where: Any, tmp_path: Path
+) -> None:
+    app = make_app(debug=DebugConfig(level="full", data_dir=tmp_path / "tenant-a"))
 
+    session = app.session(where, session_id="call-1")
     try:
-        assert session.session_id == "call-tenant-a-1"
-        assert (data_dir / "journals" / "call-tenant-a-1.sqlite").is_file()
+        assert session.session_id == "call-1"
+        assert (tmp_path / "tenant-a" / "journals" / "call-1.sqlite").is_file()
         assert not (tmp_path / "journals").exists()
     finally:
         await session.stop(force=True)
 
 
-@pytest.mark.asyncio
-async def test_text_session_config_data_dir_drives_runtime_storage(tmp_path: Path) -> None:
-    data_dir = tmp_path / "text-root"
-    session = create_text_session(
-        TextSessionConfig(
-            agent=_DummyAgent(),
-            debug="full",
-            session_id="text-session-a",
-            data_dir=data_dir,
-        )
-    )
+@pytest.mark.parametrize("force", [False, True])
+@pytest.mark.parametrize("path_type", [str, Path])
+async def test_a_text_session_is_recorded_when_it_stops(
+    path_type: type, force: bool, tmp_path: Path
+) -> None:
+    session = make_text_session(record_to=path_type(tmp_path))
 
-    try:
-        assert session.session_id == "text-session-a"
-        assert (data_dir / "journals" / "text-session-a.sqlite").is_file()
-    finally:
-        await session.stop(force=True)
+    await session.stop(force=force)
+
+    # The time in the name keeps two runs with the same id apart.
+    assert len(_bundles(tmp_path, session.session_id)) == 1
 
 
-@pytest.mark.asyncio
-async def test_record_to_exports_on_stop(tmp_path: Path) -> None:
-    session = create_text_session(agent=None, debug="light", record_to=tmp_path)
+async def test_a_voice_session_is_recorded_when_it_stops(tmp_path: Path) -> None:
+    session = make_session(record_to=tmp_path, debug="full")
 
     await session.stop()
 
-    bundles = _bundles(tmp_path, session.session_id)
-    assert len(bundles) == 1
-    exported_path = bundles[0]
-    assert exported_path.parent == tmp_path
-    # Timestamp suffix keeps multiple runs from colliding in one dir.
-    assert session.session_id in exported_path.name
-    assert exported_path.name.endswith(".zip")
-
-
-@pytest.mark.asyncio
-async def test_record_to_forwards_force_flag(tmp_path: Path) -> None:
-    session = create_text_session(agent=None, debug="light", record_to=tmp_path)
-
-    await session.stop(force=True)
-
     assert len(_bundles(tmp_path, session.session_id)) == 1
 
 
-@pytest.mark.asyncio
-async def test_record_to_exports_on_force_stop(tmp_path: Path) -> None:
-    session = create_text_session(agent=None, debug="full", record_to=tmp_path)
-
-    await session.stop(force=True)
-    assert len(_bundles(tmp_path, session.session_id)) == 1
-
-
-@pytest.mark.asyncio
 async def test_record_to_exports_via_async_with(tmp_path: Path) -> None:
     """``async with session:`` exits through stop(force=True) and must record."""
-    session = create_text_session(agent=None, debug="light", record_to=tmp_path)
+    session = make_text_session(record_to=tmp_path)
 
     async with session:
         pass
@@ -194,7 +80,6 @@ async def test_record_to_exports_via_async_with(tmp_path: Path) -> None:
     assert len(_bundles(tmp_path, session.session_id)) == 1
 
 
-@pytest.mark.asyncio
 async def test_record_to_is_noop_when_debug_off(
     tmp_path: Path,
     caplog: pytest.LogCaptureFixture,
@@ -204,32 +89,30 @@ async def test_record_to_is_noop_when_debug_off(
     target = tmp_path / "runs"
     logging.getLogger("easycat").propagate = True
     with caplog.at_level(logging.WARNING, logger="easycat.session._session"):
-        session = create_text_session(agent=None, debug="off", record_to=target)
+        session = make_text_session(debug="off", record_to=target)
 
     await session.stop()
     assert not target.exists()
     assert "debug journaling is disabled" in caplog.text
 
 
-@pytest.mark.asyncio
 async def test_record_to_creates_missing_dir(tmp_path: Path) -> None:
     target = tmp_path / "nested" / "recordings"
     assert not target.exists()
 
-    session = create_text_session(agent=None, debug="light", record_to=target)
+    session = make_text_session(record_to=target)
     await session.stop()
 
     assert target.exists()
     assert len(_bundles(target, session.session_id)) == 1
 
 
-@pytest.mark.asyncio
 async def test_record_to_export_failure_does_not_mask_stop(
     tmp_path: Path,
 ) -> None:
     """If the export raises, teardown must still complete normally."""
 
-    session = create_text_session(agent=None, debug="light", record_to=tmp_path)
+    session = make_text_session(record_to=tmp_path)
 
     def _fail_export(path: str) -> None:
         raise RuntimeError("bundle write failed")
@@ -241,57 +124,11 @@ async def test_record_to_export_failure_does_not_mask_stop(
 
 
 def test_record_to_keeps_session_teardown_methods_unpatched(tmp_path: Path) -> None:
-    session = create_text_session(agent=None, debug="light", record_to=tmp_path)
+    session = make_text_session(record_to=tmp_path)
 
     assert "stop" not in vars(session)
 
 
-def test_record_to_field_accepts_path_and_str() -> None:
-    """Session configs accept both str and Path for record_to."""
-    # EasyConfig is construction-only here because create_session needs
-    # providers; the text-session path has an integration test below.
-    cfg1 = EasyConfig(openai_api_key="sk-stub", record_to="/tmp/a")
-    cfg2 = EasyConfig(openai_api_key="sk-stub", record_to=Path("/tmp/b"))
-    cfg3 = TextSessionConfig(record_to="/tmp/c")
-    cfg4 = TextSessionConfig(record_to=Path("/tmp/d"))
-    assert cfg1.record_to == "/tmp/a"
-    assert cfg2.record_to == Path("/tmp/b")
-    assert cfg3.record_to == "/tmp/c"
-    assert cfg4.record_to == Path("/tmp/d")
-
-
-@pytest.mark.asyncio
-async def test_text_session_record_to_exports_on_stop(tmp_path: Path) -> None:
-    session = create_text_session(agent=None, debug="light", record_to=tmp_path)
-
-    await session.stop()
-
-    assert len(_bundles(tmp_path, session.session_id)) == 1
-
-
-@pytest.mark.asyncio
-async def test_easyconfig_record_to_exports_on_stop(
-    tmp_path: Path,
-    _restore_easycat_logger: None,
-) -> None:
-    session = create_session(
-        EasyConfig(
-            stt=_CustomSTT(),
-            tts=_CustomTTS(),
-            vad=_CustomVAD(),
-            transport=_CustomTransport(),
-            agent=_DummyAgent(),
-            debug="light",
-            record_to=tmp_path,
-        )
-    )
-
-    await session.stop()
-
-    assert len(_bundles(tmp_path, session.session_id)) == 1
-
-
-@pytest.mark.asyncio
 async def test_record_to_sanitizes_low_level_session_id_path_components(
     tmp_path: Path,
 ) -> None:
@@ -314,7 +151,6 @@ async def test_record_to_sanitizes_low_level_session_id_path_components(
     assert not escape.exists()
 
 
-@pytest.mark.asyncio
 async def test_record_to_sanitizes_low_level_absolute_session_id(
     tmp_path: Path,
 ) -> None:
@@ -337,7 +173,6 @@ async def test_record_to_sanitizes_low_level_absolute_session_id(
     assert not (tmp_path / "escape").exists()
 
 
-@pytest.mark.asyncio
 async def test_record_to_sanitizes_low_level_windows_drive_session_id(
     tmp_path: Path,
 ) -> None:
@@ -359,7 +194,6 @@ async def test_record_to_sanitizes_low_level_windows_drive_session_id(
     assert ":" not in bundles[0].name
 
 
-@pytest.mark.asyncio
 async def test_record_to_distinguishes_ids_with_same_sanitized_name(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

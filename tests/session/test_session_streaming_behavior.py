@@ -11,7 +11,6 @@ from easycat.agents.base import AgentBridgeEvent, AgentRecorder, AgentTurnInput
 from easycat.agents.runner import AgentRunner
 from easycat.audio.format import AudioChunk
 from easycat.cancel import CancelToken
-from easycat.config import create_text_session
 from easycat.events import (
     AgentDelta,
     AgentFinal,
@@ -38,6 +37,7 @@ from easycat.session.turn_manager import TurnManagerState
 from easycat.timeouts import AgentTimeoutError, TimeoutConfig, TTSTimeoutError
 from easycat.tts.input import TTSInput
 from tests._bridge_helpers import _TestBridgeBase
+from tests._sessions import make_text_session
 from tests.session._session_streaming_helpers import (
     _FAST_TURN,
     ContextCapturingBridge,
@@ -1749,7 +1749,7 @@ async def test_session_reset_clears_agent_history():
 @pytest.mark.asyncio
 async def test_text_session_reset_clears_raw_bridge_shadow_history():
     bridge = ContextCapturingBridge()
-    session = create_text_session(agent=bridge, wrap_agent=False)
+    session = make_text_session(bridge)
     try:
         assert await session.send_text("SECRET-PII") == "reply:SECRET-PII"
         assert bridge.contexts[-1] == []
@@ -1765,7 +1765,7 @@ async def test_text_session_reset_clears_raw_bridge_shadow_history():
 @pytest.mark.asyncio
 async def test_text_session_agent_swap_clears_raw_bridge_shadow_history():
     first = ContextCapturingBridge("first")
-    session = create_text_session(agent=first, wrap_agent=False)
+    session = make_text_session(first)
     try:
         assert await session.send_text("SECRET-PII") == "first:SECRET-PII"
 

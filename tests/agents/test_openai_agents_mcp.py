@@ -41,9 +41,9 @@ from easycat.agents._openai_agents_mcp import (
 from easycat.agents.base import AgentTurnInput, BridgeConfigurationError
 from easycat.agents.openai_agents import OpenAIAgentsBridge
 from easycat.cancel import CancelToken
-from easycat.config import create_session, create_text_session
 from easycat.journal import InMemoryRingBuffer
-from easycat.testing.scripted import scripted_turn_config
+from easycat.testing.scripted import scripted_session
+from tests._sessions import make_text_session
 from tests.agents._recorder_support import make_recorder
 
 _ORDERS = "stdio://orders"
@@ -287,7 +287,7 @@ async def test_session_calls_a_real_stdio_server_and_stops_it(
     model = ToolModel()
     agent = _agent(model)
 
-    async with create_text_session(agent=agent, mcp_servers=[uri]) as session:
+    async with make_text_session(agent, mcp_servers=[uri]) as session:
         assert "order 42 shipped" in await session.send_text("Where is order 42?")
         assert "order 42 shipped" in await session.send_text("And now?")
         [pid] = pids()
@@ -297,7 +297,7 @@ async def test_session_calls_a_real_stdio_server_and_stops_it(
     assert model.offered[0] == ["order_status"]
     assert agent.mcp_servers == []
 
-    async with create_text_session(agent=agent) as session:
+    async with make_text_session(agent) as session:
         assert await session.send_text("Where is order 42?") == "no tools"
     assert pids() == [pid]
 
@@ -306,7 +306,7 @@ async def test_session_calls_a_real_stdio_server_and_stops_it(
 async def test_real_command_that_does_not_start_is_reported() -> None:
     uri = _stdio_uri("/nonexistent/orders-server", "--token=secret")
 
-    async with create_text_session(agent=_agent(), mcp_servers=[uri]) as session:
+    async with make_text_session(_agent(), mcp_servers=[uri]) as session:
         with pytest.raises(BridgeConfigurationError) as caught:
             await session.send_text("Where is order 42?")
 
@@ -474,9 +474,7 @@ async def test_closing_before_the_connect_starts_does_not_hang(opened: OpenedSer
 
 
 async def test_warmup_connects_before_the_first_turn(opened: OpenedServers) -> None:
-    config = scripted_turn_config(agent=_agent())
-    config.mcp_servers = [_ORDERS]
-    session = create_session(config)
+    session = scripted_session(_agent(), mcp_servers=[_ORDERS])
 
     async with session:
         [server] = opened.servers
@@ -516,7 +514,7 @@ async def test_rolled_back_warmup_closes_the_servers(opened: OpenedServers) -> N
 async def test_agent_replaced_during_a_session_has_its_servers_closed(
     opened: OpenedServers,
 ) -> None:
-    async with create_text_session(agent=_agent(), mcp_servers=[_ORDERS]) as session:
+    async with make_text_session(_agent(), mcp_servers=[_ORDERS]) as session:
         await session.send_text("one")
         session.agent = _agent()
         assert "orders answered" in await session.send_text("two")
@@ -536,9 +534,9 @@ async def test_servers_the_user_built_are_kept_and_never_managed(opened: OpenedS
     agent = _agent(model, mcp_servers=own_servers)
     bridge = OpenAIAgentsBridge(agent, mcp_servers=[passed_in, mine])
 
-    async with create_text_session(agent=bridge) as session:
+    async with make_text_session(bridge) as session:
         await session.send_text("one")
-    async with create_text_session(agent=bridge, mcp_servers=[_ORDERS]) as session:
+    async with make_text_session(bridge, mcp_servers=[_ORDERS]) as session:
         await session.send_text("two")
 
     assert model.offered[0] == ["mine_tool", "passed_tool"]
@@ -555,7 +553,7 @@ async def test_later_session_does_not_see_an_earlier_sessions_servers(
     bridge = OpenAIAgentsBridge(_agent(model))
 
     for mcp_servers in ([_ORDERS], [_STOCK], []):
-        async with create_text_session(agent=bridge, mcp_servers=mcp_servers) as session:
+        async with make_text_session(bridge, mcp_servers=mcp_servers) as session:
             await session.send_text("hello")
 
     assert model.offered[::2] == [["orders_tool"], ["stock_tool"], []]
@@ -582,9 +580,9 @@ async def test_sessions_sharing_an_agent_do_not_share_servers(opened: OpenedServ
     agent = _agent(model)
 
     async with (
-        create_text_session(agent=agent, mcp_servers=[_ORDERS]) as first,
-        create_text_session(agent=agent, mcp_servers=[_STOCK]) as second,
-        create_text_session(agent=agent) as third,
+        make_text_session(agent, mcp_servers=[_ORDERS]) as first,
+        make_text_session(agent, mcp_servers=[_STOCK]) as second,
+        make_text_session(agent) as third,
     ):
         answers = await asyncio.gather(*(s.send_text("hi") for s in (first, second, third)))
 
@@ -601,7 +599,7 @@ async def test_agent_reached_by_handoff_keeps_its_own_servers(opened: OpenedServ
     billing = Agent(name="Billing", model=billing_model, mcp_servers=[billing_server])
     front = _agent(handoffs=[billing])
 
-    async with create_text_session(agent=front, mcp_servers=[_ORDERS]) as session:
+    async with make_text_session(front, mcp_servers=[_ORDERS]) as session:
         assert "billing answered" in await session.send_text("one")
         assert "billing answered" in await session.send_text("two")
 
@@ -687,4 +685,4 @@ def test_bad_uri_is_not_repeated_in_the_error(uri: str) -> None:
 
 def test_bad_uri_is_rejected_when_the_session_is_created() -> None:
     with pytest.raises(BridgeConfigurationError, match="missing command"):
-        create_text_session(agent=_agent(), mcp_servers=["stdio://"])
+        make_text_session(_agent(), mcp_servers=["stdio://"])

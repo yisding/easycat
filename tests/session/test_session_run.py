@@ -13,10 +13,10 @@ import time
 
 import pytest
 
-from easycat.config import create_text_session
 from easycat.server.session_manager import SessionManager
 from easycat.session import _session as session_module
 from easycat.session.actions import EndCallAction, SessionActions
+from tests._sessions import make_text_session
 from tests.session.test_playout_tail import (
     _REPLY_FRAMES,
     _TTS,
@@ -255,7 +255,7 @@ async def test_stopping_twice_is_harmless() -> None:
 
 
 async def test_text_session_ends_by_stop() -> None:
-    session = create_text_session(agent=_Agent(), debug="off")
+    session = make_text_session(debug="off")
     waiting = asyncio.create_task(session.wait_ended())
     await session.send_text("hello")
     assert not waiting.done()

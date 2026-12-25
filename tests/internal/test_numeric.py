@@ -19,7 +19,7 @@ from easycat._internal.numeric import (
     require_positive_number,
     require_probability,
 )
-from easycat.config import EasyConfig
+from easycat.session.debug import DebugConfig
 from easycat.session.turn_manager import _validate_non_negative_finite_number
 from easycat.stt.deepgram import DeepgramSTTConfig
 from easycat.telephony.outbound import _parse_float
@@ -37,7 +37,7 @@ HUGE = 10**400
 @pytest.mark.parametrize(
     "build",
     [
-        lambda: EasyConfig(openai_api_key="k", slow_handler_threshold_s=HUGE),
+        lambda: DebugConfig(slow_handler_threshold_s=HUGE),
         lambda: require_positive_number("x", HUGE),
         lambda: require_non_negative_number("x", HUGE),
         lambda: CartesiaTTSConfig(api_key="k", warmup_timeout_s=HUGE),

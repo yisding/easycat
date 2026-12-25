@@ -8,7 +8,6 @@ Covers:
 - AC2B.7: Atomicity on journal-write failure (commit failure)
 - AC2B.8: Shallow-mode downgrade path
 - AC2B.9: MCP mock wiring, shallow warning, deep pass-through
-- AC2B.10: EasyConfig MCP URI validation
 - AC2B.11: No EasyCat-native tool code (guardrail re-run)
 """
 
@@ -476,9 +475,6 @@ class TestMCPDeepModePassthrough:
             pass
 
         assert workflow.seen_mcp == mcp
-
-
-# ── AC2B.10: EasyConfig MCP URI validation ─────────────────────
 
 
 # ── AC2B.11: No EasyCat-native tool code ───────────────────────

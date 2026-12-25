@@ -1230,22 +1230,4 @@ class TestDecisionStages:
         assert "unrelated" not in complete.data
 
 
-# ── Text mode (create_text_session / send_text) ──────────────────
-
-
-class TestTextMode:
-    async def test_send_text_raises_in_chained_mode(self):
-        """send_text must raise RuntimeError when not in text_session mode."""
-        # We can't easily create a chained_pipeline Session without
-        # real providers, so we directly test the guard by constructing
-        # a text_session and then overriding the mode.
-        from easycat.config import create_text_session
-        from easycat.session._silent import NoopAgent
-
-        session = create_text_session(agent=NoopAgent(), wrap_agent=False)
-        session._runtime_mode = "chained_pipeline"
-        with pytest.raises(RuntimeError, match="text session"):
-            await session.send_text("hi")
-
-
 # ── Guardrails ───────────────────────────────────────────────────
