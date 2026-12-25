@@ -1,3 +1,5 @@
+"""What a session does for a call that the bot makes."""
+
 from __future__ import annotations
 
 import pytest
