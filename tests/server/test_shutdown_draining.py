@@ -16,6 +16,10 @@ from easycat._launch.places import server_for
 from easycat.app import VoiceApp
 from easycat.server import BrowserServerConfig, WebSocketServerConfig
 from easycat.server.config import ServerConfig
+from easycat.server.session_manager import SessionManager
+from easycat.session import Session
+from easycat.testing import ScriptedAgent, ScriptedSTT, ScriptedTTS, ScriptedVAD
+from easycat.transports import WebSocketConnectionTransport
 from tests.server._running_server import FakeSession, running_server, wait_until
 
 pytestmark = pytest.mark.integration_socket
@@ -89,6 +93,29 @@ class _HangEvenInForceSession:
 
     def release(self) -> None:
         self._released.set()
+
+
+async def test_a_client_learns_that_its_session_did_not_start() -> None:
+    """1000 would say that the conversation was over."""
+
+    class NoSTT(ScriptedSTT):
+        async def warmup(self) -> None:
+            raise ConnectionError("no speech to text today")
+
+    app = VoiceApp(ScriptedAgent, stt=NoSTT, tts=ScriptedTTS, vad=ScriptedVAD)
+    served: list[Session] = []
+
+    async def serve(connection: websockets.ServerConnection) -> None:
+        served.append(app.session(WebSocketConnectionTransport(connection)))
+        await SessionManager().run(served[0])
+
+    async with websockets.serve(serve, "127.0.0.1", 0) as server:
+        port = server.sockets[0].getsockname()[1]
+        async with websockets.connect(f"ws://127.0.0.1:{port}") as client:
+            await asyncio.wait_for(client.wait_closed(), 2)
+
+    assert client.close_code == 1011
+    assert served[0]._closed
 
 
 async def test_a_caller_who_leaves_takes_a_session_that_needs_force_along(

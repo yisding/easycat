@@ -42,7 +42,7 @@ class _BlockingReadyWebSocket:
         self.send_started.set()
         await asyncio.Event().wait()
 
-    async def close(self) -> None:
+    async def close(self, code: int = 1000) -> None:
         self.closed = True
 
 
@@ -53,7 +53,7 @@ class _FailingReadyWebSocket:
     async def send(self, _message: str | bytes) -> None:
         raise RuntimeError("ready send failed")
 
-    async def close(self) -> None:
+    async def close(self, code: int = 1000) -> None:
         self.closed = True
 
 
@@ -61,7 +61,7 @@ class _FailOnceClosingWebSocket:
     def __init__(self) -> None:
         self.close_calls = 0
 
-    async def close(self) -> None:
+    async def close(self, code: int = 1000) -> None:
         self.close_calls += 1
         if self.close_calls == 1:
             raise RuntimeError("socket close failed")
@@ -71,7 +71,7 @@ class _CancelOnceClosingWebSocket:
     def __init__(self) -> None:
         self.close_calls = 0
 
-    async def close(self) -> None:
+    async def close(self, code: int = 1000) -> None:
         self.close_calls += 1
         if self.close_calls == 1:
             raise asyncio.CancelledError
@@ -82,7 +82,7 @@ class _BlockingFirstCloseWebSocket:
         self.close_calls = 0
         self.close_started = asyncio.Event()
 
-    async def close(self) -> None:
+    async def close(self, code: int = 1000) -> None:
         self.close_calls += 1
         if self.close_calls == 1:
             self.close_started.set()
@@ -93,7 +93,7 @@ class _TrackingCloseWebSocket:
     def __init__(self) -> None:
         self.close_calls = 0
 
-    async def close(self) -> None:
+    async def close(self, code: int = 1000) -> None:
         self.close_calls += 1
 
 
@@ -243,7 +243,7 @@ async def test_connection_receive_loop_attaches_to_transport_scope():
         async def send(self, _message: str | bytes) -> None:
             return None
 
-        async def close(self) -> None:
+        async def close(self, code: int = 1000) -> None:
             self.close_calls += 1
 
         def __aiter__(self):
@@ -346,7 +346,7 @@ async def test_connection_transport_concurrent_connects_share_ready_failure():
             await self.release_send.wait()
             raise RuntimeError("ready send failed")
 
-        async def close(self) -> None:
+        async def close(self, code: int = 1000) -> None:
             self.closed = True
 
     ws = _DeferredFailingReadyWebSocket()
@@ -381,7 +381,7 @@ async def test_connection_transport_concurrent_disconnects_share_close_failure()
             self.close_started = asyncio.Event()
             self.release_close = asyncio.Event()
 
-        async def close(self) -> None:
+        async def close(self, code: int = 1000) -> None:
             self.close_calls += 1
             if self.close_calls == 1:
                 self.close_started.set()
@@ -427,7 +427,7 @@ async def test_connection_transport_disconnect_follower_cancellation_is_shielded
             self.close_started = asyncio.Event()
             self.release_close = asyncio.Event()
 
-        async def close(self) -> None:
+        async def close(self, code: int = 1000) -> None:
             self.close_calls += 1
             self.close_started.set()
             await self.release_close.wait()
@@ -463,7 +463,7 @@ async def test_connection_transport_disconnect_emit_observer_does_not_join_itsel
             self.close_started = asyncio.Event()
             self.release_close = asyncio.Event()
 
-        async def close(self) -> None:
+        async def close(self, code: int = 1000) -> None:
             self.close_calls += 1
             self.close_started.set()
             await self.release_close.wait()

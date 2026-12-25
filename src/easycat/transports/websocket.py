@@ -22,6 +22,7 @@ from typing import Any, ClassVar, cast
 
 import websockets
 from websockets.asyncio.server import ServerConnection
+from websockets.frames import CloseCode
 
 from easycat._internal.auth import EASYCAT_SERVE_TOKEN_ENV
 from easycat._internal.epoch import Epoch, Lease
@@ -604,7 +605,10 @@ class WebSocketConnectionTransport(_WebSocketProtocolMixin):
             await self._reap_receive_task_for_disconnect(receive_task)
             if ws is not None:
                 try:
-                    await ws.close()
+                    if self._socket_consumed:
+                        await ws.close()
+                    else:  # The session failed before it got to connect.
+                        await ws.close(CloseCode.INTERNAL_ERROR)
                 except Exception as exc:
                     logger.exception("Error closing WebSocket connection")
                     cleanup_error = exc
