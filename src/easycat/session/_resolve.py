@@ -573,8 +573,8 @@ def unusable_factories(bot: VoiceApp, where: Any) -> Iterator[Problem]:
             made = getattr(factory, "__name__", type(factory).__name__)
             yield _wrong_value(
                 name,
-                f"{name}={made} is called once per conversation, without arguments, and it "
-                f"has a {error}. Pass a function that fills them in, such as "
+                f"{name}={made} is called without arguments, once for each conversation, and "
+                f"it is {error}. Pass a function that fills them in, such as "
                 f"{name}=lambda: {made}(...)."
                 + (_AGENT_SHAPE_HINT if name == "agent" and not inspect.isclass(factory) else ""),
             )

@@ -429,9 +429,9 @@ async def _answer(text: str) -> str:
 @pytest.mark.parametrize(
     ("settings", "message"),
     [
-        ({"agent": _make_agent}, "missing a required argument: 'model'"),
+        ({"agent": _make_agent}, "and it is missing a required argument: 'model'"),
         ({"agent": _answer}, "put it in a class"),
-        ({"stt": lambda model: NoopSTT()}, "called once per conversation"),
+        ({"stt": lambda model: NoopSTT()}, "called without arguments, once for each conversation"),
     ],
 )
 def test_a_factory_that_needs_arguments_is_a_problem(
