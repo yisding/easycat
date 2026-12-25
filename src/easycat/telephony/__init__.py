@@ -29,6 +29,7 @@ if TYPE_CHECKING:
     from easycat.audio.dtmf_tones import render_dtmf_mulaw as render_dtmf_mulaw
     from easycat.audio.dtmf_tones import render_dtmf_pcm16 as render_dtmf_pcm16
     from easycat.telephony.call_identity import CallIdentity as CallIdentity
+    from easycat.telephony.call_sessions import CallSessionIndex as CallSessionIndex
     from easycat.telephony.compliance import AIDisclosureConfig as AIDisclosureConfig
     from easycat.telephony.compliance import AsyncDNCStore as AsyncDNCStore
     from easycat.telephony.compliance import CallBlocked as CallBlocked
@@ -74,7 +75,6 @@ if TYPE_CHECKING:
     )
     from easycat.telephony.telnyx_server import TelnyxServerConfig as TelnyxServerConfig
     from easycat.telephony.telnyx_webhooks import build_answer_payload as build_answer_payload
-    from easycat.telephony.telnyx_webhooks import build_dial_payload as build_dial_payload
     from easycat.telephony.telnyx_webhooks import (
         build_stream_parameters as build_stream_parameters,
     )
@@ -91,7 +91,6 @@ if TYPE_CHECKING:
         verify_telnyx_webhook_signature as verify_telnyx_webhook_signature,
     )
     from easycat.telephony.twilio_app import TwilioAppSettings as TwilioAppSettings
-    from easycat.telephony.twilio_app import TwilioCallSessionIndex as TwilioCallSessionIndex
     from easycat.telephony.twilio_app import bearer_token_matches as bearer_token_matches
     from easycat.telephony.twilio_app import (
         twilio_app_settings_from_env as twilio_app_settings_from_env,
@@ -133,6 +132,7 @@ else:
         {
             # Settings, and who is calling
             "CallIdentity": "easycat.telephony.call_identity",
+            "CallSessionIndex": "easycat.telephony.call_sessions",
             "LeaveMessage": "easycat.telephony.config",
             "OutboundCallConfig": "easycat.telephony.config",
             "TelephonyConfig": "easycat.telephony.config",
@@ -168,12 +168,10 @@ else:
             "validate_twilio_webhook_signature": "easycat.telephony.twiml",
             # Twilio app settings
             "TwilioAppSettings": "easycat.telephony.twilio_app",
-            "TwilioCallSessionIndex": "easycat.telephony.twilio_app",
             "bearer_token_matches": "easycat.telephony.twilio_app",
             "twilio_app_settings_from_env": "easycat.telephony.twilio_app",
             # Telnyx protocol helpers
             "build_answer_payload": "easycat.telephony.telnyx_webhooks",
-            "build_dial_payload": "easycat.telephony.telnyx_webhooks",
             "build_stream_parameters": "easycat.telephony.telnyx_webhooks",
             "decode_client_state": "easycat.telephony.telnyx_webhooks",
             "encode_client_state": "easycat.telephony.telnyx_webhooks",

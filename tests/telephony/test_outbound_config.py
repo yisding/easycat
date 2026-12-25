@@ -336,12 +336,26 @@ class TestOutboundCallConfig:
             provider="telnyx",
             telnyx_api_key="key",
             telnyx_connection_id="conn-1",
+            telnyx_stream_url="wss://media.example",
             telnyx_webhook_url="https://example.test/telnyx",
         )
         assert cfg.provider == "telnyx"
         assert cfg.telnyx_api_key == "key"
         assert cfg.telnyx_connection_id == "conn-1"
         assert cfg.telnyx_webhook_url == "https://example.test/telnyx"
+
+    @pytest.mark.parametrize(
+        "missing", ["telnyx_api_key", "telnyx_connection_id", "telnyx_stream_url"]
+    )
+    def test_placing_a_telnyx_call_needs(self, missing: str) -> None:
+        settings = {
+            "telnyx_api_key": "key",
+            "telnyx_connection_id": "conn-1",
+            "telnyx_stream_url": "wss://media.example",
+        }
+        del settings[missing]
+        with pytest.raises(ValueError, match=f"{missing} is required"):
+            OutboundCallConfig(from_number="+1555", provider="telnyx", **settings)  # type: ignore[arg-type]
 
     def test_telnyx_api_key_hidden_from_repr(self) -> None:
         cfg = OutboundCallConfig(from_number="+1555", telnyx_api_key="secret-key")
@@ -805,6 +819,7 @@ class TestIVRDTMFModeConfig:
                 provider="telnyx",
                 telnyx_api_key="key",
                 telnyx_connection_id="conn",
+                telnyx_stream_url="wss://media.example",
                 ivr_dtmf_mode=mode,  # type: ignore[arg-type]
                 ivr_dtmf_delivery=DTMFDelivery(),
             )

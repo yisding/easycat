@@ -162,6 +162,8 @@ class _TelnyxProtocolMixin(TelephonyProtocolMixin):
     _negotiated_encoding: str
     _negotiated_sample_rate: int
     _coalescer: _TelnyxOutboundCoalescer
+    #: True once Telnyx has said that the stream is over, which it does when the call ends.
+    ended_by_carrier: bool = False
 
     def _init_protocol(self, config: TelephonyMediaConfig, event_bus: EventBus | None) -> None:
         super()._init_protocol(config, event_bus)
@@ -293,7 +295,8 @@ class _TelnyxProtocolMixin(TelephonyProtocolMixin):
         self._stream_id = stream_id
         self._call_control_id = start["call_control_id"]
         self._pending_marks = {}
-        self._diagnostics.start(msg, start)
+        self.ended_by_carrier = False
+        self._diagnostics.reset()
         logger.debug(
             "Telnyx media format: encoding=%s rate=%d",
             self._negotiated_encoding,
@@ -382,10 +385,10 @@ class _TelnyxProtocolMixin(TelephonyProtocolMixin):
 
     async def _handle_media(self, msg: dict[str, Any]) -> None:
         """Decode one ``media`` frame and enqueue as internal-format PCM16."""
+        self._diagnostics.observe_media(msg)
         media = _accepted_telnyx_media(msg, active_stream_id=self._stream_id)
         if media is None:
             return
-        self._diagnostics.observe(msg, media)
         payload_text = media.get("payload", "")
         if not isinstance(payload_text, str) or not payload_text:
             return
@@ -408,8 +411,7 @@ class _TelnyxProtocolMixin(TelephonyProtocolMixin):
             event_name="stop",
         ):
             return
-        nested = msg.get("stop")
-        self._diagnostics.observe(msg, nested if isinstance(nested, dict) else None)
+        self.ended_by_carrier = True
         logger.info("Telnyx stream stopped (stream_id=%s)", self._stream_id)
         await self._stop_stream()
 
@@ -424,7 +426,6 @@ class _TelnyxProtocolMixin(TelephonyProtocolMixin):
         if not isinstance(mark, dict):
             logger.debug("Ignoring Telnyx mark with non-object payload")
             return
-        self._diagnostics.observe(msg, mark)
         mark_name = mark.get("name")
         if not isinstance(mark_name, str) or not mark_name:
             logger.debug("Ignoring Telnyx mark with invalid name")
@@ -466,15 +467,11 @@ class _TelnyxProtocolMixin(TelephonyProtocolMixin):
 
     async def _handle_error(self, msg: dict[str, Any]) -> None:
         """Map a Telnyx protocol error onto diagnostics; violations are fatal."""
-        error = msg.get("error")
-        code = ""
-        detail = ""
-        if isinstance(error, dict):
-            code = str(error.get("code", ""))
-            detail = str(error.get("message", ""))
-        elif error is not None:
-            detail = str(error)
-        reason_detail = f"code={code} {detail}".strip()
+        error = msg.get("payload")
+        error = error if isinstance(error, dict) else {}
+        code = str(error.get("code", ""))
+        texts = (str(error.get(key) or "") for key in ("title", "detail"))
+        reason_detail = f"code={code} {': '.join(filter(None, texts))}".strip()
         if code == _TELNYX_ERROR_RATE_LIMIT:
             logger.warning("Telnyx media send rate limited: %s", reason_detail)
             self._emit_degraded(_DEGRADED_TELNYX_ERROR, f"rate limited: {reason_detail}")

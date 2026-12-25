@@ -9,7 +9,7 @@ import pytest
 
 from easycat.events import DTMF, CallAnswered, CallEnded, CallFailed, EventBus
 from easycat.telephony import (
-    TwilioCallSessionIndex,
+    CallSessionIndex,
     TwilioWebhookSignatureError,
     bearer_token_matches,
     compute_twilio_webhook_signature,
@@ -181,7 +181,7 @@ async def test_twilio_call_session_index_tracks_and_unsubscribes(
 ) -> None:
     bus = EventBus()
     session = SimpleNamespace(event_bus=bus)
-    index = TwilioCallSessionIndex()
+    index = CallSessionIndex()
     cleanup = index.track(session)
 
     await bus.emit(CallAnswered(call_sid="CA123"))

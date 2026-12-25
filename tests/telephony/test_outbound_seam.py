@@ -144,6 +144,7 @@ class TestOutboundClientCleanupLifecycle:
                     from_number="+15550000000",
                     telnyx_api_key="key",
                     telnyx_connection_id="conn",
+                    telnyx_stream_url="wss://media.example",
                 ),
             ),
         )
@@ -217,6 +218,7 @@ class TestTelnyxOutboundClientRouting:
         return TelnyxOutboundClient(
             "key-123",
             connection_id="conn-1",
+            stream_url="wss://media.example",
             webhook_url="https://example.test/telnyx",
             client_factory=lambda: fake,
         )
@@ -304,7 +306,10 @@ class TestTelnyxOutboundClientRouting:
             client.calls("CC7").update(status="completed")
 
     def test_isinstance_outbound_call_client_protocol(self) -> None:
-        assert isinstance(TelnyxOutboundClient("key", connection_id="c"), OutboundCallClient)
+        assert isinstance(
+            TelnyxOutboundClient("key", connection_id="c", stream_url="wss://m.example"),
+            OutboundCallClient,
+        )
 
 
 class _FakeTelnyxControl:
@@ -337,6 +342,7 @@ class TestDialPayloadTranslation:
                 "transcription": True,
             },
             connection_id="conn-9",
+            stream_url="wss://media.example",
         )
 
         assert payload["to"] == "+15550001111"
@@ -350,67 +356,37 @@ class TestDialPayloadTranslation:
         payload = telnyx_dial_payload_from_create_kwargs(
             {"to": "+1", "from_": "+2", "status_callback": "https://cb.example"},
             connection_id="conn",
+            stream_url="wss://media.example",
         )
 
         assert payload["webhook_url"] == "https://cb.example"
 
-    def test_stream_url_expands_stream_parameters(self) -> None:
-        payload = telnyx_dial_payload_from_create_kwargs(
-            {"to": "+1", "from_": "+2", "stream_url": "wss://media.example/stream"},
-            connection_id="conn",
-        )
-
-        assert payload["stream_url"] == "wss://media.example/stream"
-        assert payload["stream_bidirectional_codec"] == "L16"
-        assert payload["stream_bidirectional_sampling_rate"] == 16000
-
-    def test_stream_url_marks_client_state_outbound(self) -> None:
-        """A streamed Dial must carry ``direction="outbound"`` (gh 1157).
-
-        The Dial body used to have no ``client_state``, so the media stream's
-        start frame defaulted to inbound and the outbound state machine
-        dropped its own call's ``CallAnswered`` / ``CallEnded``.
-        """
-        payload = telnyx_dial_payload_from_create_kwargs(
-            {"to": "+1", "from_": "+2", "stream_url": "wss://media.example/stream"},
-            connection_id="conn",
-        )
-
-        assert decode_client_state(payload["client_state"]) == {"direction": "outbound"}
-
-    def test_stream_url_merges_caller_client_state(self) -> None:
-        caller_state = {"campaign": "spring", "lead_id": "L-7"}
-        payload = telnyx_dial_payload_from_create_kwargs(
-            {
-                "to": "+1",
-                "from_": "+2",
-                "stream_url": "wss://media.example/stream",
-                "client_state": caller_state,
-            },
-            connection_id="conn",
-        )
-
-        assert decode_client_state(payload["client_state"]) == {
-            "campaign": "spring",
-            "lead_id": "L-7",
-            "direction": "outbound",
-        }
-        assert caller_state == {"campaign": "spring", "lead_id": "L-7"}
-
-    def test_without_stream_url_omits_client_state(self) -> None:
+    def test_the_call_has_sound_and_says_that_we_placed_it(self) -> None:
         payload = telnyx_dial_payload_from_create_kwargs(
             {"to": "+1", "from_": "+2"},
             connection_id="conn",
+            stream_url="wss://media.example/stream",
         )
 
-        assert "client_state" not in payload
-        assert "stream_url" not in payload
+        assert payload["stream_url"] == "wss://media.example/stream"
+        assert payload["stream_track"] == "inbound_track"
+        assert payload["stream_bidirectional_mode"] == "rtp"
+        assert payload["stream_bidirectional_codec"] == "L16"
+        assert payload["stream_bidirectional_sampling_rate"] == 16000
+        assert decode_client_state(payload["client_state"]) == {"direction": "outbound"}
+
+    def test_a_call_without_sound_is_refused(self) -> None:
+        with pytest.raises(ValueError, match="has no sound"):
+            telnyx_dial_payload_from_create_kwargs(
+                {"to": "+1", "from_": "+2"}, connection_id="conn", stream_url=""
+            )
 
     @pytest.mark.parametrize("amd_mode", ["DetectMessageEnd", "Enable", "Disabled"])
     def test_amd_mode_mapping(self, amd_mode: str) -> None:
         payload = telnyx_dial_payload_from_create_kwargs(
             {"to": "+1", "from_": "+2", "machine_detection": amd_mode},
             connection_id="conn",
+            stream_url="wss://media.example",
         )
 
         expected = {"DetectMessageEnd": "greeting_end", "Enable": "detect", "Disabled": "disabled"}
@@ -418,7 +394,9 @@ class TestDialPayloadTranslation:
 
     def test_empty_connection_id_rejected(self) -> None:
         with pytest.raises(ValueError, match="connection_id"):
-            telnyx_dial_payload_from_create_kwargs({"to": "+1", "from_": "+2"}, connection_id="")
+            telnyx_dial_payload_from_create_kwargs(
+                {"to": "+1", "from_": "+2"}, connection_id="", stream_url="wss://m.example"
+            )
 
     @pytest.mark.parametrize(
         "native_mode",
@@ -428,6 +406,7 @@ class TestDialPayloadTranslation:
         payload = telnyx_dial_payload_from_create_kwargs(
             {"to": "+1", "from_": "+2", "machine_detection": native_mode},
             connection_id="conn",
+            stream_url="wss://media.example",
         )
 
         assert payload["answering_machine_detection"] == native_mode
@@ -440,6 +419,7 @@ class TestDialPayloadTranslation:
         payload = telnyx_dial_payload_from_create_kwargs(
             {"to": "+1", "from_": "+2", "machine_detection": native_mode},
             connection_id="conn",
+            stream_url="wss://media.example",
         )
 
         assert payload["answering_machine_detection"] == native_mode.lower()
@@ -448,6 +428,7 @@ class TestDialPayloadTranslation:
         payload = telnyx_dial_payload_from_create_kwargs(
             {"to": "+1", "from_": "+2", "machine_detection": "not_a_real_mode"},
             connection_id="conn",
+            stream_url="wss://media.example",
         )
 
         assert "answering_machine_detection" not in payload
@@ -474,8 +455,9 @@ async def test_streamed_dial_start_frame_drives_outbound_state_machine() -> None
     """
     our_did, callee = "+15551234567", "+15557654321"
     payload = telnyx_dial_payload_from_create_kwargs(
-        {"to": callee, "from_": our_did, "stream_url": "wss://media.example/stream"},
+        {"to": callee, "from_": our_did},
         connection_id="conn",
+        stream_url="wss://media.example/stream",
     )
     bus = EventBus()
     lifecycle: list[Any] = []

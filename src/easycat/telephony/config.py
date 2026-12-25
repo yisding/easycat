@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import inspect
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -212,6 +213,10 @@ class OutboundCallConfig:
     telnyx_api_key: str = field(default="", repr=False)
     telnyx_connection_id: str = ""
     telnyx_webhook_url: str = ""
+    #: The public ``wss://`` address where the session's transport listens, or a function
+    #: that returns it with a fresh token for each call
+    #: (:meth:`~easycat.telephony.stream_tokens.StreamTokenStore.sign_url`).
+    telnyx_stream_url: str | Callable[[], str] = field(default="", kw_only=True, repr=False)
     twiml_url: str = ""
     status_callback_url: str = ""
     ivr_agent_callback: AgentCallback | None = None
@@ -251,12 +256,8 @@ class OutboundCallConfig:
             raise EasyConfigError(
                 f"Invalid outbound provider={self.provider!r}. Must be 'twilio' or 'telnyx'."
             )
-        if self.provider == "telnyx" and not self.telnyx_connection_id:
-            raise EasyConfigError(
-                "outbound.telnyx_connection_id is required when provider='telnyx'."
-            )
-        if self.provider == "telnyx" and not self.telnyx_api_key:
-            raise EasyConfigError("outbound.telnyx_api_key is required when provider='telnyx'.")
+        if self.provider == "telnyx":
+            self._validate_telnyx()
         if self.retry_strategy is not None:
             from easycat.telephony.retry import RetryStrategyConfig
 
@@ -290,6 +291,11 @@ class OutboundCallConfig:
         _require_non_negative("late_voicemail_window_s", self.late_voicemail_window_s)
         _require_non_negative("voicemail_pickup_window_s", self.voicemail_pickup_window_s)
         self._validate_ivr_dtmf()
+
+    def _validate_telnyx(self) -> None:
+        for name in ("telnyx_connection_id", "telnyx_api_key", "telnyx_stream_url"):
+            if not getattr(self, name):
+                raise EasyConfigError(f"outbound.{name} is required when provider='telnyx'.")
 
     def _validate_on_voicemail(self) -> None:
         choice = self.on_voicemail

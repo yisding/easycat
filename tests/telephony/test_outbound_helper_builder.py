@@ -82,6 +82,7 @@ def _build_telnyx_manager(voicemail_detection: VoicemailDetectionConfig) -> Outb
             provider="telnyx",
             telnyx_api_key="KEY_x",
             telnyx_connection_id="conn-1",
+            telnyx_stream_url="wss://media.example",
             voicemail_detection=voicemail_detection,
         ),
         manager_cls=OutboundCallManager,
@@ -490,6 +491,7 @@ def test_telnyx_auto_mode_leaves_delivery_unchanged() -> None:
             provider="telnyx",
             telnyx_api_key="key",
             telnyx_connection_id="conn",
+            telnyx_stream_url="wss://media.example",
             ivr_dtmf_delivery=shared,
         )
     )

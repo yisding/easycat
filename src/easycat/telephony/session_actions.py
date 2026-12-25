@@ -338,6 +338,10 @@ class TelnyxSessionActionConfig:
     client: Any = None
 
 
+# How Telnyx refuses a command for a call that it does not know or that has ended.
+_CALL_ALREADY_OVER = frozenset({404, 422})
+
+
 class TelnyxSessionActionExecutor(SessionActionExecutor):
     """Execute session actions via native Telnyx Call Control commands.
 
@@ -352,6 +356,7 @@ class TelnyxSessionActionExecutor(SessionActionExecutor):
     def __init__(self, config: TelnyxSessionActionConfig) -> None:
         self._config = config
         self._client = config.client
+        self._call_without_bot = ""
 
     def supports(self, action: SessionAction) -> bool:
         return isinstance(
@@ -367,6 +372,7 @@ class TelnyxSessionActionExecutor(SessionActionExecutor):
         client = self._get_client()
         if isinstance(action, EndCallAction):
             await client.hangup(call_control_id)
+            self._call_without_bot = call_control_id
             return SessionActionResult(
                 stop_session=True,
                 metadata={"call_control_id": call_control_id},
@@ -378,6 +384,7 @@ class TelnyxSessionActionExecutor(SessionActionExecutor):
                 action.target,
                 from_=action.plan.caller_id or None,
             )
+            self._call_without_bot = call_control_id
             return SessionActionResult(
                 stop_session=True,
                 metadata={"call_control_id": call_control_id, "target": action.target},
@@ -407,6 +414,26 @@ class TelnyxSessionActionExecutor(SessionActionExecutor):
             )
 
         raise RuntimeError(f"Unsupported Telnyx session action: {action.type}")
+
+    async def leave_call(self, session: Any) -> None:
+        """Hang up when the session stops before the call does.
+
+        Telnyx keeps a call open when its audio stream closes, so without this the other
+        person hears silence and you pay for it. A call that was transferred goes on.
+        """
+        from easycat.telephony.telnyx_client import TelnyxApiError
+
+        call_control_id = _call_control_id_from(session) or _latest_call_id(session)
+        if not call_control_id or call_control_id == self._call_without_bot:
+            return
+        if getattr(session.transport, "ended_by_carrier", False):
+            return
+        try:
+            await self._get_client().hangup(call_control_id)
+        except TelnyxApiError as exc:
+            if exc.status not in _CALL_ALREADY_OVER:
+                raise
+        self._call_without_bot = call_control_id
 
     def _get_client(self) -> Any:
         if self._client is not None:
@@ -442,6 +469,13 @@ def _call_control_id_from(session: Any) -> str | None:
         if isinstance(value, str) and value:
             return value
     return None
+
+
+def _latest_call_id(session: Any) -> str:
+    """Return the call that rang last, also when its audio stream is already gone."""
+    caller_id = getattr(session, "_caller_id", None)
+    identity = getattr(caller_id, "private_identity", None)
+    return (identity.call_sid or "") if identity is not None else ""
 
 
 def _sms_message_id(message: Any) -> str:

@@ -269,6 +269,7 @@ class _OutboundHelperBuilder:
                 client = TelnyxOutboundClient(
                     self._config.telnyx_api_key,
                     connection_id=self._config.telnyx_connection_id,
+                    stream_url=self._config.telnyx_stream_url,
                     webhook_url=self._config.telnyx_webhook_url,
                 )
             except ImportError:

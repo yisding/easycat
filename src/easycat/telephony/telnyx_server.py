@@ -11,13 +11,15 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Callable, Iterator, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, ClassVar
 
 from easycat._internal.extras import require_module
 from easycat.session._resolve import Problem, raise_problems
 from easycat.telephony._voice_server import PhoneServerConfig, serve_calls
-from easycat.telephony.stream_tokens import STREAM_TOKEN_PARAMETER, StreamTokenStore
+from easycat.telephony.config import TelephonyConfig
+from easycat.telephony.session_actions import TelnyxSessionActionConfig
+from easycat.telephony.stream_tokens import StreamTokenStore
 from easycat.telephony.telnyx_webhooks import (
     TELNYX_WEBHOOK_SIGNATURE_HEADER,
     TELNYX_WEBHOOK_TIMESTAMP_HEADER,
@@ -76,18 +78,6 @@ class TelnyxServerConfig(PhoneServerConfig):
         return self._ready_message(self.webhook_path)
 
 
-def _issue_call_bound_stream_token(
-    store: StreamTokenStore,
-    call_control_id: str,
-    *,
-    idempotency_key: str | None,
-) -> str:
-    return store.issue(
-        idempotency_key=idempotency_key,
-        claims={"CallSid": call_control_id},
-    )
-
-
 async def _handle_telnyx_webhook_request(
     request: Any,
     *,
@@ -122,6 +112,9 @@ async def _handle_telnyx_webhook_request(
 
     raw_payload = envelope.get("payload")
     payload = raw_payload if isinstance(raw_payload, dict) else {}
+    if payload.get("direction") == "outgoing":
+        # A call that your app placed with this phone number: nobody has to answer it.
+        return web.Response(status=200)
     call_control_id = str(
         payload.get("call_control_id") or envelope.get("call_control_id") or ""
     ).strip()
@@ -131,10 +124,8 @@ async def _handle_telnyx_webhook_request(
     assert config.stream_url is not None
     grant_key = telnyx_webhook_idempotency_key(envelope)
     try:
-        stream_token = _issue_call_bound_stream_token(
-            stream_tokens,
-            call_control_id,
-            idempotency_key=grant_key,
+        stream_url = stream_tokens.sign_url(
+            config.stream_url, idempotency_key=grant_key, claims={"CallSid": call_control_id}
         )
     except ValueError as exc:
         return web.Response(status=400, text=str(exc))
@@ -143,7 +134,7 @@ async def _handle_telnyx_webhook_request(
     from easycat.telephony.telnyx_webhooks import build_answer_payload
 
     answer_payload = build_answer_payload(
-        stream_url=f"{config.stream_url}/?{STREAM_TOKEN_PARAMETER}={stream_token}",
+        stream_url=stream_url,
         client_state={"call_control_id": call_control_id},
         command_id=grant_key,
     )
@@ -158,6 +149,15 @@ async def _handle_telnyx_webhook_request(
         logger.warning("Telnyx answer command raised", exc_info=True)
         return web.Response(status=502, text="Telnyx answer failed")
     return web.Response(status=200)
+
+
+def _able_to_hang_up(app: VoiceApp, api_key: str) -> VoiceApp:
+    """Let each session end its call: Telnyx keeps it open when the audio stream closes."""
+    telephony = app.telephony or TelephonyConfig()
+    if telephony.telnyx_actions is not None:
+        return app
+    actions = TelnyxSessionActionConfig(api_key=api_key)
+    return app.replace(telephony=replace(telephony, telnyx_actions=actions))
 
 
 async def serve(
@@ -197,7 +197,7 @@ async def serve(
 
     try:
         await serve_calls(
-            app,
+            _able_to_hang_up(app, config.telnyx_api_key),
             config,
             web=web,
             webhook_path=config.webhook_path,

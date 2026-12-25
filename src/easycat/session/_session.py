@@ -1609,6 +1609,7 @@ class Session:
             await self._audio_router.stop_outbound(force=force)
             await self._runtime_scope.cancel_and_drain("pipeline_heartbeat")
             self._heartbeat_task = None
+            await self._leave_call()
             await self.transport.disconnect()
             await self._turn_manager.shutdown()
             runtime_close_error: Exception | None = None
@@ -2210,6 +2211,17 @@ class Session:
                 helper.stop()
             except Exception:
                 logger.debug("Error stopping session helper", exc_info=True)
+
+    async def _leave_call(self) -> None:
+        """End a phone call that would stay open without this session."""
+        for executor in self._action_executors:
+            leave_call = getattr(executor, "leave_call", None)
+            if leave_call is None:
+                continue
+            try:
+                await leave_call(self)
+            except Exception:
+                logger.exception("Could not end the phone call, so it may still be open")
 
     async def _close_action_executors(self) -> None:
         """Release provider resources owned by optional action executors.

@@ -90,10 +90,20 @@ def create_action_executors(config: TelephonyConfig | None) -> list[SessionActio
         from easycat.telephony.session_actions import TwilioSessionActionExecutor
 
         executors.append(TwilioSessionActionExecutor(config.twilio_actions))
-    if config.telnyx_actions is not None:
+    telnyx = config.telnyx_actions
+    outbound = config.outbound
+    if telnyx is None and outbound is not None and outbound.provider == "telnyx":
+        # Telnyx keeps a call open when its audio stream closes, so a session that places
+        # calls has to be able to end them.
+        from easycat.telephony.session_actions import TelnyxSessionActionConfig
+
+        telnyx = TelnyxSessionActionConfig(
+            api_key=outbound.telnyx_api_key, connection_id=outbound.telnyx_connection_id
+        )
+    if telnyx is not None:
         from easycat.telephony.session_actions import TelnyxSessionActionExecutor
 
-        executors.append(TelnyxSessionActionExecutor(config.telnyx_actions))
+        executors.append(TelnyxSessionActionExecutor(telnyx))
     return executors
 
 

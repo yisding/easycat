@@ -496,6 +496,7 @@ def test_telnyx_listens_to_a_long_greeting_until_its_end() -> None:
             "machine_detection_timeout": 30,
         },
         connection_id="c1",
+        stream_url="wss://media.example",
     )
 
     assert dial["answering_machine_detection"] == "greeting_end"

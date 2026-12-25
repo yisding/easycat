@@ -31,9 +31,9 @@ from easycat.config import EasyConfig, create_session
 from easycat.events import EventBus
 from easycat.server import RuntimeSupervisor, WebSocketSessionRuntime
 from easycat.telephony import (
+    CallSessionIndex,
     LeaveMessage,
     OutboundCallConfig,
-    TwilioCallSessionIndex,
     TwilioWebhookSignatureError,
     bearer_token_matches,
     emit_call_status,
@@ -61,7 +61,7 @@ def create_app(*, api_key: str | None = None, stream_url: str | None = None):
     )
 
     manager: SessionManager[int] = SessionManager()
-    sessions_by_call_sid = TwilioCallSessionIndex()
+    sessions_by_call_sid = CallSessionIndex()
     stream_tokens = TwilioStreamTokenStore(settings.stream_token_secret_or_auth_token)
     outbound_bus = EventBus()
     outbound_manager = settings.start_outbound_manager(outbound_bus)

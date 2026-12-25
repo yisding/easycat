@@ -7,10 +7,12 @@ import hashlib
 import hmac
 import math
 import secrets
+import threading
 import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
+from urllib.parse import urlsplit, urlunsplit
 
 from easycat._internal.numeric import is_finite_number
 
@@ -50,6 +52,8 @@ class StreamTokenStore:
         self._now = now
         self._pending: dict[str, _StreamGrant] = {}
         self._idempotent: dict[str, _StreamGrant] = {}
+        # Calls are placed from a worker thread, and answered on the event loop.
+        self._lock = threading.RLock()
 
     def issue(
         self,
@@ -65,14 +69,18 @@ class StreamTokenStore:
         media connection is authorized without reviving the spent token:
         previously consumed tokens are never accepted again.
         """
-        self._prune_expired()
         normalized_claims = tuple(
             sorted((str(name), str(value)) for name, value in (claims or {}).items() if value)
         )
+        with self._lock:
+            return self._issue(idempotency_key, normalized_claims)
+
+    def _issue(self, idempotency_key: str | None, claims: tuple[tuple[str, str], ...]) -> str:
+        self._prune_expired()
         if idempotency_key:
             existing = self._idempotent.get(idempotency_key)
             if existing is not None:
-                if existing.claims != normalized_claims:
+                if existing.claims != claims:
                     raise ValueError("idempotency_key cannot be reused with different claims")
                 nonce = existing.token.split(".", 1)[0]
                 if nonce in self._pending:
@@ -88,12 +96,29 @@ class StreamTokenStore:
         grant = _StreamGrant(
             token=token,
             expires_at_ns=expires_at_ns,
-            claims=normalized_claims,
+            claims=claims,
         )
         self._pending[nonce] = grant
         if idempotency_key:
             self._idempotent[idempotency_key] = grant
         return token
+
+    def sign_url(
+        self,
+        stream_url: str,
+        *,
+        idempotency_key: str | None = None,
+        claims: Mapping[str, str] | None = None,
+    ) -> str:
+        """Return ``stream_url`` with a fresh token, for a carrier that signs no handshake."""
+        parts = urlsplit(stream_url)
+        token = self.issue(idempotency_key=idempotency_key, claims=claims)
+        query = f"{parts.query}&" if parts.query else ""
+        return urlunsplit(
+            parts._replace(
+                path=parts.path or "/", query=f"{query}{STREAM_TOKEN_PARAMETER}={token}"
+            )
+        )
 
     def issue_parameter(self) -> dict[str, str]:
         """Return the TwiML ``<Parameter>`` mapping for a fresh token."""
@@ -101,17 +126,14 @@ class StreamTokenStore:
 
     def consume(self, token: str) -> bool:
         """Validate and consume a token, returning ``False`` on replay/expiry."""
-        return self._consume(token, start=None)
+        with self._lock:
+            return self._consume(token, start=None)
 
     def consume_start(self, context: StreamTokenContext) -> bool:
         """Consume a token only when its bound webhook claims match ``start``."""
-        return self._consume(
-            context.token,
-            start={
-                "callSid": context.call_sid,
-                "customParameters": context.parameters,
-            },
-        )
+        start = {"callSid": context.call_sid, "customParameters": context.parameters}
+        with self._lock:
+            return self._consume(context.token, start=start)
 
     def _consume(self, token: str, *, start: Mapping[str, Any] | None) -> bool:
         self._prune_expired()

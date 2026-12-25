@@ -17,7 +17,7 @@ import asyncio
 import inspect
 import logging
 import math
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from enum import Enum
 from typing import TYPE_CHECKING, Any, Protocol, cast, runtime_checkable
 
@@ -272,21 +272,21 @@ def telnyx_dial_payload_from_create_kwargs(
     create_kwargs: dict[str, Any],
     *,
     connection_id: str,
+    stream_url: str,
     webhook_url: str = "",
 ) -> dict[str, Any]:
     """Translate the manager's Twilio-shaped create kwargs to a Dial body.
 
-    Only the provider-shared subset is translated (destination, caller,
-    AMD mode, webhook target, stream parameters when present); Twilio-only
-    media-stream/transcription keys are ignored. When a stream is requested,
-    the ``client_state`` blob is stamped ``direction="outbound"`` (merged over
-    any caller-supplied ``client_state`` mapping, whose explicit direction
-    wins) so the media stream's start frame parses as an outbound leg.
+    Only what both providers have is translated; Twilio's own keys are ignored.
+    ``client_state`` comes back in the first message of the media stream, and tells the
+    transport that this call was placed and not received.
     """
     from easycat.telephony.telnyx_webhooks import build_stream_parameters
 
     if not connection_id:
         raise ValueError("connection_id must be non-empty")
+    if not stream_url:
+        raise ValueError("stream_url must be non-empty: without it a Telnyx call has no sound")
     payload: dict[str, Any] = {
         "to": create_kwargs["to"],
         "from": create_kwargs["from_"],
@@ -305,12 +305,9 @@ def telnyx_dial_payload_from_create_kwargs(
         payload["answering_machine_detection_config"] = {
             "greeting_total_analysis_time_millis": int(greeting_limit_s) * 1000
         }
-    stream_url = create_kwargs.get("stream_url")
-    if isinstance(stream_url, str) and stream_url:
-        caller_state = create_kwargs.get("client_state")
-        client_state = dict(caller_state) if isinstance(caller_state, Mapping) else {}
-        client_state.setdefault("direction", "outbound")
-        payload.update(build_stream_parameters(stream_url=stream_url, client_state=client_state))
+    payload.update(
+        build_stream_parameters(stream_url=stream_url, client_state={"direction": "outbound"})
+    )
     effective_webhook_url = webhook_url or create_kwargs.get("status_callback")
     if isinstance(effective_webhook_url, str) and effective_webhook_url:
         payload["webhook_url"] = effective_webhook_url
@@ -327,7 +324,16 @@ class _TelnyxCreatedCall:
 
 
 class TelnyxOutboundClient:
-    """:class:`OutboundCallClient` adapter over Telnyx Call Control v2.
+    """Places calls through Telnyx, for :class:`OutboundCallManager`.
+
+    ``stream_url`` is the public ``wss://`` address of your media server. Telnyx opens it
+    when the call is answered, and all sound of the call travels through it. Telnyx does
+    not sign that connection, so pass a function that adds a token for each call::
+
+        stream_url=lambda: stream_tokens.sign_url("wss://voice.example.com")
+
+    ``webhook_url`` receives the reports on the calls. Give each one to
+    :func:`emit_telnyx_call_event`.
 
     The sync ``calls`` surface bridges into the async
     :class:`~easycat.telephony.telnyx_client.TelnyxCallControlClient` because
@@ -341,13 +347,15 @@ class TelnyxOutboundClient:
         self,
         api_key: str,
         *,
-        connection_id: str = "",
+        connection_id: str,
+        stream_url: str | Callable[[], str],
         webhook_url: str = "",
         base_url: str | None = None,
         client_factory: Callable[[], Any] | None = None,
     ) -> None:
         self._api_key = api_key
         self._connection_id = connection_id
+        self._stream_url = stream_url
         self._webhook_url = webhook_url
         self._base_url = base_url
         self._client_factory = client_factory
@@ -381,9 +389,11 @@ class TelnyxOutboundClient:
         return None
 
     async def _dial_translated(self, create_kwargs: dict[str, Any]) -> _TelnyxCreatedCall:
+        stream_url = self._stream_url if isinstance(self._stream_url, str) else self._stream_url()
         payload = telnyx_dial_payload_from_create_kwargs(
             create_kwargs,
             connection_id=self._connection_id,
+            stream_url=stream_url,
             webhook_url=self._webhook_url,
         )
         response = await self.dial(payload)

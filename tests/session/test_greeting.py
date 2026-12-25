@@ -102,7 +102,7 @@ async def test_on_a_phone_it_waits_until_the_call_is_answered(
         await _let_tasks_run()
         session.synthesize_bypass.assert_not_awaited()
 
-        await session.event_bus.emit(CallAnswered(call_sid="CA1"))
+        await session.event_bus.emit(CallAnswered(call_sid="CA1", direction="outbound"))
         await _let_tasks_run()
 
     session.synthesize_bypass.assert_awaited_once_with(GREETING)
