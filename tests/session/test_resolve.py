@@ -528,6 +528,14 @@ def test_raise_first_skips_warnings_and_other_kinds() -> None:
 # ── Values that are wrong everywhere ─────────────────────────────────
 
 
+def _changed_later(**settings: Any) -> TelephonyConfig:
+    """Phone settings that were valid when they were made."""
+    telephony = TelephonyConfig()
+    for name, value in settings.items():
+        setattr(telephony, name, value)
+    return telephony
+
+
 @pytest.mark.parametrize(
     ("settings", "message"),
     [
@@ -537,7 +545,7 @@ def test_raise_first_skips_warnings_and_other_kinds() -> None:
         ({"timeouts": 60}, "timeouts must be a TimeoutConfig"),
         ({"telephony": {}}, "telephony must be a TelephonyConfig"),
         ({"on_agent_failure": " "}, "must not be empty"),
-        ({"caller_id_exposure": "everyone"}, "caller_id_exposure"),
+        ({"telephony": _changed_later(caller_id_exposure="everyone")}, "caller_id_exposure"),
     ],
 )
 @pytest.mark.parametrize("where", ["text", SOCKET], ids=["text", "audio"])

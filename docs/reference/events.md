@@ -152,7 +152,7 @@ unrelated event type. Keep the returned subscription and call its idempotent
   destination/source numbers.
 - `CallRinging` — the outbound call entered the remote-ringing state.
 - `CallAnswered` — a call was answered (by a human, machine, or screener);
-  triggers the configured greeting. `direction` says which side placed it: the
+  on a phone, the bot speaks its greeting now. `direction` says which side placed it: the
   media transports emit this event too, so consumers that only apply to
   calls this session placed — the outbound call-state machine and its
   classification gate — check for `direction="inbound"` and skip. The Twilio

@@ -97,7 +97,7 @@ The main collaborators have narrow responsibilities:
 | [`STTCommitter`](../../src/easycat/session/_stt_committer.py) | STT event consumption, segment commits, stream teardown | stream start and pre-roll priming (TurnRunner), or when a user turn semantically ends |
 | [`TTSScheduler`](../../src/easycat/session/_tts_scheduler.py) | TTS payload preparation, synthesis scheduling, TTS cancellation | agent stream grammar |
 | [`TurnRunner`](../../src/easycat/session/_turn_runner.py) | turn-start STT stream priming plus transcript-to-agent-to-TTS orchestration for voice and text turns; interruption history application on cancelled-turn unwind | raw transport receive loop |
-| [`GreetingController`](../../src/easycat/session/_greeting.py) | one first-answer greeting task | general agent turns |
+| [`GreetingController`](../../src/easycat/session/_greeting.py) | the one greeting, at the start or when a call is answered | general agent turns |
 | [`SessionJournalSink`](../../src/easycat/session/_journal_sink.py) | event-to-record projection | application reaction to events |
 
 If new behavior spans several collaborators, first ask whether it is a new

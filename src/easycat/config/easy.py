@@ -285,8 +285,19 @@ class EasyConfig(_AgentSessionConfig):
             ),
             smart_turn=self._chosen_smart_turn(),
             align_tts_to_transport=self.auto_align_tts_output_to_transport,
+            telephony=self._telephony(),
         )
         return resolve(description, self.transport, self._environ())
+
+    def _telephony(self) -> TelephonyConfig | None:
+        """The phone settings, with the two that this class has at the top level."""
+        if self.dnc_list is None and self.caller_id_exposure == "tools_only":
+            return self.telephony
+        return replace(
+            self.telephony or TelephonyConfig(),
+            dnc_list=self.dnc_list,
+            caller_id_exposure=self.caller_id_exposure,
+        )
 
     def _environ(self) -> Mapping[str, str]:
         """The environment, with ``openai_api_key`` in place of ``OPENAI_API_KEY``."""

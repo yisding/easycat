@@ -96,6 +96,8 @@ class TelnyxTransportConfig:
     config so TTS output needs only a trivial encode on send.
     """
 
+    reports_call_answered: ClassVar[bool] = True
+
     host: str = "127.0.0.1"
     port: int = 8767
     codec: TelnyxCodec = "L16"

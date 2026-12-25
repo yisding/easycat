@@ -56,8 +56,6 @@ class TelephonyHelpers:
 def create_telephony_helpers(
     event_bus: EventBus,
     config: TelephonyConfig | None,
-    *,
-    dnc_list: DNCStore | None = None,
 ) -> TelephonyHelpers:
     result = TelephonyHelpers()
     if config is None:
@@ -75,7 +73,9 @@ def create_telephony_helpers(
         result.helpers.append(result.voicemail_detector)
 
     if config.enable_outbound_call_manager and config.outbound:
-        _build_outbound_helpers(event_bus, config.outbound, result, dnc_list=dnc_list)
+        _build_outbound_helpers(
+            event_bus, config.outbound, result, dnc_list=config.dnc_list
+        )
 
     return result
 

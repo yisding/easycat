@@ -1,4 +1,4 @@
-"""The telephony settings nested under ``EasyConfig.telephony``."""
+"""What a bot does on a phone call: the settings ``VoiceApp(telephony=...)`` takes."""
 
 from __future__ import annotations
 
@@ -13,6 +13,7 @@ from easycat.telephony.voicemail import VoicemailDetectorConfig
 
 if TYPE_CHECKING:
     from easycat.audio.dtmf_tones import DTMFToneConfig
+    from easycat.telephony.compliance import DNCStore
     from easycat.telephony.ivr import AgentCallback, IVRDTMFSender
     from easycat.telephony.retry import RetryStrategyConfig
     from easycat.telephony.session_actions import (
@@ -23,6 +24,7 @@ if TYPE_CHECKING:
 
 _VALID_VOICEMAIL_MODES = {"detect", "detect_end_of_greeting"}
 _VALID_IVR_DTMF_MODES = ("auto", "in_band", "rest")
+_VALID_CALLER_ID_EXPOSURES = ("off", "system_message", "tools_only")
 
 
 def _require_positive(name: str, value: object) -> None:
@@ -341,7 +343,18 @@ class OutboundCallConfig:
 
 @dataclass
 class TelephonyConfig:
-    """Configuration for telephony helpers."""
+    """What a bot does on a phone call, beyond talking.
+
+    Everything is off until it is switched on, and nothing here applies to a bot on
+    a microphone or in a browser.
+
+    ``dnc_list`` holds the numbers the bot must not call. An outbound call to one is
+    refused, and the agent's do-not-call action writes to it.
+
+    ``caller_id_exposure`` says who may see the caller's number: the tools
+    (``"tools_only"``), the model's prompt as well (``"system_message"``), or neither
+    (``"off"``).
+    """
 
     enable_dtmf_aggregator: bool = False
     enable_voicemail_detector: bool = False
@@ -351,12 +364,19 @@ class TelephonyConfig:
     outbound: OutboundCallConfig | None = None
     twilio_actions: TwilioSessionActionConfig | None = None
     telnyx_actions: TelnyxSessionActionConfig | None = None
+    dnc_list: DNCStore | None = None
+    caller_id_exposure: Literal["off", "system_message", "tools_only"] = "tools_only"
 
     def __post_init__(self) -> None:
         self.validate()
 
     def validate(self) -> None:
         """Revalidate mutable telephony switches and nested outbound policy."""
+        if self.caller_id_exposure not in _VALID_CALLER_ID_EXPOSURES:
+            raise EasyConfigError(
+                f"Invalid caller_id_exposure={self.caller_id_exposure!r}. "
+                f"Must be one of {', '.join(repr(e) for e in _VALID_CALLER_ID_EXPOSURES)}."
+            )
         for name in (
             "enable_dtmf_aggregator",
             "enable_voicemail_detector",

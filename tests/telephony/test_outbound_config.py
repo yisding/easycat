@@ -548,8 +548,8 @@ class TestTelephonyConfigExtension:
                     twilio_account_sid="AC123",
                     twilio_auth_token="secret",
                 ),
+                dnc_list=dnc,
             ),
-            dnc_list=dnc,
         ).helpers
 
         manager = next(helper for helper in helpers if isinstance(helper, _Manager))

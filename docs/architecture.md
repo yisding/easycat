@@ -46,9 +46,9 @@ bot's own voice from the captured mic signal.
   caller_id_system_message, stop, …) built once from the live Session and
   passed to every collaborator constructor. Also holds `_SessionTurnHandle`
   (the `TurnHandle` adapter). Imports `Session` only under `TYPE_CHECKING`.
-- `session/_greeting.py` — `GreetingController`. Subscribes itself to
-  `CallAnswered` and speaks the configured greeting once (warm-transfer
-  re-answer ignored) via the bypass synth path.
+- `session/_greeting.py` — `GreetingController`. Speaks the greeting once, via the
+  bypass synth path: when the session starts, or on a phone on the first
+  `CallAnswered` (a warm-transfer re-answer is ignored).
 - `session/_caller_id.py` — `CallerIdState`. Holds the caller/callee identity
   + exposure policy and renders the caller-ID system message.
   `Session.call_identity` / `caller_id_exposure` delegate here;

@@ -35,8 +35,11 @@ from easycat.audio.format import AudioFormat
 from easycat.audio.noise_reduction import _CATALOG as NOISE_REDUCERS
 from easycat.audio.noise_reduction import NoiseReducerConfig
 from easycat.errors import EASYCAT_E202, EasyCatError, EasyConfigError
-from easycat.providers import default_echo_cancellation_enabled, is_active_provider
-from easycat.session._types import CallerIdExposure, _validate_caller_id_exposure
+from easycat.providers import (
+    default_echo_cancellation_enabled,
+    is_active_provider,
+    reports_call_answered,
+)
 from easycat.session.actions import SessionActionExecutor, SessionActions
 from easycat.session.debug import DebugConfig
 from easycat.session.turn_manager import TurnMode, TurnTakingConfig
@@ -106,8 +109,6 @@ class Description:
     session_actions: SessionActions | None = None
     action_executors: Sequence[SessionActionExecutor] = ()
     telephony: TelephonyConfig | None = None
-    dnc_list: Any = None
-    caller_id_exposure: CallerIdExposure = "tools_only"
     debug: DebugConfig | Literal["off", "light", "full"] = "light"
     record_to: str | Path | None = None
     warmup: bool = True
@@ -163,9 +164,9 @@ class Resolved:
     session_actions: SessionActions | None
     action_executors: tuple[SessionActionExecutor, ...]
     greeting: str | None
+    #: Greet when the session starts. A phone greets when the call is answered.
+    greet_on_start: bool
     telephony: TelephonyConfig | None
-    dnc_list: Any
-    caller_id_exposure: CallerIdExposure
     debug: DebugConfig
     #: Whether the session shows up in the developer debugger.
     show_in_debugger: bool
@@ -224,9 +225,8 @@ def resolve(
         session_actions=bot.session_actions,
         action_executors=tuple(bot.action_executors),
         greeting=bot.greeting,
+        greet_on_start=_greet_on_start(bot.telephony, where),
         telephony=_telephony(bot.telephony),
-        dnc_list=bot.dnc_list,
-        caller_id_exposure=_caller_id_exposure(bot.caller_id_exposure),
         debug=_debug(bot.debug, env),
         show_in_debugger=_show_in_debugger(env),
         record_to=bot.record_to,
@@ -493,11 +493,10 @@ def _telephony(given: Any) -> TelephonyConfig | None:
     return telephony
 
 
-def _caller_id_exposure(given: Any) -> CallerIdExposure:
-    try:
-        return _validate_caller_id_exposure(given)
-    except ValueError as error:
-        raise EasyConfigError(str(error)) from error
+def _greet_on_start(telephony: Any, where: Any) -> bool:
+    """Greet at once, except on a phone, where nobody listens until the call is answered."""
+    dials_out = isinstance(telephony, TelephonyConfig) and telephony.enable_outbound_call_manager
+    return not reports_call_answered(where) and not dials_out
 
 
 def _debug(given: Any, env: Mapping[str, str]) -> DebugConfig:

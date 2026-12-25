@@ -18,7 +18,7 @@ class CallIdentity:
     inbound calls and from :meth:`OutboundCallManager.place_call` for
     outbound calls.  Exposed to the agent and to tools via
     :attr:`Session.call_identity`; visibility to tools and the agent
-    prompt is controlled by :attr:`EasyConfig.caller_id_exposure`.
+    prompt is controlled by ``TelephonyConfig(caller_id_exposure=...)``.
 
     ``caller_number`` is the far-end (the human), ``called_number`` is
     the near-end (the bot's DID).  ``display_name`` is the optional

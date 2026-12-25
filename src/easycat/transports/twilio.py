@@ -104,6 +104,7 @@ _MAX_DTMF_ECHO_SUPPRESS_TAIL_MS = 5000
 class TwilioTransportConfig:
     """Configuration for :class:`TwilioTransport`."""
 
+    reports_call_answered: ClassVar[bool] = True
     preferred_tts_output_format: ClassVar[AudioFormat] = TWILIO_PREFERRED_TTS_OUTPUT_FORMAT
 
     host: str = "127.0.0.1"

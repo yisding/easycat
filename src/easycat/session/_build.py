@@ -57,6 +57,7 @@ from easycat.session.turn_manager import TurnTakingConfig
 from easycat.smart_turn import create_smart_turn
 from easycat.stt.factory import create_stt
 from easycat.telephony.call_identity import CallIdentity
+from easycat.telephony.config import TelephonyConfig
 from easycat.transports.local import LocalTransportConfig
 from easycat.transports.telnyx import TelnyxTransportConfig
 from easycat.transports.twilio import TwilioTransportConfig
@@ -111,6 +112,7 @@ def build(
         if journal is not None:
             _record_versions(journal, session_id, providers, agent)
         helpers = _telephony_helpers(bot, bus)
+        phone = bot.telephony or TelephonyConfig()
         session = Session(
             SessionParts(
                 stt=providers.stt,
@@ -143,9 +145,10 @@ def build(
                 session_actions=bot.session_actions,
                 action_executors=(*bot.action_executors, *_phone_action_executors(bot)),
                 mcp_servers=bot.mcp_servers,
-                caller_id_exposure=bot.caller_id_exposure,
+                caller_id_exposure=phone.caller_id_exposure,
                 greeting=bot.greeting,
-                dnc_list=bot.dnc_list,
+                greet_on_start=bot.greet_on_start,
+                dnc_list=phone.dnc_list,
                 runtime_mode="text_session" if is_text else "chained_pipeline",
             )
         )
@@ -406,7 +409,7 @@ def _telephony_helpers(bot: Resolved, bus: EventBus) -> TelephonyHelpers | None:
         return None
     from easycat.telephony.wiring import create_telephony_helpers
 
-    return create_telephony_helpers(bus, bot.telephony, dnc_list=bot.dnc_list)
+    return create_telephony_helpers(bus, bot.telephony)
 
 
 def _phone_action_executors(bot: Resolved) -> Sequence[Any]:

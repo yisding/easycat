@@ -578,6 +578,14 @@ async def close_if_supported(provider: Any) -> None:
         await result
 
 
+def reports_call_answered(transport_or_config: Any) -> bool:
+    """Return whether a transport emits ``CallAnswered`` when the call is answered.
+
+    A phone does, so its bot greets then. A bot anywhere else greets when it starts.
+    """
+    return bool(getattr(transport_or_config, "reports_call_answered", False))
+
+
 def default_echo_cancellation_enabled(provider_or_config: Any) -> bool:
     """Return a transport's default echo-cancellation preference."""
     return bool(getattr(provider_or_config, "default_echo_cancellation_enabled", False))

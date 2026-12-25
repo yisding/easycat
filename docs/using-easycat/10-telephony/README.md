@@ -162,10 +162,9 @@ VoiceApp(config_factory=config_for).run(
 )
 ```
 
-**Speak first.** A caller who hears nothing says "hello?" and then hangs up. `greeting=` is spoken once
-when the call is answered. It exists for phone calls: a browser or a microphone never reports an
-answered call, so there it stays silent. Callers can talk over it, and many will, so put nothing in it
-that they must hear.
+**Speak first.** A caller who hears nothing says "hello?" and then hangs up. `greeting=` is spoken once,
+when the call is answered. On a microphone or in a browser it is spoken when the session starts.
+Callers can talk over it, and many will, so put nothing in it that they must hear.
 
 The server takes 64 calls by default (`max_sessions`). An extra call is refused only when its audio
 connects. By then Twilio has already picked up, so the caller hears the line drop. For a proper busy signal,

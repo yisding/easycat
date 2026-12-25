@@ -1199,6 +1199,7 @@ class Session:
                 "pipeline_heartbeat",
                 self._emit_heartbeats(),
             )
+            self._greeting.on_session_started()
         except BaseException as startup_error:
             # Startup cancellation must roll back the same resources as an
             # ordinary failure. Callers such as SessionManager may release

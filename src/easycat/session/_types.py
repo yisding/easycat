@@ -193,15 +193,12 @@ class SessionParts:
     # attempts to numbers already on the list.
     dnc_list: DNCStore | None = None
 
-    # Greeting synthesized automatically on the first
-    # :class:`~easycat.events.CallAnswered` so the bot speaks first —
-    # the canonical pattern for outbound calls and a common ask for
-    # inbound.  With ``None`` (default) the agent speaks only after the
-    # first user utterance.  The greeting text
-    # flows through the configured TTS provider; callers that want
-    # per-call templating (e.g. ``"Hi {caller_name}"``) can pass an
-    # f-string formatted against ``session.call_identity``.
+    # What the bot says first, once. With ``None`` it speaks only after the
+    # caller has. ``greet_on_start`` speaks it when the session starts and a
+    # client is connected; without it, on the first
+    # :class:`~easycat.events.CallAnswered`, which is what a phone needs.
     greeting: str | None = None
+    greet_on_start: bool = False
 
     # Telephony caller / callee identity and exposure policy.
     #

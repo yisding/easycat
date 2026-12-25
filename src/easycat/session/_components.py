@@ -274,6 +274,8 @@ def build_components(session: Session, cfg: SessionParts) -> SessionComponents:
     # (``session.synthesize_bypass = AsyncMock()``) stay observable.
     greeting = GreetingController(
         greeting=cfg.greeting,
+        greet_on_start=cfg.greet_on_start,
+        wait_for_listener=getattr(cfg.transport, "wait_for_client", None),
         synthesize=lambda text: session.synthesize_bypass(text),
         await_playout=lambda: audio_router.await_playout(None, still_wanted=lambda: True),
         runtime_scope=session._runtime_scope,

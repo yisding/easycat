@@ -78,6 +78,9 @@ class TelephonyProtocolMixin:
     # has no reliable local reference signal for software AEC. Declared
     # explicitly so the choice is intentional, not a getattr fallback.
     default_echo_cancellation_enabled = False
+    # The start of the media stream is when the caller can hear the bot, and it is
+    # reported as ``CallAnswered``. The greeting waits for that.
+    reports_call_answered = True
     # Captured audio is inbound-only: carriers' outbound-track frames are
     # dropped at ingest before they reach STT, so transcripts derived from a
     # telephony transport are safely the far end's speech. Session wiring

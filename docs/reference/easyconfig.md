@@ -189,7 +189,8 @@ Every keyword `EasyConfig(...)` accepts as a real (stored) field:
   side effects (end call, transfer, …).
 - `action_executors` — extra `SessionActionExecutor` implementations for
   custom session actions.
-- `greeting` — text spoken once when the call is answered.
+- `greeting` — what the bot says first, once: when the session starts, or on a phone
+  when the call is answered.
 - `dnc_list` — do-not-call store checked before placing outbound calls.
 - `caller_id_exposure` — how the callee identity reaches the agent:
   `"off"`, `"system_message"`, or `"tools_only"` (default).

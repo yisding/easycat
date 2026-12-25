@@ -272,7 +272,7 @@ class DNCStore(Protocol):
 
     The outbound pre-dial check and the ``add_to_dnc`` / ``remove_from_dnc``
     agent actions depend only on these three methods, so any object that
-    implements them can be passed as ``EasyConfig(dnc_list=...)``.  Both the
+    implements them can be passed as ``TelephonyConfig(dnc_list=...)``.  Both the
     in-memory :class:`DNCList` and the durable :class:`SQLiteDNCList` satisfy
     it; apps needing a shared/clustered backend (Redis, Postgres, a DNC
     vendor API) can implement their own.
