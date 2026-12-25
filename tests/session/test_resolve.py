@@ -577,3 +577,11 @@ def test_the_wired_summary_names_every_part() -> None:
         "noise-reduction=off, echo-cancel=on"
     )
     assert "stt=NoopSTT" in wired_summary(resolve(_bot(stt=NoopSTT()), BROWSER, KEYS))
+
+
+def test_the_wired_summary_says_off_for_parts_that_do_nothing() -> None:
+    bot = _bot(noise_reduction=PassthroughNoiseReducer(), echo_cancellation=PassthroughAEC())
+
+    summary = wired_summary(resolve(bot, MIC, KEYS))
+
+    assert summary.endswith("noise-reduction=off, echo-cancel=off")

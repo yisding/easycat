@@ -9,6 +9,7 @@ from unittest.mock import Mock
 import pytest
 
 from easycat import EasyConfig, create_session, create_text_session
+from easycat.audio.noise_reduction import PassthroughNoiseReducer
 from easycat.config import TextSessionConfig
 from easycat.journal.artifacts import InMemoryArtifactStore
 from easycat.session import _build
@@ -381,6 +382,16 @@ def test_the_providers_the_caller_built_reach_the_session() -> None:
     assert all(part is given for part, given in zip(built, providers.values(), strict=True))
     assert session.transport is bot.where
     assert session._enable_noise_reduction is True
+
+
+def test_a_reducer_that_passes_audio_through_is_no_noise_reduction(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Whoever injects one asked for no noise reduction, so nothing warns that it is missing."""
+    session = _build.build(_injected(noise_reduction=PassthroughNoiseReducer()))
+
+    assert session._enable_noise_reduction is False
+    assert "passthrough" not in caplog.text
 
 
 def test_build_uses_the_connection_it_is_given(monkeypatch: pytest.MonkeyPatch) -> None:

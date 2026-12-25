@@ -43,6 +43,7 @@ from easycat.journal.sqlite import SqliteJournal
 from easycat.providers import (
     Transport,
     bind_identity_sink_if_supported,
+    is_active_provider,
     is_passthrough_provider,
     provider_version_info,
 )
@@ -134,7 +135,7 @@ def build(
                 telephony_helpers=tuple(helpers.helpers) if helpers else (),
                 audio_gate=_audio_gate(helpers),
                 enable_vad=providers.vad is not None,
-                enable_noise_reduction=providers.noise_reducer is not None,
+                enable_noise_reduction=is_active_provider(bot.noise_reduction),
                 auto_turn_from_stt_final=bot.stt_ends_turns,
                 strip_markdown=bot.strip_markdown,
                 output_processors=bot.output_processors,

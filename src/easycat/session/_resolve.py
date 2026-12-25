@@ -35,7 +35,7 @@ from easycat.audio.format import AudioFormat
 from easycat.audio.noise_reduction import _CATALOG as NOISE_REDUCERS
 from easycat.audio.noise_reduction import NoiseReducerConfig
 from easycat.errors import EASYCAT_E202, EasyCatError, EasyConfigError
-from easycat.providers import default_echo_cancellation_enabled
+from easycat.providers import default_echo_cancellation_enabled, is_active_provider
 from easycat.session._types import CallerIdExposure, _validate_caller_id_exposure
 from easycat.session.actions import SessionActionExecutor, SessionActions
 from easycat.session.debug import DebugConfig
@@ -698,12 +698,14 @@ _TRANSPORT_LABELS: dict[type, str] = {
 def wired_summary(bot: Resolved) -> str:
     """Say in one line which parts a session is made of."""
     echo = bot.echo_cancellation
-    cancels_echo = echo.enabled if isinstance(echo, EchoCancellationConfig) else True
+    cancels_echo = (
+        echo.enabled if isinstance(echo, EchoCancellationConfig) else is_active_provider(echo)
+    )
     transport = _TRANSPORT_LABELS.get(type(bot.where), type(bot.where).__name__)
     return (
         f"easycat: wired stt={_provider_label(STT_PROVIDERS, bot.stt)}, "
         f"tts={_provider_label(TTS_PROVIDERS, bot.tts)}, transport={transport}, "
-        f"noise-reduction={'on' if bot.noise_reduction is not None else 'off'}, "
+        f"noise-reduction={'on' if is_active_provider(bot.noise_reduction) else 'off'}, "
         f"echo-cancel={'on' if cancels_echo else 'off'}"
     )
 
