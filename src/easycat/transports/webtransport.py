@@ -513,14 +513,6 @@ class WebTransportServer:
             raise cleanup_errors[0]
         await self._release_standalone_task_scopes()
 
-    async def serve_forever(self) -> None:
-        """Convenience: start the server and block until cancelled."""
-        await self.start()
-        try:
-            await asyncio.Event().wait()
-        finally:
-            await self.stop()
-
 
 # ── Single-client convenience wrapper ─────────────────────────────
 

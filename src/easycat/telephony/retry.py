@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import math
 import random
-import time
 from dataclasses import dataclass, field
 from enum import Enum
 
@@ -24,7 +23,6 @@ class RetryState:
 
     number: str
     attempts: int = 0
-    last_attempt_time: float = 0.0
     last_reason: str = ""
     exhausted: bool = False
 
@@ -87,7 +85,6 @@ class RetryStrategy:
         """
         state = self.get_state(number)
         state.attempts += 1
-        state.last_attempt_time = time.monotonic()
         state.last_reason = reason
 
         # No retry for certain reasons.
