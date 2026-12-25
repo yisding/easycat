@@ -323,7 +323,7 @@ class TelnyxSessionActionConfig:
 class TelnyxSessionActionExecutor(SessionActionExecutor):
     """Carry out the agent's actions on a Telnyx call, with Call Control commands.
 
-    Its HTTP client is made on first use. :meth:`close` releases it.
+    Without ``client`` in the config, it makes one on first use, and :meth:`close` closes it.
     """
 
     def __init__(self, config: TelnyxSessionActionConfig) -> None:
@@ -438,10 +438,9 @@ class TelnyxSessionActionExecutor(SessionActionExecutor):
         return self._client
 
     async def close(self) -> None:
-        """Release the underlying HTTP session, if one was created."""
-        client = self._client
-        self._client = None
-        if client is not None and hasattr(client, "close"):
+        """Close the client that this executor made. The one in the config belongs to the app."""
+        if self._client is not self._config.client:
+            client, self._client = self._client, None
             await client.close()
 
 

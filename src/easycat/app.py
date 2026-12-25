@@ -121,7 +121,8 @@ class VoiceApp:
     #: or ``ctx.deps.end_call()`` with PydanticAI. Pass the class ``SessionActions`` itself,
     #: and each call gets its own.
     session_actions: SessionActions | Callable[[], SessionActions] | None = None
-    #: Carry out actions that you defined yourself.
+    #: Carry out actions that you defined yourself. All callers of a server use the same
+    #: objects, so make one that keeps the state of a call in ``per_session``.
     action_executors: Sequence[SessionActionExecutor] = ()
     telephony: TelephonyConfig | None = None
 
