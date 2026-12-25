@@ -24,6 +24,8 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import Any
 
+from easycat._internal.numeric import is_finite_number
+from easycat.journal.record_fields import record_name
 from easycat.journal.records import (
     AGENT_DELTA_RECORD_NAME,
     AGENT_FINAL_RECORD_NAME,
@@ -122,6 +124,16 @@ def record_wall_ns(record: Mapping[str, Any]) -> int | None:
             return wall
     wall = record.get("wall_ns")
     return wall if isinstance(wall, int) else None
+
+
+def reply_audio_ns(record: Mapping[str, Any]) -> int:
+    """Return how long the bot's audio in a ``tts_audio`` record takes to play, else 0."""
+    data = record.get("data")
+    duration_ms = data.get("duration_ms") if isinstance(data, dict) else None
+    if record_name(record) != "tts_audio" or not isinstance(duration_ms, int | float):
+        return 0
+    duration_ns = duration_ms * 1_000_000
+    return max(0, int(duration_ns)) if is_finite_number(duration_ns) else 0
 
 
 def record_mono_ns(record: Mapping[str, Any]) -> int | None:
@@ -603,6 +615,7 @@ __all__ = [
     "extract_turn_transcripts",
     "record_mono_ns",
     "record_wall_ns",
+    "reply_audio_ns",
     "safe_turn_id",
     "summarise_turns",
     "turn_milestones",

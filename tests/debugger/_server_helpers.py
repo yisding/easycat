@@ -3,10 +3,12 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import pathlib
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Mapping
+from typing import Any
 
 from easycat.audio.format import PCM16_MONO_16K, AudioChunk
 from easycat.audio.noise_reduction import PassthroughNoiseReducer
+from easycat.debugger._sources import DebuggerSource
 from easycat.events import (
     BotStoppedSpeaking,
     Event,
@@ -148,8 +150,78 @@ async def _build_voice_bundle(tmp_path: pathlib.Path) -> pathlib.Path:
     return bundle_path
 
 
+def recording(records: list[dict[str, Any]], artifacts: Mapping[str, bytes]) -> DebuggerSource:
+    """Return a source with exactly these records and artifacts."""
+    return DebuggerSource(
+        label="recording",
+        _records_fn=lambda: records,
+        _artifact_fn=artifacts.get,
+        _manifest_fn=dict,
+    )
+
+
+def audio_record(sequence: int, name: str, ref: str, **data: Any) -> dict[str, Any]:
+    """Return a record of turn ``t1`` with audio, which is 16 kHz mono PCM16 unless *data* differs.
+
+    A stage records what it got when it starts, and what it returned when it completes.
+    """
+    return {
+        "sequence": sequence,
+        "name": name,
+        "turn_id": "t1",
+        "input_ref" if name == "stage_start" else "output_ref": ref,
+        "data": {"sample_rate": 16_000, "channels": 1, "sample_width": 2, **data},
+    }
+
+
+def answered_turn(source: DebuggerSource) -> str:
+    """Return the id of the first turn in which the bot spoke."""
+    return next(r["turn_id"] for r in source.records() if r["name"] == "tts_frame")
+
+
+@contextlib.asynccontextmanager
+async def debugger_client(source: DebuggerSource) -> AsyncIterator[Any]:
+    """Serve *source* and yield an HTTP client for it."""
+    from aiohttp.test_utils import TestClient, TestServer
+
+    from easycat.debugger.server import _make_app
+
+    async with TestClient(TestServer(_make_app(source))) as client:
+        yield client
+
+
 _SAFE_HEADERS = {
     "Host": "localhost:8765",
     "Origin": "http://localhost:8765",
     "Content-Type": "application/json",
 }
+
+
+def flat_journal_bundle(tmp_path, rows, blobs):
+    """Write ``rows`` into a crash-dump SQLite journal and load it flat."""
+    import hashlib
+    import json
+    import sqlite3
+
+    from easycat.bundles.bundle import RunBundle
+    from easycat.journal.codec import _SQLITE_SCHEMA
+
+    artifacts = tmp_path / "artifacts"
+    refs = {}
+    for key, blob in blobs.items():
+        digest = hashlib.sha256(blob).hexdigest()
+        (artifacts / digest[:2]).mkdir(parents=True, exist_ok=True)
+        (artifacts / digest[:2] / f"{digest}.bin").write_bytes(blob)
+        refs[key] = digest
+    db = tmp_path / "journal.sqlite"
+    conn = sqlite3.connect(db)
+    conn.executescript(_SQLITE_SCHEMA)
+    for seq, name, mono_ns, data, output_key in rows:
+        conn.execute(
+            "INSERT INTO journal (sequence, session_id, kind, name, wall_ns, mono_ns, turn_id, "
+            "data, output_ref) VALUES (?,'s','event',?,?,?,'t1',?,?)",
+            (seq, name, mono_ns, mono_ns, json.dumps(data), refs.get(output_key)),
+        )
+    conn.commit()
+    conn.close()
+    return RunBundle.from_partial_journal(db, artifacts)

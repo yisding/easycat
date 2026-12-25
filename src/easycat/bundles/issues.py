@@ -28,16 +28,10 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
-from easycat.bundles.audio_health import (
-    AudioSampleCache,
-    collect_caller_silence,
-    collect_clipping,
-    detect_dead_air,
-    reply_audio_ns,
-)
 from easycat.bundles.turn_timeline import (
     drain_ack_indices,
     record_wall_ns,
+    reply_audio_ns,
     safe_turn_id,
     turn_waterfall,
 )
@@ -85,12 +79,10 @@ class IssueThresholds:
     # samples that counts as audible clipping; ``silence_rms`` is the caller-input
     # RMS below which capture is "near silent" (a dead/muted mic); ``dead_air_ms``
     # is the intra-turn gap with no bot output or caller input that counts as
-    # dead air; ``audio_stride`` stride-subsamples decoded PCM so a large bundle
-    # stays fast.
+    # dead air.
     clip_consecutive: int = 16
     silence_rms: float = 200.0
     dead_air_ms: float = 3_000.0
-    audio_stride: int = 4
     tool_failure_names: frozenset[str] = field(
         default_factory=lambda: frozenset({"tool_call_failed", "tool_error", "tool_call_error"})
     )
@@ -525,22 +517,20 @@ def _audio_health_cards(
     thresholds: IssueThresholds,
     artifact_resolver: Callable[[str], bytes | None],
 ) -> list[dict[str, Any]]:
-    """Decode stored PCM artifacts and flag clipping/silence/dead-air defects.
+    """Report recorded audio that is distorted or silent, and long gaps in a turn."""
+    # It needs NumPy, and every easycat command imports this module.
+    from easycat.bundles.audio_health import (
+        RecordedAudio,
+        find_clipping,
+        find_dead_air,
+        find_silent_callers,
+    )
 
-    Only runs when ``build_issues`` is given an ``artifact_resolver`` (None
-    keeps the WP4 record-only contract).  Bot output (``tts_frame``) and caller
-    input (``stt`` ``stage_start``) are decoded stdlib-only and bounded by
-    ``audio_stride`` plus a per-blob byte cap.
-    """
     issues: list[dict[str, Any]] = []
-    sample_cache = AudioSampleCache(artifact_resolver, stride=thresholds.audio_stride)
+    audio = RecordedAudio(artifact_resolver)
 
-    for side, turn_id, sequence in collect_clipping(
-        records,
-        artifact_resolver,
-        stride=thresholds.audio_stride,
-        clip_consecutive=thresholds.clip_consecutive,
-        sample_cache=sample_cache,
+    for side, turn_id, sequence in find_clipping(
+        records, audio, clip_consecutive=thresholds.clip_consecutive
     ):
         who = "bot output" if side == "bot" else "caller input"
         issues.append(
@@ -560,13 +550,8 @@ def _audio_health_cards(
             )
         )
 
-    for turn_id, peak_rms in collect_caller_silence(
-        records,
-        artifact_resolver,
-        stride=thresholds.audio_stride,
-        silence_rms=thresholds.silence_rms,
-        sample_cache=sample_cache,
-    ).items():
+    silent_callers = find_silent_callers(records, audio, silence_rms=thresholds.silence_rms)
+    for turn_id, peak_rms in silent_callers.items():
         issues.append(
             _issue(
                 code="near_silent_capture",
@@ -585,7 +570,7 @@ def _audio_health_cards(
             )
         )
 
-    for turn_id, gap_ms in detect_dead_air(records, dead_air_ms=thresholds.dead_air_ms).items():
+    for turn_id, gap_ms in find_dead_air(records, dead_air_ms=thresholds.dead_air_ms).items():
         issues.append(
             _issue(
                 code="dead_air",

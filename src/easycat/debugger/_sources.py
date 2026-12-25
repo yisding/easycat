@@ -1,11 +1,4 @@
-"""Source adaptation for the debugger UI.
-
-Pure, aiohttp-free adapters split out of :mod:`easycat.debugger.server`
-(QS3): the :class:`DebuggerSource` façade over a bundle-on-disk, an in-memory
-:class:`RunBundle`, or a live ``Session``, plus the artifact-ref / turn-id
-validators and the replay-kwargs normaliser the routes lean on.
-
-"""
+"""What the debugger shows: a recording on disk or in memory, or a live session."""
 
 from __future__ import annotations
 
@@ -18,8 +11,8 @@ from typing import Any
 
 from easycat.bundles.audio_health import AUDIO_ANALYSIS_BYTE_CAP
 from easycat.bundles.bundle import RunBundle
+from easycat.bundles.replay import ReplayFrame
 from easycat.bundles.serialize import record_to_dict, safe_config_snapshot_from_session
-from easycat.debugger._audio import _serialize_frame
 
 _SHA256_REF = re.compile(r"^[a-f0-9]{64}$")
 _TURN_ID_OK = re.compile(r"^[A-Za-z0-9_\-]{1,128}$")
@@ -209,6 +202,27 @@ def _validated_replay_kwargs(payload: dict[str, Any]) -> dict[str, Any]:
             raise ValueError(f"unknown stage(s) in stage_filter: {sorted(unknown)}")
         out["stages"] = value
     return out
+
+
+def _serialize_frame(frame: ReplayFrame) -> dict[str, Any]:
+    """Return a replay frame as JSON.
+
+    It has the size of the audio and not the audio itself. The page loads that from
+    ``/api/artifact/{ref}`` when it needs it.
+    """
+    return {
+        "sequence": frame.sequence,
+        "stage": frame.stage,
+        "kind": frame.kind,
+        "name": frame.name,
+        "turn_id": frame.turn_id,
+        "data": frame.data,
+        "input_ref": frame.input_ref,
+        "output_ref": frame.output_ref,
+        "input_blob_size": len(frame.input_blob or b""),
+        "output_blob_size": len(frame.output_blob or b""),
+        "error": frame.error,
+    }
 
 
 def _run_bundle_source(

@@ -37,7 +37,6 @@ from pathlib import Path
 from typing import Any
 
 from easycat.bundles.bundle import RunBundle
-from easycat.debugger._aec_routes import AecRoutes
 from easycat.debugger._audio_routes import AudioRoutes
 from easycat.debugger._bundle_routes import BundleRoutes
 from easycat.debugger._core_routes import CoreRoutes
@@ -86,7 +85,6 @@ def _make_app(
     groups: list[RouteGroup] = [
         CoreRoutes(source, web=web),
         AudioRoutes(source, web=web),
-        AecRoutes(source, web=web),
         BundleRoutes(source, web=web),
         live_feed,
     ]

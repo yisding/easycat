@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from easycat.bundles.turn_timeline import _delta_ms, extract_turn_transcripts
+import pytest
+
+from easycat.bundles.turn_timeline import _delta_ms, extract_turn_transcripts, record_mono_ns
 
 
 def _delta_record(seq: int, data: dict) -> dict:
@@ -64,3 +66,20 @@ def test_delta_ms_reports_a_backward_wall_step_as_unmeasurable():
 def test_delta_ms_passes_through_missing_endpoints():
     assert _delta_ms(None, 5) is None
     assert _delta_ms(5, None) is None
+
+
+@pytest.mark.parametrize(
+    ("record", "expected"),
+    [
+        ({"timing": {"mono_ns": 7}}, 7),
+        ({"mono_ns": 9}, 9),
+        ({"timing": {"mono_ns": 7}, "mono_ns": 9}, 7),
+        ({"timing": {"mono_ns": True}, "mono_ns": 9}, 9),
+        ({"mono_ns": True}, None),
+        ({"mono_ns": "5"}, None),
+        ({"timing": "bad"}, None),
+        ({}, None),
+    ],
+)
+def test_record_mono_ns_reads_bundle_and_crash_journal_records(record, expected):
+    assert record_mono_ns(record) == expected
