@@ -1,9 +1,4 @@
-"""Shared output helpers: Rich console, human/JSON modes, exit codes.
-
-All CLI commands route their output through this module so the
-human/JSON contract stays consistent and exit codes are documented in
-exactly one place (:data:`EXIT_CODES`).
-"""
+"""How the commands print: words for people, or JSON for scripts."""
 
 from __future__ import annotations
 
@@ -12,35 +7,14 @@ import sys
 from collections.abc import Mapping
 from typing import Any
 
-from rich.console import Console
 from rich.markup import escape
 
-from easycat._internal.console import color_enabled, feedback_console
+from easycat._internal.console import feedback_console, make_console
 
 SCHEMA_VERSION = 1
 
-
-# Map of exit code → (short-name, description).  ``easycat explain
-# exit-codes`` renders this directly.
-EXIT_CODES: dict[int, tuple[str, str]] = {
-    0: ("ok", "Success"),
-    1: ("runtime_error", "Runtime error"),
-    2: ("bad_usage", "Bad usage (unknown flag, missing argument)"),
-    3: ("missing_credentials", "Missing credentials"),
-    4: ("missing_extra", "Missing optional extra, or bad --config JSON"),
-    5: ("bundle_corrupt", "Bundle or journal missing, corrupt, or in another format version"),
-    6: ("promote_failed", "A promoted turn did not load back"),
-    101: ("target_exists", "Target directory exists (init without --force)"),
-    130: ("sigint_hard_exit", "SIGINT hard exit (second Ctrl-C)"),
-}
-
-
-# Primary output console (stdout; what scripts capture).
-_stdout_color_enabled = color_enabled()
-stdout_console = Console(force_terminal=_stdout_color_enabled, no_color=not _stdout_color_enabled)
-
-# Diagnostic/log console (stderr; never captured for JSON output).
-# Shared with runtime feedback so ``NO_COLOR``/``CI`` are honored uniformly.
+# Results go to stdout, which scripts capture. Everything else goes to stderr.
+stdout_console = make_console()
 stderr_console = feedback_console
 
 
@@ -100,7 +74,6 @@ def emit_command_error(
     *,
     json_output: bool,
     exit_code: int = 2,
-    human_console: Console = stderr_console,
     **extra: Any,
 ) -> None:
     """Emit a command-specific error in human or JSON mode.
@@ -114,4 +87,4 @@ def emit_command_error(
             json_envelope(command, status="error", message=message, exit_code=exit_code, **extra)
         )
         return
-    human_console.print(f"  [red]✗[/] {escape(message)}", soft_wrap=True)
+    stderr_console.print(f"  [red]✗[/] {escape(message)}", soft_wrap=True)

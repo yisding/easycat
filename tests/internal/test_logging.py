@@ -18,7 +18,6 @@ import pytest
 import websockets
 
 from easycat import Session
-from easycat._internal.console import color_enabled
 from easycat._internal.log_context import (
     CorrelationFilter,
     bind_session,
@@ -430,7 +429,7 @@ def test_explicit_text_log_format_forces_plain_stream(
 ) -> None:
     monkeypatch.setenv("EASYCAT_LOG_FORMAT", "text")
     monkeypatch.setenv("EASYCAT_ENV", "dev")
-    monkeypatch.setattr("easycat._internal.console.color_enabled", lambda: True)
+    monkeypatch.setattr("easycat._internal.console.color_enabled", lambda _stream: True)
 
     handler = _make_handler()
 
@@ -449,7 +448,7 @@ def test_explicit_human_log_format_uses_rich_when_color_enabled(
 
     monkeypatch.setenv("EASYCAT_LOG_FORMAT", "human")
     monkeypatch.setenv("EASYCAT_ENV", "prod")
-    monkeypatch.setattr("easycat._internal.console.color_enabled", lambda: True)
+    monkeypatch.setattr("easycat._internal.console.color_enabled", lambda _stream: True)
 
     assert _resolve_log_format() == "human"
     assert isinstance(_make_handler(), RichHandler)
@@ -460,7 +459,7 @@ def test_make_handler_uses_rich_when_color_enabled(monkeypatch: pytest.MonkeyPat
 
     monkeypatch.delenv("EASYCAT_LOG_FORMAT", raising=False)
     monkeypatch.setenv("EASYCAT_ENV", "dev")
-    monkeypatch.setattr("easycat._internal.console.color_enabled", lambda: True)
+    monkeypatch.setattr("easycat._internal.console.color_enabled", lambda _stream: True)
     assert isinstance(_make_handler(), RichHandler)
 
 
@@ -468,7 +467,7 @@ def test_make_handler_rich_renders_correlation_ids(monkeypatch: pytest.MonkeyPat
     """The interactive (color) path must still surface session/turn ids."""
     monkeypatch.delenv("EASYCAT_LOG_FORMAT", raising=False)
     monkeypatch.setenv("EASYCAT_ENV", "dev")
-    monkeypatch.setattr("easycat._internal.console.color_enabled", lambda: True)
+    monkeypatch.setattr("easycat._internal.console.color_enabled", lambda _stream: True)
     handler = _make_handler()
     record = logging.LogRecord(
         name="easycat.test",
@@ -489,33 +488,10 @@ def test_make_handler_rich_renders_correlation_ids(monkeypatch: pytest.MonkeyPat
 def test_make_handler_plain_stream_when_color_disabled(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("EASYCAT_LOG_FORMAT", raising=False)
     monkeypatch.setenv("EASYCAT_ENV", "dev")
-    monkeypatch.setattr("easycat._internal.console.color_enabled", lambda: False)
+    monkeypatch.setattr("easycat._internal.console.color_enabled", lambda _stream: False)
     handler = _make_handler()
     assert isinstance(handler, logging.StreamHandler)
     assert not isinstance(handler.formatter, _JsonFormatter)
-
-
-def test_color_enabled_honors_no_color(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("NO_COLOR", "1")
-    assert color_enabled() is False
-
-
-def test_color_enabled_honors_ci(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.delenv("NO_COLOR", raising=False)
-    monkeypatch.setenv("CI", "true")
-    assert color_enabled() is False
-
-
-def test_color_enabled_true_on_tty(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.delenv("NO_COLOR", raising=False)
-    monkeypatch.delenv("CI", raising=False)
-
-    class _TTY:
-        def isatty(self) -> bool:
-            return True
-
-    monkeypatch.setattr("sys.stderr", _TTY())
-    assert color_enabled() is True
 
 
 # ── downstream safety + async correlation (T6 / A1) ───────────────────

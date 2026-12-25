@@ -44,14 +44,10 @@ def test_error_helper_renders_message_and_fix_text_literally(monkeypatch) -> Non
     assert "easycat explain E202" in text
 
 
-def test_emit_command_error_renders_message_text_literally() -> None:
+def test_emit_command_error_renders_message_text_literally(monkeypatch) -> None:
     stream, console = _plain_console()
+    monkeypatch.setattr(output_module, "stderr_console", console)
 
-    output_module.emit_command_error(
-        "init",
-        "Unknown template: demo[red]",
-        json_output=False,
-        human_console=console,
-    )
+    output_module.emit_command_error("init", "Unknown template: demo[red]", json_output=False)
 
     assert "Unknown template: demo[red]" in stream.getvalue()
