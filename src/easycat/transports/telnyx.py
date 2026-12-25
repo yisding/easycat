@@ -359,8 +359,13 @@ class _TelnyxProtocolMixin(TelephonyProtocolMixin):
 
         tail = self._coalescer.flush()
         frames = [] if tail is None else [self._media_frame(tail)]
-        await self._send_mark_or_raise(*frames, {"event": "mark", "mark": {"name": name}})
+        # Telnyx can acknowledge the mark before the send returns.
         self._pending_marks[name] = None
+        try:
+            await self._send_mark_or_raise(*frames, {"event": "mark", "mark": {"name": name}})
+        except BaseException:
+            self._pending_marks.pop(name, None)
+            raise
         return name
 
     async def clear_audio(self) -> None:
@@ -436,7 +441,10 @@ class _TelnyxProtocolMixin(TelephonyProtocolMixin):
         if not isinstance(mark_name, str) or not mark_name:
             logger.debug("Ignoring Telnyx mark with invalid name")
             return
-        self._pending_marks.pop(mark_name, None)
+        if mark_name not in self._pending_marks:
+            logger.debug("Ignoring Telnyx mark that is not outstanding: %s", mark_name)
+            return
+        del self._pending_marks[mark_name]
         logger.debug("Telnyx mark acknowledged: %s", mark_name)
         await self._emit_mark_ack(mark_name)
 

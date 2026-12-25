@@ -394,6 +394,33 @@ async def test_mark_ack_and_expire_on_clear() -> None:
 
 
 @pytest.mark.asyncio
+async def test_a_mark_is_acknowledged_once() -> None:
+    """Telnyx may answer before the send returns, or after a clear has retired the mark."""
+    bus, collected = make_telnyx_bus()
+    transport = TelnyxTransport(TelnyxTransportConfig(), event_bus=bus)
+
+    class _QuickTelnyx(_DummyTelnyxWebSocket):
+        async def send(self, message: str) -> None:
+            await super().send(message)
+            if json.loads(message)["event"] == "mark":
+                await transport._handle_message(message)
+
+    transport._ws = _QuickTelnyx()
+    await transport._handle_message(_start_msg())
+
+    await transport.send_mark("quick")
+    await transport.clear_audio()
+    transport._ws = _DummyTelnyxWebSocket()
+    await transport.send_mark("late")
+    await transport.clear_audio()
+    await transport._handle_message(json.dumps({"event": "mark", "mark": {"name": "late"}}))
+    await drain(transport)
+
+    acks = [(event.mark_name, event.retired) for event in collected[PlaybackMarkAck]]
+    assert acks == [("quick", False), ("late", True)]
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("retire_on", ["clear", "stop"])
 async def test_locally_expired_marks_are_flagged_retired(retire_on: str) -> None:
     """Only a far-end ack is ``retired=False``; a local expiry is not playback proof."""
