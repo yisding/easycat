@@ -242,7 +242,7 @@ async def test_pending_stt_timeout_closes_stream_before_successor_start() -> Non
     await session._stt_committer.cancel(session._turn)
 
 
-async def test_vad_stop_commit_waits_for_stop_frame_stt_send() -> None:  # noqa: C901
+async def test_vad_stop_commit_waits_for_stop_frame_stt_send() -> None:
     """A zero-delay segment commit cannot overlap the stop frame's input write."""
 
     class ScriptVAD:

@@ -83,8 +83,8 @@ It also excludes local TLS certificate and private-key files matching
 `**/*.pem` and `**/*.key`.
 It also excludes common local tool caches and coding-agent state such as
 `.hypothesis/`, `.mypy_cache/`, `.pytest_cache/`, `.ruff_cache/`,
-`.uv-cache/`, `.agents/`, `.codex`, `.codex/`, `.claude/`, and
-`.pipecat-bench/` so local generated state is not uploaded as part of
+`.uv-cache/`, `.agents/`, `.codex`, `.codex/`, and `.claude/`
+so local generated state is not uploaded as part of
 `docker compose ... up --build`.
 Generated reports and docs sites such as `.coverage`, `.coverage.*`,
 `coverage.xml`, `htmlcov/`, and `site/` are excluded for the same reason.
@@ -97,7 +97,7 @@ recoverable from image history.
 - `python:3.14-slim-bookworm` runtime (the default `silero-vad` extra needs
   onnxruntime, which has no Python 3.15 wheels yet)
 - EasyCat installed with the Dockerfile `EXTRAS` default: `openai`,
-  `openai-agents`, `silero-vad`, `rnnoise`
+  `openai-agents`, `silero-vad`
 - Bundled Silero VAD and Smart-Turn v3.2 ONNX models
 - Runs as a non-root `easycat` user (uid 1000)
 - Exposes TCP 8765 (WebSocket PCM16 audio); compose binds it to host loopback by default
@@ -140,14 +140,12 @@ Compose's `healthcheck:` block in `docker/compose.yaml` only overrides the timin
 EasyCat's crash-durability promise (see
 [`src/easycat/journal/DURABILITY.md`](../../src/easycat/journal/DURABILITY.md))
 only holds if you opt into a durable journal *and* the journal directory
-survives container restarts and recreation. The `EasyConfig` default is
-`debug="light"` — an in-memory journal that writes nothing to disk — and the
-default `examples/ws_server.py` CMD (`EasyConfig(transport=..., agent=...)`,
-no `debug` argument) inherits it, so out of the box the container persists
-nothing and needs no mount.
+survives container restarts and recreation. The default is
+`debug="light"` — an in-memory journal that writes nothing to disk — so out of
+the box the container persists nothing and needs no mount.
 
-Set `debug="full"` (edit `examples/ws_server.py`, or point the CMD at your
-own config script) to turn on the crash-survivable journal: it writes every
+Pass `debug="full"` to `VoiceApp` (edit `examples/ws_server.py`, or point the CMD
+at your own script) to turn on the crash-survivable journal: it writes every
 session's SQLite journal, artifacts, crash-dumps, and retention archive under
 `EASYCAT_DATA_DIR` (default `.easycat`, i.e. `/app/.easycat` given the image's
 `WORKDIR`). Once `debug="full"` is on, a container filesystem without a mount
@@ -193,7 +191,7 @@ consistent snapshots of open files). For continuous off-host replication
 instead of periodic snapshots, see Litestream below.
 
 The default `debug="light"` already keeps journals in memory only (no disk
-writes, no mount needed); set `debug="off"` on `EasyConfig` to disable recording entirely (e.g. a stateless demo). The entrypoint's
+writes, no mount needed); set `debug="off"` to disable recording entirely (e.g. a stateless demo). The entrypoint's
 writability check is a warning, not a hard failure, so neither mode blocks
 startup when nothing is mounted at `/app/.easycat`.
 
@@ -281,30 +279,24 @@ keep them in `docker/.env`, never in an image.
 
 ## Swapping STT / TTS providers
 
-Rebuild with a different set of extras:
+Edit `examples/ws_server.py` (or mount your own server script) to pass the
+providers to `VoiceApp`, for example `stt="deepgram/nova-3", tts="elevenlabs"`, and
+pass their API keys as environment variables. Deepgram, ElevenLabs and Cartesia need
+no extra. When your bot needs one, rebuild the image with it:
 
 ```bash
-# Deepgram STT + ElevenLabs TTS
 docker build \
-  --build-arg EXTRAS="--extra openai-agents --extra silero-vad --extra rnnoise --extra deepgram --extra elevenlabs" \
-  -f docker/Dockerfile -t easycat:dg-el .
+  --build-arg EXTRAS="--extra pydantic-ai --extra silero-vad --extra rnnoise" \
+  -f docker/Dockerfile -t my-bot .
 ```
 
-Then edit `examples/ws_server.py` (or mount your own server script) to
-wire the providers into `EasyConfig`, and pass the relevant API keys
-as environment variables. Keep the WebSocket token gate, session cap, and
+Keep the WebSocket token gate, session cap, and
 loopback bind (or equivalent ingress controls) when deploying modified
 server scripts.
 
-The entrypoint fails fast when `EASYCAT_WS_HOST` is non-loopback and
-`EASYCAT_SERVE_TOKEN` is unset. If your mounted script deliberately serves
-without a token because authentication terminates at an ingress proxy
-(the `unsafe_allow_no_auth=True` pattern), set
-`EASYCAT_UNSAFE_ALLOW_NO_AUTH=1` so the entrypoint check passes, **and** update
-the mounted script to pass `unsafe_allow_no_auth=True` to its server helper.
-Both are required: the env var bypasses only the container preflight, while
-Python's bind guard rejects an unauthenticated non-loopback listener unless the
-server call itself enables that explicit escape hatch.
+The server refuses to start when `EASYCAT_WS_HOST` is non-loopback and
+`EASYCAT_SERVE_TOKEN` is unset. If an ingress proxy checks who connects, pass
+`unsafe_allow_no_auth=True` to `app.run` in your script.
 
 ## Latency notes
 
@@ -320,7 +312,7 @@ If you extend the example to WebRTC or SIP telephony, switch to
 - Idle session: ~150 MB RAM
 - Active session: ~250 MB RAM + short CPU bursts at each turn boundary
   (VAD / Smart-Turn inference on CPU)
-- The example defaults to `EASYCAT_WS_MAX_SESSIONS=10`. One vCPU comfortably
+- `docker/compose.yaml` sets `EASYCAT_WS_MAX_SESSIONS=10`. One vCPU comfortably
   handles ~10 concurrent WebSocket sessions as a starting point; measure with
   `SessionManager` metrics before scaling up.
 

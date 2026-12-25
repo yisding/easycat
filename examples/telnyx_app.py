@@ -1,9 +1,10 @@
 r"""A FastAPI server that answers Telnyx calls and places them.
 
-``app.run("telnyx")`` (see ``telnyx_voice.py``) is all you need to answer calls. This
-example is for an app that has a web server of its own, or that calls people.
+``app.run("telnyx")`` is all you need to answer calls. This example is for an app that
+has a web server of its own, or that calls people.
 
 Setup:
+  uv sync --extra openai --extra openai-agents --extra silero-vad --extra telnyx --group dev
   export OPENAI_API_KEY="..."
   export TELNYX_STREAM_URL="wss://your-public-host:8766"
   export TELNYX_API_KEY="..."
@@ -12,12 +13,8 @@ Setup:
   export TELNYX_CONNECTION_ID="..."  # to place calls
   export TELNYX_VOICE_FROM="+15551234567"  # to place calls
   export EASYCAT_SERVE_TOKEN="dev-only-token"  # to place calls: who may POST /calls
-  uv sync --extra openai --extra telnyx --extra openai-agents --group dev
-  uv run easycat doctor
-  uv run easycat doctor --env-file .env  # if keys live in .env
-  uv run easycat doctor --env-file .env --json  # for parseable checks
+Run:
   uv run uvicorn examples.telnyx_app:create_app --factory --host 0.0.0.0
-  uv run --env-file .env uvicorn examples.telnyx_app:create_app --factory --host 0.0.0.0
 
 In the Telnyx portal, set the webhook of your Call Control application to
 ``https://your-public-host/telnyx``. Then call somebody:
@@ -32,7 +29,7 @@ from contextlib import asynccontextmanager
 from typing import Annotated, Any
 
 import websockets
-from agents import Agent  # type: ignore[import-untyped]
+from agents import Agent
 from fastapi import Body, FastAPI, Header, HTTPException, Request, Response
 from websockets.asyncio.server import ServerConnection
 
@@ -150,11 +147,11 @@ def create_app(*, stream_url: str | None = None) -> FastAPI:
         ):
             raise HTTPException(status_code=403)
         envelope = parse_telnyx_webhook(body)
-        payload = (envelope or {}).get("payload")
-        call_id = payload.get("call_control_id") if isinstance(payload, dict) else None
-        if envelope is None or not call_id:
+        payload = envelope.get("payload") if envelope else None
+        if not envelope or not payload or not payload.get("call_control_id"):
             raise HTTPException(status_code=400, detail="This is not a webhook about a call.")
 
+        call_id = payload["call_control_id"]
         somebody_calls = envelope["event_type"] == "call.initiated"
         if somebody_calls and payload.get("direction") != "outgoing":
             await answer(call_id, envelope)

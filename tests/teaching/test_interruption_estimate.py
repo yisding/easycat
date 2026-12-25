@@ -158,7 +158,7 @@ async def test_a_long_reply_reaches_the_speaker_whole(load, monkeypatch) -> None
             ),
             timeout=30,
         )
-        while transport.pending_playout_ms() > 0:  # noqa: ASYNC110
+        while transport.pending_playout_ms() > 0:
             await asyncio.sleep(0)
     finally:
         speaker.cancel()

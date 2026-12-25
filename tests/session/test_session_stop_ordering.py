@@ -148,7 +148,7 @@ async def test_force_stop_signals_entire_task_cohort_before_awaiting_a_member() 
 
 
 @pytest.mark.parametrize("force", [False, True])
-async def test_stop_preserves_reviewed_partial_order(  # noqa: C901, PLR0915
+async def test_stop_preserves_reviewed_partial_order(
     force: bool,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

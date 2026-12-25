@@ -9,7 +9,7 @@ Use this page as the map for the maintained docs. Planning notes live under
   [quickstart](../README.md#install) to run your first local voice bot. Run
   `uv run easycat doctor` before the example; if provider keys are in a
   project `.env`, run `uv run easycat doctor --env-file .env`, then run the
-  example with `uv run --env-file .env python examples/openai_agents_voice.py`.
+  example with `uv run --env-file .env easycat serve examples/voice_app.py local`.
   Use the [installation and extras guide](install.md) when choosing a smaller
   install, another transport/provider, or an application dependency source.
 - Learning voice pipelines from scratch: read

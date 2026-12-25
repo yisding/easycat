@@ -1,14 +1,7 @@
 #!/usr/bin/env python3
-"""Emit the nightly extras install matrix from ``[project.optional-dependencies]``.
+"""Print one nightly job for each extra in ``pyproject.toml``, as a GitHub Actions matrix.
 
-The nightly ``extras-plan`` job feeds the single output line into a GitHub
-Actions matrix, so an extra added to ``pyproject.toml`` is install-tested with
-no workflow edit. Each entry names the extra and, for the extras in
-:data:`BACKEND_TESTS`, the tests that must run against the installed package.
-
-Deliberate exclusions live in :data:`EXCLUDED_EXTRAS` with the reason recorded
-next to each name; an exclusion that no longer matches a declared extra is
-caught by ``tests/test_extras_matrix.py``.
+Each entry names the extra, and the tests that must run against the package it installs.
 """
 
 from __future__ import annotations
@@ -19,14 +12,9 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
-# Extras deliberately left out of the nightly install matrix.
+# Extras that the nightly run does not install, and why.
 EXCLUDED_EXTRAS: dict[str, str] = {
-    # Decision (2026-06-09): TEN VAD ships under a non-permissive license and
-    # the project deliberately does not vendor its binaries. Installing it in
-    # project CI would make the project itself — not an opting-in end user —
-    # accept those license terms nightly, so install coverage stays an
-    # end-user opt-in. Revisit if the upstream license changes.
-    "ten-vad": "non-permissive license; install acceptance stays an end-user opt-in",
+    "ten-vad": "each user has to accept its license, and CI should not do that for them",
 }
 
 
@@ -43,20 +31,15 @@ BACKEND_TESTS: dict[str, str] = {
     "pydantic-ai": f"{_BRIDGE_TESTS}::TestRealPydanticAIBridgeContract",
     "pydantic-ai-v2": f"{_BRIDGE_TESTS}::TestRealPydanticAIBridgeContract",
     "browser": "tests/transports/test_webrtc_outbound_audio.py",
+    "smart-turn": "tests/perf/test_smart_turn_benchmark.py",
     "webtransport": "tests/transports/test_webtransport_server.py",
 }
 
 
-def optional_extras(pyproject_path: Path | None = None) -> list[str]:
-    """Every extra declared in ``[project.optional-dependencies]``."""
-    path = pyproject_path or REPO_ROOT / "pyproject.toml"
-    pyproject = tomllib.loads(path.read_text(encoding="utf-8"))
-    return list(pyproject["project"]["optional-dependencies"])
-
-
-def planned_extras(pyproject_path: Path | None = None) -> list[str]:
-    """Extras the nightly matrix install-tests (declared minus documented exclusions)."""
-    return [extra for extra in optional_extras(pyproject_path) if extra not in EXCLUDED_EXTRAS]
+def planned_extras() -> list[str]:
+    pyproject = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    extras = pyproject["project"]["optional-dependencies"]
+    return [extra for extra in extras if extra not in EXCLUDED_EXTRAS]
 
 
 def main() -> None:

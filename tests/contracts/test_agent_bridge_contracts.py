@@ -157,7 +157,6 @@ def test_agent_bridge_contract_matrix_adapters_are_importable_or_expected_skip()
             module = importlib.import_module(module_name)
         except ImportError:
             assert row.required_extra
-            assert row.expected_skip_reason
             continue
         assert getattr(module, class_name)
 

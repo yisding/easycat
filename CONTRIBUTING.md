@@ -51,6 +51,7 @@ distro's package manager.
 | Format and auto-fix | `just fmt` |
 | Types | `just typecheck` |
 | Documentation site | `just docs` |
+| Benchmarks, except the comparison with other frameworks | `just perf` |
 
 CI runs the same recipes. It also covers more Python versions, the lowest
 supported dependency versions, and the built distributions.
@@ -235,11 +236,8 @@ EasyCat uses **registries**, not inheritance. To add a provider:
 
    `easycat doctor`, `easycat init` scaffolding, and redaction's sensitive-URL policy all derive from the
    catalog, so they pick the new provider up automatically.
-4. **Declare the contract row** in
-   `tests/contracts/provider_surface_matrix.py` (a `ProviderSurfaceContract`
-   with adapter path, protocol, required extra, credential env var, and
-   cassette status) — or add an explicit exclusion with a reason. The matrix
-   tests fail if a registered provider has no row. Review the
+4. **For a VAD, a transport or an agent framework**, add a row with its adapter
+   and its extra to `tests/contracts/provider_surface_matrix.py`. Review the
    [provider contract map](tests/contracts/README.md) before changing provider
    adapters, protocol cassettes, or bridge event grammar.
 5. **Add an extra** in `pyproject.toml` `[project.optional-dependencies]` if

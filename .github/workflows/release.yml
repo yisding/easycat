@@ -20,7 +20,7 @@ jobs:
   # The same gate a maintainer can run by hand. It has its own
   # `release-validation` environment and only reads the repository.
   validate:
-    uses: ./.github/workflows/release-validation.yml  # zizmor: ignore[self-repository]
+    uses: ./.github/workflows/release-validation.yml
     # Pass only the provider key the gate reads, not `secrets: inherit`, which
     # would hand it every repository secret. No PyPI credential is passed:
     # publishing is tokenless via OIDC.
@@ -42,14 +42,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
+      - uses: ./.github/actions/setup
         with:
-          version: "0.13.15"
-          # No cache on the release build: it runs once per tag, so the cache
-          # saves little, and an enabled cache in a publishing workflow is a
-          # cache-poisoning vector (zizmor cache-poisoning).
-          enable-cache: false
-          python-version: "3.12"
+          # Without a cache, because somebody could have put another package in it.
+          cache: "false"
       - run: uv build --sdist --wheel
       - name: Enforce 13 MiB wheel size budget
         run: python scripts/check_wheel_size.py dist/*.whl
@@ -86,8 +82,5 @@ jobs:
         with:
           name: release-dist-${{ github.run_id }}-${{ github.run_attempt }}
           path: dist
-      # pypa/gh-action-pypi-publish v1.14.0 — pinned to a full 40-char commit
-      # SHA (not the mutable @release/v1 tag), mirroring docs.yml's privileged
-      # deploy-pages pin. Trusted Publishing supplies the credential via OIDC,
-      # so there is deliberately no `password:` input.
+      # It has no `password:`, because Trusted Publishing supplies the credential.
       - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086  # v1.14.3

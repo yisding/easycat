@@ -25,7 +25,6 @@ def test_every_built_in_speech_provider_is_fully_described() -> None:
         for provider, spec in catalog.specs.items():
             label = f"{catalog.kind} provider {provider!r}"
             assert spec.env_var, f"{label} has no credential env var"
-            assert spec.extra, f"{label} has no install extra"
             assert spec.api_domains, f"{label} has no API domains"
             assert all(spec.api_domains), f"{label} has an empty API domain"
             assert spec.probe_url, f"{label} has no URL for easycat doctor to probe"

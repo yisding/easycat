@@ -1,32 +1,19 @@
-"""Shared helpers for session/integration tests.
-
-``_TestBridgeBase`` is a mixin that satisfies the :class:`AgentBridge`
-protocol with minimal boilerplate.  Test classes subclass it and override
-``invoke()`` with the event sequence they want Session to consume.
-"""
+"""A base class for agent bridges in the tests of sessions."""
 
 from __future__ import annotations
 
 import asyncio
 from typing import Any
 
-from easycat.agents.base import (
-    FrameworkStateSnapshot,
-)
+from easycat.agents.base import FrameworkStateSnapshot
 
 
 class _TestBridgeBase:
-    """Minimal :class:`AgentBridge` mixin for tests.
-
-    Subclasses define ``async def invoke(self, turn_input, recorder,
-    cancel_token=None)`` and are automatically :class:`AgentBridge`
-    instances thanks to Protocol structural typing.
-    """
+    """An :class:`AgentBridge` without ``invoke()``, which each test writes for itself."""
 
     def __init__(self) -> None:
         self._history: list[dict[str, str]] = []
-        self._last_output: Any = None
-        # Interruption observability for tests asserting barge-in behavior.
+        # What the session said about the last interruption.
         self.interruption_notified = False
         self.interruption_text_spoken = ""
         self.interruption_mode = ""
@@ -69,9 +56,4 @@ class _TestBridgeBase:
 
     def reset(self) -> None:
         self._history.clear()
-        self._last_output = None
         self.interruption_observed.clear()
-
-    @property
-    def last_output(self) -> Any:
-        return self._last_output

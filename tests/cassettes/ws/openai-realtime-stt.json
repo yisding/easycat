@@ -5,7 +5,6 @@
   "surface": "stt",
   "protocol": "websocket",
   "provider_api_version": "realtime",
-  "capabilities_ref": "tests/contracts/provider_surface_matrix.py",
   "frames": [
     {
       "direction": "client",

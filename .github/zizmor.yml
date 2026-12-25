@@ -1,0 +1,4 @@
+rules:
+  # It asks for `$/.github/...` instead of `./.github/...`, which actionlint rejects.
+  self-repository:
+    disable: true

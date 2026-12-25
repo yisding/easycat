@@ -14,21 +14,15 @@ before adding, promoting, retiring, or refreshing anything here.
 
 ## Open Work
 
-- [roadmap/open-backlog.md](roadmap/open-backlog.md): the main queue, and the
+- [roadmap/open-backlog.md](roadmap/open-backlog.md): the only queue, and the
   do-not-revive decisions.
-- [roadmap/2026-09-05-next-level-developer-experience.md](roadmap/2026-09-05-next-level-developer-experience.md):
-  the developer-experience slices DX1 to DX7.
-- [peripherals/README.md](peripherals/README.md): separable follow-ups, each
-  pinned to a source path.
-- [peripherals/peripheral-deployment.md](peripherals/peripheral-deployment.md):
-  the per-platform deployment tiers, runbooks, and rejection rationale that
-  `docs/deployment/` does not carry yet.
 
 ## Archive
 
 [archive/](archive/) holds completed and superseded plans, the 2026-07-26
-critique, and the refactor metrics. Each file starts with a banner that names
-what replaced it. Nothing routes work through this directory.
+critique, the comparison of hosting platforms, and the refactor metrics. Each
+file starts with a banner that names what replaced it. Nothing routes work
+through this directory.
 
 ## Maintenance Rules
 

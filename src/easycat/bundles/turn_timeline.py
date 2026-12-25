@@ -422,7 +422,7 @@ def extract_turn_transcripts(records: list[dict[str, Any]]) -> list[dict[str, An
                 bucket["agent_seq"] = seq
 
     transcripts = []
-    for turn_id, bucket in by_turn.items():
+    for bucket in by_turn.values():
         if not bucket["agent"]:
             delta_text = _joined_agent_delta_text(bucket)
             if delta_text:

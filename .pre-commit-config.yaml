@@ -1,6 +1,5 @@
 repos:
-# Run ruff through the single uv-locked version rather than a separately
-# pinned ruff-pre-commit rev, so exactly one ruff exists in the repo.
+# The first three run the versions in uv.lock.
 - repo: local
   hooks:
     - id: ruff-check
@@ -17,12 +16,6 @@ repos:
       types_or: [python, pyi]
       require_serial: true
       exclude: ^src/easycat/cli/scaffold/templates/
-
-# Import Linter layering contracts ([tool.importlinter] in pyproject.toml).
-# Runs through the single uv-locked import-linter; it analyzes the whole
-# package from config, so it takes no filenames and always runs.
-- repo: local
-  hooks:
     - id: lint-imports
       name: import linter
       entry: uv run lint-imports
@@ -34,35 +27,23 @@ repos:
   rev: v6.0.0
   hooks:
     - id: check-yaml
-      # mkdocs.yml uses the `!!python/name:` custom tag (pymdownx superfences),
-      # which check-yaml's SafeLoader cannot parse. The workflows still get
-      # validated; mkdocs config syntax is exercised by the docs build.
+      # It has a `!!python/name:` tag, which this hook cannot read.
       exclude: ^mkdocs\.yml$
     - id: end-of-file-fixer
-      # Skip content maintained verbatim by other tooling: byte-exact
-      # cassettes, rendered scaffolding, vendored model artifacts, perf-result
-      # fixtures, the generated teaching chapters (docs.yml runs
-      # `regen_teaching_chapters.py --check`), and archived planning notes.
-      exclude: ^(tests/cassettes/|src/easycat/cli/scaffold/templates/|src/easycat/(vad|smart_turn)/models/|perf/|docs/teaching/|plan/)
+      # Recorded, rendered, generated and archived files.
+      exclude: &verbatim ^(tests/cassettes/|src/easycat/cli/scaffold/templates/|src/easycat/(vad|smart_turn)/models/|docs/teaching/|plan/)
     - id: trailing-whitespace
-      exclude: ^(tests/cassettes/|src/easycat/cli/scaffold/templates/|src/easycat/(vad|smart_turn)/models/|perf/|docs/teaching/|plan/)
+      exclude: *verbatim
 
 - repo: https://github.com/codespell-project/codespell
   rev: v2.4.3
   hooks:
     - id: codespell
-      # Cassettes are byte-exact provider fixtures; templates are rendered
-      # scaffolding; the lock file and caches are generated; plan/ holds
-      # historical planning notes; *.csv are eval ground-truth datasets;
-      # models/ are vendored numeric artifacts.
+      # The words are German, French and Portuguese phrases of call screening, halves of
+      # words in streamed text, and spellings that codespell does not like.
       args:
-        - --skip=*.lock,uv.lock,tests/cassettes/**,src/easycat/cli/scaffold/templates/**,.ruff_cache,.mypy_cache,.pytest_cache,.git,plan/**,*.csv,src/easycat/vad/models/**,src/easycat/smart_turn/models/**
-        # crate/nin/assertin: prior allowances. The rest are intentional:
-        # foreign-language robocall-screening phrases (raison/sie/nome/ist,
-        # German/French/Portuguese), truncated test transcripts ("hel" for
-        # hello), a deliberate template substring, and the valid spelling
-        # "unparseable".
-        - --ignore-words-list=crate,nin,assertin,hel,ist,sie,nome,raison,copie,templat,unparseable,re-declaring,implementors,clen,whats,aadd
+        - --skip=*.lock,plan/**
+        - --ignore-words-list=hel,ist,sie,nome,raison,copie,templat,unparseable,re-declaring,clen,aadd
 
 - repo: https://github.com/rhysd/actionlint
   rev: v1.7.12

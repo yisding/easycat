@@ -57,50 +57,22 @@ Flux, for example), its own end-of-turn wait falls inside
 `vad_endpoint_to_stt_final_ms`, and the EasyCat silence settings below do not
 apply.
 
-## Compare framework-owned scheduling
+## Run the benchmarks
 
-The deterministic cross-framework harness compares EasyCat, LiveKit Agents,
-and Pipecat at one external boundary: an accepted transcript/text turn to the
-first audio frame accepted by the framework's transport or output sink.
-Provider behavior is normalized with the same delayed LLM and TTS doubles, so
-the raw latency comparison includes each framework's scheduling and its ability
-to overlap that work with otherwise-identical provider delays, without network
-or model variability.
-All three frameworks are timed through their input-dispatch transitions:
-LiveKit via `AgentSession.run`, Pipecat via `PipelineTask.queue_frame`, and
-EasyCat via the public `end_turn()` voice transition — every EasyCat sample
-must dispatch `AgentRequestStarted` inside the timed span to count.
+`just perf` runs three benchmarks on your machine, without API keys:
+
+- [`bench_endpoint_latency.py`](../perf/bench_endpoint_latency.py): how much sooner a turn ends when the
+  transcript ends with a full stop.
+- [`bench_journal.py`](../perf/bench_journal.py): how long one journal record takes to write.
+- [`bench_smart_turn.py`](../perf/bench_smart_turn.py): how long the smart-turn model takes to decide.
+
+A fourth compares EasyCat with LiveKit Agents and Pipecat. It measures the time from the text of a turn to
+the first audio, with the same delayed stand-ins for the LLM and the TTS, so it shows what each framework
+adds and not how fast a provider is. It installs the other two in environments of their own:
 
 ```bash
-uv run python perf/bench_framework_latency.py \
-  --iterations 30 \
-  --warmups 5 \
-  --output /tmp/framework-latency.json
+uv run python perf/bench_framework_latency.py
 ```
-
-The harness runs EasyCat from the checkout and starts LiveKit and Pipecat
-workers from committed, fully resolved `uv.lock` graphs in isolated
-environments using the exact same Python interpreter as EasyCat. Workers stay alive while
-the orchestrator randomizes their order on every warmup and measured round;
-process startup and dependency installation are outside the metric. Every
-sample must deliver its framework-specific expected TTS payload plus nonempty
-audio before it is eligible. (The expectation records punctuation normalization,
-such as LiveKit omitting terminal punctuation from its TTS chunk.) The JSON
-artifact includes raw transcript-to-audio latency and a diagnostic
-provider-adjusted value that subtracts each fake provider's measured elapsed
-time, with P50/P95/P99 for both. The adjusted value is not a pure scheduling
-metric for frameworks that overlap dispatch work with provider execution; it
-intentionally receives no ranking or gating role. The artifact also records
-pins, revision state, the random seed, and SHA-256 hashes of both environment
-locks. Rankings and the `easycat_fastest` result use raw accepted-transcript to
-first-audio latency, where overlap is a real user-visible benefit. Add
-`--require-easycat-fastest` when a comparison should return a nonzero status
-unless EasyCat wins raw latency at both P50 and P95.
-
-This is a normalized framework-pipeline benchmark, not a provider leaderboard
-or a claim about full microphone-to-speaker latency. Use the live validation
-lane and the per-turn waterfall for provider, endpointing, transport, and
-deployment comparisons.
 
 ## Latency-adding defaults
 

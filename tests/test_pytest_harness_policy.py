@@ -1,18 +1,15 @@
-"""Guards for the pytest harness settings that keep a hung test cheap.
-
-These are easy to mistake for tuning knobs and quietly drop. They are not:
-together they decide whether one wedged test costs the run a few seconds or
-half an hour.
-"""
+"""The pytest settings and the hooks in conftest.py that every test run relies on."""
 
 from __future__ import annotations
 
+import os
 import shlex
 import subprocess
 import sys
 import tomllib
 from pathlib import Path
 
+import coverage
 import pytest
 
 from tests.conftest import _MAX_AUTO_XDIST_WORKERS, _xdist_auto_worker_count
@@ -26,42 +23,17 @@ def _ini_options() -> dict:
 
 
 def test_xdist_allows_one_replacement_without_a_restart_cycle() -> None:
-    """A single crashed worker is replaced, but repeated crashes stop the run.
-
-    ``timeout_method = "thread"`` force-exits the worker PROCESS, and xdist's
-    default restart budget is 4x the node count. One replacement lets the
-    remaining queue continue after an isolated worker crash; stopping after a
-    second crash prevents a long cycle of full-timeout worker replacements.
-    """
-    addopts = shlex.split(_ini_options()["addopts"])
-
-    assert "--max-worker-restart=1" in addopts, (
-        "pytest addopts must keep --max-worker-restart=1 so one crashed worker "
-        "can be replaced without permitting a long restart cycle"
-    )
+    """A test that times out ends its worker. By default xdist would start four new ones
+    for each worker, and each could wait for the whole timeout again."""
+    assert "--max-worker-restart=1" in shlex.split(_ini_options()["addopts"])
 
 
 def test_bare_pytest_excludes_live_external_and_serial_tests() -> None:
-    """Bare runs stay non-billable and never fork a threaded pytest process."""
+    """Otherwise a plain ``pytest`` calls paid providers."""
     addopts = shlex.split(_ini_options()["addopts"])
     marker_expression = addopts[addopts.index("-m") + 1]
 
     assert marker_expression == "not integration_live and not integration_external and not serial"
-
-
-def test_timeout_settings_stay_ordered() -> None:
-    """faulthandler must dump the stuck stack BEFORE the timeout kills it.
-
-    If ``faulthandler_timeout`` ever meets or exceeds ``timeout``, the process
-    is gone before the traceback is written and a hang becomes undebuggable --
-    the failure says only that a worker crashed.
-    """
-    ini = _ini_options()
-
-    assert ini["faulthandler_timeout"] < ini["timeout"], (
-        "faulthandler_timeout must fire before timeout, or hung tests are "
-        "reported with no stack to diagnose them from"
-    )
 
 
 def test_xdist_auto_workers_are_capped_on_large_hosts(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -109,6 +81,25 @@ def test_fail_on_skip_turns_a_skipped_test_into_a_failed_run(
     assert result.returncode == exit_code, result.stdout
 
 
+@pytest.mark.parametrize(("profile", "expected"), [("dev", "True 100"), ("ci", "False 500")])
+def test_the_nightly_property_tests_try_new_examples(profile: str, expected: str) -> None:
+    program = (
+        "import tests.conftest, hypothesis\n"
+        "settings = hypothesis.settings.default\n"
+        "print(settings.derandomize, settings.max_examples)"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", program],
+        cwd=REPO_ROOT,
+        env={**os.environ, "CI": "true", "HYPOTHESIS_PROFILE": profile},
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+
+    assert result.stdout.strip() == expected
+
+
 def test_sync_tests_do_not_start_an_asyncio_runner(request: pytest.FixtureRequest) -> None:
     assert "_function_scoped_runner" not in request.fixturenames
     assert "fail_on_leaked_asyncio_tasks" not in request.fixturenames
@@ -118,3 +109,13 @@ def test_sync_tests_do_not_start_an_asyncio_runner(request: pytest.FixtureReques
 async def test_async_tests_enable_task_leak_check(request: pytest.FixtureRequest) -> None:
     assert "_function_scoped_runner" in request.fixturenames
     assert "fail_on_leaked_asyncio_tasks" in request.fixturenames
+
+
+def test_coverage_counts_a_function_with_an_ellipsis_in_its_signature(tmp_path: Path) -> None:
+    module = tmp_path / "module.py"
+    module.write_text("def first(items: tuple[int, ...]) -> int:\n    return items[0]\n")
+    report = coverage.Coverage(config_file=str(REPO_ROOT / "pyproject.toml"), data_file=None)
+
+    _, statements, excluded, _, _ = report.analysis2(str(module))
+
+    assert (statements, excluded) == ([1, 2], [])

@@ -18,7 +18,7 @@ _GOODBYES = ("close", {"type": "CloseStream"})
 async def until(condition: Callable[[], bool]) -> None:
     """Let the provider work until *condition* holds."""
     async with asyncio.timeout(2):
-        while not condition():  # noqa: ASYNC110 - the condition can be anything
+        while not condition():
             await asyncio.sleep(0)
 
 

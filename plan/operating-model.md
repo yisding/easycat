@@ -23,9 +23,7 @@ If a document mixes these roles, split it or add clear sections named
 
 ## Directory Roles
 
-- `roadmap/`: accepted decisions and the open backlogs.
-- `peripherals/`: separable follow-up initiatives, each item pinned to a source
-  path.
+- `roadmap/`: accepted decisions and the open backlog.
 - `archive/`: completed and superseded documents.
 
 ## Status Labels

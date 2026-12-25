@@ -1,65 +1,58 @@
-"""Local voice bot demo using a LangGraph ``StateGraph``.
+"""Talk to a LangGraph agent through your microphone. It has two tools, and one ends the call.
 
-Wraps a compiled LangGraph graph in :class:`LangGraphBridge`. Node
-transitions become ``workflow_node`` cursors in the EasyCat journal,
-LangGraph's native ``checkpoint_id`` values are preserved as state
-snapshots, and barge-in rewrites the last AI message via
-``graph.update_state`` (LangGraph's ``add_messages`` reducer dedupes
-by message ``id`` so the edited message replaces in place).
+Setup:
+  uv sync --extra quickstart --extra langchain --extra langgraph --group dev
+  export OPENAI_API_KEY="..."
+Run:
+  uv run python examples/langgraph_voice.py
 
-Setup: export OPENAI_API_KEY=...; uv sync --extra quickstart --extra langgraph --group dev
-       uv pip install langchain-openai
-       uv run easycat doctor
-       uv run easycat doctor --env-file .env  # if keys live in .env
-       uv run easycat doctor --env-file .env --json  # for parseable checks
-Run:   uv run python examples/langgraph_voice.py
-       uv run --env-file .env python examples/langgraph_voice.py  # if keys live in .env
+Ask for the opening hours, and then say goodbye.
 """
 
-from typing import Annotated, TypedDict
+from langchain_core.messages import SystemMessage
+from langchain_core.tools import tool
+from langchain_openai import ChatOpenAI
+from langgraph.checkpoint.memory import InMemorySaver
+from langgraph.graph import START, MessagesState, StateGraph
+from langgraph.prebuilt import ToolNode, tools_condition
 
-try:
-    from langchain_core.messages import AIMessage
-    from langchain_openai import ChatOpenAI
-    from langgraph.checkpoint.memory import InMemorySaver
-    from langgraph.graph import END, START, StateGraph
-    from langgraph.graph.message import add_messages
-except ImportError as exc:
-    raise SystemExit(
-        "LangGraph is required. For an app, run: "
-        "uv add 'easycat[quickstart,langgraph]' langchain-openai. In this repo, run: "
-        "uv sync --extra quickstart --extra langgraph --group dev; uv pip install langchain-openai"
-    ) from exc
+from easycat import SessionActions, VoiceApp
 
-from easycat.config import EasyConfig
-from easycat.helpers import run
+actions = SessionActions()
 
 
-class State(TypedDict):
-    messages: Annotated[list, add_messages]
+@tool
+def opening_hours(day: str) -> str:
+    """Look up when the shop is open on a day of the week."""
+    return "closed" if day.lower() == "sunday" else "9 am to 6 pm"
 
 
-model = ChatOpenAI(model="gpt-5.5")
+@tool
+def end_call(reason: str = "") -> str:
+    """End the call. Use this when the caller says goodbye."""
+    actions.end_call(reason=reason)
+    return "The call ends after your next sentence."
 
 
-def research(state: State) -> dict:
-    reply = model.invoke(state["messages"])
-    return {"messages": [AIMessage(content=f"Research: {reply.content}")]}
+INSTRUCTIONS = SystemMessage("You answer the phone of a flower shop, in one or two sentences.")
+tools = [opening_hours, end_call]
+model = ChatOpenAI(model="gpt-5.5").bind_tools(tools)
 
 
-def write(state: State) -> dict:
-    reply = model.invoke(state["messages"])
-    return {"messages": [AIMessage(content=reply.content)]}
+async def think(state: MessagesState) -> MessagesState:
+    return {"messages": [await model.ainvoke([INSTRUCTIONS, *state["messages"]])]}
 
 
 graph = (
-    StateGraph(State)
-    .add_node("research", research)
-    .add_node("write", write)
-    .add_edge(START, "research")
-    .add_edge("research", "write")
-    .add_edge("write", END)
+    StateGraph(MessagesState)
+    .add_node("think", think)
+    .add_node("tools", ToolNode(tools))
+    .add_edge(START, "think")
+    .add_conditional_edges("think", tools_condition)
+    .add_edge("tools", "think")
     .compile(checkpointer=InMemorySaver())
 )
+app = VoiceApp(graph, session_actions=actions)
 
-run(EasyConfig.mic(agent=graph))
+if __name__ == "__main__":
+    app.run()

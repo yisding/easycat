@@ -127,7 +127,7 @@ actions = SessionActions()
 run(EasyConfig.mic(agent=agent, session_actions=actions))
 ```
 
-See `examples/session_actions_openai.py` for the full tool wiring,
+See [tools and actions](using-easycat/04-tools-actions/) for the full tool wiring,
 including how the same `actions` object reaches the tool via the agent
 context.
 

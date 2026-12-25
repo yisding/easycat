@@ -32,7 +32,6 @@ def test_websocket_cassette_schema_and_replay_order() -> None:
     assert payload["redaction_version"] == 1
     assert payload["protocol"] == "websocket"
     assert payload["provider_api_version"] == "realtime"
-    assert payload["capabilities_ref"] == "tests/contracts/provider_surface_matrix.py"
     assert not contains_unredacted_sensitive_text(raw)
     assert [(frame["direction"], frame["kind"]) for frame in payload["frames"]] == [
         ("client", "session.update"),

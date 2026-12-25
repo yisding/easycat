@@ -206,7 +206,7 @@ class _Call:
 
 async def _until(condition: Callable[[], object], timeout: float = 3.0) -> None:
     async with asyncio.timeout(timeout):
-        while not condition():  # noqa: ASYNC110 polls plain test state
+        while not condition():
             await asyncio.sleep(0.002)
 
 

@@ -432,19 +432,17 @@ duration-drift, AEC reference, VAD/pre-roll, and transport accounting tests.
 
 ### Toolchain, dependency majors, and extras
 
-- CI uses an exact version in every `setup-uv` step; contributors may use any
+- CI uses the exact version in `.github/actions/setup`; contributors may use any
   compatible `0.12.x` or `0.13.x` release accepted by `pyproject.toml`.
   `[tool.uv].required-version` accepts the compatible contributor range that
   can faithfully consume the committed lockfile. The `uv_build` requirement is
   an independent bounded build-backend range.
 - A dependency extra never spans behaviorally incompatible SDK majors.
   PydanticAI and LangChain major lines are explicitly named and tested in
-  isolated environments. PydanticAI v2 is the primary supported line, and its
-  v1 compatibility extra has a documented retirement path; LangChain 0.3 and
-  1.x remain separate supported lines.
+  isolated environments. PydanticAI 1 and 2, and LangChain 0.3 and 1.x, are all
+  supported.
 - Extras describe dependencies, not whether a capability exists. Provider
-  discovery comes from the catalog, so empty marker extras are not a capability
-  registry.
+  discovery comes from the catalog, and a provider without an SDK has no extra.
 - `quickstart` contains the smallest supported happy path. Heavy audio
   processing, AEC, alternative frameworks, and server stacks remain opt-in.
 - The `all` extra is generated or mechanically validated from the supported

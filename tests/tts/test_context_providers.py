@@ -45,7 +45,7 @@ async def _start(text: str, provider: Any, socket: ContextSocket) -> asyncio.Tas
     """Start to speak, and wait until the server has the whole request."""
     task = asyncio.create_task(say(provider, text))
     async with asyncio.timeout(1):
-        while text not in socket.contexts():  # noqa: ASYNC110 - the fake has no event for it
+        while text not in socket.contexts():
             await asyncio.sleep(0)
     return task
 

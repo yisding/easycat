@@ -9,8 +9,6 @@ on:
 permissions:
   contents: read
 
-# setup-uv exports the requested version as UV_PYTHON, so a plain `uv run` and
-# the `just` recipes use it.
 jobs:
   full:
     name: Full suite (Python ${{ matrix.python-version }})
@@ -27,15 +25,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
+      - uses: ./.github/actions/setup
         with:
-          version: "0.13.15"
-          enable-cache: true
-          cache-dependency-glob: "**/uv.lock"
           python-version: ${{ matrix.python-version }}
-      - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3  # v4.0.0
-        with:
-          just-version: "1.59.0"
       - run: uv sync --locked --group dev
       # Not `just test`: one process at a time keeps the stress and timing tests
       # from competing with the rest of the suite.
@@ -76,12 +68,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
-        with:
-          version: "0.13.15"
-          enable-cache: true
-          cache-dependency-glob: "**/uv.lock"
-          python-version: "3.12"
+      - uses: ./.github/actions/setup
       - name: Install PortAudio for the extras with local audio
         if: contains(fromJSON('["local", "quickstart", "all"]'), matrix.extra)
         run: |
@@ -113,13 +100,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
-        with:
-          version: "0.13.15"
-          enable-cache: true
-          cache-dependency-glob: "**/uv.lock"
-          python-version: "3.12"
-      - run: uv sync --locked --group dev --extra deepgram --extra elevenlabs
+      - uses: ./.github/actions/setup
+      - run: uv sync --locked --group dev
       # A provider without a secret is skipped here. The release workflow requires
       # its key.
       - name: OpenAI
@@ -147,12 +129,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
-        with:
-          version: "0.13.15"
-          enable-cache: true
-          cache-dependency-glob: "**/uv.lock"
-          python-version: "3.12"
+      - uses: ./.github/actions/setup
       - run: >-
           uv sync --locked --group dev --extra openai-agents
           --extra silero-vad --extra smart-turn --extra aec --extra rnnoise
