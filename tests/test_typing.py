@@ -8,6 +8,9 @@ from pathlib import Path
 
 import pytest
 
+# A type checker reads every installed SDK the first time, which can take half a minute.
+pytestmark = pytest.mark.timeout(190)
+
 CORRECT = """
 from easycat import (
     DebugConfig, Session, SessionActions, SessionManager, SmartTurnConfig,
