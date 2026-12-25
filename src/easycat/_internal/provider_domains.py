@@ -1,4 +1,8 @@
-"""Leaf registry for provider API domains used by redaction checks."""
+"""The domains of the providers, whose addresses are taken out of recordings.
+
+The built-in ones stand here and not only in the provider tables, because a recording can
+be read and redacted without importing a provider.
+"""
 
 from __future__ import annotations
 

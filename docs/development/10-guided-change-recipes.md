@@ -145,28 +145,10 @@ emitting the new public event themselves.
 
 ## 10.4 Recipe: Add an STT or TTS Provider
 
-### Implement
-
-1. Add one provider module with a typed config dataclass.
-2. Implement the protocol, and `version_info()` for a built-in provider.
-3. Normalize all outputs to `STTEvent` or `TTSEvent`.
-4. Implement prompt cancellation and resource teardown.
-5. Publish provider failures through the injected bus without awaiting app
-   handlers under lifecycle locks.
-
-### Register
-
-Add one `ProviderSpec` in
-[`stt/factory.py`](../../src/easycat/stt/factory.py) or
-[`tts/factory.py`](../../src/easycat/tts/factory.py). Include credential env,
-API domains, a probe URL for `easycat doctor`, capabilities, and the install
-extra if there is one. Two things live outside the catalog:
-
-- if the provider needs an SDK, declare an extra in `pyproject.toml`
-  `[project.optional-dependencies]` and add its requirements to the `all` union.
-  A provider without an SDK, like Deepgram, has no extra; and
-- for a VAD, a transport or an agent framework, add a row to
-  [`tests/contracts/provider_surface_matrix.py`](../../tests/contracts/provider_surface_matrix.py).
+[CONTRIBUTING.md](../../CONTRIBUTING.md#adding-an-stt-or-tts-provider) has the
+steps for a provider in this repository. A provider in a package of its own
+follows [`docs/extending/stt.md`](../extending/stt.md) or
+[`docs/extending/tts.md`](../extending/tts.md).
 
 ```mermaid
 flowchart LR
@@ -175,35 +157,31 @@ flowchart LR
     FACTORY["create/parse"]
     DOCTOR["doctor"]
     SCAFFOLD["scaffold"]
-    REDACTION["domain redaction"]
-    CONTRACT["contract matrix"]
+    CONTRACT["contract tests"]
 
     MODULE --> SPEC --> FACTORY
     SPEC --> DOCTOR
     SPEC --> SCAFFOLD
-    SPEC --> REDACTION
     MODULE --> CONTRACT
 ```
 
-### Test
+A reviewer looks at these points:
 
-- provider unit tests with a fake SDK/client;
-- an offline cassette or scripted contract case;
-- the installable provider contract suite;
-- session factory/event-bus/format wiring;
-- a separately marked live canary if supported.
+- All output is normalized to `STTEvent` or `TTSEvent`.
+- Cancellation is prompt, and `close()` releases the socket or client.
+- Failures go through the injected bus, without awaiting application handlers
+  under lifecycle locks.
+- The capabilities in the spec are true, above all for a recognizer that ends
+  the caller's turn itself.
+- The unit tests use a fake client or a cassette. A live test, if there is one,
+  is marked `integration_live`.
+- Doctor and scaffolding got no provider table of their own.
 
-Follow the in-tree checklist in
-[CONTRIBUTING.md](../../CONTRIBUTING.md#adding-an-stt-or-tts-provider); the
-[`docs/extending/stt.md`](../extending/stt.md) and
-[`docs/extending/tts.md`](../extending/tts.md) guides cover out-of-tree
-(pip-installed) providers. Then run:
+Run `just test-contracts` at the end.
 
-```bash
-just test-contracts
-```
-
-Do not add parallel provider tables to doctor, scaffolding, or redaction.
+A VAD, a transport or an agent framework also needs a row in
+[`tests/contracts/provider_surface_matrix.py`](../../tests/contracts/provider_surface_matrix.py),
+with its adapter and its extra.
 
 ## 10.5 Recipe: Add a New Optional Provider Capability
 
