@@ -40,10 +40,11 @@ repos:
   hooks:
     - id: codespell
       # The words are German, French and Portuguese phrases of call screening, halves of
-      # words in streamed text, and spellings that codespell does not like.
+      # words in streamed text, typing mistakes that tests make on purpose, and spellings
+      # that codespell does not like.
       args:
         - --skip=*.lock,plan/**
-        - --ignore-words-list=hel,ist,sie,nome,raison,copie,templat,unparseable,re-declaring,clen,aadd
+        - --ignore-words-list=hel,ist,sie,nome,raison,copie,templat,unparseable,re-declaring,clen,aadd,ture,caf
 
 - repo: https://github.com/rhysd/actionlint
   rev: v1.7.12
