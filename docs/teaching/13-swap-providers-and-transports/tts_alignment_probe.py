@@ -12,7 +12,7 @@ import json
 from collections.abc import Callable
 
 from easycat import VoiceApp
-from easycat.audio import PCM16_MONO_16K
+from easycat.audio import PCM16_MONO_16K, PCM16_MONO_24K
 from easycat.session._resolve import resolve
 from easycat.testing import ScriptedAgent, ScriptedSTT
 from easycat.transports import (
@@ -27,7 +27,6 @@ from easycat.tts import (
     ElevenLabsTTSConfig,
     OpenAITTSConfig,
 )
-from easycat.tts.openai import _OPENAI_PCM_FORMAT  # OpenAI sends 24 kHz, whatever you ask for
 
 TTSConfig = CartesiaTTSConfig | DeepgramTTSConfig | ElevenLabsTTSConfig | OpenAITTSConfig
 
@@ -47,11 +46,11 @@ TRANSPORTS = {
 
 
 def _rates(tts: TTSConfig) -> dict[str, int]:
+    # OpenAI always sends 24 kHz. The others send what the config asks for.
+    openai_rate_hz = PCM16_MONO_24K.sample_rate
     is_openai = isinstance(tts, OpenAITTSConfig)
     return {
-        "provider_request_rate_hz": (
-            _OPENAI_PCM_FORMAT.sample_rate if is_openai else tts.sample_rate
-        ),
+        "provider_request_rate_hz": openai_rate_hz if is_openai else tts.sample_rate,
         "transport_output_rate_hz": tts.output_format.sample_rate,
     }
 
