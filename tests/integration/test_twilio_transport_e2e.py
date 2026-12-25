@@ -74,7 +74,6 @@ def make_silence_mulaw(n_samples: int = 160) -> str:
 # ── Full turn E2E ──────────────────────────────────────────────────
 
 
-@pytest.mark.asyncio
 async def test_twilio_full_turn_e2e() -> None:
     """Full turn through Twilio transport with mulaw conversion."""
     stt = ScriptedSTT(["hello twilio"])
@@ -133,7 +132,6 @@ async def test_twilio_full_turn_e2e() -> None:
 # ── Mark and DTMF ─────────────────────────────────────────────────
 
 
-@pytest.mark.asyncio
 async def test_twilio_dtmf_during_session() -> None:
     """DTMF events should be emitted even while audio is being processed."""
     stt = ScriptedSTT(["hello twilio"])
@@ -204,7 +202,6 @@ async def test_twilio_dtmf_during_session() -> None:
 # ── Barge-in ───────────────────────────────────────────────────────
 
 
-@pytest.mark.asyncio
 async def test_twilio_barge_in_sends_clear() -> None:
     """Barge-in through Twilio should send a clear message to discard server-side audio."""
     stt = ScriptedSTT(["initial"])

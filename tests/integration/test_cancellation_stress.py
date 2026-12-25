@@ -46,7 +46,6 @@ class SlowAgent:
 # ── Tests ────────────────────────────────────────────────────────────
 
 
-@pytest.mark.asyncio
 async def test_rapid_barge_in_stress() -> None:
     """Rapid alternating VAD start/stop with slow TTS should not crash the session.
 
@@ -89,7 +88,6 @@ async def test_rapid_barge_in_stress() -> None:
         await session.stop()
 
 
-@pytest.mark.asyncio
 async def test_concurrent_cancel_and_new_turn() -> None:
     """Calling cancel_turn() while new audio triggers a VAD start should not corrupt state.
 
@@ -141,7 +139,6 @@ async def test_concurrent_cancel_and_new_turn() -> None:
         await session.stop()
 
 
-@pytest.mark.asyncio
 async def test_shutdown_during_active_turn() -> None:
     """Calling session.stop() while an agent is processing should shut down cleanly."""
     transport = QueueTransport()

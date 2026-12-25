@@ -38,7 +38,6 @@ from tests.session._turn_helpers import (
 )
 
 
-@pytest.mark.asyncio
 async def test_send_text_runs_agent_without_audio() -> None:
     """``send_text`` runs the agent loop without touching audio I/O."""
     session = Session(
@@ -51,7 +50,6 @@ async def test_send_text_runs_agent_without_audio() -> None:
     assert response == "Reply."
 
 
-@pytest.mark.asyncio
 async def test_text_turn_started_observation_never_installs_voice_identity() -> None:
     session = Session(
         SessionParts(
@@ -72,7 +70,6 @@ async def test_text_turn_started_observation_never_installs_voice_identity() -> 
     assert session._turn is None
 
 
-@pytest.mark.asyncio
 async def test_send_text_rechecks_admission_after_waiting_for_prior_work() -> None:
     """A stop that begins mid-admission cannot publish a new text task."""
     session = Session(
@@ -102,7 +99,6 @@ async def test_send_text_rechecks_admission_after_waiting_for_prior_work() -> No
     assert session._application_turns.text_turn_cancel_token is None
 
 
-@pytest.mark.asyncio
 async def test_send_text_task_is_runtime_scoped_and_journaled() -> None:
     journal = InMemoryRingBuffer(capacity=64)
     session = Session(
@@ -125,7 +121,6 @@ async def test_send_text_task_is_runtime_scoped_and_journaled() -> None:
     assert records[0].turn_id == records[1].turn_id
 
 
-@pytest.mark.asyncio
 async def test_send_text_records_total_latency_metric() -> None:
     journal = InMemoryRingBuffer(capacity=64)
     session = Session(
@@ -147,7 +142,6 @@ async def test_send_text_records_total_latency_metric() -> None:
     assert not any(record.name == "latency_budget_exceeded" for record in journal.read())
 
 
-@pytest.mark.asyncio
 async def test_a_new_text_journals_how_much_of_the_replaced_reply_was_delivered() -> None:
     class _SlowOnTheFirstText(_TestBridgeBase):
         async def invoke(
@@ -186,7 +180,6 @@ async def test_a_new_text_journals_how_much_of_the_replaced_reply_was_delivered(
     await session.stop()
 
 
-@pytest.mark.asyncio
 async def test_send_text_dispatches_tool_events_with_correlation() -> None:
     """The text path translates tool events via the shared dispatch.
 
@@ -247,7 +240,6 @@ async def test_send_text_dispatches_tool_events_with_correlation() -> None:
         assert event.turn_id.startswith("turn-")
 
 
-@pytest.mark.asyncio
 async def test_send_text_clears_turn_log_context_after_turn() -> None:
     """The caller task should not keep the text turn id after send_text returns."""
     bind_turn(None)
@@ -262,7 +254,6 @@ async def test_send_text_clears_turn_log_context_after_turn() -> None:
     assert _current_turn_log_context() == "-"
 
 
-@pytest.mark.asyncio
 async def test_send_text_drains_queued_session_actions() -> None:
     """A text turn runs the ``end_call`` that a tool queued.
 
@@ -288,7 +279,6 @@ async def test_send_text_drains_queued_session_actions() -> None:
     assert not actions.no_interrupt
 
 
-@pytest.mark.asyncio
 async def test_unspoken_prompt_agent_drains_queued_session_actions() -> None:
     """``prompt_agent(speak=False)`` on a voice session drains like ``send_text``."""
     actions = SessionActions()
@@ -305,7 +295,6 @@ async def test_unspoken_prompt_agent_drains_queued_session_actions() -> None:
     assert session._turn_manager.state is TurnManagerState.IDLE
 
 
-@pytest.mark.asyncio
 async def test_send_text_end_call_really_stops_session_without_deadlock() -> None:
     """The drained ``end_call`` stops the session from inside the text-turn task."""
     actions = SessionActions()
@@ -351,7 +340,6 @@ class _EndCallThenBlockAgent(_TestBridgeBase):
         yield AgentBridgeEvent(kind="done", text="Reply.")
 
 
-@pytest.mark.asyncio
 async def test_superseded_send_text_fences_queued_session_actions() -> None:
     """A cancelled text turn drops its queued actions and clears ``no_interrupt``."""
     actions = SessionActions()
@@ -394,7 +382,6 @@ class _EndCallThenRaiseAgent(_TestBridgeBase):
         yield  # pragma: no cover
 
 
-@pytest.mark.asyncio
 async def test_failed_send_text_fences_queued_session_actions() -> None:
     """An agent error must not strand the turn's ``no_interrupt`` guard."""
     actions = SessionActions()

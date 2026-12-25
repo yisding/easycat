@@ -187,7 +187,6 @@ def _assert_segment_commit_retry_handoff(
     assert session._turn.id == "successor-turn-retry"
 
 
-@pytest.mark.asyncio
 async def test_successor_turn_drains_scoped_segment_commit_before_starting() -> None:
     """A detached segment commit still owns its prior STT stream."""
 
@@ -244,7 +243,6 @@ async def test_successor_turn_drains_scoped_segment_commit_before_starting() -> 
         await session._stt_committer.cancel(session._turn)
 
 
-@pytest.mark.asyncio
 async def test_successor_turn_bounds_cancellation_resistant_segment_commit() -> None:
     cleanup_started = asyncio.Event()
     release_cleanup = asyncio.Event()
@@ -321,7 +319,6 @@ async def test_successor_turn_bounds_cancellation_resistant_segment_commit() -> 
         await session._stt_committer.cancel(session._turn)
 
 
-@pytest.mark.asyncio
 async def test_resistant_segment_timeout_notification_allows_rollback_and_force_stop(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
@@ -395,7 +392,6 @@ async def test_resistant_segment_timeout_notification_allows_rollback_and_force_
             await session.stop(force=True)
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize("method_name", ["cancel_turn", "reset_state"])
 async def test_explicit_cancel_preserves_turn_until_stt_handoff_finishes(
     method_name: str,
@@ -456,7 +452,6 @@ async def test_explicit_cancel_preserves_turn_until_stt_handoff_finishes(
         await session._stt_committer.cancel(session._turn)
 
 
-@pytest.mark.asyncio
 async def test_force_stop_parks_cancellation_resistant_segment_commit() -> None:
     cleanup_started = asyncio.Event()
     release_cleanup = asyncio.Event()
@@ -506,7 +501,6 @@ async def test_force_stop_parks_cancellation_resistant_segment_commit() -> None:
             await asyncio.gather(scoped_commit, return_exceptions=True)
 
 
-@pytest.mark.asyncio
 async def test_force_stop_transfers_sttbase_close_behind_parked_commit() -> None:
     cleanup_started = asyncio.Event()
     release_cleanup = asyncio.Event()
@@ -559,7 +553,6 @@ async def test_force_stop_transfers_sttbase_close_behind_parked_commit() -> None
             await asyncio.gather(scoped_commit, return_exceptions=True)
 
 
-@pytest.mark.asyncio
 async def test_force_hard_deadline_cannot_cancel_transferred_provider_close(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -636,7 +629,6 @@ async def test_force_hard_deadline_cannot_cancel_transferred_provider_close(
             await asyncio.gather(scoped_commit, return_exceptions=True)
 
 
-@pytest.mark.asyncio
 async def test_transferred_provider_close_retry_survives_session_gc(
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
@@ -716,7 +708,6 @@ async def test_transferred_provider_close_retry_survives_session_gc(
             await asyncio.gather(scoped_commit, return_exceptions=True)
 
 
-@pytest.mark.asyncio
 async def test_graceful_stop_is_retryable_while_stt_commit_remains_owned() -> None:
     cleanup_started = asyncio.Event()
     release_cleanup = asyncio.Event()
@@ -769,7 +760,6 @@ async def test_graceful_stop_is_retryable_while_stt_commit_remains_owned() -> No
             await asyncio.gather(scoped_commit, return_exceptions=True)
 
 
-@pytest.mark.asyncio
 async def test_rejected_manager_publication_rolls_back_and_retries_after_stt_cleanup() -> None:
     cleanup_started = asyncio.Event()
     release_cleanup = asyncio.Event()

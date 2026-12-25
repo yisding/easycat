@@ -175,7 +175,6 @@ class _ActiveTransport(NoopTransport):
     is_passthrough_provider = False
 
 
-@pytest.mark.asyncio
 async def test_session_stop_restores_session_log_context() -> None:
     import easycat._internal.log_context as ctx
 
@@ -201,7 +200,6 @@ async def test_session_stop_restores_session_log_context() -> None:
         reset_session(outer)
 
 
-@pytest.mark.asyncio
 async def test_session_stop_in_different_task_does_not_raise() -> None:
     """Cross-task ``stop()`` must not break teardown.
 
@@ -243,7 +241,6 @@ async def test_session_stop_in_different_task_does_not_raise() -> None:
             await session.stop(force=True)
 
 
-@pytest.mark.asyncio
 async def test_text_turn_restores_turn_log_context() -> None:
     import easycat._internal.log_context as ctx
 

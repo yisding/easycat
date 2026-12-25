@@ -34,7 +34,6 @@ from tests.session._session_core_helpers import _make_chunk as _chunk
 from tests.session._turn_helpers import CountingSTT, ReplyAgent, _config
 
 
-@pytest.mark.asyncio
 async def test_superseded_turn_ended_drains_before_the_successor_runs() -> None:
     """An ``on_turn_ended`` that resists cancellation does not overlap its successor."""
     session = Session(_config())
@@ -75,7 +74,6 @@ async def test_superseded_turn_ended_drains_before_the_successor_runs() -> None:
     assert predecessor.done()
 
 
-@pytest.mark.asyncio
 async def test_superseded_turn_ended_drains_the_whole_chain() -> None:
     """A third TurnEnded must still wait on the first, stuck predecessor.
 
@@ -136,7 +134,6 @@ async def test_superseded_turn_ended_drains_the_whole_chain() -> None:
     assert order == ["a:start", "a:done"]
 
 
-@pytest.mark.asyncio
 async def test_superseded_turn_ended_drain_is_bounded(
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
@@ -179,7 +176,6 @@ async def test_superseded_turn_ended_drain_is_bounded(
     await asyncio.gather(predecessor, return_exceptions=True)
 
 
-@pytest.mark.asyncio
 async def test_transcript_finalize_rechecks_identity_after_inflight_commit(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -217,7 +213,6 @@ async def test_transcript_finalize_rechecks_identity_after_inflight_commit(
     await_pending.assert_not_awaited()
 
 
-@pytest.mark.asyncio
 async def test_pending_stt_timeout_closes_stream_before_successor_start() -> None:
     """A timed-out pending final cannot leave the old stream open."""
 
@@ -250,7 +245,6 @@ async def test_pending_stt_timeout_closes_stream_before_successor_start() -> Non
     await session._stt_committer.cancel(session._turn)
 
 
-@pytest.mark.asyncio
 async def test_vad_stop_commit_waits_for_stop_frame_stt_send() -> None:  # noqa: C901
     """A zero-delay segment commit cannot overlap the stop frame's input write."""
 
@@ -332,7 +326,6 @@ async def test_vad_stop_commit_waits_for_stop_frame_stt_send() -> None:  # noqa:
         await session._turn_manager.shutdown()
 
 
-@pytest.mark.asyncio
 async def test_vad_stop_updates_turn_state_when_stop_frame_stt_send_fails() -> None:
     class FailSecondSendSTT(CountingSTT):
         def __init__(self) -> None:
@@ -372,7 +365,6 @@ async def test_vad_stop_updates_turn_state_when_stop_frame_stt_send_fails() -> N
         await session._turn_manager.shutdown()
 
 
-@pytest.mark.asyncio
 async def test_vad_events_after_stop_preserve_order_behind_stt_send() -> None:
     class StopThenStartVAD:
         def __init__(self) -> None:
@@ -424,7 +416,6 @@ async def test_vad_events_after_stop_preserve_order_behind_stt_send() -> None:
         await session._turn_manager.shutdown()
 
 
-@pytest.mark.asyncio
 async def test_handle_end_of_speech_dispatches_agent_with_transcript() -> None:
     """A non-empty transcript should produce AgentFinal via the streaming path."""
     session = Session(_config())
@@ -445,7 +436,6 @@ async def test_handle_end_of_speech_dispatches_agent_with_transcript() -> None:
     assert finals[0].text == "Reply."
 
 
-@pytest.mark.asyncio
 async def test_committed_transcript_overlaps_stt_close_with_agent() -> None:
     """A provider-confirmed transcript must not wait for stream shutdown."""
 
@@ -496,7 +486,6 @@ async def test_committed_transcript_overlaps_stt_close_with_agent() -> None:
     assert stt.end_stream_calls == 1
 
 
-@pytest.mark.asyncio
 async def test_committed_transcript_fast_path_requires_no_pending_work_or_journal() -> None:
     stt = CountingSTT(transcript="")
     session = Session(_config(stt=stt))
@@ -528,7 +517,6 @@ async def test_committed_transcript_fast_path_requires_no_pending_work_or_journa
     assert journaled._stt_committer.is_active
 
 
-@pytest.mark.asyncio
 async def test_on_turn_ended_rejects_same_state_activity_republication(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

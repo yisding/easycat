@@ -106,7 +106,6 @@ def _assert_before(events: list[str], first: str, second: str) -> None:
     )
 
 
-@pytest.mark.asyncio
 async def test_force_stop_signals_entire_task_cohort_before_awaiting_a_member() -> None:
     """Force stop is a broadcast barrier, not cancel-one/await-one sequencing."""
     session = Session(_full_config())
@@ -148,7 +147,6 @@ async def test_force_stop_signals_entire_task_cohort_before_awaiting_a_member() 
     assert all(task.cancelled() for task in members.values())
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize("force", [False, True])
 async def test_stop_preserves_reviewed_partial_order(  # noqa: C901, PLR0915
     force: bool,
@@ -358,7 +356,6 @@ class _FailingCloseAgent:
         raise RuntimeError("agent close boom")
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize("force", [False, True])
 async def test_stop_closes_an_action_executor_once(force: bool) -> None:
     executor = _RecordingExecutor(lambda name: None)
@@ -369,7 +366,6 @@ async def test_stop_closes_an_action_executor_once(force: bool) -> None:
     assert executor.close_count == 1
 
 
-@pytest.mark.asyncio
 async def test_agent_close_failure_does_not_skip_executor_close() -> None:
     executor = _RecordingExecutor(lambda name: None)
     session = Session(_full_config(agent=_FailingCloseAgent(), action_executors=[executor]))
@@ -380,7 +376,6 @@ async def test_agent_close_failure_does_not_skip_executor_close() -> None:
     assert executor.close_count == 1
 
 
-@pytest.mark.asyncio
 async def test_first_executor_close_failure_still_closes_remaining_executors() -> None:
     failing = _RecordingExecutor(lambda name: None, close_error=RuntimeError("boom"))
     healthy = _RecordingExecutor(lambda name: None)
@@ -393,7 +388,6 @@ async def test_first_executor_close_failure_still_closes_remaining_executors() -
     assert healthy.close_count == 1
 
 
-@pytest.mark.asyncio
 async def test_both_agent_and_executor_close_failures_are_preserved() -> None:
     failing = _RecordingExecutor(lambda name: None, close_error=RuntimeError("executor boom"))
     session = Session(_full_config(agent=_FailingCloseAgent(), action_executors=[failing]))

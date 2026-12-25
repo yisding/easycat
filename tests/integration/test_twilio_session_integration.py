@@ -32,7 +32,6 @@ class BasicAgent:
         return f"Reply: {text}"
 
 
-@pytest.mark.asyncio
 @pytest.mark.integration_socket
 async def test_create_session_twilio_emits_dtmf_and_playback_ack(
     unused_tcp_port_factory: Callable[[], int],

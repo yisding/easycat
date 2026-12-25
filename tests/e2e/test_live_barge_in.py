@@ -9,8 +9,6 @@ import pytest
 
 from easycat.journal import JournalRecordKind
 
-pytestmark = [pytest.mark.asyncio]
-
 
 @pytest.mark.integration_socket
 @pytest.mark.integration_live

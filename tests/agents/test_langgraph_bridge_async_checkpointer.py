@@ -35,7 +35,6 @@ class _AnsweredGraph(_MockCompiledGraph):
         super().__init__([_model_stream("partial answer")], state=state)
 
 
-@pytest.mark.asyncio
 async def test_a_staged_rewrite_is_written_before_the_next_turn() -> None:
     graph = _AnsweredGraph()
     bridge = LangGraphBridge(graph)
@@ -57,7 +56,6 @@ async def test_a_staged_rewrite_is_written_before_the_next_turn() -> None:
     assert note_content == "[user interrupted]"
 
 
-@pytest.mark.asyncio
 async def test_aclose_flushes_final_rewrite_and_interruption_note() -> None:
     graph = _AnsweredGraph()
     bridge = LangGraphBridge(graph)
@@ -77,7 +75,6 @@ async def test_aclose_flushes_final_rewrite_and_interruption_note() -> None:
     assert bridge._pending_state_mutations == []
 
 
-@pytest.mark.asyncio
 async def test_async_interruption_boundary_waits_for_persisted_state() -> None:
     graph = _AnsweredGraph()
     journal = InMemoryRingBuffer(capacity=100)
@@ -112,7 +109,6 @@ class _FailingAsyncUpdateGraph(_AnsweredGraph):
         raise RuntimeError("async state update failed")
 
 
-@pytest.mark.asyncio
 async def test_async_interruption_failure_records_failure_without_success_boundary() -> None:
     graph = _FailingAsyncUpdateGraph()
     journal = InMemoryRingBuffer(capacity=100)
@@ -149,7 +145,6 @@ class _FailsOnceAsyncUpdateGraph(_AnsweredGraph):
         return await super().aupdate_state(config, values)
 
 
-@pytest.mark.asyncio
 async def test_async_interruption_without_a_recorder_is_retried_after_a_failed_write() -> None:
     graph = _FailsOnceAsyncUpdateGraph()
     bridge = LangGraphBridge(graph)
@@ -166,7 +161,6 @@ async def test_async_interruption_without_a_recorder_is_retried_after_a_failed_w
     assert bridge._pending_state_mutations == []
 
 
-@pytest.mark.asyncio
 async def test_reset_preserves_pending_write_for_original_thread() -> None:
     graph = _AnsweredGraph()
     bridge = LangGraphBridge(graph)
@@ -216,7 +210,6 @@ class _SyncSaverGraph(_AnsweredGraph):
         return iter([self._state])
 
 
-@pytest.mark.asyncio
 async def test_a_sync_saver_is_called_outside_the_event_loop_thread() -> None:
     graph = _SyncSaverGraph()
     bridge = LangGraphBridge(graph)
@@ -236,7 +229,6 @@ class _BrokenAsyncGraph(_AnsweredGraph):
         raise RuntimeError("async checkpointer unavailable")
 
 
-@pytest.mark.asyncio
 async def test_async_state_failure_is_recorded_in_the_framework_journal() -> None:
     journal = InMemoryRingBuffer(capacity=100)
     bridge = LangGraphBridge(_BrokenAsyncGraph())
@@ -250,7 +242,6 @@ async def test_async_state_failure_is_recorded_in_the_framework_journal() -> Non
     assert framework_errors[-1].error.message == "async checkpointer unavailable"
 
 
-@pytest.mark.asyncio
 async def test_a_real_compiled_graph_answers_and_keeps_its_history() -> None:
     pytest.importorskip("langgraph")
     from langchain_core.messages import AIMessage

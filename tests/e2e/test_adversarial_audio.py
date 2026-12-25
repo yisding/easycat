@@ -16,7 +16,7 @@ from tests.e2e._audio import (
     sine_pcm16,
 )
 
-pytestmark = [pytest.mark.asyncio, pytest.mark.integration_socket]
+pytestmark = [pytest.mark.integration_socket]
 
 
 # ---------------------------------------------------------------------------

@@ -45,7 +45,6 @@ def test_create_session_exposes_outbound_helpers() -> None:
     assert telephony.get(OutboundCallManager) is None
 
 
-@pytest.mark.asyncio
 @pytest.mark.integration_local
 async def test_create_session_replays_gated_audio_after_human_classification() -> None:
     transport = QueueTransport()

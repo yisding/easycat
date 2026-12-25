@@ -1,5 +1,3 @@
-import pytest
-
 from easycat.cancel import CancelToken
 from easycat.events import (
     AgentDelta,
@@ -67,7 +65,6 @@ def test_simple_event_record_registry_is_complete() -> None:
     assert all(spec.kind == JournalRecordKind.EVENT for spec in _SIMPLE_EVENT_RECORDS)
 
 
-@pytest.mark.asyncio
 async def test_journal_sink_subscribes_session_events() -> None:
     bus = EventBus()
     journal = InMemoryRingBuffer()
@@ -91,7 +88,6 @@ async def test_journal_sink_subscribes_session_events() -> None:
     assert records[0].data == {"text": "hello", "track": "caller"}
 
 
-@pytest.mark.asyncio
 async def test_journal_sink_preserves_agent_text_replacement_metadata() -> None:
     bus = EventBus()
     journal = InMemoryRingBuffer()
@@ -109,7 +105,6 @@ async def test_journal_sink_preserves_agent_text_replacement_metadata() -> None:
     assert record.data == {"text": "correct", "part_index": 2, "replacement": True}
 
 
-@pytest.mark.asyncio
 async def test_journal_sink_preserves_reconnect_and_playback_identifiers() -> None:
     bus = EventBus()
     journal = InMemoryRingBuffer()
@@ -129,7 +124,6 @@ async def test_journal_sink_preserves_reconnect_and_playback_identifiers() -> No
     assert records[1].data == {"mark_name": "tts-17"}
 
 
-@pytest.mark.asyncio
 async def test_journal_sink_uses_selected_redaction_for_tool_results() -> None:
     bus = EventBus()
     journal = InMemoryRingBuffer(redaction="secrets")
@@ -160,7 +154,6 @@ async def test_journal_sink_uses_selected_redaction_for_tool_results() -> None:
     )
 
 
-@pytest.mark.asyncio
 async def test_journal_sink_records_telephony_lifecycle_events() -> None:
     bus = EventBus()
     journal = InMemoryRingBuffer(redaction="pii")
@@ -208,7 +201,6 @@ async def test_journal_sink_records_telephony_lifecycle_events() -> None:
     }
 
 
-@pytest.mark.asyncio
 async def test_journal_sink_records_transport_degraded() -> None:
     bus = EventBus()
     journal = InMemoryRingBuffer()
@@ -252,7 +244,6 @@ async def test_journal_sink_records_transport_degraded() -> None:
     assert records[1].data["fatal"] is True
 
 
-@pytest.mark.asyncio
 async def test_journal_sink_records_supervisor_audit_events() -> None:
     bus = EventBus()
     journal = InMemoryRingBuffer()
@@ -294,7 +285,6 @@ async def test_journal_sink_records_supervisor_audit_events() -> None:
     }
 
 
-@pytest.mark.asyncio
 async def test_journal_sink_truncates_transport_degraded_detail() -> None:
     bus = EventBus()
     journal = InMemoryRingBuffer()
@@ -319,7 +309,6 @@ async def test_journal_sink_truncates_transport_degraded_detail() -> None:
     assert "truncated 88 chars" in record.data["detail"]
 
 
-@pytest.mark.asyncio
 async def test_journal_sink_records_error_code() -> None:
     bus = EventBus()
     journal = InMemoryRingBuffer()
@@ -345,7 +334,6 @@ async def test_journal_sink_records_error_code() -> None:
     assert record.error.notes == ("stage=agent\nprovider=openai\ncode=EASYCAT_E301\nturn_id=t1")
 
 
-@pytest.mark.asyncio
 async def test_journal_sink_records_error_runtime_context() -> None:
     bus = EventBus()
     journal = InMemoryRingBuffer()
@@ -379,7 +367,6 @@ async def test_journal_sink_records_error_runtime_context() -> None:
     )
 
 
-@pytest.mark.asyncio
 async def test_journal_sink_preserves_zero_error_context_and_omits_empty_ids() -> None:
     bus = EventBus()
     journal = InMemoryRingBuffer()
@@ -408,7 +395,6 @@ async def test_journal_sink_preserves_zero_error_context_and_omits_empty_ids() -
     assert record.error is not None
 
 
-@pytest.mark.asyncio
 async def test_journal_sink_normalizes_structured_output() -> None:
     """``structured_output`` (Any-typed) must be normalized to a JSON-native
     shape so SQLite (json.dumps default=str) and in-memory store the same
@@ -454,7 +440,6 @@ async def test_journal_sink_normalizes_structured_output() -> None:
     }
 
 
-@pytest.mark.asyncio
 async def test_journal_sink_records_session_action_failure_reason() -> None:
     """A failed session action must journal *why* it failed, not just that it
     did. ``SessionActionFailed`` carries its detail in an ``error`` str (no
@@ -489,7 +474,6 @@ async def test_journal_sink_records_session_action_failure_reason() -> None:
     assert record.data["action"]["type"] == "custom"
 
 
-@pytest.mark.asyncio
 async def test_journal_sink_coerces_non_json_native_action_payload() -> None:
     """``CustomAction.payload`` may carry non-JSON-native leaves (a set /
     datetime). ``asdict`` alone leaves them live, so the in-memory backend
@@ -527,7 +511,6 @@ async def test_journal_sink_coerces_non_json_native_action_payload() -> None:
     assert record.data["action"]["payload"] == "[REDACTED_SESSION_ACTION_PAYLOAD]"
 
 
-@pytest.mark.asyncio
 async def test_journal_sink_redacts_sensitive_session_action_fields() -> None:
     from easycat.events import SessionActionCompleted, SessionActionRequested
     from easycat.session.actions import (
@@ -622,7 +605,6 @@ def test_session_queue_drop_delegates_to_journal_sink() -> None:
     }
 
 
-@pytest.mark.asyncio
 async def test_session_journal_stays_read_only_after_stop() -> None:
     bus = EventBus()
     journal = InMemoryRingBuffer()

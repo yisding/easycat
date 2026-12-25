@@ -31,9 +31,6 @@ from easycat.session._types import SessionParts
 from easycat.session.turn_manager import TurnTakingConfig
 from tests._sessions import make_text_session
 
-pytestmark = [pytest.mark.asyncio]
-
-
 # ---------------------------------------------------------------------------
 # Helper agent used for deterministic recording
 # ---------------------------------------------------------------------------

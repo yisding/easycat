@@ -69,7 +69,6 @@ class TestLangGraphBridgeState:
         await bridge.aclose()  # Writes the staged change.
         assert graph.update_state_calls
 
-    @pytest.mark.asyncio
     async def test_get_stream_writer_custom_event_yields_text_delta(self):
         """``get_stream_writer`` writes land as ``("custom", payload)``
         tuples on the top-level graph's ``on_chain_stream``.  Payloads
@@ -113,7 +112,6 @@ class TestLangGraphBridgeState:
         text_deltas = [e.text for e in events if e.kind == "text_delta"]
         assert text_deltas == ["Looking that up..."]
 
-    @pytest.mark.asyncio
     async def test_interrupt_via_updates_channel_raises(self):
         """``interrupt()`` lands as ``("updates", {"__interrupt__": (...)})``
         on the top-level graph's ``on_chain_stream`` when
@@ -145,7 +143,6 @@ class TestLangGraphBridgeState:
             async for _ in bridge.invoke(AgentTurnInput.from_text("x"), make_recorder()):
                 pass
 
-    @pytest.mark.asyncio
     async def test_post_stream_pending_interrupt_raises(self):
         """If a graph stops with pending interrupts but the ``updates``
         channel didn't surface them (older LangGraph, custom checkpointer),
@@ -169,7 +166,6 @@ class TestLangGraphBridgeState:
             async for _ in bridge.invoke(AgentTurnInput.from_text("x"), make_recorder()):
                 pass
 
-    @pytest.mark.asyncio
     async def test_custom_messages_key_surfaces_final_output(self):
         """When the graph's state schema uses a non-default messages key,
         the end-of-turn ``done.structured_output`` must still be the last
@@ -194,7 +190,6 @@ class TestLangGraphBridgeState:
         done = [e for e in events if e.kind == "done"]
         assert done and done[0].structured_output is ai_msg
 
-    @pytest.mark.asyncio
     async def test_non_streaming_node_text_falls_back_to_final_message(self):
         """A node that writes a final ``AIMessage`` to state without
         streaming chat-model tokens (synchronous LLM call, transformed
@@ -223,7 +218,6 @@ class TestLangGraphBridgeState:
         assert done and done[0].text == "the actual reply"
         assert done[0].structured_output is ai_msg
 
-    @pytest.mark.asyncio
     async def test_plain_runnable_node_chain_stream_reaches_translator(self):
         """A LangGraph node that is a plain ``RunnableLambda`` (no chat
         model) surfaces its text only through node-level
@@ -277,7 +271,6 @@ class TestLangGraphBridgeState:
         text_deltas = [e.text for e in events if e.kind == "text_delta"]
         assert text_deltas == ["hello from node"]
 
-    @pytest.mark.asyncio
     async def test_nested_lcel_node_intermediate_not_spoken(self):
         """A node that is itself an LCEL sequence
         (``RunnableLambda(f) | RunnableLambda(g)``) emits a child
@@ -347,7 +340,6 @@ class TestLangGraphBridgeState:
         assert text_deltas == ["the real answer"]
         assert "INTERMEDIATE" not in "".join(text_deltas)
 
-    @pytest.mark.asyncio
     async def test_transformed_final_message_overrides_streamed_model_text(self):
         """A node may stream a child model call and then write a
         *transformed* ``AIMessage`` to state
@@ -383,7 +375,6 @@ class TestLangGraphBridgeState:
         assert done and done[0].text == "Final: Hello world"
         assert done[0].structured_output is final_msg
 
-    @pytest.mark.asyncio
     async def test_done_text_is_empty_when_tail_is_not_ai_message(self):
         """A graph that completes without appending an assistant
         message — e.g. a conditional path returning ``{}`` or an edge
@@ -413,7 +404,6 @@ class TestLangGraphBridgeState:
         # introspecting the raw graph state aren't surprised.
         assert done[0].structured_output is user_msg
 
-    @pytest.mark.asyncio
     async def test_custom_chunk_then_final_ai_message_both_spoken(self):
         """A graph that narrates progress via ``get_stream_writer({"text":
         ...})`` and then writes its real answer as a final ``AIMessage``
@@ -450,7 +440,6 @@ class TestLangGraphBridgeState:
         assert done and done[0].text == "Looking that up... Here is the answer."
         assert done[0].structured_output is ai_msg
 
-    @pytest.mark.asyncio
     async def test_default_include_types_surface_non_chat_llm(self):
         """A node that calls a non-chat ``BaseLLM`` only emits
         ``on_llm_*`` events.  The default (no ``include_types`` filter)
@@ -512,7 +501,6 @@ class TestLangGraphBridgeState:
         done = [e for e in events if e.kind == "done"]
         assert done and done[0].text == "completion text"
 
-    @pytest.mark.asyncio
     async def test_node_direct_non_chat_llm_to_plain_state_field_is_audible(self):
         """Scenario B: a node directly invokes a non-chat ``BaseLLM`` and
         writes its output to a plain (non-``messages``) state field.  The
@@ -578,7 +566,6 @@ class TestLangGraphBridgeState:
         assert text == "completion text"
         assert done and done[0].text == "completion text"
 
-    @pytest.mark.asyncio
     async def test_nested_lcel_llm_under_node_uses_redacted_node_stream(self):
         """A BaseLLM nested inside an LCEL chain under a LangGraph node must
         not be treated as node-direct just because the node run id appears
@@ -644,7 +631,6 @@ class TestLangGraphBridgeState:
         assert "SECRET_TOKEN" not in text
         assert done and done[0].text == "[REDACTED]"
 
-    @pytest.mark.asyncio
     async def test_suppressed_parented_llm_without_public_output_stays_silent(self):
         """Suppressed parented non-chat LLM output must not become a raw
         fallback when the surrounding chain/node emits no public text.
@@ -711,7 +697,6 @@ class TestLangGraphBridgeState:
         assert done and done[0].text == ""
         assert all("SECRET_TOKEN" not in (e.text or "") for e in events)
 
-    @pytest.mark.asyncio
     async def test_dispatch_custom_event_drives_text_delta_by_default(self):
         """A graph node using LangChain's ``dispatch_custom_event`` emits
         ``on_custom_event`` through ``astream_events``.  LangChain keys
@@ -751,7 +736,6 @@ class TestLangGraphBridgeState:
         text_events = [e for e in events if e.kind == "text_delta"]
         assert text_events and text_events[0].text == "thinking..."
 
-    @pytest.mark.asyncio
     async def test_parallel_siblings_parented_to_agent_not_each_other(self):
         """During a fan-out two top-level sibling nodes are open at once.
         Each must be parented to the agent cursor (not to the previously

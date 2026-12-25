@@ -31,7 +31,6 @@ def _task_scope(
     )
 
 
-@pytest.mark.asyncio
 async def test_idle_standalone_root_can_release_automatically() -> None:
     tasks = _task_scope(release_standalone_when_idle=True)
     task = tasks.create_task(asyncio.sleep(0), task_name="standalone-work")
@@ -89,7 +88,6 @@ def test_off_loop_attach_does_not_register_child_before_promotion_fails() -> Non
         loop.close()
 
 
-@pytest.mark.asyncio
 async def test_bind_promotes_active_standalone_task_and_retires_old_root() -> None:
     tasks = _task_scope()
     release = asyncio.Event()
@@ -113,7 +111,6 @@ async def test_bind_promotes_active_standalone_task_and_retires_old_root() -> No
     assert standalone.state is RuntimeScopeState.CLOSED
 
 
-@pytest.mark.asyncio
 async def test_attach_promotes_active_standalone_task_into_named_child() -> None:
     tasks = _task_scope()
     release = asyncio.Event()
@@ -133,7 +130,6 @@ async def test_attach_promotes_active_standalone_task_into_named_child() -> None
     await tasks.release_standalone_if_empty()
 
 
-@pytest.mark.asyncio
 async def test_rebind_still_rejects_work_owned_by_an_external_scope() -> None:
     tasks = _task_scope()
     first = _root("first")
@@ -153,7 +149,6 @@ async def test_rebind_still_rejects_work_owned_by_an_external_scope() -> None:
     await task
 
 
-@pytest.mark.asyncio
 async def test_failed_promotion_keeps_standalone_ownership_intact() -> None:
     tasks = _task_scope()
     release = asyncio.Event()
@@ -176,7 +171,6 @@ async def test_failed_promotion_keeps_standalone_ownership_intact() -> None:
     await tasks.release_standalone_if_empty()
 
 
-@pytest.mark.asyncio
 async def test_cancel_and_drain_closes_standalone_root() -> None:
     tasks = _task_scope()
     started = asyncio.Event()
@@ -203,7 +197,6 @@ async def test_cancel_and_drain_closes_standalone_root() -> None:
     assert standalone.state is RuntimeScopeState.CLOSED
 
 
-@pytest.mark.asyncio
 async def test_awaitable_task_owns_async_generator_next_read() -> None:
     tasks = _task_scope()
     closed = False
@@ -233,7 +226,6 @@ async def test_awaitable_task_owns_async_generator_next_read() -> None:
     assert closed
 
 
-@pytest.mark.asyncio
 async def test_attached_scope_can_cancel_workers_during_graceful_close() -> None:
     tasks = _task_scope(
         graceful_action=RuntimeTaskAction.CANCEL,
@@ -262,7 +254,6 @@ async def test_attached_scope_can_cancel_workers_during_graceful_close() -> None
     assert parent.state is RuntimeScopeState.CLOSED
 
 
-@pytest.mark.asyncio
 async def test_owned_future_hard_timeout_retains_cancellation_resistant_task() -> None:
     tasks = _task_scope()
     cancellation_seen = asyncio.Event()
@@ -289,7 +280,6 @@ async def test_owned_future_hard_timeout_retains_cancellation_resistant_task() -
     assert tasks.tasks() == ()
 
 
-@pytest.mark.asyncio
 async def test_cancelling_owned_future_waiter_does_not_cancel_owned_work() -> None:
     tasks = _task_scope()
     started = asyncio.Event()

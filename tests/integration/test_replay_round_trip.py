@@ -17,8 +17,6 @@ from __future__ import annotations
 from collections.abc import AsyncIterator
 from typing import Any
 
-import pytest
-
 from easycat.audio.format import PCM16_MONO_16K, AudioChunk
 from easycat.bundles.bundle import RunBundle
 from easycat.bundles.export import export_debug_bundle
@@ -121,7 +119,6 @@ def _build_session(
     return session, journal, artifact_store
 
 
-@pytest.mark.asyncio
 async def test_ws4_cross_workstream_round_trip(tmp_path):
     """AC4.23 — capture, export, load, replay, diff."""
     session, journal, _artifact_store = _build_session()
@@ -164,7 +161,6 @@ class _MultiSentenceAgent:
         return self.REPLY
 
 
-@pytest.mark.asyncio
 async def test_bundle_holds_every_tts_chunk_of_a_session_turn(tmp_path):
     """A multi-sentence turn keeps all of its synthesized text and audio.
 

@@ -29,7 +29,6 @@ from ._llama_agents_bridge_support import (
 
 
 class TestLocalLlamaAgentsBridge:
-    @pytest.mark.asyncio
     async def test_streams_workflow_events_and_records_cursor(self, fake_workflows_modules):
         workflow = _LocalWorkflow(events=[_TextEvent("Hel"), _TextEvent("lo"), StopEvent("Hello")])
         bridge = LlamaAgentsBridge(workflow=workflow)
@@ -45,7 +44,6 @@ class TestLocalLlamaAgentsBridge:
         assert "unit_entered" in [record.name for record in journal.read()]
         assert "unit_exited" in [record.name for record in journal.read()]
 
-    @pytest.mark.asyncio
     async def test_uses_final_result_when_stream_has_no_text(self, fake_workflows_modules):
         workflow = _LocalWorkflow(events=[StopEvent("ignored")], result={"result": "Final text"})
         bridge = LlamaAgentsBridge(workflow=workflow)
@@ -57,7 +55,6 @@ class TestLocalLlamaAgentsBridge:
         assert [event.text for event in events if event.kind == "text_delta"] == ["Final text"]
         assert [event.text for event in events if event.kind == "done"] == ["Final text"]
 
-    @pytest.mark.asyncio
     async def test_preserves_context_between_runs(self, fake_workflows_modules):
         workflow = _LocalWorkflow(result="ok")
         bridge = LlamaAgentsBridge(workflow=workflow)
@@ -70,7 +67,6 @@ class TestLocalLlamaAgentsBridge:
 
         assert workflow.calls[1]["ctx"] is first_ctx
 
-    @pytest.mark.asyncio
     async def test_cancellation_calls_handler_cancel_run(self, fake_workflows_modules):
         workflow = _LocalWorkflow(events=[_TextEvent("late")], result="late")
         bridge = LlamaAgentsBridge(workflow=workflow)
@@ -84,7 +80,6 @@ class TestLocalLlamaAgentsBridge:
         assert workflow.last_handler.cancelled is True
         assert [event.text for event in events if event.kind == "text_delta"] == []
 
-    @pytest.mark.asyncio
     async def test_cancellation_during_idle_stream_is_prompt(self, fake_workflows_modules):
         workflow = _BlockingWorkflow()
         handler = workflow.handler
@@ -109,7 +104,6 @@ class TestLocalLlamaAgentsBridge:
         assert handler.cancelled is True
         assert [e.text for e in collected if e.kind == "text_delta"] == ["partial "]
 
-    @pytest.mark.asyncio
     async def test_hard_task_cancel_preserves_terminal_handler_ctx(self, fake_workflows_modules):
         """Cancelling the invoke task (not just the token) must still stop the
         workflow; a handler that then confirms completion can preserve Context."""
@@ -130,7 +124,6 @@ class TestLocalLlamaAgentsBridge:
         assert handler.cancelled is True
         assert bridge.snapshot_state().fields["has_context"] is True
 
-    @pytest.mark.asyncio
     async def test_early_generator_close_cancels_running_workflow(self, fake_workflows_modules):
         """Closing invoke() mid-stream (GeneratorExit) must stop the workflow.
 
@@ -151,7 +144,6 @@ class TestLocalLlamaAgentsBridge:
         assert handler.cancelled is True
         assert bridge.snapshot_state().fields["has_context"] is True
 
-    @pytest.mark.asyncio
     async def test_early_generator_close_tolerates_cancelled_handler_cleanup(
         self, fake_workflows_modules
     ):
@@ -174,7 +166,6 @@ class TestLocalLlamaAgentsBridge:
 
         assert handler.cancelled is True
 
-    @pytest.mark.asyncio
     async def test_nonterminal_interruption_drops_ctx_and_records_loss(
         self, fake_workflows_modules
     ):
@@ -198,7 +189,6 @@ class TestLocalLlamaAgentsBridge:
         assert errors[-1].error is not None
         assert errors[-1].error.type == "LlamaWorkflowContextDropped"
 
-    @pytest.mark.asyncio
     async def test_nonterminal_interruption_without_preservation_is_not_an_error(
         self, fake_workflows_modules
     ):
@@ -217,7 +207,6 @@ class TestLocalLlamaAgentsBridge:
         assert bridge.snapshot_state().fields["has_context"] is False
         assert not [record for record in journal.read() if record.name == "framework_error"]
 
-    @pytest.mark.asyncio
     async def test_reset_cancels_paused_local_hitl_handler(self, fake_workflows_modules):
         """reset() after a HITL pause must cancel the paused handler/stream,
         not just drop the references and leak the waiting workflow."""
@@ -237,7 +226,6 @@ class TestLocalLlamaAgentsBridge:
         assert handler.cancelled is True
         assert bridge.snapshot_state().fields["waiting_for_input"] is False
 
-    @pytest.mark.asyncio
     async def test_aclose_cancels_paused_local_hitl_handler(self, fake_workflows_modules):
         """Session.stop()/shutdown() call aclose_if_supported(self.agent), not
         reset(), so aclose() must tear down a HITL-paused local handler too --
@@ -255,7 +243,6 @@ class TestLocalLlamaAgentsBridge:
         assert handler.cancelled is True
         assert bridge.snapshot_state().fields["waiting_for_input"] is False
 
-    @pytest.mark.asyncio
     async def test_human_input_event_pauses_and_resumes_handler(self, fake_workflows_modules):
         workflow = _HitlWorkflow()
         bridge = LlamaAgentsBridge(workflow=workflow)
@@ -285,7 +272,6 @@ class TestLocalLlamaAgentsBridge:
         # opening a second stream that would replay the prompt forever.
         assert workflow.handler.stream_calls == 1
 
-    @pytest.mark.asyncio
     async def test_paused_local_stream_survives_wrapper_finalization(self, fake_workflows_modules):
         """A HITL pause must keep the saved live stream open even after the
         abandoned cancellation wrapper is finalized.
@@ -339,7 +325,6 @@ class TestLocalLlamaAgentsBridge:
         assert "state_committed" in names
         assert "cancellation_boundary" in names
 
-    @pytest.mark.asyncio
     async def test_default_truncate_note_reaches_next_start_event(self, fake_workflows_modules):
         workflow = _LocalWorkflow(result="ok")
         bridge = LlamaAgentsBridge(workflow=workflow)
@@ -351,7 +336,6 @@ class TestLocalLlamaAgentsBridge:
         assert workflow.calls[0]["easycat_interruption_note"] == INTERRUPTION_NOTE
         assert bridge._pending_interruption_note is None
 
-    @pytest.mark.asyncio
     async def test_start_failure_keeps_interruption_note_for_local_retry(
         self, fake_workflows_modules
     ):
@@ -384,7 +368,6 @@ class TestLocalLlamaAgentsBridge:
         assert workflow.calls[1]["easycat_interruption_note"] == "retry-note"
         assert bridge._pending_interruption_note is None
 
-    @pytest.mark.asyncio
     async def test_interruption_snapshot_scrubs_context_secrets(self, fake_workflows_modules):
         """An interrupted workflow's Context must not leak credentials into
         the debug-bundle artifact written by record_state_snapshot()."""

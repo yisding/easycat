@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import pytest
-
 from easycat.audio.format import PCM16_MONO_16K, AudioChunk
 from easycat.events import EventBus, VADStartSpeaking
 from easycat.session.turn_manager import TurnManager, TurnTakingConfig
@@ -37,7 +35,6 @@ def test_zero_duration_chunks_are_not_retained() -> None:
     assert tm._pre_roll_duration_ms == 0.0
 
 
-@pytest.mark.asyncio
 async def test_turn_audio_is_bounded_during_active_turn() -> None:
     config = TurnTakingConfig(max_turn_audio_ms=60, max_turn_audio_chunks=3)
     tm = TurnManager(EventBus(), config=config)
@@ -62,7 +59,6 @@ def test_pre_roll_is_bounded_by_chunk_count_for_tiny_frames() -> None:
     assert list(tm._pre_roll_buffer) == chunks[-4:]
 
 
-@pytest.mark.asyncio
 async def test_websocket_drops_empty_binary_frames() -> None:
     transport = WebSocketTransport()
     ws = _FakeWebSocket([b"", b"\0\0"])
@@ -75,7 +71,6 @@ async def test_websocket_drops_empty_binary_frames() -> None:
     assert transport._in_queue.empty()
 
 
-@pytest.mark.asyncio
 async def test_websocket_connection_drops_empty_binary_frames() -> None:
     ws = _FakeWebSocket([b"", b"\0\0"])
     transport = WebSocketConnectionTransport(ws)  # type: ignore[arg-type]

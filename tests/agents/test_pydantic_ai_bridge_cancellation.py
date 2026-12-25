@@ -141,7 +141,6 @@ class _IterAgent:
         return self._run
 
 
-@pytest.mark.asyncio
 async def test_aclose_commits_current_turn_before_interruption_rewrite(
     pydantic_messages: SimpleNamespace,
 ) -> None:
@@ -175,7 +174,6 @@ async def test_aclose_commits_current_turn_before_interruption_rewrite(
     assert bridge._history_for_key("session-1") == committed
 
 
-@pytest.mark.asyncio
 async def test_completed_run_appends_sdk_new_messages_to_existing_history(
     pydantic_messages: SimpleNamespace,
 ) -> None:
@@ -211,7 +209,6 @@ async def test_completed_run_appends_sdk_new_messages_to_existing_history(
     ]
 
 
-@pytest.mark.asyncio
 async def test_real_sdk_new_messages_extend_prior_history() -> None:
     pytest.importorskip("pydantic_ai")
     from pydantic_ai import Agent
@@ -252,7 +249,6 @@ async def test_real_sdk_new_messages_extend_prior_history() -> None:
     )
 
 
-@pytest.mark.asyncio
 async def test_real_sdk_aclose_preserves_prior_turn_and_commits_current_turn() -> None:
     pytest.importorskip("pydantic_ai")
     from pydantic_ai import Agent

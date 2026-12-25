@@ -41,7 +41,6 @@ def test_rejected_stt_cleanup_fits_force_start_lock_budget() -> None:
     )
 
 
-@pytest.mark.asyncio
 async def test_on_turn_started_creates_turn_context() -> None:
     """``on_turn_started`` should install a fresh TurnContext on Session."""
     session = Session(_config())
@@ -59,7 +58,6 @@ async def test_on_turn_started_creates_turn_context() -> None:
         await session._stt_committer.cancel(session._turn)
 
 
-@pytest.mark.asyncio
 async def test_on_turn_started_does_not_leave_task_bound_to_turn() -> None:
     """Turn startup tags its own logs but does not leak into later task logs."""
     bind_turn(None)
@@ -76,7 +74,6 @@ async def test_on_turn_started_does_not_leave_task_bound_to_turn() -> None:
         await session._stt_committer.cancel(session._turn)
 
 
-@pytest.mark.asyncio
 async def test_stale_publication_cannot_replace_successor_after_admission_wait(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -111,7 +108,6 @@ async def test_stale_publication_cannot_replace_successor_after_admission_wait(
     assert not session._stt_committer.is_active
 
 
-@pytest.mark.asyncio
 async def test_successor_turn_closes_stranded_stt_stream_before_starting() -> None:
     """A barge-in cannot start a second stream while the prior close is live."""
 
@@ -164,7 +160,6 @@ async def test_successor_turn_closes_stranded_stt_stream_before_starting() -> No
         await session._stt_committer.cancel(session._turn)
 
 
-@pytest.mark.asyncio
 async def test_completed_stt_close_does_not_force_successor_teardown() -> None:
     """Drained final-close bookkeeping is not a live successor handoff."""
 
@@ -201,7 +196,6 @@ async def test_completed_stt_close_does_not_force_successor_teardown() -> None:
         await session._stt_committer.cancel(session._turn)
 
 
-@pytest.mark.asyncio
 async def test_rejected_start_cleanup_join_is_bounded_when_cleanup_resists_cancellation(
     caplog: pytest.LogCaptureFixture,
     monkeypatch: pytest.MonkeyPatch,
@@ -284,7 +278,6 @@ async def test_rejected_start_cleanup_join_is_bounded_when_cleanup_resists_cance
         await original_cancel(session._turn)
 
 
-@pytest.mark.asyncio
 async def test_manual_turn_before_session_start_is_rejected() -> None:
     session = Session(_config())
     observed: list[TurnStarted] = []
@@ -309,7 +302,6 @@ async def test_manual_turn_before_session_start_is_rejected() -> None:
     assert not session._stt_committer.is_active
 
 
-@pytest.mark.asyncio
 async def test_stale_activity_during_blocked_stt_start_rejects_and_closes_stream() -> None:
     class _BlockingPartialStartSTT(CountingSTT):
         def __init__(self) -> None:
@@ -345,7 +337,6 @@ async def test_stale_activity_during_blocked_stt_start_rejects_and_closes_stream
     session._cancellation.reset_turn_state()
 
 
-@pytest.mark.asyncio
 async def test_cancellation_during_blocked_stt_start_cleans_up_before_reraising() -> None:
     class _CancellationPartialStartSTT(CountingSTT):
         def __init__(self) -> None:
@@ -377,7 +368,6 @@ async def test_cancellation_during_blocked_stt_start_cleans_up_before_reraising(
     assert not session._stt_committer.is_active
 
 
-@pytest.mark.asyncio
 async def test_cancellation_during_start_error_notification_follows_cleanup() -> None:
     class _PartialStartFailureSTT(CountingSTT):
         async def start_stream(self) -> None:
@@ -408,7 +398,6 @@ async def test_cancellation_during_start_error_notification_follows_cleanup() ->
     assert not session._stt_committer.is_active
 
 
-@pytest.mark.asyncio
 async def test_strict_start_error_subscriber_raises_only_after_cleanup() -> None:
     class _PartialStartFailureSTT(CountingSTT):
         async def start_stream(self) -> None:
@@ -435,7 +424,6 @@ async def test_strict_start_error_subscriber_raises_only_after_cleanup() -> None
     assert not session._stt_committer.is_active
 
 
-@pytest.mark.asyncio
 async def test_start_exception_cancelled_during_timed_out_cleanup_rolls_back_manager() -> None:
     class _FailedStartWithStubbornEndSTT(CountingSTT):
         def __init__(self) -> None:
@@ -489,7 +477,6 @@ async def test_start_exception_cancelled_during_timed_out_cleanup_rolls_back_man
         session._cancellation.reset_turn_state()
 
 
-@pytest.mark.asyncio
 async def test_cancelled_start_cleanup_timeout_rolls_back_manager_and_keeps_survivor(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
@@ -574,7 +561,6 @@ async def test_cancelled_start_cleanup_timeout_rolls_back_manager_and_keeps_surv
         session._cancellation.reset_turn_state()
 
 
-@pytest.mark.asyncio
 async def test_partial_second_start_failure_closes_new_provider_stream() -> None:
     class _PartialSecondStartFailureSTT(CountingSTT):
         def __init__(self) -> None:
@@ -607,7 +593,6 @@ async def test_partial_second_start_failure_closes_new_provider_stream() -> None
     assert not session._stt_committer.is_active
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize("failure_stage", ["start", "preroll"])
 async def test_startup_failure_rejects_public_turn_admission(failure_stage: str) -> None:
     stt = CountingSTT(
@@ -632,7 +617,6 @@ async def test_startup_failure_rejects_public_turn_admission(failure_stage: str)
     assert stt.end_stream_calls == 1
 
 
-@pytest.mark.asyncio
 async def test_startup_cleanup_timeout_rejects_publication_until_provider_settles() -> None:
     class _StartupFailureWithStubbornEndSTT(CountingSTT):
         def __init__(self) -> None:
@@ -702,7 +686,6 @@ async def test_startup_cleanup_timeout_rejects_publication_until_provider_settle
         await session._stt_committer.cancel(session._turn)
 
 
-@pytest.mark.asyncio
 async def test_on_turn_started_start_failure_tears_down_turn() -> None:
     """If ``start_stream`` fails, the turn is fully torn down.
 
@@ -725,7 +708,6 @@ async def test_on_turn_started_start_failure_tears_down_turn() -> None:
     assert any(e.stage == ErrorStage.STT for e in errors)
 
 
-@pytest.mark.asyncio
 async def test_stt_start_failure_does_not_reset_republished_activity() -> None:
     class BlockingStartFailureSTT(CountingSTT):
         def __init__(self) -> None:
@@ -757,7 +739,6 @@ async def test_stt_start_failure_does_not_reset_republished_activity() -> None:
     session._cancellation.reset_turn_state()
 
 
-@pytest.mark.asyncio
 async def test_on_turn_started_preroll_failure_tears_down_and_closes_stream() -> None:
     """A failure while priming pre-roll closes the (open) stream and tears down.
 

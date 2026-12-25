@@ -54,7 +54,6 @@ class TestLangChainBridgeConstruction:
 
 
 class TestLangChainBridgeInvoke:
-    @pytest.mark.asyncio
     async def test_streams_text_and_emits_done(self):
         chunk = _MockAIMessageChunk(content="hello ")
         chunk2 = _MockAIMessageChunk(content="world")
@@ -125,7 +124,6 @@ class TestLangChainBridgeInvoke:
         assert names[-1] == "unit_exited"
         assert names.count("unit_entered") == names.count("unit_exited")
 
-    @pytest.mark.asyncio
     async def test_ignores_non_mapping_stream_events(self):
         """A malformed provider event must not abort a later valid response."""
         runnable = _MockRunnable(
@@ -150,7 +148,6 @@ class TestLangChainBridgeInvoke:
         assert text == "still works"
         assert [event.kind for event in events][-1] == "done"
 
-    @pytest.mark.asyncio
     async def test_ignores_stream_events_with_invalid_parent_ids(self):
         runnable = _MockRunnable(
             [
@@ -180,7 +177,6 @@ class TestLangChainBridgeInvoke:
         assert text == "still works"
         assert [event.kind for event in events][-1] == "done"
 
-    @pytest.mark.asyncio
     async def test_parallel_model_runs_do_not_violate_recorder_stack(self):
         """``RunnableParallel`` can start two chat-model runs before either
         finishes, so the recorder's strict LIFO closure has to tolerate an
@@ -262,7 +258,6 @@ class TestLangChainBridgeInvoke:
         assert exit_ids == ["model-m-b", "model-m-a", exit_ids[-1]]
         assert exit_ids[-1].startswith("agent-")
 
-    @pytest.mark.asyncio
     async def test_cancel_token_short_circuits(self):
         chunk = _MockAIMessageChunk(content="will-never-emit")
         runnable = _MockRunnable(
@@ -290,7 +285,6 @@ class TestLangChainBridgeInvoke:
         records = journal.read()
         assert any(r.name == "cancellation_boundary" for r in records)
 
-    @pytest.mark.asyncio
     async def test_tool_call_chunks_flow_into_journal(self):
         chunk = _MockAIMessageChunk(
             content="",
@@ -321,7 +315,6 @@ class TestLangChainBridgeInvoke:
         assert "start" in phases
         assert "delta" in phases
 
-    @pytest.mark.asyncio
     async def test_chain_only_runnable_emits_text(self):
         """``RunnableLambda``-style chains have no chat_model so they only
         surface text through ``on_chain_stream`` chunks.  The default
@@ -368,7 +361,6 @@ class TestLangChainBridgeInvoke:
         assert text == "hello world"
         assert done and done[0].text == "hello world"
 
-    @pytest.mark.asyncio
     async def test_nested_lambda_chain_does_not_double_speak(self):
         """``RunnableLambda(f) | RunnableLambda(g)`` with no model
         descendant: LangChain emits a chain stream for child ``f``
@@ -452,7 +444,6 @@ class TestLangChainBridgeInvoke:
         assert text == "ab"
         assert done and done[0].text == "ab"
 
-    @pytest.mark.asyncio
     async def test_agent_runner_timeout_closes_open_cursors(self):
         """The default ``AgentRunner`` enforces its timeout by
         cancelling the bridge's pending ``__anext__``
@@ -504,7 +495,6 @@ class TestLangChainBridgeInvoke:
         names = [r.name for r in journal.read()]
         assert names.count("unit_entered") == names.count("unit_exited") == 2
 
-    @pytest.mark.asyncio
     async def test_consumer_aclose_closes_underlying_event_stream(self):
         """Barge-in must close the runnable-owned async iterator too."""
 
@@ -553,7 +543,6 @@ class TestLangChainBridgeInvoke:
 
         assert events.closed
 
-    @pytest.mark.asyncio
     async def test_chain_wrapping_text_llm_streams_text(self):
         """Chains like ``PromptTemplate | FakeStreamingListLLM`` use a
         non-chat ``BaseLLM`` whose raw tokens surface via
@@ -627,7 +616,6 @@ class TestLangChainBridgeInvoke:
         assert text == "hello world"
         assert done and done[0].text == "hello world"
 
-    @pytest.mark.asyncio
     async def test_chain_wrapping_non_streaming_llm_emits_text(self):
         """``FakeStreamingListLLM`` and similar non-streaming ``BaseLLM``
         subclasses don't override ``_stream`` — LangChain emits only
@@ -697,7 +685,6 @@ class TestLangChainBridgeInvoke:
         assert text == "hello world"
         assert done and done[0].text == "hello world"
 
-    @pytest.mark.asyncio
     async def test_parented_text_llm_uses_redacted_chain_stream(self):
         """Raw ``on_llm_stream`` text from a BaseLLM inside a chain must
         not bypass a downstream redactor.  The public text stream should
@@ -778,7 +765,6 @@ class TestLangChainBridgeInvoke:
         ]
         assert ai_msgs and _content_of_history_item(ai_msgs[-1]) == "[REDACTED]"
 
-    @pytest.mark.asyncio
     async def test_parented_non_streaming_text_llm_uses_selected_chain_output(self):
         """Parented ``on_llm_end`` should not concatenate raw generation
         candidates when the root chain selected a sanitized final output."""
@@ -842,7 +828,6 @@ class TestLangChainBridgeInvoke:
         assert streamed == "[REDACTED]"
         assert done and done[0].text == "[REDACTED]"
 
-    @pytest.mark.asyncio
     async def test_chain_wrapping_chat_model_does_not_double_emit(self):
         """When a chain wraps a ``chat_model``, its ``on_chain_stream``
         chunks forward the same tokens already emitted via
@@ -902,7 +887,6 @@ class TestLangChainBridgeInvoke:
         text = "".join(e.text for e in events if e.kind == "text_delta")
         assert text == "hi!"
 
-    @pytest.mark.asyncio
     async def test_chain_with_downstream_parser_does_not_double_emit(self):
         """``prompt | chat_model | StrOutputParser() | RunnableLambda(...)``
         emits the model tokens via ``on_chat_model_stream`` *and* the
@@ -1006,7 +990,6 @@ class TestLangChainBridgeInvoke:
         # otherwise duplicate its tokens.
         assert text == "abc"
 
-    @pytest.mark.asyncio
     async def test_downstream_transform_overrides_done_text_and_history(self):
         """``model | StrOutputParser() | RunnableLambda(str.upper)``:
         the transforming downstream sibling's ``on_chain_stream`` is
@@ -1084,7 +1067,6 @@ class TestLangChainBridgeInvoke:
         ]
         assert ai_msgs and _content_of_history_item(ai_msgs[-1]) == "ABC"
 
-    @pytest.mark.asyncio
     async def test_chain_wrapping_non_streaming_chat_model_emits_text(self):
         """Non-streaming chat models (any chat model that doesn't override
         ``_stream`` / ``_astream``) skip ``on_chat_model_stream`` and only
@@ -1146,7 +1128,6 @@ class TestLangChainBridgeInvoke:
         # AIMessage append and leave the next turn without context.
         assert any(_content_of_history_item(m) == "hello world" for m in bridge._message_history)
 
-    @pytest.mark.asyncio
     async def test_turn_context_flows_into_history_payload(self):
         """Per-turn system/developer context (caller-id, system prefix,
         explicit ``AgentTurnInput.context``) must reach the runnable's
@@ -1172,7 +1153,6 @@ class TestLangChainBridgeInvoke:
         assert len(history) == 1  # system only — user dropped, no prior turns yet
         assert _content_of_history_item(history[0]) == "Caller id: +15551234"
 
-    @pytest.mark.asyncio
     async def test_history_roundtrip(self):
         runnable = _MockRunnable(
             [
@@ -1200,7 +1180,6 @@ class TestLangChainBridgeInvoke:
 
 
 class TestLangChainBridgeStructuredOutput:
-    @pytest.mark.asyncio
     async def test_structured_only_runnable_preserves_chain_output(self):
         """Runnables that return a structured value without streaming
         text chunks (``RunnableLambda(lambda _: {"answer": 42})``,
@@ -1240,7 +1219,6 @@ class TestLangChainBridgeStructuredOutput:
         assert done and done[0].structured_output == {"answer": 42}
         assert done[0].text == ""  # no text chunks streamed
 
-    @pytest.mark.asyncio
     async def test_dict_output_chain_speaks_answer_when_nothing_streamed(self):
         """An ``AgentExecutor`` / ``return_direct`` tool finishes with
         ``{"output": "..."}`` and never streams a model text token (its
@@ -1295,7 +1273,6 @@ class TestLangChainBridgeStructuredOutput:
         assert done and done[0].text == "the answer"
         assert done[0].structured_output == {"output": "the answer"}
 
-    @pytest.mark.asyncio
     async def test_dispatch_custom_event_drives_text_delta_by_default(self):
         """LCEL ``dispatch_custom_event`` payloads must reach the
         translator under the default include_types — narrowing the
@@ -1337,7 +1314,6 @@ class TestLangChainBridgeStructuredOutput:
         # strip the event upstream.
         assert "include_types" not in runnable.invoked_with[1]
 
-    @pytest.mark.asyncio
     async def test_tool_calls_emit_single_started_per_call(self):
         """For tool-calling agents that surface both ``tool_call_chunks``
         (model decision) and ``on_tool_start`` (framework invocation),
@@ -1391,7 +1367,6 @@ class TestLangChainBridgeStructuredOutput:
 class TestLangChainBridgeMessagesInput:
     """``messages_input=True`` — for bare ``BaseChatModel`` / ``BaseLLM``."""
 
-    @pytest.mark.asyncio
     async def test_passes_message_sequence_not_dict(self):
         """Bare language-model runnables reject dict inputs.  The bridge
         must hand them a message sequence ending with the user turn."""
@@ -1413,7 +1388,6 @@ class TestLangChainBridgeMessagesInput:
         assert isinstance(payload, list)  # not a dict — would crash a chat model
         assert _content_of_history_item(payload[-1]) == "hello"
 
-    @pytest.mark.asyncio
     async def test_threads_history_as_messages(self):
         """History still threads through — as messages, not a dict key."""
         runnable = _MockRunnable(

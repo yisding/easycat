@@ -67,7 +67,6 @@ class SlowAgent:
 # ── Session stop after disconnect ──────────────────────────────────
 
 
-@pytest.mark.asyncio
 async def test_is_running_becomes_false_after_disconnect() -> None:
     """After transport disconnect, is_running should become False automatically."""
     stt = ScriptedSTT(["hello"])
@@ -111,7 +110,6 @@ async def test_is_running_becomes_false_after_disconnect() -> None:
         await server.wait_closed()
 
 
-@pytest.mark.asyncio
 async def test_stop_completes_after_slow_agent_disconnect() -> None:
     """stop() should complete promptly even if a slow agent was interrupted."""
     stt = ScriptedSTT(["hello"])

@@ -4,11 +4,9 @@ from __future__ import annotations
 
 from ._llama_agents_bridge_support import (
     asyncio,
-    pytest,
 )
 
 
-@pytest.mark.asyncio
 async def test_bounded_cancel_survivor_remains_scope_owned(monkeypatch):
     from easycat.agents import llama_agents as llama_module
     from easycat.agents.llama_agents import LlamaAgentsBridge

@@ -32,7 +32,6 @@ class TestLangGraphBridgePartialTurnOnCancel:
     must commit it so a follow-up ``apply_interruption()`` truncates
     *this* turn rather than corrupting the previous one."""
 
-    @pytest.mark.asyncio
     async def test_partial_committed_then_interruption_truncates_this_turn(self):
         class _HangingGraph(_MockCompiledGraph):
             def astream_events(self, input: Any, **kwargs: Any) -> AsyncIterator[dict[str, Any]]:
@@ -67,7 +66,6 @@ class TestLangGraphBridgePartialTurnOnCancel:
         assert _content(msgs[-1]) == "partial reply..."
         assert _content(msgs[0]) == "previous turn"  # prior turn untouched
 
-    @pytest.mark.asyncio
     async def test_no_partial_commit_when_nothing_streamed(self):
         class _HangingGraph(_MockCompiledGraph):
             def astream_events(self, input: Any, **kwargs: Any) -> AsyncIterator[dict[str, Any]]:
@@ -90,7 +88,6 @@ class TestLangGraphBridgePartialTurnOnCancel:
         assert graph._state.values["messages"] == []
         assert graph.update_state_calls == []
 
-    @pytest.mark.asyncio
     async def test_early_cancel_does_not_rewrite_prior_turn(self):
         """Cancelled before the first token with a prior turn already in
         the checkpoint: nothing is committed for this turn, so a
@@ -130,7 +127,6 @@ class TestLangGraphBridgePartialCommitOnCancelToken:
     follow-up ``apply_interruption()`` rewrites the *previous* turn's AI
     message and corrupts prior LangGraph conversation state."""
 
-    @pytest.mark.asyncio
     async def test_partial_committed_so_interruption_targets_this_turn(self):
         prior_ai = _MockMessage("assistant", "prior reply", message_id="m-prev")
         state = _MockState(values={"messages": [_MockMessage("user", "q1"), prior_ai]})
@@ -195,7 +191,6 @@ class TestLangGraphBridgeNoAiMessageThisTurn:
         ]
         return _MockCompiledGraph(scripted, state=state), prior_ai
 
-    @pytest.mark.asyncio
     async def test_replace_last_assistant_text_does_not_touch_prior_turn(self):
         graph, prior_ai = self._custom_only_turn_state()
         bridge = LangGraphBridge(graph)
@@ -212,7 +207,6 @@ class TestLangGraphBridgeNoAiMessageThisTurn:
         assert _content(prior_ai) == "prior reply"
         assert graph.update_state_calls == []
 
-    @pytest.mark.asyncio
     async def test_apply_interruption_does_not_touch_prior_turn(self):
         graph, prior_ai = self._custom_only_turn_state()
         bridge = LangGraphBridge(graph)

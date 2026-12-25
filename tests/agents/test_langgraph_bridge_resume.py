@@ -119,7 +119,6 @@ class TestLangGraphBridgeBoundCheckpointId:
         bridge = LangGraphBridge(graph=_ConfigRecordingGraph("t", "cp-pinned"))
         assert bridge._config()["configurable"]["checkpoint_id"] is None
 
-    @pytest.mark.asyncio
     async def test_resume_cursor_is_one_shot_across_turns(self):
         graph = _ConfigRecordingGraph(
             "t-resume", "cp-pinned", state=_MockState(checkpoint_id="cp-new")
@@ -175,7 +174,6 @@ class TestLangGraphBridgeBaselineAfterStateWrite:
         ]
         return _MockCompiledGraph(scripted, state=state)
 
-    @pytest.mark.asyncio
     async def test_replace_last_assistant_text_advances_baseline(self):
         graph = self._turn_one_graph()
         bridge = LangGraphBridge(graph)
@@ -207,7 +205,6 @@ class TestLangGraphBridgeBaselineAfterStateWrite:
         refs2 = [r.data["state_ref"] for r in j2.read() if r.name == "state_snapshot"]
         assert refs2 == ["langgraph:cp-3"]
 
-    @pytest.mark.asyncio
     async def test_apply_interruption_advances_baseline(self):
         graph = self._turn_one_graph()
         bridge = LangGraphBridge(graph)
@@ -221,7 +218,6 @@ class TestLangGraphBridgeBaselineAfterStateWrite:
         assert graph.update_state_calls
         assert bridge._last_checkpoint_id == "cp-2"
 
-    @pytest.mark.asyncio
     async def test_interruption_note_advances_baseline(self):
         graph = self._turn_one_graph()
         bridge = LangGraphBridge(graph)

@@ -71,7 +71,6 @@ def test_enable_noise_reduction_with_passthrough_does_not_raise():
     assert session is not None
 
 
-@pytest.mark.asyncio
 async def test_schedule_turn_ended_cancels_inflight_stt_commit():
     """Regression test for plan-7 flakiness.
 
@@ -135,7 +134,6 @@ async def test_schedule_turn_ended_cancels_inflight_stt_commit():
     )
 
 
-@pytest.mark.asyncio
 async def test_flux_auto_turn_does_not_start_on_silence_frames():
     transport = FakeTransport(chunks=[_make_chunk(), _make_chunk(), _make_chunk()])
     session = Session(
@@ -149,7 +147,6 @@ async def test_flux_auto_turn_does_not_start_on_silence_frames():
     session._turn_manager.start_turn.assert_not_called()  # type: ignore[attr-defined]
 
 
-@pytest.mark.asyncio
 async def test_flux_auto_turn_does_not_barge_in_during_bot_playback():
     transport = FakeTransport(chunks=[_make_loud_chunk(), _make_loud_chunk(), _make_loud_chunk()])
     session = Session(
@@ -164,7 +161,6 @@ async def test_flux_auto_turn_does_not_barge_in_during_bot_playback():
     session._turn_manager.start_turn.assert_not_called()  # type: ignore[attr-defined]
 
 
-@pytest.mark.asyncio
 async def test_flux_auto_turn_starts_once_and_ends_on_stt_final():
     chunks = [_make_loud_chunk(), _make_loud_chunk(), _make_loud_chunk()]
     transport = FakeTransport(chunks=chunks)
@@ -205,7 +201,6 @@ async def test_flux_auto_turn_starts_once_and_ends_on_stt_final():
         await session.stop()
 
 
-@pytest.mark.asyncio
 async def test_pipeline_noise_reduction():
     chunk = _make_chunk()
     transport = FakeTransport(chunks=[chunk])
@@ -235,7 +230,6 @@ async def test_pipeline_noise_reduction():
     assert nr.processed
 
 
-@pytest.mark.asyncio
 async def test_handle_end_of_speech_clears_turn_id_on_stt_timeout():
     session = Session(_full_config())
     session._turn = TurnContext("turn-stale", CancelToken())
@@ -252,7 +246,6 @@ async def test_handle_end_of_speech_clears_turn_id_on_stt_timeout():
     assert session.turn_state == TurnState.IDLE
 
 
-@pytest.mark.asyncio
 async def test_handle_end_of_speech_clears_turn_id_on_empty_transcript():
     session = Session(_full_config())
     session._turn = TurnContext("turn-stale", CancelToken())
@@ -263,7 +256,6 @@ async def test_handle_end_of_speech_clears_turn_id_on_empty_transcript():
     assert session.turn_state == TurnState.IDLE
 
 
-@pytest.mark.asyncio
 async def test_pause_commit_keeps_turn_open_but_collects_segment_final():
     stt = SegmentingSTT(["hello"])
     session = Session(
@@ -297,7 +289,6 @@ async def test_pause_commit_keeps_turn_open_but_collects_segment_final():
         await session._stt_committer.cancel(session._turn)
 
 
-@pytest.mark.asyncio
 async def test_handle_end_of_speech_no_duplicate_stt_final():
     """handle_end_of_speech must not re-emit per-segment STTFinals."""
     session = Session(_full_config())
@@ -318,7 +309,6 @@ async def test_handle_end_of_speech_no_duplicate_stt_final():
     assert agent_finals[0].text == "HELLO WORLD"
 
 
-@pytest.mark.asyncio
 async def test_pipeline_skips_empty_transcript():
     chunks = [_make_chunk(), _make_chunk()]
     transport = FakeTransport(chunks=chunks)
@@ -349,7 +339,6 @@ async def test_pipeline_skips_empty_transcript():
     assert not agent_ran
 
 
-@pytest.mark.asyncio
 async def test_active_turn_gated_to_non_idle_state():
     """``_active_turn`` and the correlation/TTS scheduler share one IDLE gate.
 

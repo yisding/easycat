@@ -5,8 +5,6 @@ from __future__ import annotations
 import asyncio
 import zipfile
 
-import pytest
-
 from easycat.audio.queue import DropPolicy
 from easycat.cancel import CancelToken
 from easycat.events import (
@@ -27,7 +25,6 @@ from tests.session._session_core_helpers import (
 )
 
 
-@pytest.mark.asyncio
 async def test_stop_keeps_sqlite_journal_and_bundle_readable(tmp_path):
     session_id = "sess"
     transport = FakeTransport()
@@ -71,7 +68,6 @@ async def test_stop_keeps_sqlite_journal_and_bundle_readable(tmp_path):
         assert f"artifacts/{ref}.bin" in zf.namelist()
 
 
-@pytest.mark.asyncio
 async def test_stop_keeps_in_memory_bundle_exportable(tmp_path):
     session_id = "sess"
     transport = FakeTransport()
@@ -105,7 +101,6 @@ async def test_stop_keeps_in_memory_bundle_exportable(tmp_path):
         assert f"artifacts/{ref}.bin" in zf.namelist()
 
 
-@pytest.mark.asyncio
 async def test_journaled_task_records_scheduled_and_completed():
     """``RuntimeScope.create_journaled_task`` must write ``task_scheduled`` at creation and
     ``task_completed`` when the coroutine finishes cleanly."""
@@ -132,7 +127,6 @@ async def test_journaled_task_records_scheduled_and_completed():
     assert completed.data["task_name"] == "unit_test_task"
 
 
-@pytest.mark.asyncio
 async def test_journaled_task_records_cancelled():
     journal = InMemoryRingBuffer(capacity=32)
     session = Session(_full_config(journal=journal))
@@ -155,7 +149,6 @@ async def test_journaled_task_records_cancelled():
     assert "task_cancelled" in names
 
 
-@pytest.mark.asyncio
 async def test_journaled_task_records_raised():
     journal = InMemoryRingBuffer(capacity=32)
     session = Session(_full_config(journal=journal))
@@ -178,7 +171,6 @@ async def test_journaled_task_records_raised():
     assert raised[0].data["exc_type"] == "ValueError"
 
 
-@pytest.mark.asyncio
 async def test_turn_state_changed_recorded_on_transition():
     """Every TurnManager state change must land as a journal record —
     no more "why did it go to PROCESSING" bugs that require a logger
@@ -218,7 +210,6 @@ def test_outbound_queue_default_policy_is_drop_newest():
     assert session._outbound_queue.policy == DropPolicy.DROP_NEWEST
 
 
-@pytest.mark.asyncio
 async def test_audio_queue_drop_recorded_when_queue_overflows():
     """BoundedAudioQueue drops must land in the journal via the
     ``on_drop`` hook so backpressure is visible from a bundle."""
@@ -242,7 +233,6 @@ async def test_audio_queue_drop_recorded_when_queue_overflows():
     assert drops[0].data["total_drops"] == 1
 
 
-@pytest.mark.asyncio
 async def test_pipeline_heartbeat_emits_records_at_interval():
     """Drive ``_emit_heartbeats`` directly with a short interval and
     verify each record carries the expected shape (loop_lag_ms,
@@ -271,7 +261,6 @@ async def test_pipeline_heartbeat_emits_records_at_interval():
     assert "outbound_queue_drops" in data
 
 
-@pytest.mark.asyncio
 async def test_pause_commit_journals_segment_commit_and_final():
     stt = SegmentingSTT(["hello"])
     journal = InMemoryRingBuffer()
@@ -325,7 +314,6 @@ async def test_pause_commit_journals_segment_commit_and_final():
         await session._stt_committer.cancel(session._turn)
 
 
-@pytest.mark.asyncio
 async def test_force_stop_cancels_runtime_scoped_stt_pause_commit() -> None:
     journal = InMemoryRingBuffer(capacity=64)
     session = Session(
@@ -359,7 +347,6 @@ async def test_force_stop_cancels_runtime_scoped_stt_pause_commit() -> None:
     assert [record.name for record in records] == ["task_scheduled", "task_cancelled"]
 
 
-@pytest.mark.asyncio
 async def test_stop_cancels_runtime_scoped_stt_pause_commit() -> None:
     journal = InMemoryRingBuffer(capacity=64)
     session = Session(
@@ -392,7 +379,6 @@ async def test_stop_cancels_runtime_scoped_stt_pause_commit() -> None:
     assert [record.name for record in records] == ["task_scheduled", "task_cancelled"]
 
 
-@pytest.mark.asyncio
 async def test_tts_audio_and_markers_are_journaled_with_artifact_ref():
     artifact_store = InMemoryArtifactStore()
     journal = InMemoryRingBuffer(artifact_store=artifact_store)

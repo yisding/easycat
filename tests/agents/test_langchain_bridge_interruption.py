@@ -70,7 +70,6 @@ class TestLangChainBridgePartialTurnOnCancel:
     ``apply_interruption()`` truncates *this* turn — not the previous
     turn's assistant message (or a no-op on turn one)."""
 
-    @pytest.mark.asyncio
     async def test_partial_preserved_and_interruption_truncates_this_turn(self):
         class _HangingRunnable:
             async def astream_events(
@@ -115,7 +114,6 @@ class TestLangChainBridgePartialTurnOnCancel:
         assert _content_of_history_item(bridge._message_history[-1]) == "Hello world..."
         assert _content_of_history_item(bridge._message_history[1]) == "a1"
 
-    @pytest.mark.asyncio
     async def test_early_cancel_before_any_token_leaves_prior_reply_intact(self):
         """Cancelled before the first token: only the user message is
         recorded, so a follow-up ``apply_interruption("")`` must no-op
@@ -167,7 +165,6 @@ class TestAgentStageAclosePropagation:
     so ``apply_interruption()`` runs first and rewrites the *prior* turn's
     assistant message instead of this one."""
 
-    @pytest.mark.asyncio
     async def test_consumer_aclose_propagates_to_bridge_cleanup(self):
         class _HangingRunnable:
             async def astream_events(
@@ -256,7 +253,6 @@ class TestLangChainBridgeCancelTokenStoreMirror:
                 return False
             return True
 
-    @pytest.mark.asyncio
     async def test_partial_mirrored_into_store_on_cancel_token_break(self):
         class _TwoChunkHistoryRunnable:
             def __init__(self) -> None:

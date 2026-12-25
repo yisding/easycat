@@ -106,7 +106,6 @@ class _FakeRunner:
         return self._results.pop(0)
 
 
-@pytest.mark.asyncio
 async def test_invoke_records_sdk_usage(monkeypatch):
     import easycat.agents.openai_agents as openai_agents_module
 
@@ -142,7 +141,6 @@ async def test_invoke_records_sdk_usage(monkeypatch):
     }
 
 
-@pytest.mark.asyncio
 async def test_handoff_usage_omits_ambiguous_model(monkeypatch):
     import easycat.agents.openai_agents as openai_agents_module
 
@@ -175,7 +173,6 @@ async def test_handoff_usage_omits_ambiguous_model(monkeypatch):
     }
 
 
-@pytest.mark.asyncio
 async def test_returning_handoff_usage_omits_ambiguous_model(monkeypatch):
     import easycat.agents.openai_agents as openai_agents_module
 
@@ -205,7 +202,6 @@ async def test_returning_handoff_usage_omits_ambiguous_model(monkeypatch):
     assert "model" not in usage.data
 
 
-@pytest.mark.asyncio
 async def test_stream_error_records_usage_before_unit_exit(monkeypatch):
     import easycat.agents.openai_agents as openai_agents_module
 
@@ -229,7 +225,6 @@ async def test_stream_error_records_usage_before_unit_exit(monkeypatch):
     assert names.index("agent_usage") < names.index("unit_exited")
 
 
-@pytest.mark.asyncio
 async def test_constructor_options_forwarded_and_agent_mcp_list_untouched(monkeypatch):
     import easycat.agents.openai_agents as openai_agents_module
 
@@ -272,7 +267,6 @@ async def test_constructor_options_forwarded_and_agent_mcp_list_untouched(monkey
     assert original_mcp_servers == [agent_server]
 
 
-@pytest.mark.asyncio
 async def test_previous_response_id_is_passed_on_second_turn(monkeypatch):
     import easycat.agents.openai_agents as openai_agents_module
 
@@ -306,7 +300,6 @@ async def test_previous_response_id_is_passed_on_second_turn(monkeypatch):
     }
 
 
-@pytest.mark.asyncio
 async def test_agent_mcp_list_untouched_when_runner_call_fails(monkeypatch):
     import easycat.agents.openai_agents as openai_agents_module
 
@@ -326,7 +319,6 @@ async def test_agent_mcp_list_untouched_when_runner_call_fails(monkeypatch):
     assert original_mcp_servers == [agent_server]
 
 
-@pytest.mark.asyncio
 async def test_runner_start_failure_keeps_chained_interruption_note_for_retry(monkeypatch):
     import easycat.agents.openai_agents as openai_agents_module
 
@@ -356,7 +348,6 @@ async def test_runner_start_failure_keeps_chained_interruption_note_for_retry(mo
     assert bridge._pending_interruption is None
 
 
-@pytest.mark.asyncio
 async def test_agent_mcp_list_untouched_when_stream_iteration_fails(monkeypatch):
     import easycat.agents.openai_agents as openai_agents_module
 
@@ -383,7 +374,6 @@ async def test_agent_mcp_list_untouched_when_stream_iteration_fails(monkeypatch)
     assert original_mcp_servers == [agent_server]
 
 
-@pytest.mark.asyncio
 async def test_openai_agents_warmup_primes_models_not_runner(monkeypatch):
     """warmup() issues a cheap bounded model lookup — never a billed Runner.run."""
     # Needs the optional openai-agents SDK; skip in lanes without it.
@@ -427,7 +417,6 @@ async def test_openai_agents_warmup_primes_models_not_runner(monkeypatch):
     assert retrieved == [("gpt-run", openai_agents_module._OPENAI_AGENTS_WARMUP_TIMEOUT_SECONDS)]
 
 
-@pytest.mark.asyncio
 async def test_openai_agents_warmup_swallows_errors(monkeypatch):
     """A client/auth error during warmup must not propagate to Session.start()."""
     # Needs the optional openai-agents SDK; skip in lanes without it.

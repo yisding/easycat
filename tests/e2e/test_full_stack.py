@@ -16,7 +16,6 @@ from tests.e2e._assertions import assert_turn_complete
 from tests.e2e._audio import decode_and_asr, detect_clipping, measure_rms
 
 pytestmark = [
-    pytest.mark.asyncio,
     pytest.mark.integration_socket,
     pytest.mark.integration_live,
     pytest.mark.provider_openai,

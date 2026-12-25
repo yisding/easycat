@@ -16,8 +16,6 @@ from collections.abc import AsyncIterator, Callable
 from types import SimpleNamespace
 from typing import Any
 
-import pytest
-
 from easycat.agents.base import AgentTurnInput
 from easycat.agents.openai_agents import OpenAIAgentsBridge
 from easycat.cancel import CancelToken
@@ -145,7 +143,6 @@ def test_empty_current_turn_postprocessing_does_not_rewrite_prior_assistant() ->
     assert bridge._previous_response_id == "resp-current"
 
 
-@pytest.mark.asyncio
 async def test_barge_in_with_pending_tool_cancels_after_turn(monkeypatch):
     import easycat.agents.openai_agents as openai_agents_module
 
@@ -193,7 +190,6 @@ async def test_barge_in_with_pending_tool_cancels_after_turn(monkeypatch):
     assert "text_delta" not in kinds
 
 
-@pytest.mark.asyncio
 async def test_barge_in_mid_text_cancels_immediate(monkeypatch):
     import easycat.agents.openai_agents as openai_agents_module
 
@@ -233,7 +229,6 @@ async def test_barge_in_mid_text_cancels_immediate(monkeypatch):
     assert texts == ["Hel"]
 
 
-@pytest.mark.asyncio
 async def test_generator_close_strips_dangling_tool_calls(monkeypatch):
     """A hard aclose() mid-tool-call must not poison the captured history.
 
@@ -267,7 +262,6 @@ async def test_generator_close_strips_dangling_tool_calls(monkeypatch):
     assert bridge._message_history == [settled[0], settled[2], settled[3]]
 
 
-@pytest.mark.asyncio
 async def test_generator_close_survives_cancel_error(monkeypatch):
     """An SDK error from cancel() must not supersede the GeneratorExit —
     that would turn a clean barge-in aclose() into
@@ -294,7 +288,6 @@ async def test_generator_close_survives_cancel_error(monkeypatch):
     await agen.aclose()  # must not raise
 
 
-@pytest.mark.asyncio
 async def test_generator_close_cancels_run(monkeypatch):
     import easycat.agents.openai_agents as openai_agents_module
 
@@ -318,7 +311,6 @@ async def test_generator_close_cancels_run(monkeypatch):
     assert result.side_effects == []
 
 
-@pytest.mark.asyncio
 async def test_generator_close_closes_sdk_event_stream(monkeypatch):
     """A hard barge-in closes the SDK event iterator after cancelling it."""
     import easycat.agents.openai_agents as openai_agents_module

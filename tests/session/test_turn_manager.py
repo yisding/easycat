@@ -97,7 +97,6 @@ def test_turn_taking_requires_positive_integral_chunk_limits(
         TurnTakingConfig(**{field: value})
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("completion_path", "expected_reason"),
     [
@@ -147,7 +146,6 @@ async def test_user_turn_completion_emits_one_correlated_event_with_reason(
     assert ended[0].turn_id == started[0].turn_id
 
 
-@pytest.mark.asyncio
 async def test_stale_smart_turn_timer_cannot_end_a_later_pause() -> None:
     """A detector that suppresses cancellation must not affect a new pause."""
 
@@ -200,7 +198,6 @@ async def test_stale_smart_turn_timer_cannot_end_a_later_pause() -> None:
         await manager.shutdown()
 
 
-@pytest.mark.asyncio
 async def test_shutdown_reaps_replaced_cancellation_resistant_timer() -> None:
     class CancellationResistantDetector:
         def __init__(self) -> None:
@@ -244,7 +241,6 @@ async def test_shutdown_reaps_replaced_cancellation_resistant_timer() -> None:
         await asyncio.gather(replaced, return_exceptions=True)
 
 
-@pytest.mark.asyncio
 async def test_shutdown_reaps_completed_timer_before_its_discard_callback() -> None:
     manager = TurnManager(EventBus())
     completed = asyncio.create_task(asyncio.sleep(0))
@@ -256,7 +252,6 @@ async def test_shutdown_reaps_completed_timer_before_its_discard_callback() -> N
     assert manager._silence_timer_tasks == set()
 
 
-@pytest.mark.asyncio
 async def test_shutdown_closes_silence_timer_admission_while_reaping() -> None:
     class CancellationResistantDetector:
         def __init__(self) -> None:
@@ -294,7 +289,6 @@ async def test_shutdown_closes_silence_timer_admission_while_reaping() -> None:
     assert manager._silence_timer_task is None
 
 
-@pytest.mark.asyncio
 async def test_shutdown_closes_manual_and_application_turn_admission() -> None:
     bus = EventBus()
     events = EventCollector(bus)
@@ -333,7 +327,6 @@ def test_default_endpointing_outlasts_vad_restart_confirmation() -> None:
     assert turn.end_of_turn_silence_ms >= vad.min_speech_duration_ms + 100
 
 
-@pytest.mark.asyncio
 async def test_confirmed_vad_restart_cancels_pending_endpoint() -> None:
     """Only a *confirmed* VAD restart cancels the pending fixed endpoint.
 
@@ -390,7 +383,6 @@ async def test_confirmed_vad_restart_cancels_pending_endpoint() -> None:
 # ── State machine transition tests ──────────────────────────────────
 
 
-@pytest.mark.asyncio
 async def test_initial_state_is_idle():
     """TurnManager starts in IDLE state."""
     bus = EventBus()
@@ -398,7 +390,6 @@ async def test_initial_state_is_idle():
     assert tm.state == TurnManagerState.IDLE
 
 
-@pytest.mark.asyncio
 async def test_vad_start_transitions_to_user_speaking():
     """VADStartSpeaking should transition from Idle to UserSpeaking."""
     bus = EventBus()
@@ -411,7 +402,6 @@ async def test_vad_start_transitions_to_user_speaking():
     assert "TurnStarted" in collector.type_names
 
 
-@pytest.mark.asyncio
 async def test_vad_stop_transitions_to_user_paused():
     """VADStopSpeaking should transition from UserSpeaking to UserPaused."""
     bus = EventBus()
@@ -427,7 +417,6 @@ async def test_vad_stop_transitions_to_user_paused():
         await tm.shutdown()
 
 
-@pytest.mark.asyncio
 async def test_silence_timeout_transitions_to_processing():
     """After silence timeout, should transition UserPaused -> Processing."""
     bus = EventBus()
@@ -445,7 +434,6 @@ async def test_silence_timeout_transitions_to_processing():
     assert "TurnEnded" in collector.type_names
 
 
-@pytest.mark.asyncio
 async def test_silence_timeout_logs_strict_handler_failure(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
@@ -468,7 +456,6 @@ async def test_silence_timeout_logs_strict_handler_failure(
     assert "turn handler failed" in caplog.text
 
 
-@pytest.mark.asyncio
 async def test_bot_started_from_turn_ended_handler_does_not_cancel_dispatch():
     """bot_started_speaking must not cancel its own silence-timeout dispatch."""
     bus = EventBus()
@@ -508,7 +495,6 @@ async def test_bot_started_from_turn_ended_handler_does_not_cancel_dispatch():
     assert tm.state == TurnManagerState.BOT_SPEAKING
 
 
-@pytest.mark.asyncio
 async def test_speech_resumes_cancels_timeout():
     """Speech resuming during UserPaused should cancel the silence timer."""
     bus = EventBus()
@@ -532,7 +518,6 @@ async def test_speech_resumes_cancels_timeout():
     assert "TurnEnded" not in collector.type_names
 
 
-@pytest.mark.asyncio
 async def test_punctuated_stt_final_shortens_fixed_endpoint_timeout() -> None:
     bus = EventBus()
     tm = TurnManager(
@@ -556,7 +541,6 @@ async def test_punctuated_stt_final_shortens_fixed_endpoint_timeout() -> None:
     assert reasons[-1] == "punctuated_silence_timeout"
 
 
-@pytest.mark.asyncio
 async def test_unpunctuated_stt_final_keeps_full_endpoint_timeout() -> None:
     bus = EventBus()
     tm = TurnManager(
@@ -577,7 +561,6 @@ async def test_unpunctuated_stt_final_keeps_full_endpoint_timeout() -> None:
     assert tm.state == TurnManagerState.PROCESSING
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize(
     "text",
     [
@@ -611,7 +594,6 @@ async def test_ellipsis_does_not_shorten_endpoint_timeout(text: str) -> None:
     await tm.shutdown()
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize("text", ["Done.", 'Done."', "Done!", "ok!!", "終わり。", "終わり．"])
 async def test_single_terminal_stop_still_shortens_endpoint_timeout(text: str) -> None:
     """Only *runs* of full stops trail off; one stop (or doubled bangs) ends a turn."""
@@ -632,7 +614,6 @@ async def test_single_terminal_stop_still_shortens_endpoint_timeout(text: str) -
     await tm.shutdown()
 
 
-@pytest.mark.asyncio
 async def test_double_dot_final_keeps_full_endpoint_timeout() -> None:
     """A two-dot trailing-off final must wait out the full fallback grace."""
     bus = EventBus()
@@ -658,7 +639,6 @@ async def test_double_dot_final_keeps_full_endpoint_timeout() -> None:
     assert reasons[-1] == "silence_timeout"
 
 
-@pytest.mark.asyncio
 async def test_late_punctuated_final_uses_elapsed_pause_time(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -694,7 +674,6 @@ async def test_late_punctuated_final_uses_elapsed_pause_time(
     sleep.assert_not_awaited()
 
 
-@pytest.mark.asyncio
 async def test_misconfigured_punctuation_wait_logs_disabled_shortening(
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
@@ -716,7 +695,6 @@ async def test_misconfigured_punctuation_wait_logs_disabled_shortening(
     assert "Punctuation endpoint shortening disabled" in caplog.text
 
 
-@pytest.mark.asyncio
 async def test_none_punctuation_wait_disables_shortening(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -734,7 +712,6 @@ async def test_none_punctuation_wait_disables_shortening(
     sleep.assert_awaited_once_with(0.1)
 
 
-@pytest.mark.asyncio
 async def test_stt_final_before_pause_does_not_shorten_next_pause() -> None:
     bus = EventBus()
     tm = TurnManager(
@@ -754,7 +731,6 @@ async def test_stt_final_before_pause_does_not_shorten_next_pause() -> None:
     await tm.shutdown()
 
 
-@pytest.mark.asyncio
 async def test_full_turn_cycle():
     """Full cycle: Idle -> UserSpeaking -> UserPaused -> Processing -> BotSpeaking -> Idle."""
     bus = EventBus()
@@ -790,7 +766,6 @@ async def test_full_turn_cycle():
 # ── Pre-roll buffer tests ───────────────────────────────────────────
 
 
-@pytest.mark.asyncio
 async def test_pre_roll_buffer_captures_audio_before_vad():
     """Pre-roll buffer should capture audio from before VAD trigger."""
     bus = EventBus()
@@ -812,7 +787,6 @@ async def test_pre_roll_buffer_captures_audio_before_vad():
         assert tm.turn_audio[i] is c
 
 
-@pytest.mark.asyncio
 async def test_pre_roll_buffer_trims_to_configured_duration():
     """Pre-roll buffer should not exceed configured duration."""
     bus = EventBus()
@@ -829,7 +803,6 @@ async def test_pre_roll_buffer_trims_to_configured_duration():
     assert len(tm.turn_audio) <= 3  # Allow 1 extra for boundary
 
 
-@pytest.mark.asyncio
 async def test_audio_captured_during_speech():
     """Audio frames during speech should be captured in turn_audio."""
     bus = EventBus()
@@ -844,7 +817,6 @@ async def test_audio_captured_during_speech():
     assert len(tm.turn_audio) >= 5
 
 
-@pytest.mark.asyncio
 async def test_pre_roll_buffer_does_not_leak_prior_turn_audio_into_barge_in():
     """A completed turn's trailing audio must not resurface in the next turn.
 
@@ -889,7 +861,6 @@ async def test_pre_roll_buffer_does_not_leak_prior_turn_audio_into_barge_in():
     )
 
 
-@pytest.mark.asyncio
 async def test_completing_a_user_turn_empties_the_pre_roll_window():
     """Completing a user turn drops the pre-roll window it already consumed."""
     bus = EventBus()
@@ -907,7 +878,6 @@ async def test_completing_a_user_turn_empties_the_pre_roll_window():
     assert tm._pre_roll_duration_ms == 0.0
 
 
-@pytest.mark.asyncio
 async def test_push_to_talk_repress_does_not_replay_prior_turn_audio():
     """A push-to-talk re-press must not inherit the finished turn's audio.
 
@@ -934,7 +904,6 @@ async def test_push_to_talk_repress_does_not_replay_prior_turn_audio():
 # ── Push-to-talk tests ──────────────────────────────────────────────
 
 
-@pytest.mark.asyncio
 async def test_push_to_talk_start_turn():
     """Manual start_turn should transition Idle -> UserSpeaking."""
     bus = EventBus()
@@ -947,7 +916,6 @@ async def test_push_to_talk_start_turn():
     assert "TurnStarted" in collector.type_names
 
 
-@pytest.mark.asyncio
 async def test_push_to_talk_end_turn():
     """Manual end_turn should transition UserSpeaking -> Processing."""
     bus = EventBus()
@@ -962,7 +930,6 @@ async def test_push_to_talk_end_turn():
     assert "TurnEnded" in collector.type_names
 
 
-@pytest.mark.asyncio
 async def test_push_to_talk_ignores_vad_events():
     """In push-to-talk mode, VAD events should be ignored."""
     bus = EventBus()
@@ -975,7 +942,6 @@ async def test_push_to_talk_ignores_vad_events():
     assert "TurnStarted" not in collector.type_names
 
 
-@pytest.mark.asyncio
 async def test_push_to_talk_end_from_paused():
     """end_turn should also work from UserPaused state."""
     bus = EventBus()
@@ -1003,7 +969,6 @@ def test_config_rejects_invalid_turn_mode() -> None:
         TurnTakingConfig(mode="push-to-talk")  # type: ignore[arg-type]
 
 
-@pytest.mark.asyncio
 async def test_bot_started_ignores_user_paused_until_turn_ends():
     """bot_started_speaking must not bypass a paused user's TurnEnded path."""
     bus = EventBus()
@@ -1031,7 +996,6 @@ async def test_bot_started_ignores_user_paused_until_turn_ends():
     assert "TurnEnded" in collector.type_names
 
 
-@pytest.mark.asyncio
 async def test_bot_started_cancels_stale_silence_timer_after_turn_completion():
     """bot_started_speaking should clear stale timers once no user turn is active."""
     bus = EventBus()
@@ -1054,7 +1018,6 @@ async def test_bot_started_cancels_stale_silence_timer_after_turn_completion():
 # ── Barge-in / interruption tests ────────────────────────────────────
 
 
-@pytest.mark.asyncio
 async def test_barge_in_during_bot_speaking():
     """VAD start during BotSpeaking should trigger barge-in."""
     bus = EventBus()
@@ -1089,7 +1052,6 @@ async def test_barge_in_during_bot_speaking():
     assert turn_started_count == 2
 
 
-@pytest.mark.asyncio
 async def test_barge_in_starts_new_turn():
     """After barge-in, a new turn should be started with pre-roll."""
     bus = EventBus()
@@ -1117,7 +1079,6 @@ async def test_barge_in_starts_new_turn():
     assert len(tm.turn_audio) > 0
 
 
-@pytest.mark.asyncio
 async def test_concurrent_vad_and_manual_barge_ins_claim_one_successor_turn():
     """VAD and PTT cannot both publish a successor during an async cutoff."""
     bus = EventBus()
@@ -1154,7 +1115,6 @@ async def test_concurrent_vad_and_manual_barge_ins_claim_one_successor_turn():
     assert collector.type_names.count("TurnStarted") == 1
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize("path", ["vad_idle", "barge_in", "manual"])
 async def test_begin_turn_shared_bookkeeping_across_paths(path):
     """All three turn-start paths share the consolidated ``_begin_turn`` logic.
@@ -1201,7 +1161,6 @@ async def test_begin_turn_shared_bookkeeping_across_paths(path):
     assert collector.type_names.count("TurnStarted") == 1
 
 
-@pytest.mark.asyncio
 async def test_manual_start_does_not_cancel_stale_token():
     """The manual path uses ``cancel_previous_token=False``.
 
@@ -1223,7 +1182,6 @@ async def test_manual_start_does_not_cancel_stale_token():
     assert not stale.is_cancelled
 
 
-@pytest.mark.asyncio
 async def test_barge_in_during_processing_cancels_inflight_token():
     """VAD start during PROCESSING is a barge-in that cancels the in-flight turn.
 
@@ -1270,7 +1228,6 @@ async def test_barge_in_during_processing_cancels_inflight_token():
     assert turn_started_count == 2
 
 
-@pytest.mark.asyncio
 async def test_barge_in_during_processing_logs_real_from_state(caplog):
     """The barge-in debug log must reflect the true from-state, not a hardcode.
 
@@ -1319,7 +1276,6 @@ async def test_barge_in_during_processing_logs_real_from_state(caplog):
     assert not any("bot_speaking -> user_speaking (barge_in)" in m for m in barge_in_logs)
 
 
-@pytest.mark.asyncio
 async def test_barge_in_via_push_to_talk():
     """Manual start_turn during BotSpeaking should also trigger barge-in."""
     bus = EventBus()
@@ -1341,7 +1297,6 @@ async def test_barge_in_via_push_to_talk():
     assert tm.state == TurnManagerState.USER_SPEAKING
 
 
-@pytest.mark.asyncio
 async def test_barge_in_via_push_to_talk_during_processing():
     """PTT start_turn during PROCESSING is a barge-in: cancel stale token, new turn."""
     bus = EventBus()
@@ -1380,7 +1335,6 @@ async def test_barge_in_via_push_to_talk_during_processing():
 # ── Reset / cleanup tests ───────────────────────────────────────────
 
 
-@pytest.mark.asyncio
 async def test_reset_returns_to_idle():
     """reset() should return to IDLE and clear buffers."""
     bus = EventBus()
@@ -1406,7 +1360,6 @@ async def test_reset_returns_to_idle():
     assert active_token.is_cancelled
 
 
-@pytest.mark.asyncio
 async def test_reset_preserve_token_leaves_token_uncancelled():
     """reset(preserve_token=True) returns to IDLE but does NOT cancel the token.
 
@@ -1435,7 +1388,6 @@ async def test_reset_preserve_token_leaves_token_uncancelled():
     assert not active_token.is_cancelled
 
 
-@pytest.mark.asyncio
 async def test_shutdown_cleans_up():
     """shutdown() should cancel timers and reset."""
     bus = EventBus()
@@ -1453,7 +1405,6 @@ async def test_shutdown_cleans_up():
 # ── Cancel token tests ───────────────────────────────────────────────
 
 
-@pytest.mark.asyncio
 async def test_new_cancel_token_per_turn():
     """Each new turn should get a fresh cancel token."""
     bus = EventBus()
@@ -1480,7 +1431,6 @@ async def test_new_cancel_token_per_turn():
 # ── Edge case tests ──────────────────────────────────────────────────
 
 
-@pytest.mark.asyncio
 async def test_vad_stop_ignored_when_not_speaking():
     """VADStopSpeaking when not in UserSpeaking should be ignored."""
     bus = EventBus()
@@ -1490,7 +1440,6 @@ async def test_vad_stop_ignored_when_not_speaking():
     assert tm.state == TurnManagerState.IDLE
 
 
-@pytest.mark.asyncio
 async def test_end_turn_ignored_when_idle():
     """end_turn when IDLE should be no-op."""
     bus = EventBus()
@@ -1502,7 +1451,6 @@ async def test_end_turn_ignored_when_idle():
     assert "TurnEnded" not in collector.type_names
 
 
-@pytest.mark.asyncio
 async def test_start_turn_ignored_when_already_speaking():
     """start_turn when already UserSpeaking should be no-op."""
     bus = EventBus()
@@ -1516,7 +1464,6 @@ async def test_start_turn_ignored_when_already_speaking():
     assert "TurnStarted" not in collector.type_names
 
 
-@pytest.mark.asyncio
 async def test_bot_stopped_speaking_ignored_when_not_bot_speaking():
     """bot_stopped_speaking when not BotSpeaking should be no-op."""
     bus = EventBus()

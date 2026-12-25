@@ -56,7 +56,6 @@ def _make_turn() -> TurnContext:
     return TurnContext(turn_id="turn-1", cancel_token=CancelToken())
 
 
-@pytest.mark.asyncio
 async def test_stage_capture_skips_artifact_puts_when_journal_is_degraded(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

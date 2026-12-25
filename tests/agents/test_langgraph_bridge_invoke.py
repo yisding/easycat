@@ -83,7 +83,6 @@ class TestLangGraphBridgeConstruction:
 
 
 class TestLangGraphBridgeInvoke:
-    @pytest.mark.asyncio
     async def test_nodes_produce_workflow_node_cursors_and_handoff(self):
         scripted = [
             _node_start("research", "n1"),
@@ -126,7 +125,6 @@ class TestLangGraphBridgeInvoke:
         ]
         assert {r.data["display_name"] for r in workflow_nodes} == {"research", "write"}
 
-    @pytest.mark.asyncio
     async def test_ignores_non_mapping_stream_events(self):
         """A malformed provider event must not abort a later valid response."""
         graph = _MockCompiledGraph(
@@ -163,7 +161,6 @@ class TestLangGraphBridgeInvoke:
         ]
         assert records[2].data["exit_reason"] == "error"
 
-    @pytest.mark.asyncio
     async def test_ignores_stream_events_with_invalid_nested_fields(self):
         graph = _MockCompiledGraph(
             [
@@ -199,7 +196,6 @@ class TestLangGraphBridgeInvoke:
         assert text == "still works"
         assert [event.kind for event in events][-1] == "done"
 
-    @pytest.mark.asyncio
     async def test_agent_runner_timeout_closes_open_cursors(self):
         """The default ``AgentRunner`` enforces its timeout by
         cancelling the bridge's pending ``__anext__``
@@ -241,7 +237,6 @@ class TestLangGraphBridgeInvoke:
         # agent + research workflow_node + model cursors, all paired.
         assert names.count("unit_entered") == names.count("unit_exited") == 3
 
-    @pytest.mark.asyncio
     async def test_parallel_nodes_do_not_violate_recorder_stack(self):
         """A ``StateGraph`` fan-out can start two parallel nodes (each
         invoking a model) before either finishes, so ``on_chain_end`` /
@@ -313,7 +308,6 @@ class TestLangGraphBridgeInvoke:
         # no ``research → write`` handoff must be invented.
         assert [r for r in records if r.name == "framework_handoff"] == []
 
-    @pytest.mark.asyncio
     async def test_fanout_join_records_step_crossing_handoffs_only(self):
         """A fan-out (``a`` → parallel ``b``, ``c``) followed by a join
         (``d``) must not invent a ``b → c`` handoff between the parallel
@@ -355,7 +349,6 @@ class TestLangGraphBridgeInvoke:
         # events.
         assert not any(e.kind == "handoff" for e in events)
 
-    @pytest.mark.asyncio
     async def test_cancel_token_short_circuits(self):
         scripted = [_model_stream("suppressed", run_id="m")]
         graph = _MockCompiledGraph(scripted)
@@ -374,7 +367,6 @@ class TestLangGraphBridgeInvoke:
         records = journal.read()
         assert any(r.name == "cancellation_boundary" for r in records)
 
-    @pytest.mark.asyncio
     async def test_checkpoint_trail_recorded_from_real_history(self):
         """LangGraph 1.1.x node events carry ``langgraph_step`` but no
         ``checkpoint_id``, so the per-step trail is reconstructed from
@@ -417,7 +409,6 @@ class TestLangGraphBridgeInvoke:
         refs2 = [r.data["state_ref"] for r in j2.read() if r.name == "state_snapshot"]
         assert refs2 == ["langgraph:cp-mid", "langgraph:cp-final"]
 
-    @pytest.mark.asyncio
     async def test_checkpoint_trail_iterates_history_lazily(self):
         """``get_state_history`` may be backed by a persistent/remote
         checkpointer that fetches each checkpoint lazily.  The trail walk
@@ -458,7 +449,6 @@ class TestLangGraphBridgeInvoke:
         # the lazy iterator; the 1000-entry tail behind it was not.
         assert consumed == ["cp-final", "cp-mid", "cp-prev"]
 
-    @pytest.mark.asyncio
     async def test_turn_context_prepended_to_messages_input(self):
         """Per-turn system/developer context must be forwarded into the
         graph's ``messages`` input so messages-state graphs see
@@ -500,7 +490,6 @@ class TestLangGraphBridgeInvoke:
         assert ctx_msg["id"].startswith("easycat-ctx-")
         assert messages[1] == {"role": "user", "content": "ping"}
 
-    @pytest.mark.asyncio
     async def test_transient_context_purged_after_turn(self):
         """The per-turn system/developer context is *transient* — leaving
         it in the ``messages`` state would let ``add_messages`` checkpoint
@@ -541,7 +530,6 @@ class TestLangGraphBridgeInvoke:
             pass
         assert graph2.update_state_calls == []
 
-    @pytest.mark.asyncio
     async def test_non_node_chain_events_ignored(self):
         """``on_chain_start`` without a matching ``langgraph_node`` (e.g.
         internal runnables inside a node) shouldn't open a cursor."""
@@ -574,7 +562,6 @@ class TestLangGraphBridgeInvoke:
         assert len(workflow_nodes) == 1
         assert workflow_nodes[0].data["display_name"] == "planner"
 
-    @pytest.mark.asyncio
     async def test_state_fetch_failure_does_not_replay_previous_turn(self):
         """A non-streaming graph whose ``get_state()`` fails on a later
         turn (transient/custom checkpointer error) must not surface the

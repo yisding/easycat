@@ -21,7 +21,6 @@ from ._langgraph_bridge_support import (
     _model_stream,
     _node_start,
     asyncio,
-    pytest,
 )
 
 
@@ -36,7 +35,6 @@ class TestLangGraphBridgeAclosePropagation:
     GC-finalized later and ``apply_interruption()`` runs first, rewriting
     the *previous* turn's assistant message instead of this one."""
 
-    @pytest.mark.asyncio
     async def test_consumer_aclose_propagates_to_drive_stream_cleanup(self):
         class _CloseAwareEvents:
             def __init__(self) -> None:

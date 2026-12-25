@@ -86,7 +86,6 @@ def test_guard_requires_a_running_event_loop() -> None:
         lease.guard()
 
 
-@pytest.mark.asyncio
 async def test_guard_fails_once_the_value_is_replaced() -> None:
     epoch = Epoch("original")
     lease = epoch.capture()
@@ -97,7 +96,6 @@ async def test_guard_fails_once_the_value_is_replaced() -> None:
     assert not lease.guard()
 
 
-@pytest.mark.asyncio
 async def test_threaded_bump_is_visible_to_a_loop_side_guard() -> None:
     epoch = Epoch("original")
     lease = epoch.capture()
@@ -118,7 +116,6 @@ async def test_threaded_bump_is_visible_to_a_loop_side_guard() -> None:
     assert not lease.guard()
 
 
-@pytest.mark.asyncio
 async def test_effect_rechecks_lease_after_await_before_commit() -> None:
     epoch = Epoch("original")
     lease = epoch.capture()

@@ -5,8 +5,6 @@ from __future__ import annotations
 import asyncio
 from collections.abc import AsyncIterator
 
-import pytest
-
 from easycat._internal import telemetry
 from easycat.audio.format import AudioChunk
 from easycat.cancel import CancelToken
@@ -27,7 +25,6 @@ from tests.session._audio_helpers import (
 )
 
 
-@pytest.mark.asyncio
 async def test_ingress_emits_audio_in_for_each_chunk():
     chunks = [_make_chunk(byte_value=i + 1) for i in range(3)]
     transport = _FakeTransport(chunks=chunks)
@@ -39,7 +36,6 @@ async def test_ingress_emits_audio_in_for_each_chunk():
     assert len(audio_ins) == 3
 
 
-@pytest.mark.asyncio
 async def test_ingress_skips_stt_when_inactive():
     chunks = [_make_chunk() for _ in range(2)]
     transport = _FakeTransport(chunks=chunks)
@@ -50,7 +46,6 @@ async def test_ingress_skips_stt_when_inactive():
     assert len(state["stt"].received) == 0
 
 
-@pytest.mark.asyncio
 async def test_ingress_feeds_stt_when_active():
     chunks = [_make_chunk() for _ in range(2)]
     transport = _FakeTransport(chunks=chunks)
@@ -67,7 +62,6 @@ async def test_ingress_feeds_stt_when_active():
     assert turn.stt_has_uncommitted_audio is True
 
 
-@pytest.mark.asyncio
 async def test_auto_turn_from_speech_energy_starts_after_two_loud_chunks():
     chunks = [_make_loud_chunk(), _make_loud_chunk()]
     transport = _FakeTransport(chunks=chunks)
@@ -89,7 +83,6 @@ async def test_auto_turn_from_speech_energy_starts_after_two_loud_chunks():
     assert audio.input._auto_turn_speech_frames == 0
 
 
-@pytest.mark.asyncio
 async def test_reset_speech_detection_zeroes_counter():
     audio, _ = make_audio()
     audio.input._auto_turn_speech_frames = 5
@@ -97,7 +90,6 @@ async def test_reset_speech_detection_zeroes_counter():
     assert audio.input._auto_turn_speech_frames == 0
 
 
-@pytest.mark.asyncio
 async def test_start_and_stop_ingress_cancels_task():
     ingress_started = asyncio.Event()
     never_released = asyncio.Event()
@@ -128,7 +120,6 @@ async def test_start_and_stop_ingress_cancels_task():
     assert [record.name for record in records] == ["task_scheduled", "task_completed"]
 
 
-@pytest.mark.asyncio
 async def test_stop_ingress_from_ingress_task_detaches_scope():
     journal = InMemoryRingBuffer(capacity=64)
     audio, state = make_audio(
@@ -154,7 +145,6 @@ async def test_stop_ingress_from_ingress_task_detaches_scope():
     assert [record.name for record in records] == ["task_scheduled", "task_completed"]
 
 
-@pytest.mark.asyncio
 async def test_per_chunk_error_is_skipped_and_pipeline_survives():
     chunks = [_make_chunk(byte_value=i + 1) for i in range(3)]
     transport = _FakeTransport(chunks=chunks)
@@ -187,7 +177,6 @@ async def test_per_chunk_error_is_skipped_and_pipeline_survives():
     assert state["running"] is False  # finally marks stopped on natural exit
 
 
-@pytest.mark.asyncio
 async def test_sustained_chunk_errors_tear_down_session():
     threshold = _MAX_CONSECUTIVE_CHUNK_ERRORS
     chunks = [_make_chunk() for _ in range(threshold + 5)]
@@ -216,7 +205,6 @@ async def test_sustained_chunk_errors_tear_down_session():
     assert state["running"] is False
 
 
-@pytest.mark.asyncio
 async def test_batch_stt_buffer_cap_does_not_tear_down_session():
     """A long-talking caller hitting the batch buffer cap keeps the call alive.
 

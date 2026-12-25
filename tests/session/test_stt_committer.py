@@ -172,7 +172,6 @@ async def _await_provider_error_notification_parked(committer: STTCommitter) -> 
     await asyncio.wait_for(asyncio.gather(*controllers), timeout=1)
 
 
-@pytest.mark.asyncio
 async def test_schedule_then_cancel_scheduled_cancels_task() -> None:
     turn = _new_turn()
     committer, _stt, _emitted, _no_turn, tm = _make_committer(
@@ -192,7 +191,6 @@ async def test_schedule_then_cancel_scheduled_cancels_task() -> None:
     assert committer._pause_commit_task is None
 
 
-@pytest.mark.asyncio
 async def test_schedule_resolves_current_turn_when_called_like_event_bus() -> None:
     # EventBus.emit invokes handlers as handler(event) — a single positional
     # arg, no turn. schedule() must resolve the active turn itself.
@@ -212,7 +210,6 @@ async def test_schedule_resolves_current_turn_when_called_like_event_bus() -> No
         await task
 
 
-@pytest.mark.asyncio
 async def test_schedule_runs_commit_and_emits_journal_records() -> None:
     journal = InMemoryRingBuffer(capacity=64)
     turn = _new_turn()
@@ -234,7 +231,6 @@ async def test_schedule_runs_commit_and_emits_journal_records() -> None:
     assert "stt_segment_commit_result" in names
 
 
-@pytest.mark.asyncio
 async def test_commit_now_skips_when_turn_cancelled() -> None:
     committer, stt, _emitted, _no_turn, _tm = _make_committer()
     committer.mark_active()
@@ -245,7 +241,6 @@ async def test_commit_now_skips_when_turn_cancelled() -> None:
     assert stt.commit_calls == 0
 
 
-@pytest.mark.asyncio
 async def test_commit_now_rejects_same_state_activity_republication() -> None:
     committer, stt, _emitted, _no_turn, manager = _make_committer()
     committer.mark_active()
@@ -260,7 +255,6 @@ async def test_commit_now_rejects_same_state_activity_republication() -> None:
     assert turn.stt_has_uncommitted_audio is True
 
 
-@pytest.mark.asyncio
 async def test_commit_now_uncommitted_reset_when_provider_returns_false() -> None:
     committer, _stt, _emitted, _no_turn, tm = _make_committer(
         stt=_RecordingSTT(commit_result=False)
@@ -275,7 +269,6 @@ async def test_commit_now_uncommitted_reset_when_provider_returns_false() -> Non
     assert committer._pause_by_future == {}
 
 
-@pytest.mark.asyncio
 async def test_failed_commit_does_not_reopen_audio_after_same_turn_republication() -> None:
     class _BlockingFailedCommitSTT(_RecordingSTT):
         def __init__(self) -> None:
@@ -308,7 +301,6 @@ async def test_failed_commit_does_not_reopen_audio_after_same_turn_republication
     assert turn.pending_stt_segment_futures == []
 
 
-@pytest.mark.asyncio
 async def test_failed_commit_does_not_reopen_audio_after_pause_republication() -> None:
     class _BlockingFailedCommitSTT(_RecordingSTT):
         def __init__(self) -> None:
@@ -343,7 +335,6 @@ async def test_failed_commit_does_not_reopen_audio_after_pause_republication() -
     assert turn.pending_stt_segment_futures == []
 
 
-@pytest.mark.asyncio
 async def test_stale_event_consumer_rejects_same_turn_republication() -> None:
     turn = _new_turn("same-turn-event-republication")
     identity: Epoch[TurnContext | None] = Epoch(turn)
@@ -365,7 +356,6 @@ async def test_stale_event_consumer_rejects_same_turn_republication() -> None:
     assert not any(isinstance(event, STTFinal) for event in emitted)
 
 
-@pytest.mark.asyncio
 async def test_await_pending_returns_false_on_timeout_and_emits_error() -> None:
     bus = EventBus()
     errors: list[Error] = []
@@ -404,7 +394,6 @@ async def test_await_pending_returns_false_on_timeout_and_emits_error() -> None:
     assert stt_errors[0].provider == "stt"
 
 
-@pytest.mark.asyncio
 async def test_await_pending_timeout_does_not_wait_for_resistant_error_subscriber() -> None:
     committer, _stt, _emitted, _no_turn, tm = _make_committer(
         timeout_config=TimeoutConfig(stt_timeout=0.01),
@@ -435,7 +424,6 @@ async def test_await_pending_timeout_does_not_wait_for_resistant_error_subscribe
         await committer._provider_error_runtime_scope.drain(suppress_errors=True)
 
 
-@pytest.mark.asyncio
 async def test_await_pending_timeout_error_names_real_provider() -> None:
     class _NamedSTT(_RecordingSTT):
         def version_info(self) -> dict[str, str]:
@@ -477,7 +465,6 @@ async def test_await_pending_timeout_error_names_real_provider() -> None:
     assert "deepgram" in str(stt_errors[0].exception)
 
 
-@pytest.mark.asyncio
 async def test_cancel_invokes_on_speech_detection_reset_and_clears_state() -> None:
     reset_calls: list[int] = []
 
@@ -497,7 +484,6 @@ async def test_cancel_invokes_on_speech_detection_reset_and_clears_state() -> No
     assert all(f.done() for f in turn.pending_stt_segment_futures)
 
 
-@pytest.mark.asyncio
 async def test_cancel_drains_overlapped_final_close_before_provider_teardown() -> None:
     class _TrackedCloseSTT(_RecordingSTT):
         def __init__(self) -> None:
@@ -538,7 +524,6 @@ async def test_cancel_drains_overlapped_final_close_before_provider_teardown() -
     assert stt.max_active_closes == 1
 
 
-@pytest.mark.asyncio
 async def test_cancel_logs_when_end_stream_raises(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
@@ -559,7 +544,6 @@ async def test_cancel_logs_when_end_stream_raises(
     assert "STT provider lifecycle operation failed" in caplog.text
 
 
-@pytest.mark.asyncio
 async def test_cancel_applies_stt_timeout_and_emits_typed_error() -> None:
     class _HangingEndStreamSTT(_RecordingSTT):
         def __init__(self) -> None:
@@ -591,7 +575,6 @@ async def test_cancel_applies_stt_timeout_and_emits_typed_error() -> None:
     assert committer.is_active is False
 
 
-@pytest.mark.asyncio
 async def test_cancel_parks_cancellation_resistant_end_stream_until_it_finishes() -> None:
     class _CancellationResistantEndStreamSTT(_RecordingSTT):
         def __init__(self) -> None:
@@ -643,7 +626,6 @@ async def test_cancel_parks_cancellation_resistant_end_stream_until_it_finishes(
         await committer._runtime_scope.drain(suppress_errors=True)
 
 
-@pytest.mark.asyncio
 async def test_repeated_parked_provider_end_attempts_prune_retired_owner_scopes() -> None:
     class _SettlesAfterParkingEndStreamSTT(_RecordingSTT):
         """Ignore cancellation until the test releases the parked attempt.
@@ -700,7 +682,6 @@ async def test_repeated_parked_provider_end_attempts_prune_retired_owner_scopes(
         await committer._runtime_scope.drain(suppress_errors=True)
 
 
-@pytest.mark.asyncio
 async def test_cancel_preserves_ordering_via_journal_records() -> None:
     """``cancel`` must drain pause+segment task scopes before tearing down."""
     journal = InMemoryRingBuffer(capacity=128)
@@ -723,7 +704,6 @@ async def test_cancel_preserves_ordering_via_journal_records() -> None:
     assert committer._segment_commit_task is None
 
 
-@pytest.mark.asyncio
 async def test_end_stream_enqueues_future_when_uncommitted_audio() -> None:
     committer, stt, _emitted, _no_turn, _tm = _make_committer()
     turn = _new_turn()
@@ -736,7 +716,6 @@ async def test_end_stream_enqueues_future_when_uncommitted_audio() -> None:
     assert turn.stt_has_uncommitted_audio is False
 
 
-@pytest.mark.asyncio
 async def test_end_stream_no_future_when_no_uncommitted_audio() -> None:
     committer, stt, _emitted, _no_turn, _tm = _make_committer()
     turn = _new_turn()
@@ -747,7 +726,6 @@ async def test_end_stream_no_future_when_no_uncommitted_audio() -> None:
     assert turn.pending_stt_segment_futures == []
 
 
-@pytest.mark.asyncio
 async def test_end_stream_times_out_and_resolves_pending_future() -> None:
     class _HangingSTT(_RecordingSTT):
         async def end_stream(self) -> None:
@@ -776,7 +754,6 @@ async def test_end_stream_times_out_and_resolves_pending_future() -> None:
         await committer._runtime_scope.cancel_and_drain()
 
 
-@pytest.mark.asyncio
 async def test_transferred_provider_close_attempts_are_bounded_and_retryable(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -810,7 +787,6 @@ async def test_transferred_provider_close_attempts_are_bounded_and_retryable(
         await committer._runtime_scope.cancel_and_drain()
 
 
-@pytest.mark.asyncio
 async def test_end_stream_error_emits_typed_error_and_resolves_pending_future() -> None:
     class _RaisingSTT(_RecordingSTT):
         async def end_stream(self) -> None:
@@ -834,7 +810,6 @@ async def test_end_stream_error_emits_typed_error_and_resolves_pending_future() 
     assert isinstance(error.exception, RuntimeError)
 
 
-@pytest.mark.asyncio
 async def test_segment_final_journal_records_confidence_and_word_timestamps() -> None:
     """Provider-captured confidence/word timings reach the journal record."""
 
@@ -874,7 +849,6 @@ async def test_segment_final_journal_records_confidence_and_word_timestamps() ->
         await committer.cancel(turn)
 
 
-@pytest.mark.asyncio
 async def test_stt_event_loop_is_runtime_scoped_and_journaled() -> None:
     journal = InMemoryRingBuffer(capacity=64)
     committer, _stt, _emitted, _no_turn, _tm = _make_committer(journal=journal)
@@ -897,7 +871,6 @@ async def test_stt_event_loop_is_runtime_scoped_and_journaled() -> None:
     assert records[-1].name in {"task_cancelled", "task_completed"}
 
 
-@pytest.mark.asyncio
 async def test_commit_requested_journal_records_pending_commit_bytes() -> None:
     """A PendingCommitReporter STT surfaces its byte count into the journal."""
 
@@ -918,7 +891,6 @@ async def test_commit_requested_journal_records_pending_commit_bytes() -> None:
     assert requested.data["pending_commit_bytes"] == 4800
 
 
-@pytest.mark.asyncio
 async def test_transport_track_label_stamped_on_unlabeled_final() -> None:
     """An unlabeled provider FINAL gets the transport's inbound track stamped.
 
@@ -949,7 +921,6 @@ async def test_transport_track_label_stamped_on_unlabeled_final() -> None:
         await committer.cancel(turn)
 
 
-@pytest.mark.asyncio
 async def test_non_endpoint_final_does_not_end_native_endpoint_turn() -> None:
     stt = _RecordingSTT()
     committer, _stt, emitted, _no_turn, tm = _make_committer(stt=stt, auto_turn=True)
@@ -981,7 +952,6 @@ async def test_non_endpoint_final_does_not_end_native_endpoint_turn() -> None:
         await committer.cancel(turn)
 
 
-@pytest.mark.asyncio
 async def test_elevenlabs_reconnect_on_silent_fresh_socket_still_ends_native_turn() -> None:
     """Regression: a socket drop after the user stopped talking hung the turn.
 
@@ -1023,7 +993,6 @@ async def test_elevenlabs_reconnect_on_silent_fresh_socket_still_ends_native_tur
         await committer.cancel(turn)
 
 
-@pytest.mark.asyncio
 async def test_final_transcript_notifies_turn_manager_endpoint_hint() -> None:
     class _PunctuatedSTT(_RecordingSTT):
         async def commit_segment(self) -> bool:
@@ -1048,7 +1017,6 @@ async def test_final_transcript_notifies_turn_manager_endpoint_hint() -> None:
         await tm.shutdown()
 
 
-@pytest.mark.asyncio
 async def test_delayed_final_cannot_shorten_a_later_pause() -> None:
     class _DeferredFinalSTT(_RecordingSTT):
         async def commit_segment(self) -> bool:
@@ -1103,7 +1071,6 @@ async def test_delayed_final_cannot_shorten_a_later_pause() -> None:
         await tm.shutdown()
 
 
-@pytest.mark.asyncio
 async def test_provider_track_overrides_transport_label() -> None:
     """A provider that stamps its own track is not overwritten by the fallback."""
     stt = _RecordingSTT()
@@ -1124,7 +1091,6 @@ async def test_provider_track_overrides_transport_label() -> None:
         await committer.cancel(turn)
 
 
-@pytest.mark.asyncio
 async def test_no_transport_label_leaves_track_none() -> None:
     """With no transport label, unlabeled provider events stay ``track=None``."""
     stt = _RecordingSTT()

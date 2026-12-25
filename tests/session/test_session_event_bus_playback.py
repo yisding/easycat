@@ -35,7 +35,6 @@ from tests.session._session_core_helpers import (
 )
 
 
-@pytest.mark.asyncio
 async def test_session_event_bus_accessible():
     session = Session(_full_config())
     assert session.event_bus is not None
@@ -49,7 +48,6 @@ async def test_session_event_bus_accessible():
     assert len(received) == 1
 
 
-@pytest.mark.asyncio
 async def test_session_on_accepts_a_tuple_of_event_types() -> None:
     session = Session(_full_config())
     received: list[Event] = []
@@ -71,7 +69,6 @@ async def test_session_on_accepts_a_tuple_of_event_types() -> None:
     assert subscription.active is False
 
 
-@pytest.mark.asyncio
 async def test_session_events_include_correlation_ids():
     session = Session(_full_config())
     seen: list[TurnStarted | Interruption] = []
@@ -114,7 +111,6 @@ def test_failed_session_construction_leaves_the_bus_free() -> None:
     assert session.event_bus is bus
 
 
-@pytest.mark.asyncio
 async def test_hand_built_turn_started_installs_identity_before_public_observation() -> None:
     bus = EventBus(handler_error_policy="raise")
     observed_turn_ids: list[tuple[str, str | None]] = []
@@ -142,7 +138,6 @@ async def test_hand_built_turn_started_installs_identity_before_public_observati
         await session.stop(force=True)
 
 
-@pytest.mark.asyncio
 async def test_internal_voice_publication_precedes_existing_public_observers() -> None:
     bus = EventBus(handler_error_policy="raise")
     observations: list[tuple[str, str | None, bool]] = []
@@ -185,7 +180,6 @@ async def test_internal_voice_publication_precedes_existing_public_observers() -
         await session.stop(force=True)
 
 
-@pytest.mark.asyncio
 async def test_session_stop_releases_only_session_owned_event_handlers() -> None:
     bus = EventBus(handler_error_policy="raise")
     observed: list[TurnStarted] = []
@@ -224,7 +218,6 @@ async def test_session_stop_releases_only_session_owned_event_handlers() -> None
     assert observed == [event]
 
 
-@pytest.mark.asyncio
 async def test_failed_session_stop_releases_owned_event_handlers() -> None:
     class FailingDisconnectTransport(ReportingTransport):
         async def disconnect(self) -> None:
@@ -270,7 +263,6 @@ def test_begin_turn_installs_the_turn_and_rejects_a_blank_id() -> None:
         session._begin_turn("  ")
 
 
-@pytest.mark.asyncio
 async def test_playback_mark_ack_scoped_to_current_turn():
     """Playback marks are scoped to the current TurnContext.
     Each new turn has its own playback_mark_to_bytes map, so marks
@@ -301,7 +293,6 @@ async def test_playback_mark_ack_scoped_to_current_turn():
     assert second_turn.playback_ack_log[0][1] == 320
 
 
-@pytest.mark.asyncio
 async def test_playback_mark_ack_tracks_transport_confirmed_name():
     class CanonicalizingPlaybackAckTransport(FakePlaybackAckTransport):
         async def send_playback_mark(self, name: str | None = None) -> str:
@@ -325,7 +316,6 @@ async def test_playback_mark_ack_tracks_transport_confirmed_name():
     assert turn.playback_ack_log[0][1] == 320
 
 
-@pytest.mark.asyncio
 async def test_trailing_playback_mark_emitted_while_session_running():
     transport = FakePlaybackAckTransport()
     session = Session(_full_config(transport=transport))
@@ -343,7 +333,6 @@ async def test_trailing_playback_mark_emitted_while_session_running():
         await session.stop()
 
 
-@pytest.mark.asyncio
 async def test_trailing_playback_mark_flushed_after_speaking_turn_already_drained():
     transport = FakePlaybackAckTransport()
     session = Session(_full_config(transport=transport))
@@ -379,7 +368,6 @@ async def test_trailing_playback_mark_flushed_after_speaking_turn_already_draine
         await session.stop()
 
 
-@pytest.mark.asyncio
 async def test_trailing_playback_mark_not_flushed_for_replaced_turn():
     transport = FakePlaybackAckTransport()
     session = Session(_full_config(transport=transport))
@@ -417,7 +405,6 @@ async def test_trailing_playback_mark_not_flushed_for_replaced_turn():
         await session.stop()
 
 
-@pytest.mark.asyncio
 async def test_buffered_transport_delivery_is_counted_only_after_report() -> None:
     transport = ReportingTransport()
     session = Session(_full_config(transport=transport))
@@ -447,7 +434,6 @@ async def test_buffered_transport_delivery_is_counted_only_after_report() -> Non
     assert seen[0].turn_id == "test-turn"
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize("stamped", [False, True])
 async def test_buffered_transport_delivery_reaches_audio_out_with_its_session(
     stamped: bool,
@@ -473,7 +459,6 @@ async def test_buffered_transport_delivery_reaches_audio_out_with_its_session(
     ]
 
 
-@pytest.mark.asyncio
 async def test_buffered_transport_delivery_unscoped_falls_back_to_active_turn() -> None:
     # A custom reporting transport on a private (single-session) bus may emit
     # a bare TransportAudioDelivered with no session_id/turn_id/turn_ref. That
@@ -495,7 +480,6 @@ async def test_buffered_transport_delivery_unscoped_falls_back_to_active_turn() 
     assert seen[0].turn_id == "test-turn"
 
 
-@pytest.mark.asyncio
 async def test_buffered_audio_of_an_earlier_turn_does_not_count_for_the_current_one() -> None:
     session = Session(_full_config(transport=ReportingTransport()))
     current = session._begin_turn("current")
@@ -512,7 +496,6 @@ async def test_buffered_audio_of_an_earlier_turn_does_not_count_for_the_current_
     assert [event.turn_id for event in seen] == ["earlier"]
 
 
-@pytest.mark.asyncio
 async def test_buffered_transport_delivery_unscoped_idle_session_is_dropped() -> None:
     session = Session(_full_config(transport=ReportingTransport()))
 
@@ -524,7 +507,6 @@ async def test_buffered_transport_delivery_unscoped_idle_session_is_dropped() ->
     assert seen == []
 
 
-@pytest.mark.asyncio
 async def test_failed_send_does_not_emit_audio_out_or_count_bytes() -> None:
     class RejectingTransport(FakePlaybackAckTransport):
         async def send_audio(self, chunk: AudioChunk) -> bool:

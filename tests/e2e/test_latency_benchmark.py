@@ -106,7 +106,6 @@ from easycat.events import (
 from tests.e2e._samples import append_sample, p95_over_budget
 
 pytestmark = [
-    pytest.mark.asyncio,
     pytest.mark.integration_socket,
     pytest.mark.integration_live,
     pytest.mark.latency,

@@ -328,7 +328,6 @@ class TestOpenAIAgentsBridgeHandoff:
     AC2.17 — handoff triple: exit → handoff → enter in sequence.
     """
 
-    @pytest.mark.asyncio
     async def test_handoff_produces_triple_in_journal(self):
         from easycat.agents.openai_agents import OpenAIAgentsBridge
 
@@ -400,7 +399,6 @@ class TestOpenAIAgentsBridgeHandoff:
         assert handoff_idx == handoff_exit_idx + 1
         assert handoff_enter_idx == handoff_idx + 1
 
-    @pytest.mark.asyncio
     async def test_no_handoff_when_same_agent(self):
         """When last_agent is the same, no handoff triple is emitted."""
         from easycat.agents.openai_agents import OpenAIAgentsBridge
@@ -434,7 +432,6 @@ class TestOpenAIAgentsBridgeHandoff:
         names = [r.name for r in records]
         assert "framework_handoff" not in names
 
-    @pytest.mark.asyncio
     async def test_turn_context_is_forwarded_to_runner_input(self):
         from easycat.agents.openai_agents import OpenAIAgentsBridge
 
@@ -487,7 +484,6 @@ class TestOpenAIAgentsBridgeHandoff:
             {"role": "user", "content": "next"},
         ]
 
-    @pytest.mark.asyncio
     async def test_handoff_records_tool_calls(self):
         """Tool calls before a handoff are recorded in the journal."""
         from easycat.agents.openai_agents import OpenAIAgentsBridge
@@ -556,7 +552,6 @@ class TestOpenAIAgentsBridgeHandoff:
 class TestPydanticAIAgentModeTransitions:
     """AC2.6 — Agent mode: iter() nodes produce paired enter/exit + tool records."""
 
-    @pytest.mark.asyncio
     async def test_tool_call_events_recorded(self):
         """A node with tool call events produces tool_phase_changed records."""
         from easycat.agents.pydantic_ai import PydanticAIBridge
@@ -601,7 +596,6 @@ class TestPydanticAIAgentModeTransitions:
         assert "start" in phases
         assert "result" in phases
 
-    @pytest.mark.asyncio
     async def test_text_deltas_yielded(self):
         """Text delta events from iter nodes are yielded as bridge events."""
         from easycat.agents.pydantic_ai import PydanticAIBridge
@@ -631,7 +625,6 @@ class TestPydanticAIAgentModeTransitions:
         done_events = [e for e in events if e.kind == "done"]
         assert len(done_events) == 1
 
-    @pytest.mark.asyncio
     async def test_turn_context_is_forwarded_as_message_history(self):
         import easycat.agents.pydantic_ai as pydantic_mod
         from easycat.agents.pydantic_ai import PydanticAIBridge
@@ -657,7 +650,6 @@ class TestPydanticAIAgentModeTransitions:
         history = agent.last_kwargs["message_history"]
         assert history == [{"converted": {"role": "system", "content": "Caller ID: +15551234567"}}]
 
-    @pytest.mark.asyncio
     async def test_message_history_is_isolated_by_recorder_session(self):
         from easycat.agents.pydantic_ai import PydanticAIBridge
 
@@ -705,7 +697,6 @@ class TestPydanticAIGraphModeTransitions:
     AC2.6b — Graph mode emits history artifact and active_node matches.
     """
 
-    @pytest.mark.asyncio
     async def test_two_node_graph_produces_handoff_triple(self):
         """Two-node graph produces exit → handoff → enter between nodes."""
         from easycat.agents.pydantic_ai import PydanticAIBridge
@@ -762,7 +753,6 @@ class TestPydanticAIGraphModeTransitions:
         assert handoff_idx == first_exit + 1
         assert second_enter == handoff_idx + 1
 
-    @pytest.mark.asyncio
     async def test_graph_history_snapshot_recorded(self):
         """AC2.6b — graph run history produces a state_snapshot record."""
         from easycat.agents.pydantic_ai import PydanticAIBridge
@@ -789,7 +779,6 @@ class TestPydanticAIGraphModeTransitions:
         assert len(snapshot_records) >= 1
         assert snapshot_records[0].data["state_ref"].startswith("graph-history-")
 
-    @pytest.mark.asyncio
     async def test_active_node_matches_last_node(self):
         """AC2.6b — active_node in snapshot matches the last graph node."""
         from easycat.agents.pydantic_ai import PydanticAIBridge
@@ -812,7 +801,6 @@ class TestPydanticAIGraphModeTransitions:
         snap = bridge.snapshot_state()
         assert snap.fields["active_node"] == "LastNode"
 
-    @pytest.mark.asyncio
     async def test_graph_state_is_isolated_by_recorder_session(self):
         from easycat.agents.pydantic_ai import PydanticAIBridge
 
@@ -910,7 +898,6 @@ class TestPydanticAISnapshotOverflow:
 class TestPydanticAIGraphConventionEnforcement:
     """AC2.6d — runtime ConventionViolationError when handler is not used."""
 
-    @pytest.mark.asyncio
     async def test_handler_not_called_raises_convention_error(self):
         """Graph mode raises ConventionViolationError if handler not invoked."""
         from easycat.agents.pydantic_ai import PydanticAIBridge
@@ -930,7 +917,6 @@ class TestPydanticAIGraphConventionEnforcement:
             async for _ in bridge.invoke(AgentTurnInput.from_text("hi"), rec):
                 pass
 
-    @pytest.mark.asyncio
     async def test_handler_called_no_error(self):
         """Graph mode succeeds when the handler is invoked by a node."""
         from easycat.agents.pydantic_ai import PydanticAIBridge
@@ -967,7 +953,6 @@ class TestPydanticAIGraphConventionEnforcement:
 class TestCommittableFlagStateMachine:
     """AC2.8 — cursor starts committable=False, ends committable=True."""
 
-    @pytest.mark.asyncio
     async def test_pydantic_ai_agent_committable_lifecycle(self):
         """Agent mode: entered with committable=False, exited with committable=True."""
         from easycat.agents.pydantic_ai import PydanticAIBridge
@@ -999,7 +984,6 @@ class TestCommittableFlagStateMachine:
         # Last exit: committable=True (turn complete).
         assert exits[-1].data["committable"] is True
 
-    @pytest.mark.asyncio
     async def test_openai_agents_committable_lifecycle(self):
         """OpenAI bridge: entered with committable=False, exited with committable=True."""
         from easycat.agents.openai_agents import OpenAIAgentsBridge
@@ -1037,7 +1021,6 @@ class TestCommittableFlagStateMachine:
         assert enters[0].data["committable"] is False
         assert exits[-1].data["committable"] is True
 
-    @pytest.mark.asyncio
     async def test_generic_workflow_committable_lifecycle(self):
         """GenericWorkflowBridge: entered committable=False, exited committable=True."""
         from easycat.agents.workflow import GenericWorkflowBridge

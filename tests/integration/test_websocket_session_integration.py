@@ -31,7 +31,6 @@ class TwoSentenceStreamingAgent(_TestBridgeBase):
         yield AgentBridgeEvent(kind="done", text="First sentence. Second sentence.")
 
 
-@pytest.mark.asyncio
 @pytest.mark.integration_socket
 async def test_create_session_websocket_streaming_barge_in(
     unused_tcp_port_factory: Callable[[], int],

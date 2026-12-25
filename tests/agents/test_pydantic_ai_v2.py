@@ -463,7 +463,6 @@ def test_tool_call_delta_reuses_call_id_for_argument_continuations() -> None:
     assert record["call_id"] == "tc-split"
 
 
-@pytest.mark.asyncio
 async def test_graph_event_handler_accepts_v2_stream_signature() -> None:
     handler = _GraphEventHandler(make_recorder())
 
@@ -478,7 +477,6 @@ async def test_graph_event_handler_accepts_v2_stream_signature() -> None:
     assert handler.accumulated_text == "hello"
 
 
-@pytest.mark.asyncio
 async def test_graph_event_handler_accumulates_same_index_replacement() -> None:
     handler = _GraphEventHandler(make_recorder())
 
@@ -497,7 +495,6 @@ async def test_graph_event_handler_accumulates_same_index_replacement() -> None:
     assert handler.accumulated_text == "correct result"
 
 
-@pytest.mark.asyncio
 async def test_graph_event_handler_namespaces_part_indexes_per_agent_stream() -> None:
     handler = _GraphEventHandler(make_recorder())
 
@@ -515,7 +512,6 @@ async def test_graph_event_handler_namespaces_part_indexes_per_agent_stream() ->
     assert handler.accumulated_text == "first second"
 
 
-@pytest.mark.asyncio
 async def test_graph_event_handler_reserves_unique_indexes_for_concurrent_streams() -> None:
     handler = _GraphEventHandler(make_recorder())
     second_started = asyncio.Event()
@@ -607,7 +603,6 @@ class _FakeIterAgent:
         return _FakeIterRun(self._nodes)
 
 
-@pytest.mark.asyncio
 async def test_iter_mode_namespaces_part_indexes_across_model_request_nodes() -> None:
     # Each model-request node streams one response whose part indexes restart
     # at 0: a same-index restart inside one node stays a replacement, while
@@ -640,7 +635,6 @@ async def test_iter_mode_namespaces_part_indexes_across_model_request_nodes() ->
     ]
 
 
-@pytest.mark.asyncio
 async def test_graph_event_handler_records_context_usage_and_model() -> None:
     journal = InMemoryRingBuffer(capacity=1000)
     handler = _GraphEventHandler(make_recorder(journal))
@@ -701,7 +695,6 @@ def test_bridge_converts_mcp_server_uri_strings_to_v2_toolsets() -> None:
     assert hasattr(toolset, "for_run")
 
 
-@pytest.mark.asyncio
 async def test_bridge_speaks_structured_output_when_no_text_parts_stream() -> None:
     bridge = PydanticAIBridge(agent=_StructuredOutputAgent())
 
@@ -715,7 +708,6 @@ async def test_bridge_speaks_structured_output_when_no_text_parts_stream() -> No
     assert events[-1].structured_output == {"utterance": "hello", "intent": "capture"}
 
 
-@pytest.mark.asyncio
 async def test_graph_bridge_speaks_structured_output_when_no_text_parts_stream() -> None:
     state = _GraphStateForSignature()
     bridge = PydanticAIBridge(
@@ -734,7 +726,6 @@ async def test_graph_bridge_speaks_structured_output_when_no_text_parts_stream()
     assert events[-1].structured_output == {"utterance": "hello", "intent": "capture"}
 
 
-@pytest.mark.asyncio
 async def test_graph_bridge_does_not_replay_prior_session_output() -> None:
     bridge = PydanticAIBridge(
         graph=_SequenceOutputGraph([{"utterance": "first"}, None]),
@@ -768,7 +759,6 @@ async def test_graph_bridge_does_not_replay_prior_session_output() -> None:
     assert second[-1].structured_output is None
 
 
-@pytest.mark.asyncio
 async def test_bridge_records_v2_usage_accessor() -> None:
     journal = InMemoryRingBuffer(capacity=1000)
     bridge = PydanticAIBridge(agent=_UsageAgent())
@@ -839,7 +829,6 @@ async def test_explicit_toolsets_replace_the_sessions_mcp_servers() -> None:
     assert agent.toolsets == [toolset]
 
 
-@pytest.mark.asyncio
 async def test_session_without_mcp_servers_leaves_graph_agents_their_toolsets() -> None:
     class _GraphAgent:
         def override(self, *, toolsets: list[Any]) -> None:
@@ -865,7 +854,6 @@ def test_bridge_rejects_mcp_servers_and_toolsets_together() -> None:
         PydanticAIBridge(agent=object(), mcp_servers=["stdio://server"], toolsets=[object()])
 
 
-@pytest.mark.asyncio
 async def test_bridge_invokes_real_v2_test_model_when_extra_installed() -> None:
     pytest.importorskip("pydantic_ai")
     from pydantic_ai import Agent
@@ -888,7 +876,6 @@ async def test_bridge_invokes_real_v2_test_model_when_extra_installed() -> None:
     assert events[-1].structured_output == "hello from v2"
 
 
-@pytest.mark.asyncio
 async def test_bridge_invokes_real_v2_graph_keyword_iter_and_drains_final_node_events() -> None:
     pydantic_graph = pytest.importorskip("pydantic_graph")
     if not hasattr(pydantic_graph, "GraphBuilder"):

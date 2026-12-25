@@ -43,7 +43,6 @@ from tests.session._session_core_helpers import (
 )
 
 
-@pytest.mark.asyncio
 async def test_start_runs_provider_warmup_before_audio_ingress():
     calls: list[str] = []
     journal = InMemoryRingBuffer()
@@ -80,7 +79,6 @@ async def test_start_runs_provider_warmup_before_audio_ingress():
     assert warmed == ["stt", "tts", "audio_resampling", "agent", "transport"]
 
 
-@pytest.mark.asyncio
 async def test_session_attaches_runtime_bindables_and_provider_emitters() -> None:
     class ScopedFakeSTT(ProviderErrorEmitter, STTBase):
         _error_stage = ErrorStage.STT
@@ -127,7 +125,6 @@ async def test_session_attaches_runtime_bindables_and_provider_emitters() -> Non
     await session.stop(force=True)
 
 
-@pytest.mark.asyncio
 async def test_force_stop_finishes_provider_error_emission_before_close() -> None:
     class ScopedFakeSTT(ProviderErrorEmitter, FakeSTT):
         _error_stage = ErrorStage.STT
@@ -170,7 +167,6 @@ async def test_force_stop_finishes_provider_error_emission_before_close() -> Non
     assert not stt._event_tasks.tasks()
 
 
-@pytest.mark.asyncio
 async def test_start_preserves_warmup_error_and_blocks_restart_after_failed_rollback() -> None:
     class FailingRollbackTransport(FakeTransport):
         def __init__(self) -> None:
@@ -227,7 +223,6 @@ async def test_start_preserves_warmup_error_and_blocks_restart_after_failed_roll
     assert transport.connected is False
 
 
-@pytest.mark.asyncio
 async def test_stop_unregisters_armed_emergency_export():
     """A clean ``stop()`` drops the session's emergency exporter promptly.
 
@@ -270,7 +265,6 @@ async def test_stop_unregisters_armed_emergency_export():
         sys.excepthook = saved_excepthook
 
 
-@pytest.mark.asyncio
 async def test_force_stop_preempts_hung_graceful_stop() -> None:
     class HungOnceDisconnectTransport(FakeTransport):
         def __init__(self) -> None:
@@ -308,7 +302,6 @@ async def test_force_stop_preempts_hung_graceful_stop() -> None:
     assert session._lifecycle._stop_task is None
 
 
-@pytest.mark.asyncio
 async def test_stop_join_ignores_preexisting_cancellation_count() -> None:
     session = Session(_full_config())
     active_stop = asyncio.create_task(asyncio.Event().wait())
@@ -339,7 +332,6 @@ async def test_stop_join_ignores_preexisting_cancellation_count() -> None:
     assert session._lifecycle._stop_task is None
 
 
-@pytest.mark.asyncio
 async def test_stop_join_propagates_cancellation_pending_before_entry() -> None:
     session = Session(_full_config())
     active_stop = asyncio.create_task(asyncio.Event().wait())
@@ -364,7 +356,6 @@ async def test_stop_join_propagates_cancellation_pending_before_entry() -> None:
         await active_stop
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize("owner_kind", ["voice", "text", "preemptive"])
 async def test_force_stop_from_runtime_owned_turn_task_closes_and_cancels_siblings(
     owner_kind: str,
@@ -414,7 +405,6 @@ async def test_force_stop_from_runtime_owned_turn_task_closes_and_cancels_siblin
     assert session._runtime_scope.empty
 
 
-@pytest.mark.asyncio
 async def test_session_default_construction():
     session = Session(_full_config())
     assert session.turn_state == TurnState.IDLE
@@ -424,7 +414,6 @@ async def test_session_default_construction():
         assert not hasattr(session, removed)
 
 
-@pytest.mark.asyncio
 async def test_session_start_and_stop():
     transport = FakeTransport()
     config = _full_config(transport=transport)
@@ -440,7 +429,6 @@ async def test_session_start_and_stop():
     assert session.turn_state == TurnState.IDLE
 
 
-@pytest.mark.asyncio
 async def test_failed_stop_blocks_restart_until_cleanup_retry() -> None:
     class FailingOnceDisconnectTransport(FakeTransport):
         def __init__(self) -> None:
@@ -484,7 +472,6 @@ async def test_failed_stop_blocks_restart_until_cleanup_retry() -> None:
     assert transport.connected is False
 
 
-@pytest.mark.asyncio
 async def test_failed_provider_and_agent_close_keep_stop_retryable() -> None:
     class FailingOnceTTS(FakeTTS):
         def __init__(self) -> None:
@@ -532,7 +519,6 @@ async def test_failed_provider_and_agent_close_keep_stop_retryable() -> None:
     assert tts.close_calls == 2
 
 
-@pytest.mark.asyncio
 async def test_cancelled_stop_blocks_restart_until_cleanup_retry() -> None:
     class BlockingOnceDisconnectTransport(FakeTransport):
         def __init__(self) -> None:
@@ -581,7 +567,6 @@ async def test_cancelled_stop_blocks_restart_until_cleanup_retry() -> None:
     assert transport.connected is False
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize("force", [False, True])
 async def test_session_teardown_finalizes_and_closes_journal(force: bool):
     transport = FakeTransport()
@@ -595,7 +580,6 @@ async def test_session_teardown_finalizes_and_closes_journal(force: bool):
     assert journal.close_calls == 1
 
 
-@pytest.mark.asyncio
 async def test_session_stop_retries_after_backend_finalize_failure() -> None:
     class FailingOnceJournal(TrackingJournal):
         def __init__(self) -> None:
@@ -625,7 +609,6 @@ async def test_session_stop_retries_after_backend_finalize_failure() -> None:
     assert journal.close_calls == 1
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize("force", [False, True])
 async def test_session_teardown_closes_audio_providers(force: bool):
     calls: list[str] = []
@@ -680,7 +663,6 @@ async def test_session_teardown_closes_audio_providers(force: bool):
     ]
 
 
-@pytest.mark.asyncio
 async def test_force_stop_ends_active_stt_stream_without_close_hook():
     class EndOnlySTT(FakeSTT):
         def __init__(self) -> None:
@@ -700,7 +682,6 @@ async def test_force_stop_ends_active_stt_stream_without_close_hook():
     assert stt.end_calls == 1
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize("force", [False, True])
 async def test_external_outbound_queue_survives_session_teardown(force: bool):
     transport = FakeTransport()
@@ -714,7 +695,6 @@ async def test_external_outbound_queue_survives_session_teardown(force: bool):
     assert queue.qsize() == 1
 
 
-@pytest.mark.asyncio
 async def test_replay_gated_audio_stays_bot_speaking_until_heard():
     transport = FakeTransport()
     session = Session(_full_config(transport=transport))
@@ -738,7 +718,6 @@ async def test_replay_gated_audio_stays_bot_speaking_until_heard():
     assert session._turn_manager.state == TurnManagerState.IDLE
 
 
-@pytest.mark.asyncio
 async def test_session_start_idempotent():
     session = Session(_full_config())
     await session.start()
@@ -747,7 +726,6 @@ async def test_session_start_idempotent():
     await session.stop()
 
 
-@pytest.mark.asyncio
 async def test_session_concurrent_start_calls_share_single_startup():
     class BlockingConnectTransport(FakeTransport):
         def __init__(self) -> None:
@@ -792,7 +770,6 @@ async def test_session_concurrent_start_calls_share_single_startup():
     await session.stop(force=True)
 
 
-@pytest.mark.asyncio
 async def test_force_stop_cancels_in_progress_start_without_waiting_for_connect():
     class BlockingConnectTransport(FakeTransport):
         def __init__(self) -> None:
@@ -830,7 +807,6 @@ async def test_force_stop_cancels_in_progress_start_without_waiting_for_connect(
     assert not transport.connected
 
 
-@pytest.mark.asyncio
 async def test_force_stop_does_not_resurrect_after_cancel_resistant_connect():
     class CancelResistantConnectTransport(FakeTransport):
         def __init__(self) -> None:
@@ -875,7 +851,6 @@ async def test_force_stop_does_not_resurrect_after_cancel_resistant_connect():
     assert not transport.connected
 
 
-@pytest.mark.asyncio
 async def test_session_start_rolls_back_after_connect_failure():
     class FlakyTransport(FakeTransport):
         def __init__(self) -> None:
@@ -907,7 +882,6 @@ async def test_session_start_rolls_back_after_connect_failure():
     await session.stop()
 
 
-@pytest.mark.asyncio
 async def test_session_start_failure_rolls_back_agent_warmup_and_allows_retry() -> None:
     class RestartableWarmupAgent:
         def __init__(self) -> None:
@@ -959,7 +933,6 @@ async def test_session_start_failure_rolls_back_agent_warmup_and_allows_retry() 
     assert agent.close_calls == 1
 
 
-@pytest.mark.asyncio
 async def test_stop_releases_agents_replaced_during_the_session() -> None:
     calls: list[str] = []
 
@@ -988,14 +961,12 @@ async def test_stop_releases_agents_replaced_during_the_session() -> None:
     assert calls[2:] == ["third closed"]
 
 
-@pytest.mark.asyncio
 async def test_session_stop_idempotent():
     session = Session(_full_config())
     await session.stop()
     assert not session.is_running
 
 
-@pytest.mark.asyncio
 async def test_manual_turns_are_rejected_while_session_stop_is_in_progress() -> None:
     class BlockingDisconnectTransport(FakeTransport):
         def __init__(self) -> None:
@@ -1028,7 +999,6 @@ async def test_manual_turns_are_rejected_while_session_stop_is_in_progress() -> 
         await session.start_turn()
 
 
-@pytest.mark.asyncio
 async def test_cancel_turn_resets_state():
     session = Session(_full_config())
     session._turn_state = TurnState.LISTENING
@@ -1039,7 +1009,6 @@ async def test_cancel_turn_resets_state():
     assert turn.cancel_token.is_cancelled
 
 
-@pytest.mark.asyncio
 async def test_cancel_turn_barge_in_emits_interruption():
     session = Session(_full_config())
     session._turn_state = TurnState.BOT_SPEAKING
@@ -1053,7 +1022,6 @@ async def test_cancel_turn_barge_in_emits_interruption():
     assert session.turn_state == TurnState.IDLE
 
 
-@pytest.mark.asyncio
 async def test_cancel_turn_reclaims_late_context_for_captured_manager_turn():
     class BlockingClearTransport(FakeTransport):
         def __init__(self) -> None:
@@ -1088,7 +1056,6 @@ async def test_cancel_turn_reclaims_late_context_for_captured_manager_turn():
             await cancel_task
 
 
-@pytest.mark.asyncio
 async def test_stale_cancel_turn_cleanup_preserves_barge_in_successor():
     class BlockingFirstClearTransport(FakeTransport):
         def __init__(self) -> None:
@@ -1137,7 +1104,6 @@ async def test_stale_cancel_turn_cleanup_preserves_barge_in_successor():
         session._is_running = False
 
 
-@pytest.mark.asyncio
 async def test_stale_cancel_tts_playback_preserves_barge_in_successor():
     class OrderingTTS(FakeTTS):
         def __init__(self) -> None:
@@ -1199,7 +1165,6 @@ async def test_stale_cancel_tts_playback_preserves_barge_in_successor():
         session._is_running = False
 
 
-@pytest.mark.asyncio
 async def test_cancel_turn_barge_in_journals_one_interruption():
     journal = InMemoryRingBuffer(capacity=64)
     session = Session(_full_config(journal=journal))
@@ -1212,7 +1177,6 @@ async def test_cancel_turn_barge_in_journals_one_interruption():
     assert (record.name, record.turn_id) == ("interruption", "test-turn-signal")
 
 
-@pytest.mark.asyncio
 async def test_runtime_barge_in_returns_after_cutoff_before_slow_handlers_finish():
     class CutoffTransport(FakeTransport):
         def __init__(self) -> None:
@@ -1250,7 +1214,6 @@ async def test_runtime_barge_in_returns_after_cutoff_before_slow_handlers_finish
     await session._runtime_scope.drain("barge_in_cleanup")
 
 
-@pytest.mark.asyncio
 async def test_graceful_stop_drains_barge_in_cleanup_before_provider_teardown():
     transport = FakeTransport()
     session = Session(_full_config(transport=transport))
@@ -1283,7 +1246,6 @@ async def test_graceful_stop_drains_barge_in_cleanup_before_provider_teardown():
     assert not session._runtime_scope.tasks("barge_in_cleanup")
 
 
-@pytest.mark.asyncio
 async def test_vad_barge_in_starts_successor_while_old_notifications_drain():
     session = Session(_full_config())
     session._is_running = True
@@ -1329,7 +1291,6 @@ class StuckClearTransport(FakeTransport):
             raise
 
 
-@pytest.mark.asyncio
 async def test_runtime_barge_in_bounds_a_stuck_transport_clear(
     monkeypatch: pytest.MonkeyPatch,
 ):
@@ -1346,7 +1307,6 @@ async def test_runtime_barge_in_bounds_a_stuck_transport_clear(
     await session._runtime_scope.drain("barge_in_cleanup")
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize("command", ["cancel_turn", "cancel_tts_playback", "reset_state"])
 async def test_every_way_to_silence_the_bot_bounds_a_stuck_transport_clear(
     command: str, monkeypatch: pytest.MonkeyPatch
@@ -1363,7 +1323,6 @@ async def test_every_way_to_silence_the_bot_bounds_a_stuck_transport_clear(
     assert session.turn_state == TurnState.IDLE
 
 
-@pytest.mark.asyncio
 async def test_cancel_tts_playback_resets_state():
     session = Session(_full_config())
     session._turn_state = TurnState.BOT_SPEAKING
@@ -1376,7 +1335,6 @@ async def test_cancel_tts_playback_resets_state():
     assert not turn.cancel_token.is_cancelled
 
 
-@pytest.mark.asyncio
 async def test_text_replacement_cutoff_preserves_agent_turn_state():
     session = Session(_full_config())
     session._turn_manager._transition(TurnManagerState.BOT_SPEAKING, reason="test", observe=False)
@@ -1392,7 +1350,6 @@ async def test_text_replacement_cutoff_preserves_agent_turn_state():
     assert session._outbound_queue.empty()
 
 
-@pytest.mark.asyncio
 async def test_reset_state():
     session = Session(_full_config())
     session._turn_state = TurnState.PROCESSING
@@ -1418,7 +1375,6 @@ class BlockingClearTransport(FakeTransport):
         await self.clear_continue.wait()
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize("method_name", ["cancel_turn", "cancel_tts_playback", "reset_state"])
 async def test_cancellation_flushes_outbound_audio_before_transport_clear(method_name: str):
     transport = BlockingClearTransport()
@@ -1436,7 +1392,6 @@ async def test_cancellation_flushes_outbound_audio_before_transport_clear(method
     await task
 
 
-@pytest.mark.asyncio
 async def test_cancel_tts_playback_does_not_let_drain_send_queued_audio_after_clear():
     transport = BlockingClearTransport()
     session = Session(_full_config(transport=transport))

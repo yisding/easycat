@@ -16,8 +16,6 @@ from tests.e2e._assertions import (
 )
 from tests.e2e._samples import EventLoopLagSampler, append_sample
 
-pytestmark = [pytest.mark.asyncio]
-
 # The global 60s `timeout` in pyproject is a unit-test safety net ("no single
 # test should run for minutes"). These are deliberately sustained: 50 turns
 # and 10 concurrent sessions, ~52s and ~55s including teardown on an idle

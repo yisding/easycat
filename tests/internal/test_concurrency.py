@@ -81,7 +81,6 @@ def test_capacity_configuration_is_validated(factory: Any, message: str) -> None
         factory()
 
 
-@pytest.mark.asyncio
 async def test_normal_settlement_releases_both_quotas() -> None:
     supervisor, registry = _registry()
 
@@ -100,7 +99,6 @@ async def test_normal_settlement_releases_both_quotas() -> None:
     assert supervisor.active_count == registry.active_count == 0
 
 
-@pytest.mark.asyncio
 async def test_exceptional_settlement_releases_both_quotas() -> None:
     supervisor, registry = _registry()
 
@@ -121,7 +119,6 @@ async def test_exceptional_settlement_releases_both_quotas() -> None:
     assert supervisor.active_count == registry.active_count == 0
 
 
-@pytest.mark.asyncio
 async def test_factory_failure_and_cancellation_release_reserved_capacity() -> None:
     supervisor, registry = _registry()
 
@@ -150,7 +147,6 @@ async def test_factory_failure_and_cancellation_release_reserved_capacity() -> N
     assert supervisor.active_count == registry.active_count == 0
 
 
-@pytest.mark.asyncio
 async def test_factory_requested_cancellation_parks_created_task_before_reraise() -> None:
     caller = asyncio.current_task()
     assert caller is not None
@@ -178,7 +174,6 @@ async def test_factory_requested_cancellation_parks_created_task_before_reraise(
     assert supervisor.active_count == 0
 
 
-@pytest.mark.asyncio
 async def test_root_capacity_rejects_before_factory_invocation() -> None:
     supervisor, registry = _registry(supervisor_capacity=3, root_capacity=1)
     release = asyncio.Event()
@@ -210,7 +205,6 @@ async def test_root_capacity_rejects_before_factory_invocation() -> None:
     await asyncio.sleep(0)
 
 
-@pytest.mark.asyncio
 async def test_runtime_capacity_is_aggregate_across_roots() -> None:
     supervisor = RuntimeSupervisor(capacity=1)
     first_root = SurvivorRegistry(supervisor=supervisor, root_id="root-1", capacity=2)
@@ -244,7 +238,6 @@ async def test_runtime_capacity_is_aggregate_across_roots() -> None:
     await asyncio.sleep(0)
 
 
-@pytest.mark.asyncio
 async def test_bare_coroutine_and_running_task_adoption_are_rejected() -> None:
     _supervisor, registry = _registry()
 
@@ -276,7 +269,6 @@ async def test_bare_coroutine_and_running_task_adoption_are_rejected() -> None:
     await running
 
 
-@pytest.mark.asyncio
 async def test_duplicate_parking_is_idempotent_and_final_settlement_releases() -> None:
     supervisor, registry = _registry()
     release = asyncio.Event()
@@ -314,7 +306,6 @@ async def test_duplicate_parking_is_idempotent_and_final_settlement_releases() -
     assert registry.owner_state("session-1") is OwnerState.CLOSED
 
 
-@pytest.mark.asyncio
 async def test_clean_owner_close_rejects_new_work() -> None:
     _supervisor, registry = _registry()
 
@@ -332,7 +323,6 @@ async def test_clean_owner_close_rejects_new_work() -> None:
         )
 
 
-@pytest.mark.asyncio
 async def test_supervisor_anchors_survivor_after_lifecycle_owner_drop() -> None:
     class LifecycleOwner:
         pass
@@ -371,7 +361,6 @@ async def test_supervisor_anchors_survivor_after_lifecycle_owner_drop() -> None:
     assert registry_ref() is None
 
 
-@pytest.mark.asyncio
 async def test_hard_timeout_returns_completed_result_or_error() -> None:
     _supervisor, registry = _registry()
     loop = asyncio.get_running_loop()
@@ -399,7 +388,6 @@ async def test_hard_timeout_returns_completed_result_or_error() -> None:
     assert isinstance(outcome.error, ValueError)
 
 
-@pytest.mark.asyncio
 async def test_hard_timeout_uses_absolute_deadline_and_parks_survivor() -> None:
     supervisor, registry = _registry()
     started = asyncio.Event()
@@ -426,7 +414,6 @@ async def test_hard_timeout_uses_absolute_deadline_and_parks_survivor() -> None:
     assert owned.state is ReservationState.RELEASED
 
 
-@pytest.mark.asyncio
 async def test_hard_timeout_caller_cancellation_parks_before_reraise() -> None:
     _supervisor, registry = _registry()
     started = asyncio.Event()
@@ -453,7 +440,6 @@ async def test_hard_timeout_caller_cancellation_parks_before_reraise() -> None:
     await asyncio.sleep(0)
 
 
-@pytest.mark.asyncio
 async def test_hard_timeout_pending_entry_cancellation_parks_before_reraise() -> None:
     _supervisor, registry = _registry()
     owned = await start_owned(
@@ -475,7 +461,6 @@ async def test_hard_timeout_pending_entry_cancellation_parks_before_reraise() ->
     assert owned.state is ReservationState.RELEASED
 
 
-@pytest.mark.asyncio
 async def test_shielded_cleanup_returns_success_and_failure() -> None:
     success = await shielded_cleanup(lambda: asyncio.sleep(0, result="ok"))
     assert success.error is None
@@ -491,7 +476,6 @@ async def test_shielded_cleanup_returns_success_and_failure() -> None:
     assert failure.cancellation_requests == 0
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize("fails", [False, True])
 @pytest.mark.parametrize("cancel_count", [1, 2])
 async def test_shielded_cleanup_records_caller_cancellation(
@@ -525,7 +509,6 @@ async def test_shielded_cleanup_records_caller_cancellation(
         assert settlement.error is None
 
 
-@pytest.mark.asyncio
 async def test_shielded_cleanup_distinguishes_child_cancellation() -> None:
     async def cancel_self() -> None:
         task = asyncio.current_task()

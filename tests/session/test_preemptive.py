@@ -25,7 +25,6 @@ def _preemptive_runner(agent: object, *, timeout: float | None = 30.0) -> AgentR
     )
 
 
-@pytest.mark.asyncio
 async def test_stt_final_prepares_simple_agent_before_endpoint_confirmation() -> None:
     class BlockingSimpleAgent:
         def __init__(self) -> None:
@@ -63,7 +62,6 @@ async def test_stt_final_prepares_simple_agent_before_endpoint_confirmation() ->
     ]
 
 
-@pytest.mark.asyncio
 async def test_later_stt_final_cancels_and_replaces_preemptive_generation() -> None:
     class RestartableSimpleAgent:
         def __init__(self) -> None:
@@ -103,7 +101,6 @@ async def test_later_stt_final_cancels_and_replaces_preemptive_generation() -> N
     ]
 
 
-@pytest.mark.asyncio
 async def test_replaced_turn_does_not_commit_slow_preemptive_response() -> None:
     class SlowSimpleAgent:
         def __init__(self) -> None:
@@ -140,7 +137,6 @@ async def test_replaced_turn_does_not_commit_slow_preemptive_response() -> None:
     assert runner_agent.history == []
 
 
-@pytest.mark.asyncio
 async def test_preemptive_wait_uses_session_timeout_then_runs_confirmed_path() -> None:
     class TimeoutThenRespondAgent:
         def __init__(self) -> None:
@@ -186,7 +182,6 @@ async def test_preemptive_wait_uses_session_timeout_then_runs_confirmed_path() -
     assert any(isinstance(event.exception, AgentTimeoutError) for event in errors)
 
 
-@pytest.mark.asyncio
 async def test_preemptive_provider_dispatch_rechecks_identity_when_task_starts(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -228,7 +223,6 @@ async def test_preemptive_provider_dispatch_rechecks_identity_when_task_starts(
     assert agent.calls == []
 
 
-@pytest.mark.asyncio
 async def test_preemptive_wait_propagates_confirmed_turn_cancellation() -> None:
     class BlockingAgent:
         def __init__(self) -> None:
@@ -263,7 +257,6 @@ async def test_preemptive_wait_propagates_confirmed_turn_cancellation() -> None:
     assert not session._runtime_scope.tasks("preemptive_agent_generation")
 
 
-@pytest.mark.asyncio
 async def test_graceful_stop_cancels_preemptive_generation_before_agent_close() -> None:
     class StopAwareAgent:
         def __init__(self) -> None:
@@ -295,7 +288,6 @@ async def test_graceful_stop_cancels_preemptive_generation_before_agent_close() 
 
 
 @pytest.mark.parametrize("lifecycle_method", ["cancel_turn", "reset_state"])
-@pytest.mark.asyncio
 async def test_turn_teardown_cancels_preemptive_generation(lifecycle_method: str) -> None:
     class CancellationAwareAgent:
         def __init__(self) -> None:
@@ -352,7 +344,6 @@ class _SlowUnwindAgent:
         raise AssertionError("unreachable")
 
 
-@pytest.mark.asyncio
 async def test_trailing_stt_final_after_take_does_not_restart_preemptive_generation() -> None:
     """A final flushed during the end-of-speech drain must not spawn a second run().
 
@@ -407,7 +398,6 @@ async def test_trailing_stt_final_after_take_does_not_restart_preemptive_generat
     ]
 
 
-@pytest.mark.asyncio
 async def test_cancel_preemptive_generation_propagates_host_cancellation() -> None:
     """Cancelling the caller during the drain window must re-raise, not be swallowed."""
     agent = _SlowUnwindAgent()
@@ -434,7 +424,6 @@ async def test_cancel_preemptive_generation_propagates_host_cancellation() -> No
     assert not session._runtime_scope.tasks("preemptive_agent_generation")
 
 
-@pytest.mark.asyncio
 async def test_cancel_preemptive_generation_ignores_preexisting_cancellation_count() -> None:
     session = Session(_config())
     started = asyncio.Event()
@@ -466,7 +455,6 @@ async def test_cancel_preemptive_generation_ignores_preexisting_cancellation_cou
     assert not session._runtime_scope.tasks("preemptive_agent_generation")
 
 
-@pytest.mark.asyncio
 async def test_cancel_preemptive_generation_propagates_cancellation_pending_before_entry() -> None:
     session = Session(_config())
     started = asyncio.Event()
@@ -498,7 +486,6 @@ async def test_cancel_preemptive_generation_propagates_cancellation_pending_befo
         await owned
 
 
-@pytest.mark.asyncio
 async def test_empty_transcript_drain_propagates_turn_task_cancellation() -> None:
     """A barge-in's hard cancel of the turn task must survive the empty-transcript drain."""
     agent = _SlowUnwindAgent()

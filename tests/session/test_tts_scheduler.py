@@ -353,7 +353,6 @@ def test_prepare_keeps_ssml_when_provider_supports_it() -> None:
 # ── Tests: synthesize ────────────────────────────────────────
 
 
-@pytest.mark.asyncio
 async def test_synthesize_bypass_emits_chunks() -> None:
     tts = _RecordingTTS(chunks=2)
     scheduler, ctx = _build_scheduler(tts=tts)
@@ -366,7 +365,6 @@ async def test_synthesize_bypass_emits_chunks() -> None:
         assert emission.bypass_gate is True
 
 
-@pytest.mark.asyncio
 async def test_synthesize_sends_only_first_uncontended_chunk_inline() -> None:
     tts = _RecordingTTS(chunks=2)
     scheduler, ctx = _build_scheduler(tts=tts, is_running=True)
@@ -393,7 +391,6 @@ async def test_synthesize_sends_only_first_uncontended_chunk_inline() -> None:
         output._outbound_task = None
 
 
-@pytest.mark.asyncio
 async def test_begin_synthesis_overlaps_provider_with_bot_start_handlers() -> None:
     tts = _CoordinatedTTS()
     scheduler, ctx = _build_scheduler(tts=tts)
@@ -439,7 +436,6 @@ async def test_begin_synthesis_overlaps_provider_with_bot_start_handlers() -> No
     assert activities[0].value is TurnManagerState.BOT_SPEAKING
 
 
-@pytest.mark.asyncio
 async def test_begin_synthesis_prefetches_while_waiting_for_agent_delta() -> None:
     tts = _CoordinatedTTS()
     scheduler, ctx = _build_scheduler(tts=tts)
@@ -473,7 +469,6 @@ async def test_begin_synthesis_prefetches_while_waiting_for_agent_delta() -> Non
     assert len(ctx["audio_emissions"]) == 1
 
 
-@pytest.mark.asyncio
 async def test_begin_synthesis_rejects_failed_agent_delta_dispatch() -> None:
     tts = _CoordinatedTTS()
     scheduler, ctx = _build_scheduler(tts=tts)
@@ -501,7 +496,6 @@ async def test_begin_synthesis_rejects_failed_agent_delta_dispatch() -> None:
     assert ctx["audio_emissions"] == []
 
 
-@pytest.mark.asyncio
 async def test_begin_synthesis_cancels_provider_when_lifecycle_dispatch_is_cancelled() -> None:
     tts = _CoordinatedTTS()
     scheduler, ctx = _build_scheduler(tts=tts)
@@ -531,7 +525,6 @@ async def test_begin_synthesis_cancels_provider_when_lifecycle_dispatch_is_cance
     assert ctx["audio_emissions"] == []
 
 
-@pytest.mark.asyncio
 async def test_begin_synthesis_cleans_up_when_cancelled_during_initial_yield(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -565,7 +558,6 @@ async def test_begin_synthesis_cleans_up_when_cancelled_during_initial_yield(
     assert ctx["audio_emissions"] == []
 
 
-@pytest.mark.asyncio
 async def test_begin_synthesis_cancels_provider_when_lifecycle_dispatch_fails() -> None:
     tts = _CoordinatedTTS()
     tts.release.set()
@@ -587,7 +579,6 @@ async def test_begin_synthesis_cancels_provider_when_lifecycle_dispatch_fails() 
     assert ctx["audio_emissions"] == []
 
 
-@pytest.mark.asyncio
 async def test_synthesize_short_circuits_when_playback_suppressed() -> None:
     """``is_playback_suppressed=True`` short-circuits future synth calls.
 
@@ -609,7 +600,6 @@ async def test_synthesize_short_circuits_when_playback_suppressed() -> None:
 # ── Tests: cancel ────────────────────────────────────────────
 
 
-@pytest.mark.asyncio
 async def test_cancel_invokes_synth_cancel() -> None:
     tts = _RecordingTTS()
     scheduler, _ = _build_scheduler(tts=tts)
@@ -618,7 +608,6 @@ async def test_cancel_invokes_synth_cancel() -> None:
     assert tts.cancelled == 1
 
 
-@pytest.mark.asyncio
 async def test_cancel_cancels_pending_current_task() -> None:
     tts = _RecordingTTS()
     scheduler, _ = _build_scheduler(tts=tts)
@@ -644,7 +633,6 @@ async def test_cancel_cancels_pending_current_task() -> None:
     assert tts.cancelled == 1
 
 
-@pytest.mark.asyncio
 async def test_detached_cancel_drains_only_captured_turn_task() -> None:
     tts = _RecordingTTS()
     scheduler, _ = _build_scheduler(tts=tts)
@@ -679,7 +667,6 @@ async def test_detached_cancel_drains_only_captured_turn_task() -> None:
         await successor_task
 
 
-@pytest.mark.asyncio
 async def test_cancel_from_adopted_child_leaves_enclosing_turn_task_running() -> None:
     """A cancel issued inside the turn's own child task must not cancel its parent.
 
@@ -711,7 +698,6 @@ async def test_cancel_from_adopted_child_leaves_enclosing_turn_task_running() ->
     assert tts.cancelled == 1
 
 
-@pytest.mark.asyncio
 async def test_cancel_from_adopted_grandchild_leaves_enclosing_turn_task_running() -> None:
     """Adoption is transitive: speculative synthesis runs under the consumer."""
     tts = _RecordingTTS()
@@ -744,7 +730,6 @@ async def test_cancel_from_adopted_grandchild_leaves_enclosing_turn_task_running
     assert tts.cancelled == 1
 
 
-@pytest.mark.asyncio
 async def test_detached_finish_from_adopted_child_does_not_deadlock() -> None:
     """A detached drain started inside the turn must not await the turn itself.
 
@@ -780,7 +765,6 @@ async def test_detached_finish_from_adopted_child_does_not_deadlock() -> None:
     assert tts.cancelled == 1
 
 
-@pytest.mark.asyncio
 async def test_enclosing_turn_tasks_walks_adopted_chain() -> None:
     """``enclosing_turn_tasks`` reports the caller and every adopting ancestor."""
     scheduler, _ = _build_scheduler(tts=_RecordingTTS())
@@ -805,7 +789,6 @@ async def test_enclosing_turn_tasks_walks_adopted_chain() -> None:
     assert scheduler._turn_child_parents == {}
 
 
-@pytest.mark.asyncio
 async def test_cancel_from_superseded_turn_child_still_cancels_successor() -> None:
     """Adoption only exempts the caller's own ancestors, not every turn task."""
     tts = _RecordingTTS()
@@ -846,7 +829,6 @@ async def test_cancel_from_superseded_turn_child_still_cancels_successor() -> No
 # ── Tests: turn finalization ────────────────────────────────
 
 
-@pytest.mark.asyncio
 async def test_finalize_speaking_turn_keeps_no_interrupt_until_playout() -> None:
     actions = SessionActions()
     actions.end_call(reason="done")
@@ -885,7 +867,6 @@ async def test_finalize_speaking_turn_keeps_no_interrupt_until_playout() -> None
     assert turn_manager.state.value == "idle"
 
 
-@pytest.mark.asyncio
 async def test_finalize_speaking_turn_does_not_touch_turn_started_during_playout() -> None:
     tts = _RecordingTTS()
     scheduler, ctx = _build_scheduler(tts=tts)
@@ -918,7 +899,6 @@ async def test_finalize_speaking_turn_does_not_touch_turn_started_during_playout
     assert turn_manager.state.value == "bot_speaking"
 
 
-@pytest.mark.asyncio
 async def test_finalize_speaking_turn_rejects_same_object_republication() -> None:
     """An epoch bump must stale the finalizer even when the pointer is unchanged."""
     drain_entered = asyncio.Event()
@@ -945,7 +925,6 @@ async def test_finalize_speaking_turn_rejects_same_object_republication() -> Non
     assert turn_manager.state.value == "bot_speaking"
 
 
-@pytest.mark.asyncio
 async def test_finalize_speaking_turn_rejects_same_state_activity_republication() -> None:
     """A BOT_SPEAKING re-publication must fence the prior finalizer lease."""
     drain_entered = asyncio.Event()
@@ -972,7 +951,6 @@ async def test_finalize_speaking_turn_rejects_same_state_activity_republication(
     assert turn_manager.state is TurnManagerState.BOT_SPEAKING
 
 
-@pytest.mark.asyncio
 async def test_finalize_speaking_turn_does_not_stop_successor_during_action_drain() -> None:
     """Cancellation-resistant action cleanup must not stop a barge-in successor."""
     drain_entered = asyncio.Event()

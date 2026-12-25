@@ -118,7 +118,6 @@ class TestShallowMode:
         with pytest.raises(BridgeInputError, match="cancel_token.*only in deep mode"):
             GenericWorkflowBridge(workflow=_ShallowRequiredCancelTokenWorkflow())
 
-    @pytest.mark.asyncio
     async def test_streaming_workflow_may_keep_required_cancel_token_fallback(self):
         """Shallow mode calls on_user_turn_streaming and never on_user_turn, so a
         required cancel_token on the unused fallback must not be rejected."""
@@ -136,7 +135,6 @@ class TestShallowMode:
         assert done[0].text.strip() == "hello world"
         assert workflow.fallback_calls == 0
 
-    @pytest.mark.asyncio
     async def test_invoke_yields_text(self):
         bridge = GenericWorkflowBridge(workflow=_ShallowWorkflow())
         journal = InMemoryRingBuffer(capacity=1000)
@@ -152,7 +150,6 @@ class TestShallowMode:
         assert len(done_events) == 1
         assert "hi" in done_events[0].text
 
-    @pytest.mark.asyncio
     async def test_invoke_streaming_variant(self):
         bridge = GenericWorkflowBridge(workflow=_ShallowStreamingWorkflow())
         rec = make_recorder()
@@ -162,7 +159,6 @@ class TestShallowMode:
         text_events = [e for e in events if e.kind == "text_delta"]
         assert len(text_events) >= 2  # "hello " and "world "
 
-    @pytest.mark.asyncio
     async def test_journal_has_workflow_node_cursor(self):
         bridge = GenericWorkflowBridge(workflow=_ShallowWorkflow())
         journal = InMemoryRingBuffer(capacity=1000)
@@ -183,7 +179,6 @@ class TestDeepMode:
         bridge = GenericWorkflowBridge(workflow=_DeepWorkflow())
         assert bridge.deep_mode
 
-    @pytest.mark.asyncio
     async def test_invoke_passes_recorder(self):
         bridge = GenericWorkflowBridge(workflow=_DeepWorkflow())
         journal = InMemoryRingBuffer(capacity=1000)
@@ -202,7 +197,6 @@ class TestDeepMode:
         assert "unit_entered" in names  # outer workflow + classifier
         assert "tool_phase_changed" in names
 
-    @pytest.mark.asyncio
     async def test_the_steps_of_a_workflow_are_in_the_journal_of_its_session(self):
         session = make_text_session(GenericWorkflowBridge(workflow=_DeepWorkflow()))
         async with session:
@@ -404,7 +398,6 @@ class TestStreamingStructuredOutput:
     the bridge leaves it ``None`` — matching deep-mode streaming.
     """
 
-    @pytest.mark.asyncio
     async def test_streaming_variant_leaves_structured_output_none(self):
         bridge = GenericWorkflowBridge(workflow=_ShallowStreamingWorkflow())
         rec = make_recorder()
@@ -426,7 +419,6 @@ class TestStreamingStructuredOutput:
 class TestCursorCleanupOnCancel:
     """Finding 1 — cursor stack stays balanced on GeneratorExit/cancel."""
 
-    @pytest.mark.asyncio
     async def test_shallow_streaming_aclose_balances_cursor(self):
         bridge = GenericWorkflowBridge(workflow=_SlowStreamingWorkflow())
         journal = InMemoryRingBuffer(capacity=1000)
@@ -442,7 +434,6 @@ class TestCursorCleanupOnCancel:
         names = [r.name for r in journal.read()]
         assert names.count("unit_entered") == names.count("unit_exited")
 
-    @pytest.mark.asyncio
     @pytest.mark.parametrize("workflow_type", [_ShallowIteratorWorkflow, _DeepIteratorWorkflow])
     async def test_aclose_propagates_to_non_generator_async_iterator(self, workflow_type):
         workflow = workflow_type()

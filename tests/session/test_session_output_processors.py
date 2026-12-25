@@ -4,8 +4,6 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator
 
-import pytest
-
 from easycat.cancel import CancelToken
 from easycat.events import (
     TTSEvent,
@@ -45,7 +43,6 @@ def test_session_strip_markdown_does_not_inject_hidden_processor():
     assert session._tts_scheduler._output_processors == [processor]
 
 
-@pytest.mark.asyncio
 async def test_streaming_agent_strip_markdown_writes_journal_record():
     class MarkdownAgent:
         async def run(self, text: str) -> str:
@@ -66,7 +63,6 @@ async def test_streaming_agent_strip_markdown_writes_journal_record():
     }
 
 
-@pytest.mark.asyncio
 async def test_prepare_tts_payload_writes_journal_record():
     class PrefixProcessor:
         def process(self, payload: TTSInput, *, is_final: bool, is_streaming: bool) -> TTSInput:
@@ -100,7 +96,6 @@ async def test_prepare_tts_payload_writes_journal_record():
     }
 
 
-@pytest.mark.asyncio
 async def test_session_applies_output_processors_before_tts() -> None:
     class PrefixProcessor:
         def process(self, payload: TTSInput, *, is_final: bool, is_streaming: bool) -> TTSInput:
@@ -124,7 +119,6 @@ async def test_session_applies_output_processors_before_tts() -> None:
     assert tts.payloads[0].format == "plain"
 
 
-@pytest.mark.asyncio
 async def test_session_falls_back_to_plain_when_ssml_not_supported() -> None:
     tts = CaptureTTS()
     session = Session(
@@ -154,7 +148,6 @@ async def test_session_falls_back_to_plain_when_ssml_not_supported() -> None:
     assert "4 1 5" in tts.payloads[0].text
 
 
-@pytest.mark.asyncio
 async def test_session_falls_back_to_plain_unescapes_ssml_entities() -> None:
     tts = CaptureTTS()
     session = Session(
@@ -180,7 +173,6 @@ async def test_session_falls_back_to_plain_unescapes_ssml_entities() -> None:
     assert "AT&amp;T" not in tts.payloads[0].text
 
 
-@pytest.mark.asyncio
 async def test_session_composes_phonetic_and_phone_processors() -> None:
     tts = CaptureTTS()
     session = Session(

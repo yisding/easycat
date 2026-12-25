@@ -235,7 +235,6 @@ class ZeroAudioTTS:
 # ── Turn lifecycle ───────────────────────────────────────────────────
 
 
-@pytest.mark.asyncio
 async def test_basic_turn_lifecycle() -> None:
     """One whole turn: every event, in order, with its ids, and the state it leaves behind."""
     transport = QueueTransport()
@@ -298,7 +297,6 @@ async def test_basic_turn_lifecycle() -> None:
 # ── Barge-in and interruption ────────────────────────────────────────
 
 
-@pytest.mark.asyncio
 async def test_barge_in_during_bot_speaking() -> None:
     """User speaks while bot is playing TTS -> should emit Interruption and start new turn."""
     transport = QueueTransport()
@@ -336,7 +334,6 @@ async def test_barge_in_during_bot_speaking() -> None:
 # ── Streaming agents ─────────────────────────────────────────────────
 
 
-@pytest.mark.asyncio
 async def test_streaming_agent_with_tool_call() -> None:
     """Streaming agent with tool calls should emit tool events and complete normally."""
     transport = QueueTransport()
@@ -368,7 +365,6 @@ async def test_streaming_agent_with_tool_call() -> None:
         await session.stop()
 
 
-@pytest.mark.asyncio
 async def test_streaming_agent_interrupted_mid_tool_call() -> None:
     """Barge-in during a tool call should drain the tool then stop."""
     transport = QueueTransport()
@@ -402,7 +398,6 @@ async def test_streaming_agent_interrupted_mid_tool_call() -> None:
 # ── Push-to-talk ─────────────────────────────────────────────────────
 
 
-@pytest.mark.asyncio
 async def test_push_to_talk_mode() -> None:
     """Push-to-talk mode should ignore VAD and only respond to manual start/end."""
     transport = QueueTransport()
@@ -447,7 +442,6 @@ async def test_push_to_talk_mode() -> None:
 # ── Session lifecycle ────────────────────────────────────────────────
 
 
-@pytest.mark.asyncio
 async def test_agent_runner_history_across_turns() -> None:
     """AgentRunner should maintain conversation history across turns."""
     transport = QueueTransport()
@@ -493,7 +487,6 @@ async def test_agent_runner_history_across_turns() -> None:
         await session.stop()
 
 
-@pytest.mark.asyncio
 async def test_agent_runner_history_cleared_on_reset() -> None:
     """reset_state() should clear agent conversation history."""
     transport = QueueTransport()
@@ -544,7 +537,6 @@ async def test_agent_runner_history_cleared_on_reset() -> None:
 # ── Edge cases ───────────────────────────────────────────────────────
 
 
-@pytest.mark.asyncio
 async def test_auto_turn_from_stt_final_mode() -> None:
     """auto_turn_from_stt_final: STT final should trigger turn end."""
     transport = QueueTransport()
@@ -609,7 +601,6 @@ async def test_auto_turn_from_stt_final_mode() -> None:
         await session.stop()
 
 
-@pytest.mark.asyncio
 async def test_tts_produces_no_audio() -> None:
     """TTS producing markers but no audio should not crash or hang."""
     transport = QueueTransport()

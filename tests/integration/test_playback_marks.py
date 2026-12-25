@@ -38,7 +38,6 @@ class UpperAgent:
 # ── Tests ────────────────────────────────────────────────────────────
 
 
-@pytest.mark.asyncio
 async def test_playback_transport_full_turn() -> None:
     """QueuePlaybackTransport should work as a drop-in transport for a full turn.
 
@@ -69,7 +68,6 @@ async def test_playback_transport_full_turn() -> None:
         await session.stop()
 
 
-@pytest.mark.asyncio
 async def test_replay_gated_audio_enqueues_chunks() -> None:
     """replay_gated_audio should enqueue buffered TTS chunks to the transport.
 
@@ -126,7 +124,6 @@ async def test_replay_gated_audio_enqueues_chunks() -> None:
         await session.stop()
 
 
-@pytest.mark.asyncio
 async def test_queue_playback_transport_records_marks() -> None:
     """QueuePlaybackTransport.send_playback_mark should record marks sequentially."""
     transport = QueuePlaybackTransport()
@@ -147,7 +144,6 @@ async def test_queue_playback_transport_records_marks() -> None:
     assert transport.playback_marks == ["mark_1", "mark_2", "custom_mark"]
 
 
-@pytest.mark.asyncio
 async def test_playback_mark_ack_event_received() -> None:
     """PlaybackMarkAck emitted on the event bus should be processed by the session handler."""
     transport = QueuePlaybackTransport()

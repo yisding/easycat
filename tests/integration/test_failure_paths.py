@@ -56,7 +56,6 @@ class InterruptibleAgent:
 # ── STT start failure ────────────────────────────────────────────────
 
 
-@pytest.mark.asyncio
 async def test_stt_start_failure_allows_next_turn() -> None:
     """After an STT start failure, replacing the STT provider allows the
     next turn to complete normally."""
@@ -99,7 +98,6 @@ async def test_stt_start_failure_allows_next_turn() -> None:
 # ── Transport send failure ───────────────────────────────────────────
 
 
-@pytest.mark.asyncio
 async def test_transport_send_failure_continues() -> None:
     """When transport.send_audio raises, the turn should still complete
     (AgentFinal fires) and the session should not crash."""
@@ -126,7 +124,6 @@ async def test_transport_send_failure_continues() -> None:
 # ── Noise reducer failure ────────────────────────────────────────────
 
 
-@pytest.mark.asyncio
 async def test_noise_reducer_failure_stops_pipeline() -> None:
     """When noise reduction raises on the first chunk, the pipeline should
     emit an Error event with context 'pipeline' and the session can be stopped."""
@@ -156,7 +153,6 @@ async def test_noise_reducer_failure_stops_pipeline() -> None:
 # ── VAD failure ──────────────────────────────────────────────────────
 
 
-@pytest.mark.asyncio
 async def test_vad_failure_stops_pipeline() -> None:
     """When VAD raises on the second chunk, the pipeline should emit an
     Error event and the session can be stopped."""
@@ -191,7 +187,6 @@ async def test_vad_failure_stops_pipeline() -> None:
 # ── TTS cancel failure on barge-in ───────────────────────────────────
 
 
-@pytest.mark.asyncio
 async def test_tts_cancel_failure_on_barge_in() -> None:
     """When TTS.cancel() raises during barge-in, the session should not
     hang and should be stoppable. The TTSSynthesizer.cancel() wraps the

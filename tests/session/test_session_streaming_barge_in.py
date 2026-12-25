@@ -63,7 +63,6 @@ async def _wait_for_active_cancel_token(
     return session._turn.cancel_token
 
 
-@pytest.mark.asyncio
 async def test_session_streaming_barge_in_cancellation():
     """Barge-in during streaming should stop agent output via cancel token."""
 
@@ -137,7 +136,6 @@ async def test_session_streaming_barge_in_cancellation():
     assert 1 <= len(deltas) <= 2
 
 
-@pytest.mark.asyncio
 async def test_session_barge_in_completes_tool_calls():
     """Barge-in during a tool call should let the tool finish and emit its result."""
     agent = SlowToolCallingAgent()
@@ -188,7 +186,6 @@ async def test_session_barge_in_completes_tool_calls():
     assert tool_results[0].result == "row updated"
 
 
-@pytest.mark.asyncio
 async def test_session_barge_in_corrects_the_agent_history():
     """After barge-in the session tells the agent what the caller heard.
 
@@ -227,7 +224,6 @@ async def test_session_barge_in_corrects_the_agent_history():
     assert agent.interruption_mode == "truncate"
 
 
-@pytest.mark.asyncio
 async def test_session_barge_in_after_agent_done_corrects_the_agent_history():
     """Cancellation during TTS playback should still notify interruption."""
     agent = FastDoneAgent()
@@ -260,7 +256,6 @@ async def test_session_barge_in_after_agent_done_corrects_the_agent_history():
     assert agent.interruption_mode == "truncate"
 
 
-@pytest.mark.asyncio
 async def test_session_barge_in_streaming_task_cancel_records_interruption():
     agent = FastDoneAgent()
     tts = SlowStartTTS()
@@ -295,7 +290,6 @@ async def test_session_barge_in_streaming_task_cancel_records_interruption():
     assert agent.interruption_mode == "truncate"
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize("notified", [True, False])
 async def test_session_barge_in_writes_interruption_journal_record(
     notified: bool, monkeypatch: pytest.MonkeyPatch
@@ -343,7 +337,6 @@ async def test_session_barge_in_writes_interruption_journal_record(
     }
 
 
-@pytest.mark.asyncio
 async def test_session_barge_in_message_mode():
     """When interruption_mode='message', the agent gets a note."""
     agent = SlowToolCallingAgent()
@@ -373,7 +366,6 @@ async def test_session_barge_in_message_mode():
     assert agent.interruption_mode == "message"
 
 
-@pytest.mark.asyncio
 async def test_session_barge_in_with_agent_runner_adds_single_interruption_note():
     """Wrapped AgentRunner should record exactly one interruption note."""
     agent = SlowToolCallingAgent()
@@ -408,7 +400,6 @@ async def test_session_barge_in_with_agent_runner_adds_single_interruption_note(
     assert len(interruption_notes) == 1
 
 
-@pytest.mark.asyncio
 async def test_session_barge_in_without_tool_calls_stops_immediately():
     """Barge-in with no tool calls in flight should stop the stream quickly."""
     agent = SlowStreamingAgent()
@@ -439,7 +430,6 @@ async def test_session_barge_in_without_tool_calls_stops_immediately():
     assert 1 <= len(deltas) <= 2
 
 
-@pytest.mark.asyncio
 async def test_session_barge_in_during_tts_playback():
     """Cancellation after agent stream completes but during TTS playback
     still tells the agent what was heard."""
@@ -511,7 +501,6 @@ async def test_session_barge_in_during_tts_playback():
     assert agent.interruption_mode == "truncate"
 
 
-@pytest.mark.asyncio
 async def test_session_barge_in_records_dequeued_unsynthesized_text_as_incomplete():
     """Cancellation after dequeue should still count unsynthesized text as incomplete."""
 
@@ -578,7 +567,6 @@ async def test_session_barge_in_records_dequeued_unsynthesized_text_as_incomplet
     assert agent.interruption_notified
 
 
-@pytest.mark.asyncio
 async def test_session_barge_in_records_queued_unsynthesized_text_as_incomplete():
     """Cancellation should also account for chunks still left in the TTS queue."""
 
@@ -646,7 +634,6 @@ async def test_session_barge_in_records_queued_unsynthesized_text_as_incomplete(
     assert agent.interruption_notified
 
 
-@pytest.mark.asyncio
 async def test_session_barge_in_drain_records_timeline_strings(monkeypatch: pytest.MonkeyPatch):
     """Queued leftovers should be normalized to timeline strings before interruption math."""
 
@@ -738,7 +725,6 @@ def _arm_playback_finished(session: Session) -> asyncio.Event:
     return done
 
 
-@pytest.mark.asyncio
 async def test_session_barge_in_after_full_playback_leaves_the_agent_history_alone():
     """If all synthesized audio is already delivered, interruption should not rewrite history."""
 
@@ -795,7 +781,6 @@ async def test_session_barge_in_after_full_playback_leaves_the_agent_history_alo
     assert not agent.interruption_notified
 
 
-@pytest.mark.asyncio
 async def test_session_barge_in_after_full_playback_keeps_agent_runner_history():
     """Late cancel after full playback should not truncate AgentRunner history."""
 
@@ -848,7 +833,6 @@ async def test_session_barge_in_after_full_playback_keeps_agent_runner_history()
     assert runner.history[-1] == {"role": "assistant", "content": "Hello world."}
 
 
-@pytest.mark.asyncio
 async def test_session_barge_in_after_full_multichunk_playback_keeps_history():
     """Late cancel after full multi-chunk playback should not truncate history."""
 
@@ -900,7 +884,6 @@ async def test_session_barge_in_after_full_multichunk_playback_keeps_history():
     }
 
 
-@pytest.mark.asyncio
 async def test_streaming_interruption_prefers_cancel_token_timestamp(
     monkeypatch: pytest.MonkeyPatch,
 ):

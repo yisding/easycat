@@ -46,19 +46,16 @@ class TestLangChainBridgeHistoryStoreSync:
         store = runnable.get_session_history("s1")  # make_recorder() → session_id="s1"
         return bridge, store
 
-    @pytest.mark.asyncio
     async def test_markdown_cleanup_mirrored_into_store(self):
         bridge, store = await self._bridge_after_turn()
         bridge.replace_last_assistant_text("cleaned reply")
         assert _content_of_history_item(store.messages[-1]) == "cleaned reply"
 
-    @pytest.mark.asyncio
     async def test_interruption_truncation_mirrored_into_store(self):
         bridge, store = await self._bridge_after_turn()
         bridge.apply_interruption("raw")
         assert _content_of_history_item(store.messages[-1]) == "raw..."
 
-    @pytest.mark.asyncio
     async def test_interruption_note_mirrored_into_store(self):
         bridge, store = await self._bridge_after_turn()
         bridge.apply_interruption("", note="[user interrupted]")
@@ -67,14 +64,12 @@ class TestLangChainBridgeHistoryStoreSync:
         role = last.get("role") if isinstance(last, dict) else getattr(last, "type", None)
         assert role in ("system",)
 
-    @pytest.mark.asyncio
     async def test_reset_clears_store(self):
         bridge, store = await self._bridge_after_turn()
         assert store.messages  # populated by the turn
         bridge.reset()
         assert store.messages == []
 
-    @pytest.mark.asyncio
     async def test_plain_runnable_has_no_store_and_is_unaffected(self):
         runnable = _MockRunnable(
             [
@@ -95,7 +90,6 @@ class TestLangChainBridgeHistoryStoreSync:
         bridge.replace_last_assistant_text("clean")
         assert _content_of_history_item(bridge._message_history[-1]) == "clean"
 
-    @pytest.mark.asyncio
     async def test_partial_turn_mirrored_into_store_on_cancel(self):
         """A mid-stream cancel skips the wrapper's end-of-run save
         listener, so the partial turn never lands in the backing store.
@@ -162,14 +156,12 @@ class TestLangChainBridgeCopyReturningStore:
             pass
         return bridge, runnable.get_session_history("s1")
 
-    @pytest.mark.asyncio
     async def test_markdown_cleanup_persisted_through_backend(self):
         bridge, store = await self._bridge_after_turn()
         bridge.replace_last_assistant_text("cleaned reply")
         # A *fresh* fetch (what the next turn reloads) reflects the edit.
         assert _content_of_history_item(store.messages[-1]) == "cleaned reply"
 
-    @pytest.mark.asyncio
     async def test_interruption_truncation_persisted_through_backend(self):
         bridge, store = await self._bridge_after_turn()
         bridge.apply_interruption("raw")
@@ -199,18 +191,15 @@ class TestLangChainBridgeCustomHistoryFactoryConfig:
         store = runnable.get_session_history(user_id="u1", conversation_id="c1")
         return bridge, store
 
-    @pytest.mark.asyncio
     async def test_store_resolved_from_custom_keys(self):
         bridge, store = await self._bridge_after_turn()
         assert bridge._history_store() is store
 
-    @pytest.mark.asyncio
     async def test_markdown_cleanup_mirrored_into_custom_store(self):
         bridge, store = await self._bridge_after_turn()
         bridge.replace_last_assistant_text("cleaned reply")
         assert _content_of_history_item(store.messages[-1]) == "cleaned reply"
 
-    @pytest.mark.asyncio
     async def test_reset_clears_custom_store(self):
         bridge, store = await self._bridge_after_turn()
         assert store.messages
@@ -237,20 +226,17 @@ class TestLangChainBridgeSingleCustomHistoryKey:
         store = runnable.get_session_history("c1")
         return bridge, store, runnable
 
-    @pytest.mark.asyncio
     async def test_store_resolved_from_single_custom_key(self):
         bridge, store, runnable = await self._bridge_after_turn()
         assert bridge._history_store() is store
         # No spurious store created under the synthesized session_id.
         assert set(runnable._stores) == {"c1"}
 
-    @pytest.mark.asyncio
     async def test_interruption_truncation_mirrored_into_single_custom_store(self):
         bridge, store, _ = await self._bridge_after_turn()
         bridge.apply_interruption("raw")
         assert _content_of_history_item(store.messages[-1]) == "raw..."
 
-    @pytest.mark.asyncio
     async def test_reset_clears_single_custom_store(self):
         bridge, store, _ = await self._bridge_after_turn()
         assert store.messages
@@ -267,7 +253,6 @@ class TestLangChainBridgeResetBeforeFirstTurn:
     backing store is left intact and the wrapped runnable reloads stale
     persisted messages on its first invoke."""
 
-    @pytest.mark.asyncio
     async def test_reset_clears_store_with_explicit_session_id(self):
         runnable = _FakeHistoryRunnable("raw reply")
         # An earlier session under this id left persisted history behind.
@@ -280,7 +265,6 @@ class TestLangChainBridgeResetBeforeFirstTurn:
         bridge.reset()
         assert store.messages == []
 
-    @pytest.mark.asyncio
     async def test_reset_clears_store_with_custom_configurable_keys(self):
         runnable = _CustomKeyHistoryRunnable("raw reply")
         store = runnable.get_session_history(user_id="u1", conversation_id="c1")
@@ -295,7 +279,6 @@ class TestLangChainBridgeResetBeforeFirstTurn:
         bridge.reset()
         assert store.messages == []
 
-    @pytest.mark.asyncio
     async def test_reset_clears_store_with_single_custom_key(self):
         runnable = _SingleCustomKeyHistoryRunnable("raw reply")
         store = runnable.get_session_history("c1")
@@ -311,7 +294,6 @@ class TestLangChainBridgeResetBeforeFirstTurn:
         # No spurious store created under a synthesized session_id.
         assert set(runnable._stores) == {"c1"}
 
-    @pytest.mark.asyncio
     async def test_plain_runnable_reset_before_turn_is_safe(self):
         """A plain runnable exposes no store; a pre-turn ``reset()`` must
         still be a no-op (no crash, only the shadow list cleared)."""

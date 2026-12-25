@@ -46,7 +46,6 @@ def test_inline_send_cohort_attaches_to_session_runtime_root() -> None:
     assert root.children() == (inline_scope,)
 
 
-@pytest.mark.asyncio
 async def test_outbound_drain_sends_queued_chunks_to_transport():
     transport = _FakeTransport()
     audio, state = make_audio(transport=transport)
@@ -60,7 +59,6 @@ async def test_outbound_drain_sends_queued_chunks_to_transport():
     assert len(transport.sent) == 2
 
 
-@pytest.mark.asyncio
 async def test_first_audio_sends_inline_only_when_outbound_path_is_idle():
     transport = _FakeTransport()
     audio, state = make_audio(transport=transport)
@@ -89,7 +87,6 @@ async def test_first_audio_sends_inline_only_when_outbound_path_is_idle():
         audio.output._outbound_task = None
 
 
-@pytest.mark.asyncio
 async def test_nonblocking_transport_keeps_inline_send_in_caller_task(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -116,7 +113,6 @@ async def test_nonblocking_transport_keeps_inline_send_in_caller_task(
     await audio.output.stop()
 
 
-@pytest.mark.asyncio
 async def test_nonblocking_send_keeps_shield_when_delivery_handler_can_suspend() -> None:
     class _ImmediateTransport(_FakeTransport):
         send_audio_is_nonblocking = True
@@ -155,7 +151,6 @@ async def test_nonblocking_send_keeps_shield_when_delivery_handler_can_suspend()
     await audio.output.stop()
 
 
-@pytest.mark.asyncio
 async def test_inline_send_defers_caller_cancellation_until_transport_finishes():
     started = asyncio.Event()
     release = asyncio.Event()
@@ -199,7 +194,6 @@ async def test_inline_send_defers_caller_cancellation_until_transport_finishes()
     await audio.output.stop()
 
 
-@pytest.mark.asyncio
 async def test_inline_send_keeps_stubborn_transport_owned_until_it_finishes(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -256,7 +250,6 @@ async def test_inline_send_keeps_stubborn_transport_owned_until_it_finishes(
     assert state["runtime_supervisor"].active_count == 0
 
 
-@pytest.mark.asyncio
 async def test_force_drain_parks_stubborn_inline_send_at_hard_deadline(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -316,7 +309,6 @@ async def test_force_drain_parks_stubborn_inline_send_at_hard_deadline(
         await audio.output.stop()
 
 
-@pytest.mark.asyncio
 async def test_inline_send_quota_rejection_releases_outbound_claim() -> None:
     audio, state = make_audio()
     audio.output.start()
@@ -335,7 +327,6 @@ async def test_inline_send_quota_rejection_releases_outbound_claim() -> None:
     await audio.output.stop()
 
 
-@pytest.mark.asyncio
 async def test_inline_send_has_no_deadline_without_caller_cancellation(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -369,7 +360,6 @@ async def test_inline_send_has_no_deadline_without_caller_cancellation(
     await audio.output.stop()
 
 
-@pytest.mark.asyncio
 async def test_inline_send_keeps_turn_when_shield_task_starts_late(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -422,7 +412,6 @@ async def test_inline_send_keeps_turn_when_shield_task_starts_late(
         audio.output._outbound_task = None
 
 
-@pytest.mark.asyncio
 async def test_dequeued_chunk_is_claimed_before_waiting_for_send_lock():
     first_started = asyncio.Event()
     release_first = asyncio.Event()
@@ -474,7 +463,6 @@ async def test_dequeued_chunk_is_claimed_before_waiting_for_send_lock():
     await audio.output.stop()
 
 
-@pytest.mark.asyncio
 async def test_dequeued_chunk_keeps_turn_while_waiting_for_send_lock() -> None:
     first_started = asyncio.Event()
     release_first = asyncio.Event()
@@ -521,7 +509,6 @@ async def test_dequeued_chunk_keeps_turn_while_waiting_for_send_lock() -> None:
         await audio.output.stop()
 
 
-@pytest.mark.asyncio
 async def test_playback_mark_emitted_after_byte_interval():
     transport = _AckTransport()
     turn = TurnContext(turn_id="t", cancel_token=CancelToken())
@@ -542,7 +529,6 @@ async def test_playback_mark_emitted_after_byte_interval():
     assert len(transport.marks) >= 1
 
 
-@pytest.mark.asyncio
 async def test_on_playback_ack_records_byte_position():
     turn = TurnContext(turn_id="t", cancel_token=CancelToken())
     turn.playback_mark_to_bytes["m1"] = 1234
@@ -555,7 +541,6 @@ async def test_on_playback_ack_records_byte_position():
     assert turn.playback_ack_log[-1][1] == 1234
 
 
-@pytest.mark.asyncio
 async def test_on_playback_ack_retired_mark_records_no_byte_position():
     """A mark retired locally (Telnyx after a clear) confirms no playback."""
     turn = TurnContext(turn_id="t", cancel_token=CancelToken())
@@ -570,7 +555,6 @@ async def test_on_playback_ack_retired_mark_records_no_byte_position():
     assert [position for _, position in turn.playback_ack_log] == [1000]
 
 
-@pytest.mark.asyncio
 async def test_on_playback_ack_unknown_mark_is_noop():
     turn = TurnContext(turn_id="t", cancel_token=CancelToken())
     audio, _ = make_audio(current_turn=turn)
@@ -580,7 +564,6 @@ async def test_on_playback_ack_unknown_mark_is_noop():
     assert not turn.playback_ack_log
 
 
-@pytest.mark.asyncio
 async def test_gated_replay_enqueues_chunks_and_transitions_to_bot_speaking():
     audio, state = make_audio()
     chunk1 = _make_chunk(byte_value=1)
@@ -594,7 +577,6 @@ async def test_gated_replay_enqueues_chunks_and_transitions_to_bot_speaking():
     assert audio.output._replay_chunks_pending == 2
 
 
-@pytest.mark.asyncio
 async def test_cutting_off_a_gated_replay_forgets_its_chunks():
     """Otherwise the next reply would count as the end of that replay."""
     session = Session(_full_config())
@@ -607,7 +589,6 @@ async def test_cutting_off_a_gated_replay_forgets_its_chunks():
     assert output._replay_chunks_pending == 0
 
 
-@pytest.mark.asyncio
 async def test_gated_replay_overflow_reconciles_pending_count_after_drain():
     queue = BoundedAudioQueue(max_size=3, name="test_outbound")
     transport = _FakeTransport()
@@ -631,7 +612,6 @@ async def test_gated_replay_overflow_reconciles_pending_count_after_drain():
     assert state["tm"].state == TurnManagerState.IDLE
 
 
-@pytest.mark.asyncio
 async def test_gated_replay_tally_survives_a_send_completing_mid_enqueue():
     """A concurrent send completion must not zero the tally mid-enqueue (gh 1007).
 
@@ -676,7 +656,6 @@ async def test_gated_replay_tally_survives_a_send_completing_mid_enqueue():
     assert state["tm"].state == TurnManagerState.IDLE
 
 
-@pytest.mark.asyncio
 async def test_gated_replay_reconciles_when_the_enqueue_is_abandoned():
     """An enqueue that fails before queuing must not strand BOT_SPEAKING.
 
@@ -712,7 +691,6 @@ async def test_gated_replay_reconciles_when_the_enqueue_is_abandoned():
     assert len(stopped) == 1
 
 
-@pytest.mark.asyncio
 async def test_gated_replay_reconciles_when_cancelled_before_enqueue():
     """Cancellation mid-``bot_started_speaking`` must clear the claimed tally."""
     audio, state = make_audio()
@@ -740,7 +718,6 @@ async def test_gated_replay_reconciles_when_cancelled_before_enqueue():
     release.set()
 
 
-@pytest.mark.asyncio
 async def test_gated_replay_overflow_reconciles_when_non_replay_chunk_drains_last():
     queue = BoundedAudioQueue(max_size=3, name="test_outbound")
     transport = _FakeTransport()
@@ -766,7 +743,6 @@ async def test_gated_replay_overflow_reconciles_when_non_replay_chunk_drains_las
     assert state["tm"].state == TurnManagerState.IDLE
 
 
-@pytest.mark.asyncio
 async def test_on_audio_delivered_emits_audio_out():
     turn = TurnContext(turn_id="t", cancel_token=CancelToken())
     audio, state = make_audio(current_turn=turn)
@@ -781,7 +757,6 @@ async def test_on_audio_delivered_emits_audio_out():
     assert audio_outs[0].turn_id == "t"
 
 
-@pytest.mark.asyncio
 async def test_start_outbound_tracks_and_drains_task():
     journal = InMemoryRingBuffer(capacity=64)
     transport = _FakeTransport()
@@ -807,21 +782,18 @@ async def test_start_outbound_tracks_and_drains_task():
     assert [record.name for record in records] == ["task_scheduled", "task_completed"]
 
 
-@pytest.mark.asyncio
 async def test_await_drain_returns_immediately_when_queue_empty():
     audio, _ = make_audio()
     # No outbound task started; must return immediately.
     await audio.output.await_drain(timeout=0.1)
 
 
-@pytest.mark.asyncio
 async def test_stop_outbound_when_no_task_is_noop():
     audio, _ = make_audio()
     await audio.output.stop()
     assert audio.output.task is None
 
 
-@pytest.mark.asyncio
 async def test_await_drain_waits_for_in_flight_send():
     release = asyncio.Event()
 
@@ -854,7 +826,6 @@ async def test_await_drain_waits_for_in_flight_send():
     await audio.output.stop()
 
 
-@pytest.mark.asyncio
 async def test_await_drain_extends_playout_deadline_beyond_fixed_timeout(monkeypatch):
     """Issue G.
 
@@ -910,7 +881,6 @@ async def test_await_drain_extends_playout_deadline_beyond_fixed_timeout(monkeyp
     assert clock.now - start <= 5.5 + 0.05
 
 
-@pytest.mark.asyncio
 async def test_await_drain_waits_for_transport_playout_buffer():
     """A transport exposing pending_playout_ms is waited on until it empties."""
 
@@ -942,7 +912,6 @@ async def test_await_drain_waits_for_transport_playout_buffer():
     await audio.output.stop()
 
 
-@pytest.mark.asyncio
 async def test_await_drain_is_noop_without_playout_hook():
     """Transports lacking pending_playout_ms keep the original drained semantics."""
     transport = _FakeTransport()

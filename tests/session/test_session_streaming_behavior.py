@@ -61,7 +61,6 @@ from tests.session._session_streaming_helpers import (
 )
 
 
-@pytest.mark.asyncio
 async def test_prompt_agent_runs_journaled_spoken_turn():
     bridge = ContextCapturingBridge(response_prefix="app")
     tts = FakeTTS()
@@ -111,7 +110,6 @@ async def test_prompt_agent_runs_journaled_spoken_turn():
     assert stage_records[0].turn_id == stage_records[1].turn_id
 
 
-@pytest.mark.asyncio
 async def test_spoken_prompt_agent_recovers_playback_after_replacement_cutoff():
     bridge = ContextCapturingBridge(response_prefix="app")
     tts = FakeTTS()
@@ -140,7 +138,6 @@ async def test_spoken_prompt_agent_recovers_playback_after_replacement_cutoff():
     assert tts.synthesized_texts == ["app:Follow the application instruction above."]
 
 
-@pytest.mark.asyncio
 async def test_system_prompt_stays_out_of_user_history_on_follow_up():
     bridge = ContextCapturingBridge()
     session = Session(
@@ -171,7 +168,6 @@ async def test_system_prompt_stays_out_of_user_history_on_follow_up():
     assert bridge.contexts[1] == []
 
 
-@pytest.mark.asyncio
 async def test_system_prompt_rejects_plain_async_run_agent_explicitly():
     class PlainAgent:
         async def run(self, text: str) -> str:
@@ -315,7 +311,6 @@ def _prompt_session(
     )
 
 
-@pytest.mark.asyncio
 async def test_prompt_reclaims_turn_when_vad_races_initial_cancellation():
     bridge = _BlockingPromptBridge()
     bridge.release.set()
@@ -339,7 +334,6 @@ async def test_prompt_reclaims_turn_when_vad_races_initial_cancellation():
         await session.stop(force=True)
 
 
-@pytest.mark.asyncio
 async def test_silent_prompt_owns_turn_until_voice_barge_in_drains_it():
     bridge = _BlockingPromptBridge()
     session = _prompt_session(bridge)
@@ -366,7 +360,6 @@ async def test_silent_prompt_owns_turn_until_voice_barge_in_drains_it():
         await session.stop(force=True)
 
 
-@pytest.mark.asyncio
 async def test_voice_barge_in_does_not_wait_for_resistant_prompt_cleanup():
     bridge = _CancellationResistantPromptBridge()
     transport = FakeTransport()
@@ -399,7 +392,6 @@ async def test_voice_barge_in_does_not_wait_for_resistant_prompt_cleanup():
         await session.stop(force=True)
 
 
-@pytest.mark.asyncio
 async def test_cancelled_silent_prompt_suppresses_late_raw_bridge_output():
     bridge = _CancellationIgnoringPromptBridge()
     session = _prompt_session(bridge)
@@ -424,7 +416,6 @@ async def test_cancelled_silent_prompt_suppresses_late_raw_bridge_output():
         await session.stop(force=True)
 
 
-@pytest.mark.asyncio
 async def test_silent_prompt_suppresses_output_after_same_turn_republication():
     bridge = _CancellationIgnoringPromptBridge()
     session = _prompt_session(bridge)
@@ -450,7 +441,6 @@ async def test_silent_prompt_suppresses_output_after_same_turn_republication():
         await session.stop(force=True)
 
 
-@pytest.mark.asyncio
 async def test_silent_prompt_finalizer_preserves_republished_activity():
     bridge = _CancellationIgnoringPromptBridge()
     session = _prompt_session(bridge)
@@ -474,7 +464,6 @@ async def test_silent_prompt_finalizer_preserves_republished_activity():
         await session.stop(force=True)
 
 
-@pytest.mark.asyncio
 async def test_cancelled_silent_prompt_drains_inflight_tool_without_stale_journal_output():
     bridge = _CancellationIgnoringToolPromptBridge()
     journal = InMemoryRingBuffer(capacity=100)
@@ -517,7 +506,6 @@ async def test_cancelled_silent_prompt_drains_inflight_tool_without_stale_journa
         await session.stop(force=True)
 
 
-@pytest.mark.asyncio
 async def test_graceful_stop_drains_application_prompt():
     bridge = _BlockingPromptBridge()
     session = _prompt_session(bridge)
@@ -538,7 +526,6 @@ async def test_graceful_stop_drains_application_prompt():
     assert bridge.finished.is_set()
 
 
-@pytest.mark.asyncio
 async def test_graceful_stop_rejects_new_application_prompt_during_drain():
     bridge = _BlockingPromptBridge()
     session = _prompt_session(bridge)
@@ -558,7 +545,6 @@ async def test_graceful_stop_rejects_new_application_prompt_during_drain():
     await asyncio.wait_for(stopping, timeout=1)
 
 
-@pytest.mark.asyncio
 async def test_prompt_waiting_for_turn_lock_cannot_launch_after_stop():
     bridge = ContextCapturingBridge()
     session = _prompt_session(bridge)
@@ -575,7 +561,6 @@ async def test_prompt_waiting_for_turn_lock_cannot_launch_after_stop():
     assert bridge.inputs == []
 
 
-@pytest.mark.asyncio
 async def test_force_stop_cancels_application_prompt():
     bridge = _BlockingPromptBridge()
     session = _prompt_session(bridge)
@@ -591,7 +576,6 @@ async def test_force_stop_cancels_application_prompt():
     assert isinstance(outcome, asyncio.CancelledError)
 
 
-@pytest.mark.asyncio
 async def test_force_stop_escalates_hung_concurrent_graceful_stop():
     bridge = _CancellationResistantPromptBridge()
     session = _prompt_session(bridge)
@@ -613,7 +597,6 @@ async def test_force_stop_escalates_hung_concurrent_graceful_stop():
         await asyncio.gather(prompt, graceful, return_exceptions=True)
 
 
-@pytest.mark.asyncio
 async def test_graceful_stop_cancels_prompt_after_bounded_wait_before_teardown(
     monkeypatch: pytest.MonkeyPatch,
 ):
@@ -646,7 +629,6 @@ async def test_graceful_stop_cancels_prompt_after_bounded_wait_before_teardown(
         await asyncio.gather(prompt, return_exceptions=True)
 
 
-@pytest.mark.asyncio
 async def test_reset_state_bounded_drains_active_application_prompt():
     bridge = _CancellationResistantPromptBridge()
     session = _prompt_session(bridge)
@@ -667,7 +649,6 @@ async def test_reset_state_bounded_drains_active_application_prompt():
     assert session._agent_stage._history == []
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize("speak", [False, True])
 async def test_application_prompt_emits_balanced_turn_lifecycle(speak: bool):
     session = _prompt_session(ContextCapturingBridge())
@@ -683,7 +664,6 @@ async def test_application_prompt_emits_balanced_turn_lifecycle(speak: bool):
     await session.stop(force=True)
 
 
-@pytest.mark.asyncio
 async def test_prompt_agent_can_run_silently_before_audio_start():
     bridge = ContextCapturingBridge(response_prefix="silent")
     tts = FakeTTS()
@@ -709,7 +689,6 @@ async def test_prompt_agent_can_run_silently_before_audio_start():
     assert tts.synthesized_texts == []
 
 
-@pytest.mark.asyncio
 async def test_prompt_agent_validates_surface_and_lifecycle():
     session = Session(
         SessionParts(
@@ -730,7 +709,6 @@ async def test_prompt_agent_validates_surface_and_lifecycle():
         await session.prompt_agent("hello")
 
 
-@pytest.mark.asyncio
 async def test_session_basic_agent_still_works():
     """Existing basic agent path should work unchanged."""
 
@@ -770,7 +748,6 @@ async def test_session_basic_agent_still_works():
     assert agent_finals[0].text == "HELLO"
 
 
-@pytest.mark.asyncio
 async def test_session_basic_agent_error_emits_event():
     """Agent exceptions should emit Error events and not crash the session."""
 
@@ -802,7 +779,6 @@ async def test_session_basic_agent_error_emits_event():
     assert isinstance(errors[0].exception, ValueError)
 
 
-@pytest.mark.asyncio
 async def test_agent_failure_fallback_uses_normal_tts_and_journals():
     seen_errors: list[Exception] = []
     transport = FakeTransport(chunks=[_chunk(), _chunk()])
@@ -842,7 +818,6 @@ async def test_agent_failure_fallback_uses_normal_tts_and_journals():
     assert record.turn_id is not None
 
 
-@pytest.mark.asyncio
 async def test_agent_timeout_uses_spoken_failure_fallback():
     transport = FakeTransport(chunks=[_chunk(), _chunk()])
     tts = FakeTTS()
@@ -873,7 +848,6 @@ async def test_agent_timeout_uses_spoken_failure_fallback():
     assert transport.sent
 
 
-@pytest.mark.asyncio
 async def test_agent_timeout_drops_unfinished_fragment_before_fallback():
     class PartialTimeoutAgent(_TestBridgeBase):
         async def invoke(
@@ -911,7 +885,6 @@ async def test_agent_timeout_drops_unfinished_fragment_before_fallback():
     assert tts.synthesized_texts == ["Please try again."]
 
 
-@pytest.mark.asyncio
 async def test_agent_failure_fallback_is_skipped_after_response_audio():
     class PartialResponseAgent(_TestBridgeBase):
         async def invoke(
@@ -953,7 +926,6 @@ async def test_agent_failure_fallback_is_skipped_after_response_audio():
     assert all(record.name != "agent_failure_fallback" for record in journal.read())
 
 
-@pytest.mark.asyncio
 async def test_session_streaming_agent_emits_deltas():
     """Streaming agent should produce AgentDelta events per delta."""
     transport = FakeTransport(chunks=[_chunk(), _chunk()])
@@ -987,7 +959,6 @@ async def test_session_streaming_agent_emits_deltas():
     assert finals[0].text == "HELLO WORLD"
 
 
-@pytest.mark.asyncio
 async def test_session_streaming_agent_tts_receives_text():
     """TTS should receive text from the streaming agent."""
     tts = FakeTTS()
@@ -1014,7 +985,6 @@ async def test_session_streaming_agent_tts_receives_text():
     assert "WORLD" in combined
 
 
-@pytest.mark.asyncio
 async def test_session_streaming_incremental_tts():
     """Streaming agent with sentence boundaries should trigger incremental TTS."""
     tts = FakeTTS()
@@ -1041,7 +1011,6 @@ async def test_session_streaming_incremental_tts():
     )
 
 
-@pytest.mark.asyncio
 async def test_session_streaming_tool_events():
     """Tool events from streaming agent should be emitted on the event bus."""
     transport = FakeTransport(chunks=[_chunk(), _chunk()])
@@ -1078,7 +1047,6 @@ async def test_session_streaming_tool_events():
     assert tool_results[0].result == "42"
 
 
-@pytest.mark.asyncio
 async def test_streaming_done_terminates_session_consumption() -> None:
     """Late events after DONE should not leak into the session pipeline."""
 
@@ -1115,7 +1083,6 @@ async def test_streaming_done_terminates_session_consumption() -> None:
     assert runner.history[-1]["content"] == "Alpha."
 
 
-@pytest.mark.asyncio
 async def test_streaming_done_stops_unbounded_session_consumption() -> None:
     class PostDoneHangingAgent(_TestBridgeBase):
         def __init__(self) -> None:
@@ -1164,7 +1131,6 @@ async def test_streaming_done_stops_unbounded_session_consumption() -> None:
     assert agent.closed
 
 
-@pytest.mark.asyncio
 async def test_streaming_structured_only_done_emits_final_without_tts() -> None:
     """Structured-only DONE events should still surface AgentFinal."""
 
@@ -1193,7 +1159,6 @@ async def test_streaming_structured_only_done_emits_final_without_tts() -> None:
     assert tts.synthesized_texts == []
 
 
-@pytest.mark.asyncio
 async def test_streaming_done_only_bridge_synthesizes_audio() -> None:
     """A bridge that emits only a DONE event with text should still produce TTS audio."""
 
@@ -1221,7 +1186,6 @@ async def test_streaming_done_only_bridge_synthesizes_audio() -> None:
     assert tts.synthesized_texts == ["Hello from done-only bridge."]
 
 
-@pytest.mark.asyncio
 async def test_streaming_agent_timeout_does_not_poison_next_turn() -> None:
     """A timed-out streaming turn should not prevent the next turn from succeeding."""
 
@@ -1258,7 +1222,6 @@ async def test_streaming_agent_timeout_does_not_poison_next_turn() -> None:
     assert tts.synthesized_texts == ["Recovered."]
 
 
-@pytest.mark.asyncio
 async def test_streaming_agent_timeout_cancels_before_error_dispatch() -> None:
     """Late agent success must not overtake a slow timeout error handler."""
 
@@ -1307,7 +1270,6 @@ async def test_streaming_agent_timeout_cancels_before_error_dispatch() -> None:
     assert tts.synthesized_texts == []
 
 
-@pytest.mark.asyncio
 async def test_streaming_agent_timeout_drains_cleanup_before_error_dispatch() -> None:
     cleanup_finished = asyncio.Event()
 
@@ -1352,7 +1314,6 @@ async def test_streaming_agent_timeout_drains_cleanup_before_error_dispatch() ->
     assert cleanup_seen_by_handler == [True]
 
 
-@pytest.mark.asyncio
 async def test_streaming_tts_timeout_does_not_poison_next_turn() -> None:
     """A first-byte TTS timeout should still allow a later turn to synthesize."""
 
@@ -1404,7 +1365,6 @@ class _HeldOpenTransport(FakeTransport):
         await self._closed.wait()
 
 
-@pytest.mark.asyncio
 async def test_voice_turn_tts_timeout_settles_published_turn_task() -> None:
     """A first-byte TTS timeout in a real voice turn must not wedge the turn task.
 
@@ -1462,7 +1422,6 @@ async def test_voice_turn_tts_timeout_settles_published_turn_task() -> None:
     assert tts.synthesized_texts == ["Quick reply."]
 
 
-@pytest.mark.asyncio
 async def test_voice_turn_tts_timeout_then_graceful_stop_completes() -> None:
     """After a TTS timeout settles, a graceful ``stop()`` closes the session."""
     session = Session(
@@ -1490,7 +1449,6 @@ async def test_voice_turn_tts_timeout_then_graceful_stop_completes() -> None:
     assert not session.is_running
 
 
-@pytest.mark.asyncio
 async def test_graceful_stop_from_bot_stopped_speaking_handler_completes() -> None:
     """``await session.stop()`` from a turn's own lifecycle handler must not deadlock.
 
@@ -1545,7 +1503,6 @@ async def _handler_force_stop(session: Session) -> None:
     await session.stop(force=True)
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("speaking_event", "action"),
     [
@@ -1627,7 +1584,6 @@ async def _handler_reset_state(session: Session) -> None:
     await session.reset_state()
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize(
     "speaking_event",
     [BotStoppedSpeaking, BotStartedSpeaking],
@@ -1711,7 +1667,6 @@ async def test_turn_control_from_spoken_prompt_handler_settles(
         assert session._closed
 
 
-@pytest.mark.asyncio
 async def test_session_reset_clears_agent_history():
     runner = AgentRunner(StreamingUpperAgent())
     await runner.run("hello")
@@ -1733,7 +1688,6 @@ async def test_session_reset_clears_agent_history():
     assert runner.history == []
 
 
-@pytest.mark.asyncio
 async def test_text_session_reset_clears_raw_bridge_shadow_history():
     bridge = ContextCapturingBridge()
     session = make_text_session(bridge)
@@ -1749,7 +1703,6 @@ async def test_text_session_reset_clears_raw_bridge_shadow_history():
         await session.stop(force=True)
 
 
-@pytest.mark.asyncio
 async def test_text_session_agent_swap_clears_raw_bridge_shadow_history():
     first = ContextCapturingBridge("first")
     session = make_text_session(first)
@@ -1765,7 +1718,6 @@ async def test_text_session_agent_swap_clears_raw_bridge_shadow_history():
         await session.stop(force=True)
 
 
-@pytest.mark.asyncio
 async def test_session_with_agent_runner_streaming():
     """Full pipeline with AgentRunner wrapping a streaming agent."""
 
@@ -1824,7 +1776,6 @@ async def test_session_with_agent_runner_streaming():
     assert runner.history[0]["content"] == "hello"
 
 
-@pytest.mark.asyncio
 async def test_streaming_flushes_final_buffer_to_tts():
     class BufferingAgent(_TestBridgeBase):
         async def invoke(
@@ -1858,7 +1809,6 @@ async def test_streaming_flushes_final_buffer_to_tts():
     assert tts.synthesized_texts == ["Hello world"]
 
 
-@pytest.mark.asyncio
 async def test_streaming_delta_only_still_emits_final_and_flushes_tts():
     class DeltaOnlyAgent(_TestBridgeBase):
         async def invoke(
@@ -1896,7 +1846,6 @@ async def test_streaming_delta_only_still_emits_final_and_flushes_tts():
     assert finals[0].text == "Hello world"
 
 
-@pytest.mark.asyncio
 async def test_streaming_done_flushes_tts_before_stream_cleanup_finishes():
     class DelayedAfterDoneAgent(_TestBridgeBase):
         async def invoke(
@@ -1942,7 +1891,6 @@ async def test_streaming_done_flushes_tts_before_stream_cleanup_finishes():
     assert tts.synthesized_texts == ["Hello world"]
 
 
-@pytest.mark.asyncio
 async def test_streaming_turn_does_not_clear_newer_turn_id() -> None:
     """run_streaming_agent must not clear _turn after a newer turn starts.
 

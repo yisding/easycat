@@ -155,7 +155,6 @@ async def _make_static_sse_bridge(lines: list[str]) -> RemoteResponsesAPIBridge:
 class TestTurnExecutionJournal:
     """AC2C.3 -- invoke() produces correct journal records."""
 
-    @pytest.mark.asyncio
     async def test_basic_turn_produces_enter_exit_records(self):
         server = MockResponsesServer()
         server.response_text = "Test response"
@@ -180,7 +179,6 @@ class TestTurnExecutionJournal:
         assert "unit_entered" in names
         assert "unit_exited" in names
 
-    @pytest.mark.asyncio
     async def test_accumulated_text_in_done_event(self):
         server = MockResponsesServer()
         server.response_text = "Hello world"
@@ -195,7 +193,6 @@ class TestTurnExecutionJournal:
         assert len(done_events) == 1
         assert done_events[0].text == "Hello world"
 
-    @pytest.mark.asyncio
     async def test_tool_calls_produce_journal_records(self):
         server = MockResponsesServer()
         server.tool_calls = [("get_weather", '{"city":"SF"}', '{"temp":72}')]
@@ -223,7 +220,6 @@ class TestTurnExecutionJournal:
 class TestN1ChainInterruption:
     """AC2C.4 -- N-1 chain interruption with response_id chaining."""
 
-    @pytest.mark.asyncio
     async def test_response_id_updated_on_completion(self):
         server = MockResponsesServer()
         server.response_text = "First response"
@@ -236,7 +232,6 @@ class TestN1ChainInterruption:
         assert bridge._last_completed_response_id is not None
         assert bridge._response_count == 1
 
-    @pytest.mark.asyncio
     async def test_previous_response_id_sent_on_second_turn(self):
         server = MockResponsesServer()
         server.response_text = "First"
@@ -257,7 +252,6 @@ class TestN1ChainInterruption:
         second_req = server.received_requests[1]
         assert second_req.get("previous_response_id") == first_id
 
-    @pytest.mark.asyncio
     async def test_completed_turn_interruption_rolls_chain_back_to_predecessor(self):
         server = MockResponsesServer()
         server.response_text = "Complete response"
@@ -298,7 +292,6 @@ class TestN1ChainInterruption:
         assert {"role": "assistant", "content": "Second resp..."} in third_request["input"]
         assert {"role": "user", "content": "turn 3"} in third_request["input"]
 
-    @pytest.mark.asyncio
     async def test_hard_close_clears_prior_turn_response_and_tool_snapshots(self):
         bridge = await _make_static_sse_bridge(
             [
@@ -347,7 +340,6 @@ class TestN1ChainInterruption:
         await bridge.aclose()
 
     @pytest.mark.parametrize("third_response_completes", [False, True])
-    @pytest.mark.asyncio
     async def test_consecutive_interruptions_retain_consumed_replay_prefix(
         self,
         third_response_completes: bool,
@@ -403,7 +395,6 @@ class TestN1ChainInterruption:
         assert body["input"][-1] == {"role": "user", "content": "turn 4"}
         await bridge.aclose()
 
-    @pytest.mark.asyncio
     async def test_interruption_stashes_replay_items(self):
         server = MockResponsesServer()
         server.response_text = "Full response text"
@@ -423,7 +414,6 @@ class TestN1ChainInterruption:
         assert len(assistant_items) == 1
         assert assistant_items[0]["content"] == "Full resp..."
 
-    @pytest.mark.asyncio
     async def test_replay_items_sent_on_next_invoke(self):
         server = MockResponsesServer()
         server.response_text = "Full response text"
@@ -449,7 +439,6 @@ class TestN1ChainInterruption:
         assert "developer" in roles
         assert "user" in roles
 
-    @pytest.mark.asyncio
     async def test_interruption_drops_pending_post_processed_assistant_history(self):
         server = MockResponsesServer()
         server.response_text = "**Full response text**"
@@ -471,7 +460,6 @@ class TestN1ChainInterruption:
             if item.get("role") == "assistant"
         )
 
-    @pytest.mark.asyncio
     async def test_interruption_with_tool_calls_preserved(self):
         server = MockResponsesServer()
         server.tool_calls = [("search", '{"q":"test"}', '{"results":["a"]}')]
@@ -491,7 +479,6 @@ class TestN1ChainInterruption:
         assert "function_call_output" in types
 
     @pytest.mark.parametrize("malformed_item", [["function_call"], "function_call"])
-    @pytest.mark.asyncio
     async def test_interruption_ignores_malformed_completed_items(
         self,
         malformed_item: object,
@@ -529,7 +516,6 @@ class TestN1ChainInterruption:
 class TestDrainCurrentUnit:
     """AC2C.5 -- cancel_token with drain_current_unit behavior."""
 
-    @pytest.mark.asyncio
     async def test_cancel_stops_stream(self):
         server = MockResponsesServer()
         server.response_text = "A long response with many words"
@@ -550,7 +536,6 @@ class TestDrainCurrentUnit:
         assert "text_delta" in kinds
         assert "done" in kinds
 
-    @pytest.mark.asyncio
     async def test_idle_stream_wakes_on_cancel_and_closes_line_reader(self):
         class IdleResponse:
             def __init__(self) -> None:
@@ -619,7 +604,6 @@ class TestDrainCurrentUnit:
         await bridge.aclose()
         assert client.closed
 
-    @pytest.mark.asyncio
     async def test_completed_stream_drain_is_bounded_and_closes_nested_line_reader(self):
         bridge = RemoteResponsesAPIBridge(
             base_url="http://testserver",
@@ -644,7 +628,6 @@ class TestDrainCurrentUnit:
         assert response.context_closed
         await bridge.aclose()
 
-    @pytest.mark.asyncio
     async def test_cancel_during_tool_call_drains_through_tool_result(self):
         server = MockResponsesServer()
         server.tool_calls = [("lookup", '{"id":"1"}', '{"ok":true}')]
@@ -665,7 +648,6 @@ class TestDrainCurrentUnit:
         assert "tool_result" in [event.kind for event in events]
         assert events[-1].kind == "done"
 
-    @pytest.mark.asyncio
     async def test_cancelled_tool_drain_suppresses_post_cancel_model_text(self):
         """Post-cancel text must not leak downstream during the drain (gh 999).
 
@@ -720,7 +702,6 @@ class TestDrainCurrentUnit:
         assert events[-1].text == "before"
         await bridge.aclose()
 
-    @pytest.mark.asyncio
     async def test_cancelled_tool_drain_rejects_eof_with_pending_call(self):
         bridge = await _make_static_sse_bridge(
             [
@@ -762,7 +743,6 @@ class TestDrainCurrentUnit:
 class TestCapabilityDiscovery:
     """AC2C.6 -- easycat.* metadata in responses."""
 
-    @pytest.mark.asyncio
     async def test_metadata_sent_in_request(self):
         server = MockResponsesServer()
         server.response_text = "Ok"
@@ -775,7 +755,6 @@ class TestCapabilityDiscovery:
         req = server.received_requests[0]
         assert req.get("metadata", {}).get("easycat.version") == "1.0"
 
-    @pytest.mark.asyncio
     async def test_server_metadata_in_response(self):
         server = MockResponsesServer()
         server.response_text = "Ok"
@@ -798,7 +777,6 @@ class TestGracefulDegradation:
     """AC2C.7 -- bridge handles server errors gracefully."""
 
     @pytest.mark.parametrize("response_id", [None, "", "  ", 123, ["bad"]])
-    @pytest.mark.asyncio
     async def test_completed_response_requires_nonblank_string_id(
         self,
         response_id: object,
@@ -834,7 +812,6 @@ class TestGracefulDegradation:
         assert any(record.name == "framework_error" for record in journal.read())
         await bridge.aclose()
 
-    @pytest.mark.asyncio
     async def test_spec_shaped_tool_delta_with_only_item_id_resolves_to_call_id(self) -> None:
         """Argument deltas that name the item ``id`` map to the started ``call_id``.
 
@@ -1002,7 +979,6 @@ class TestGracefulDegradation:
             ),
         ],
     )
-    @pytest.mark.asyncio
     async def test_malformed_tool_lifecycle_is_rejected(
         self,
         lines: list[str],
@@ -1048,7 +1024,6 @@ class TestGracefulDegradation:
             ),
         ],
     )
-    @pytest.mark.asyncio
     async def test_premature_stream_eof_raises_without_committing_response(
         self,
         lines: list[str],
@@ -1100,7 +1075,6 @@ class TestGracefulDegradation:
         assert any(record.name == "framework_error" for record in journal.read())
         await bridge.aclose()
 
-    @pytest.mark.asyncio
     async def test_server_failure_event_raises(self):
         server = MockResponsesServer()
         server.fail_on_next = "Internal server error"
@@ -1125,7 +1099,6 @@ class TestGracefulDegradation:
             {"error": {"message": []}},
         ],
     )
-    @pytest.mark.asyncio
     async def test_malformed_failure_event_raises_protocol_error(self, response: object) -> None:
         bridge = await _make_static_sse_bridge(
             [
@@ -1147,7 +1120,6 @@ class TestGracefulDegradation:
         assert any(record.name == "framework_error" for record in journal.read())
         await bridge.aclose()
 
-    @pytest.mark.asyncio
     async def test_cancelled_tool_drain_still_raises_terminal_failure(self):
         lines = [
             'data: {"type":"response.created","response":{"id":"resp_failed"}}',
@@ -1182,7 +1154,6 @@ class TestGracefulDegradation:
         assert any(record.name == "framework_error" for record in journal.read())
         await bridge.aclose()
 
-    @pytest.mark.asyncio
     async def test_completed_response_with_pending_tool_call_is_rejected(self):
         lines = [
             'data: {"type":"response.created","response":{"id":"resp_incomplete"}}',
@@ -1210,7 +1181,6 @@ class TestGracefulDegradation:
         assert any(record.name == "framework_error" for record in journal.read())
         await bridge.aclose()
 
-    @pytest.mark.asyncio
     async def test_http_error_raises_and_records(self):
         server = MockResponsesServer()
         server.status_code_override = 500
@@ -1275,7 +1245,6 @@ class TestAPIKeyNotInJournal:
         assert "sk-secret" not in serialized
         assert "api_key" not in serialized.lower()
 
-    @pytest.mark.asyncio
     async def test_journal_records_exclude_api_key(self):
         server = MockResponsesServer()
         server.response_text = "Safe response"
@@ -1683,7 +1652,6 @@ class TestSnapshotState:
         assert "base_url_host" in snap.fields
         assert "model" in snap.fields
 
-    @pytest.mark.asyncio
     async def test_snapshot_updates_after_turn(self):
         server = MockResponsesServer()
         server.response_text = "Hello"
@@ -1707,7 +1675,6 @@ class TestSnapshotState:
 class TestReset:
     """reset() clears all state."""
 
-    @pytest.mark.asyncio
     async def test_reset_clears_state(self):
         server = MockResponsesServer()
         server.response_text = "Hello"
@@ -1733,7 +1700,6 @@ class TestReset:
 class TestRequestBody:
     """Verify request body construction."""
 
-    @pytest.mark.asyncio
     async def test_model_in_request(self):
         server = MockResponsesServer()
         server.response_text = "Ok"
@@ -1746,7 +1712,6 @@ class TestRequestBody:
         req = server.received_requests[0]
         assert req["model"] == "gpt-4o-mini"
 
-    @pytest.mark.asyncio
     async def test_stream_flag_in_request(self):
         server = MockResponsesServer()
         server.response_text = "Ok"
@@ -1760,7 +1725,6 @@ class TestRequestBody:
         assert req["stream"] is True
         assert "reasoning" not in req
 
-    @pytest.mark.asyncio
     async def test_reasoning_effort_in_request(self):
         server = MockResponsesServer()
         server.response_text = "Ok"
@@ -1773,7 +1737,6 @@ class TestRequestBody:
         req = server.received_requests[0]
         assert req["reasoning"] == {"effort": "none"}
 
-    @pytest.mark.asyncio
     async def test_user_message_in_input(self):
         server = MockResponsesServer()
         server.response_text = "Ok"
@@ -1788,7 +1751,6 @@ class TestRequestBody:
         assert len(user_msgs) == 1
         assert user_msgs[0]["content"] == "Tell me a joke"
 
-    @pytest.mark.asyncio
     async def test_agent_runner_does_not_resend_shadow_history_with_response_chain(self):
         server = MockResponsesServer()
         bridge = _make_bridge(server)
@@ -1829,7 +1791,6 @@ class TestRequestBody:
             {"role": "user", "content": "next"},
         ]
 
-    @pytest.mark.asyncio
     async def test_replaced_assistant_text_is_not_promoted_to_developer(self):
         server = MockResponsesServer()
         server.response_text = "**first response**"
@@ -1891,7 +1852,6 @@ class TestIntegration:
     @pytest.mark.integration_live
     @pytest.mark.provider("remote_responses")
     @pytest.mark.surface_agent
-    @pytest.mark.asyncio
     async def test_live_responses_api(self):
         base_url = os.environ.get("RESPONSES_API_BASE_URL")
         api_key = os.environ.get("RESPONSES_API_KEY") or os.environ.get(

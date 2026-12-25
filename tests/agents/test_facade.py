@@ -215,7 +215,6 @@ class TestAutoAdaptLangChain:
         assert isinstance(adapted, LangChainBridge)
         assert adapted._messages_input is False
 
-    @pytest.mark.asyncio
     async def test_bare_chat_model_invokes_without_dict_crash(self):
         """A chat model that is the agent itself gets messages it accepts."""
         pytest.importorskip("langchain_core")

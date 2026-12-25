@@ -117,7 +117,6 @@ async def _drive_cancel_after_tool_start(
     return kinds, recorder
 
 
-@pytest.mark.asyncio
 async def test_langchain_cancel_drains_pending_tool_result_before_done() -> None:
     delivered = "delivered partial"
     events = _events(delivered)
@@ -138,7 +137,6 @@ async def test_langchain_cancel_drains_pending_tool_result_before_done() -> None
     assert _content_of_history_item(bridge._message_history[-1]) == delivered + "..."
 
 
-@pytest.mark.asyncio
 async def test_langgraph_cancel_drains_pending_tool_result_before_done() -> None:
     delivered = "delivered partial"
     events = _events(delivered)

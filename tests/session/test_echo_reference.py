@@ -4,8 +4,6 @@ from __future__ import annotations
 
 import asyncio
 
-import pytest
-
 from easycat.audio.format import PCM16_MONO_24K, AudioChunk
 from easycat.cancel import CancelToken
 from easycat.events import (
@@ -39,7 +37,6 @@ class _RaisingAEC:
         pass
 
 
-@pytest.mark.asyncio
 async def test_aec_reference_failure_does_not_abort_delivery():
     """A feed_reference rate mismatch must not be mislabeled as a transport
     send failure, must not suppress AudioOut, and must latch off after the
@@ -90,7 +87,6 @@ class _DrainRefTransport(_FakeTransport):
         return list(self._ref_frames)
 
 
-@pytest.mark.asyncio
 async def test_drain_path_journals_reference_and_feeds_before_near_end():
     """Played audio reaches the canceller before the mic frame, and is captured once."""
     import dataclasses
@@ -150,7 +146,6 @@ async def test_drain_path_journals_reference_and_feeds_before_near_end():
     assert len(ref_records) == 1
 
 
-@pytest.mark.asyncio
 async def test_drain_path_preserves_reference_format_instead_of_using_mic_format():
     """A typed WebRTC reference must reach AEC with its true far-end rate.
 
@@ -170,7 +165,6 @@ async def test_drain_path_preserves_reference_format_instead_of_using_mic_format
     assert fed[0].format == PCM16_MONO_24K
 
 
-@pytest.mark.asyncio
 async def test_send_time_aec_reference_reports_degradation_once_to_journal():
     """Explicit AEC on a no-drain transport remains available but observable."""
 
@@ -198,7 +192,6 @@ async def test_send_time_aec_reference_reports_degradation_once_to_journal():
     assert records[0].data["reason"] == "aec_reference_degraded"
 
 
-@pytest.mark.asyncio
 async def test_slow_degraded_handler_does_not_stall_audio_delivery() -> None:
     class _WebSocketLikeTransport(_FakeTransport):
         transport_kind = "websocket"

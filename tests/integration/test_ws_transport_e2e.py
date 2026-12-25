@@ -84,7 +84,6 @@ def make_ws_config(
 # ── Connection transport E2E ─────────────────────────────────────────
 
 
-@pytest.mark.asyncio
 async def test_ws_full_turn_e2e() -> None:
     """Full turn through WebSocket transport: audio in -> agent -> audio out."""
     stt = ScriptedSTT(["hello websocket"])
@@ -146,7 +145,6 @@ async def test_ws_full_turn_e2e() -> None:
     assert result["tts_payloads"] == 1
 
 
-@pytest.mark.asyncio
 async def test_ws_client_disconnect_session_shutdown() -> None:
     """shutdown() after client disconnect should complete promptly."""
     stt = ScriptedSTT(["hello"])
@@ -190,7 +188,6 @@ async def test_ws_client_disconnect_session_shutdown() -> None:
 # ── Server transport E2E ─────────────────────────────────────────────
 
 
-@pytest.mark.asyncio
 async def test_ws_server_transport_full_turn() -> None:
     """Full turn through WebSocketTransport server variant (not ConnectionTransport)."""
     stt = ScriptedSTT(["hello server"])
@@ -227,7 +224,6 @@ async def test_ws_server_transport_full_turn() -> None:
         await session.stop()
 
 
-@pytest.mark.asyncio
 async def test_ws_multi_turn_single_connection() -> None:
     """Multiple turns over a single WebSocket connection."""
     agent = CountingAgent()
@@ -299,7 +295,6 @@ async def test_ws_multi_turn_single_connection() -> None:
 # ── Protocol edge cases ──────────────────────────────────────────────
 
 
-@pytest.mark.asyncio
 async def test_ws_audio_format_message_sent_once() -> None:
     """audio_format control message should only be sent once per rate change."""
     stt = ScriptedSTT(["hello"])
@@ -358,7 +353,6 @@ async def test_ws_audio_format_message_sent_once() -> None:
     assert len(audio_msgs) >= 2  # 2 TTS chunks
 
 
-@pytest.mark.asyncio
 async def test_ws_text_only_no_audio_no_crash() -> None:
     """Sending only text/control messages with no audio should not crash."""
     stt = ScriptedSTT([])
@@ -400,7 +394,6 @@ async def test_ws_text_only_no_audio_no_crash() -> None:
 # ── Disconnect and lifecycle ─────────────────────────────────────────
 
 
-@pytest.mark.asyncio
 async def test_ws_disconnect_during_tts_no_hang() -> None:
     """Client disconnecting while TTS is streaming should not hang the session."""
     stt = ScriptedSTT(["hello"])
@@ -447,7 +440,6 @@ async def test_ws_disconnect_during_tts_no_hang() -> None:
         await server.wait_closed()
 
 
-@pytest.mark.asyncio
 async def test_ws_burst_audio_no_crash() -> None:
     """Sending a burst of audio frames with a small queue should not crash.
 
@@ -493,7 +485,6 @@ async def test_ws_burst_audio_no_crash() -> None:
         await server.wait_closed()
 
 
-@pytest.mark.asyncio
 async def test_ws_connection_transport_natural_close_then_disconnect() -> None:
     """When the WebSocket closes naturally, disconnect() should be safe."""
     port = _unused_port()
@@ -534,7 +525,6 @@ async def test_ws_connection_transport_natural_close_then_disconnect() -> None:
 # ── Barge-in ─────────────────────────────────────────────────────────
 
 
-@pytest.mark.asyncio
 async def test_ws_barge_in_through_websocket() -> None:
     """Barge-in should work through real WebSocket transport."""
     stt = ScriptedSTT(["first turn"])

@@ -49,7 +49,6 @@ class _FakeSTT:
 
 
 class TestTranscribeResourceOwnership:
-    @pytest.mark.asyncio
     async def test_helper_constructed_stt_is_closed(self, monkeypatch, tmp_path: Path):
         wav_path = tmp_path / "audio.wav"
         _write_wav(wav_path)
@@ -63,7 +62,6 @@ class TestTranscribeResourceOwnership:
         assert fake.closed is True
         assert fake.chunks
 
-    @pytest.mark.asyncio
     async def test_caller_supplied_stt_is_not_closed(self, tmp_path: Path):
         wav_path = tmp_path / "audio.wav"
         _write_wav(wav_path)
@@ -75,7 +73,6 @@ class TestTranscribeResourceOwnership:
         assert fake.ended is True
         assert fake.closed is False
 
-    @pytest.mark.asyncio
     async def test_helper_constructed_stt_closes_on_invalid_wav(self, monkeypatch, tmp_path: Path):
         wav_path = tmp_path / "audio.wav"
         _write_wav(wav_path, sample_width=1)
@@ -121,7 +118,6 @@ class _FakeTransport:
 
 
 class TestSpeakResourceOwnership:
-    @pytest.mark.asyncio
     async def test_helper_constructed_tts_is_closed(self, monkeypatch):
         # When speak() builds the provider itself, it owns the persistent
         # httpx client and must close it so callers do not leak connections.
@@ -136,7 +132,6 @@ class TestSpeakResourceOwnership:
         assert transport.received  # audio was forwarded
         assert result == (1, 0)
 
-    @pytest.mark.asyncio
     async def test_caller_supplied_tts_is_not_closed(self):
         # A caller-supplied provider's lifecycle belongs to the caller.
         fake = _FakeTTS()
@@ -148,7 +143,6 @@ class TestSpeakResourceOwnership:
         assert transport.received
         assert result == (1, 0)
 
-    @pytest.mark.asyncio
     async def test_rejected_transport_chunks_are_reported(self):
         fake = _FakeTTS()
         transport = _FakeTransport(accepted=False)
@@ -158,7 +152,6 @@ class TestSpeakResourceOwnership:
         assert result == (0, 1)
         assert transport.received
 
-    @pytest.mark.asyncio
     async def test_legacy_none_transport_result_is_accepted(self):
         fake = _FakeTTS()
 
@@ -176,7 +169,6 @@ class TestSpeakResourceOwnership:
         assert result == (1, 0)
         assert transport.received
 
-    @pytest.mark.asyncio
     async def test_helper_constructed_tts_closed_even_on_error(self, monkeypatch):
         monkeypatch.setenv("OPENAI_API_KEY", "oa-key")
         fake = _FakeTTS()

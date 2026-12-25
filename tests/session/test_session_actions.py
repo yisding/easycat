@@ -253,7 +253,6 @@ class TestSessionActionsQueue:
         assert actions.no_interrupt is False
 
 
-@pytest.mark.asyncio
 async def test_drain_session_actions_uses_executor_and_emits_lifecycle_events() -> None:
     actions = SessionActions()
     actions.request("route_to_specialist", payload={"team": "billing"})
@@ -280,7 +279,6 @@ async def test_drain_session_actions_uses_executor_and_emits_lifecycle_events() 
     assert completed[0].result.metadata == {"handled": True}
 
 
-@pytest.mark.asyncio
 async def test_drain_add_to_dnc_applies_to_session_dnc_list(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
@@ -310,7 +308,6 @@ async def test_drain_add_to_dnc_applies_to_session_dnc_list(
     assert "redacted phone number" in caplog.text.lower()
 
 
-@pytest.mark.asyncio
 async def test_dnc_session_action_lifecycle_is_written_to_journal() -> None:
     actions = SessionActions()
     actions.add_to_dnc("+15551234567", reason="caller requested")
@@ -344,7 +341,6 @@ async def test_dnc_session_action_lifecycle_is_written_to_journal() -> None:
     assert completed["result"]["metadata"]["applied"] is True
 
 
-@pytest.mark.asyncio
 async def test_drain_remove_from_dnc_applies_to_session_dnc_list() -> None:
     dnc = DNCList()
     dnc.add("+1 555 123 4567")
@@ -357,7 +353,6 @@ async def test_drain_remove_from_dnc_applies_to_session_dnc_list() -> None:
     assert not dnc.is_on_dnc("+1 555 123 4567")
 
 
-@pytest.mark.asyncio
 async def test_add_to_dnc_falls_back_to_caller_identity() -> None:
     # No number passed (caller just says "stop calling me"), and caller-ID is
     # hidden from tools/LLM — the executor still resolves the private identity.
@@ -383,7 +378,6 @@ async def test_add_to_dnc_falls_back_to_caller_identity() -> None:
     assert completed[0].result.metadata["number"] == "+15551234567"
 
 
-@pytest.mark.asyncio
 async def test_add_to_dnc_explicit_number_takes_precedence_over_caller_identity() -> None:
     # An explicit number wins over the caller fallback (e.g. DNC a third party).
     actions = SessionActions()
@@ -403,7 +397,6 @@ async def test_add_to_dnc_explicit_number_takes_precedence_over_caller_identity(
     assert not dnc.is_on_dnc("+15551234567")
 
 
-@pytest.mark.asyncio
 async def test_remove_from_dnc_falls_back_to_caller_identity() -> None:
     dnc = DNCList()
     dnc.add("+15551234567")
@@ -423,7 +416,6 @@ async def test_remove_from_dnc_falls_back_to_caller_identity() -> None:
     assert not dnc.is_on_dnc("+15551234567")
 
 
-@pytest.mark.asyncio
 async def test_add_to_dnc_no_number_and_no_identity_is_noop() -> None:
     actions = SessionActions()
     actions.add_to_dnc()  # no number, and the session has no caller identity
@@ -440,7 +432,6 @@ async def test_add_to_dnc_no_number_and_no_identity_is_noop() -> None:
     assert completed[0].result.metadata["skipped"] == "no_number"
 
 
-@pytest.mark.asyncio
 async def test_dnc_store_write_failure_is_reported_as_failed_action() -> None:
     class BrokenDNC:
         def add(self, phone: str) -> None:
@@ -469,7 +460,6 @@ async def test_dnc_store_write_failure_is_reported_as_failed_action() -> None:
     assert "locked db" in failed[0].error
 
 
-@pytest.mark.asyncio
 async def test_add_to_dnc_persists_through_sqlite_store(tmp_path) -> None:
     from easycat.telephony.compliance import SQLiteDNCList
 
@@ -488,7 +478,6 @@ async def test_add_to_dnc_persists_through_sqlite_store(tmp_path) -> None:
     reopened.close()
 
 
-@pytest.mark.asyncio
 async def test_drain_add_to_dnc_without_list_is_graceful_noop() -> None:
     actions = SessionActions()
     actions.add_to_dnc("+15551234567")
@@ -509,7 +498,6 @@ async def test_drain_add_to_dnc_without_list_is_graceful_noop() -> None:
     assert completed[0].result.metadata["skipped"] == "no_dnc_list"
 
 
-@pytest.mark.asyncio
 async def test_dnc_noop_log_omits_full_phone_number(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
@@ -525,7 +513,6 @@ async def test_dnc_noop_log_omits_full_phone_number(
     assert "redacted phone number" in caplog.text.lower()
 
 
-@pytest.mark.asyncio
 async def test_drain_session_actions_emits_failure_when_unsupported() -> None:
     actions = SessionActions()
     actions.request("unsupported")
@@ -561,7 +548,6 @@ def _executor_names(session: Session) -> list[str]:
     return [getattr(e, "name", type(e).__name__) for e in session._action_runner.executors]
 
 
-@pytest.mark.asyncio
 async def test_action_executors_dispatch_in_the_order_given() -> None:
     """The first executor that supports an action handles it."""
     actions = SessionActions()
@@ -579,7 +565,6 @@ async def test_action_executors_dispatch_in_the_order_given() -> None:
     assert handled_by == ["first"]
 
 
-@pytest.mark.asyncio
 async def test_core_action_executor_only_handles_unclaimed_actions() -> None:
     """An executor that claims a core action wins over the built-in fallback."""
     handled_by: list[str] = []
@@ -594,7 +579,6 @@ async def test_core_action_executor_only_handles_unclaimed_actions() -> None:
     assert type(session._action_runner.executors[-1]).__name__ == "CoreSessionActionExecutor"
 
 
-@pytest.mark.asyncio
 async def test_streaming_agent_path_stops_session_after_end_call_action() -> None:
     actions = SessionActions()
     actions.end_call(reason="done")
@@ -628,7 +612,6 @@ class _SlowExecutor(SessionActionExecutor):
         return SessionActionResult(handled=True)
 
 
-@pytest.mark.asyncio
 async def test_cancelled_drain_leaves_the_remainder_queued() -> None:
     """Cancellation mid-drain must not silently discard the rest (gh 1099).
 
@@ -656,7 +639,6 @@ async def test_cancelled_drain_leaves_the_remainder_queued() -> None:
     executor.release.set()
 
 
-@pytest.mark.asyncio
 async def test_fence_drops_queued_actions_with_a_failure_record() -> None:
     """A cancelled turn's actions are dropped visibly, not orphaned (gh 1099).
 
@@ -678,7 +660,6 @@ async def test_fence_drops_queued_actions_with_a_failure_record() -> None:
     assert all("turn cancelled" in (event.error or "") for event in failed)
 
 
-@pytest.mark.asyncio
 async def test_fence_clears_a_stranded_no_interrupt_guard() -> None:
     """A stranded guard must not suppress barge-in for the rest of the call.
 
@@ -697,7 +678,6 @@ async def test_fence_clears_a_stranded_no_interrupt_guard() -> None:
     assert actions.has_pending is False
 
 
-@pytest.mark.asyncio
 async def test_barge_in_leaves_a_no_interrupt_announcement_playing() -> None:
     actions = SessionActions()
     session = Session(_config(session_actions=actions, action_executors=[RecordingExecutor()]))
@@ -716,7 +696,6 @@ async def test_barge_in_leaves_a_no_interrupt_announcement_playing() -> None:
     assert [event.turn_id for event in interruptions] == ["t-goodbye"]
 
 
-@pytest.mark.asyncio
 async def test_cancel_turn_fences_queued_actions() -> None:
     """The cancellation path itself must fence, not just the helper."""
     actions = SessionActions()
@@ -733,7 +712,6 @@ async def test_cancel_turn_fences_queued_actions() -> None:
     assert [event.action.type for event in failed] == ["end_call"]
 
 
-@pytest.mark.asyncio
 async def test_reset_state_fences_queued_actions() -> None:
     actions = SessionActions()
     actions.request("stale", no_interrupt=True)

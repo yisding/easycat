@@ -42,7 +42,6 @@ class TestLangChainBridgeStreamConfig:
             ]
         )
 
-    @pytest.mark.asyncio
     async def test_default_threads_recorder_session_id(self):
         runnable = self._runnable()
         bridge = LangChainBridge(runnable)
@@ -52,7 +51,6 @@ class TestLangChainBridgeStreamConfig:
         # ``make_recorder()`` builds RecorderContext(session_id="s1").
         assert config["configurable"]["session_id"] == "s1"
 
-    @pytest.mark.asyncio
     async def test_explicit_session_id_overrides_recorder(self):
         runnable = self._runnable()
         bridge = LangChainBridge(runnable, session_id="explicit-sid")
@@ -61,7 +59,6 @@ class TestLangChainBridgeStreamConfig:
         config = runnable.invoked_with[1]["config"]
         assert config["configurable"]["session_id"] == "explicit-sid"
 
-    @pytest.mark.asyncio
     async def test_base_config_keys_preserved_and_session_id_not_clobbered(self):
         """Caller ``config=`` is the merge base; a caller-supplied
         ``configurable.session_id`` (custom ``history_factory_config``)
@@ -81,7 +78,6 @@ class TestLangChainBridgeStreamConfig:
         assert config["configurable"]["user_id"] == "u1"
         assert config["tags"] == ["voice"]
 
-    @pytest.mark.asyncio
     async def test_malformed_configurable_records_error_exit_and_closes_cursor(self):
         runnable = self._runnable()
         bridge = LangChainBridge(
@@ -106,7 +102,6 @@ class TestLangChainBridgeStreamConfig:
         assert records[2].data["exit_reason"] == "error"
         assert recorder._open_cursors == []
 
-    @pytest.mark.asyncio
     async def test_fallback_session_id_stable_across_turns_without_journal(self):
         """Driven via NULL_RECORDER (session_id="") the bridge must still
         thread a *stable* id so a wrapped history runnable accumulates
@@ -121,7 +116,6 @@ class TestLangChainBridgeStreamConfig:
         second = runnable.invoked_with[1]["config"]["configurable"]["session_id"]
         assert first and first == second
 
-    @pytest.mark.asyncio
     async def test_rotating_run_id_does_not_rekey_history(self):
         """``AgentStage`` mints a fresh ``run-<hex>`` every turn and, used
         directly, leaves ``session_id`` empty.  The resolved id must stay
@@ -147,7 +141,6 @@ class TestLangChainBridgeStreamConfig:
         assert first == second == bridge._fallback_session_id
         assert first not in ("run-a", "run-b")
 
-    @pytest.mark.asyncio
     async def test_independent_bridges_do_not_collide_without_session_id(self):
         """Two independent bridges driven via ``NULL_RECORDER`` (shared
         literal ``run_id="null"``) must resolve *distinct* ids so their

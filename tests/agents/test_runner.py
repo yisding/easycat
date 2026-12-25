@@ -105,7 +105,6 @@ def test_agent_runner_is_a_bridge():
     assert isinstance(runner, AgentBridge)
 
 
-@pytest.mark.asyncio
 async def test_history_returns_independent_message_dicts():
     runner = AgentRunner(EchoAgent())
     await _drain(runner, "hello")
@@ -119,7 +118,6 @@ async def test_history_returns_independent_message_dicts():
 # ── invoke() tests ────────────────────────────────────────────────
 
 
-@pytest.mark.asyncio
 async def test_invoke_yields_text_delta_and_done():
     runner = AgentRunner(EchoAgent())
     events = await _drain(runner, "hello")
@@ -128,7 +126,6 @@ async def test_invoke_yields_text_delta_and_done():
     assert events[1].text == "Echo: hello"
 
 
-@pytest.mark.asyncio
 async def test_plain_agent_rejects_nonstring_response_without_committing_history() -> None:
     class InvalidAgent:
         async def run(self, text: str) -> object:
@@ -142,7 +139,6 @@ async def test_plain_agent_rejects_nonstring_response_without_committing_history
     assert runner.history == []
 
 
-@pytest.mark.asyncio
 async def test_plain_agent_rejects_system_turn_input():
     runner = AgentRunner(EchoAgent())
 
@@ -156,7 +152,6 @@ async def test_plain_agent_rejects_system_turn_input():
     assert runner.history == []
 
 
-@pytest.mark.asyncio
 async def test_plain_agent_accepts_transient_context_for_voice_compatibility():
     runner = AgentRunner(EchoAgent())
     turn_input = AgentTurnInput.from_text(
@@ -170,7 +165,6 @@ async def test_plain_agent_accepts_transient_context_for_voice_compatibility():
     assert runner.history[0] == {"role": "user", "content": "hello"}
 
 
-@pytest.mark.asyncio
 async def test_null_recorder_skips_cursor_metadata(monkeypatch):
     runner = AgentRunner(EchoAgent())
     monkeypatch.setattr(
@@ -186,7 +180,6 @@ async def test_null_recorder_skips_cursor_metadata(monkeypatch):
     assert [event.kind for event in events] == ["text_delta", "done"]
 
 
-@pytest.mark.asyncio
 async def test_null_recorder_preserves_agent_failure():
     runner = AgentRunner(FailingAgent())
 
@@ -197,7 +190,6 @@ async def test_null_recorder_preserves_agent_failure():
     assert runner.history == []
 
 
-@pytest.mark.asyncio
 async def test_invoke_records_history():
     runner = AgentRunner(EchoAgent())
     await _drain(runner, "hello")
@@ -207,7 +199,6 @@ async def test_invoke_records_history():
     ]
 
 
-@pytest.mark.asyncio
 async def test_commit_guard_rolls_back_simple_agent_history_after_provider_wait():
     class BlockingAgent:
         def __init__(self) -> None:
@@ -243,7 +234,6 @@ async def test_commit_guard_rolls_back_simple_agent_history_after_provider_wait(
     assert runner.history == []
 
 
-@pytest.mark.asyncio
 async def test_prepare_response_defers_history_until_invoke_prepared():
     runner = _preemptive_runner(EchoAgent())
 
@@ -260,7 +250,6 @@ async def test_prepare_response_defers_history_until_invoke_prepared():
     ]
 
 
-@pytest.mark.asyncio
 async def test_prepare_response_rejects_nonstring_agent_output() -> None:
     class InvalidAgent:
         async def run(self, _text: str) -> object:
@@ -274,7 +263,6 @@ async def test_prepare_response_rejects_nonstring_agent_output() -> None:
     assert runner.history == []
 
 
-@pytest.mark.asyncio
 async def test_plain_agent_preparation_rejects_system_input():
     runner = _preemptive_runner(EchoAgent())
 
@@ -284,7 +272,6 @@ async def test_plain_agent_preparation_rejects_system_input():
     assert runner.history == []
 
 
-@pytest.mark.asyncio
 async def test_discarded_prepared_response_never_mutates_history():
     runner = _preemptive_runner(EchoAgent())
 
@@ -293,7 +280,6 @@ async def test_discarded_prepared_response_never_mutates_history():
     assert runner.history == []
 
 
-@pytest.mark.asyncio
 async def test_cancelled_prepared_response_never_commits_history():
     runner = _preemptive_runner(EchoAgent())
     prepared = await runner.prepare_response(AgentTurnInput.from_text("cancel me"))
@@ -307,7 +293,6 @@ async def test_cancelled_prepared_response_never_commits_history():
     assert not prepared.committed
 
 
-@pytest.mark.asyncio
 async def test_stale_prepared_response_never_commits_history():
     runner = _preemptive_runner(EchoAgent())
     prepared = await runner.prepare_response(AgentTurnInput.from_text("stale"))
@@ -326,7 +311,6 @@ async def test_stale_prepared_response_never_commits_history():
     assert not prepared.committed
 
 
-@pytest.mark.asyncio
 async def test_preemptive_generation_is_opt_in():
     runner = AgentRunner(EchoAgent())
 
@@ -337,7 +321,6 @@ async def test_preemptive_generation_is_opt_in():
     assert _preemptive_runner(EchoAgent()).supports_preemptive_generation
 
 
-@pytest.mark.asyncio
 async def test_invoke_multi_turn_history():
     runner = AgentRunner(UpperAgent())
     await _drain(runner, "first")
@@ -345,7 +328,6 @@ async def test_invoke_multi_turn_history():
     assert len(runner.history) == 4
 
 
-@pytest.mark.asyncio
 async def test_reset_clears_history():
     runner = AgentRunner(EchoAgent())
     await _drain(runner, "hello")
@@ -353,7 +335,6 @@ async def test_reset_clears_history():
     assert runner.history == []
 
 
-@pytest.mark.asyncio
 async def test_timeout_rolls_back_history():
     runner = AgentRunner(HangingAgent(), AgentRunnerConfig(timeout=0.05))
     with pytest.raises(AgentTimeoutError) as exc:
@@ -362,7 +343,6 @@ async def test_timeout_rolls_back_history():
     assert runner.history == []
 
 
-@pytest.mark.asyncio
 async def test_zero_timeout_rejects_immediate_plain_agent():
     runner = AgentRunner(EchoAgent(), AgentRunnerConfig(timeout=0.0))
 
@@ -373,7 +353,6 @@ async def test_zero_timeout_rejects_immediate_plain_agent():
     assert runner.history == []
 
 
-@pytest.mark.asyncio
 async def test_configured_timeout_keeps_plain_agent_in_caller_task():
     caller_task = asyncio.current_task()
 
@@ -393,7 +372,6 @@ async def test_configured_timeout_keeps_plain_agent_in_caller_task():
     assert agent.task is caller_task
 
 
-@pytest.mark.asyncio
 async def test_agent_exception_rolls_back_history():
     runner = AgentRunner(FailingAgent())
     with pytest.raises(ValueError, match="agent broke"):
@@ -401,7 +379,6 @@ async def test_agent_exception_rolls_back_history():
     assert runner.history == []
 
 
-@pytest.mark.asyncio
 async def test_invoke_cancelled_before_completion_skips_events():
     token = CancelToken()
 
@@ -420,7 +397,6 @@ async def test_invoke_cancelled_before_completion_skips_events():
 # ── apply_interruption / replace / append tests ───────────────────
 
 
-@pytest.mark.asyncio
 async def test_apply_interruption_truncates_last_assistant():
     runner = AgentRunner(EchoAgent())
     await _drain(runner, "hello")
@@ -428,7 +404,6 @@ async def test_apply_interruption_truncates_last_assistant():
     assert runner.history[-1] == {"role": "assistant", "content": "Echo: hel..."}
 
 
-@pytest.mark.asyncio
 async def test_apply_interruption_empty_text_clears_assistant():
     # Parity with every real bridge: an interruption before any audio was
     # delivered rewrites the assistant message to "" (not a bare "...").
@@ -438,7 +413,6 @@ async def test_apply_interruption_empty_text_clears_assistant():
     assert runner.history[-1] == {"role": "assistant", "content": ""}
 
 
-@pytest.mark.asyncio
 async def test_replace_last_assistant_text_updates_history():
     runner = AgentRunner(EchoAgent())
     await _drain(runner, "hello")
@@ -494,7 +468,6 @@ async def _start_and_abandon(runner: AgentRunner, text: str) -> None:
     await stream.aclose()
 
 
-@pytest.mark.asyncio
 async def test_mid_stream_interruption_leaves_the_previous_turn_intact():
     """A barge-in before ``done`` must not rewrite turn N-1 (gh 1100).
 
@@ -525,7 +498,6 @@ async def test_mid_stream_interruption_leaves_the_previous_turn_intact():
     assert runner._agent.interruptions == [""]
 
 
-@pytest.mark.asyncio
 async def test_mid_stream_replace_last_assistant_text_leaves_history_intact():
     runner = AgentRunner(_OneTurnBridge())
     await _drain(runner, "first question")
@@ -538,7 +510,6 @@ async def test_mid_stream_replace_last_assistant_text_leaves_history_intact():
     assert runner._agent.replacements == ["cleaned"]
 
 
-@pytest.mark.asyncio
 async def test_interruption_after_done_still_truncates_its_own_turn():
     """The common barge-in-during-playback case must keep working."""
     runner = AgentRunner(_OneTurnBridge())
@@ -549,7 +520,6 @@ async def test_interruption_after_done_still_truncates_its_own_turn():
     assert runner.history[-1] == {"role": "assistant", "content": "turn one..."}
 
 
-@pytest.mark.asyncio
 async def test_interruption_note_adds_system_entry():
     runner = AgentRunner(EchoAgent())
     await _drain(runner, "hello")
@@ -557,7 +527,6 @@ async def test_interruption_note_adds_system_entry():
     assert runner.history[-1] == {"role": "system", "content": INTERRUPTION_NOTE}
 
 
-@pytest.mark.asyncio
 async def test_interruption_note_dedupes():
     runner = AgentRunner(EchoAgent())
     await _drain(runner, "hello")
@@ -670,7 +639,6 @@ class _RepeatedToolIdBridge(_FakeBridge):
         yield AgentBridgeEvent(kind="text_delta", text="stale")
 
 
-@pytest.mark.asyncio
 async def test_agent_runner_wrapping_a_bridge_delegates_invoke():
     inner = _FakeBridge()
     runner = AgentRunner(inner)
@@ -680,7 +648,6 @@ async def test_agent_runner_wrapping_a_bridge_delegates_invoke():
     assert [e.kind for e in events] == ["text_delta", "done"]
 
 
-@pytest.mark.asyncio
 async def test_agent_runner_mirrors_replaced_text_into_shadow_history():
     runner = AgentRunner(_ReplacingBridge())
 
@@ -690,7 +657,6 @@ async def test_agent_runner_mirrors_replaced_text_into_shadow_history():
     assert runner.history[-1] == {"role": "assistant", "content": "correct"}
 
 
-@pytest.mark.asyncio
 async def test_wrapped_bridge_skips_already_cancelled_turn():
     inner = _CancelAwareBridge()
     runner = AgentRunner(inner)
@@ -704,7 +670,6 @@ async def test_wrapped_bridge_skips_already_cancelled_turn():
     assert runner.history == []
 
 
-@pytest.mark.asyncio
 async def test_wrapped_bridge_drops_output_after_cancellation():
     inner = _CancellationIgnoringBridge()
     runner = AgentRunner(inner)
@@ -719,7 +684,6 @@ async def test_wrapped_bridge_drops_output_after_cancellation():
     assert runner.history == []
 
 
-@pytest.mark.asyncio
 async def test_wrapped_bridge_drains_inflight_tool_result_after_cancellation():
     inner = _CancellationIgnoringToolBridge()
     runner = AgentRunner(inner)
@@ -739,7 +703,6 @@ async def test_wrapped_bridge_drains_inflight_tool_result_after_cancellation():
     assert runner.history == []
 
 
-@pytest.mark.asyncio
 async def test_wrapped_bridge_preserves_pending_tool_multiplicity_after_cancellation():
     inner = _RepeatedToolIdBridge()
     runner = AgentRunner(inner)
@@ -785,7 +748,6 @@ def test_agent_runner_is_warmupable():
     assert warmupable(runner) is not None
 
 
-@pytest.mark.asyncio
 async def test_agent_runner_warmup_delegates_to_inner_warmup():
     class _WarmupBridge(_FakeBridge):
         def __init__(self):
@@ -801,7 +763,6 @@ async def test_agent_runner_warmup_delegates_to_inner_warmup():
     assert inner.warmed is True
 
 
-@pytest.mark.asyncio
 async def test_agent_runner_warmup_noops_without_inner_warmup():
     """An agent with no ``warmup`` hook makes the runner's warmup a clean no-op."""
 
@@ -814,7 +775,6 @@ async def test_agent_runner_warmup_noops_without_inner_warmup():
     await runner.warmup()
 
 
-@pytest.mark.asyncio
 async def test_agent_runner_rollback_warmup_delegates_to_inner_bridge() -> None:
     class _RollbackBridge(_FakeBridge):
         def __init__(self) -> None:
@@ -860,7 +820,6 @@ class _PostDoneHangingBridge:
         pass
 
 
-@pytest.mark.asyncio
 async def test_bridge_delegation_stops_after_done_without_timeout():
     inner = _PostDoneHangingBridge()
     runner = AgentRunner(inner, AgentRunnerConfig(timeout=None))
@@ -883,7 +842,6 @@ class _PrematureEOFBridge(_PostDoneHangingBridge):
             self.closed = True
 
 
-@pytest.mark.asyncio
 async def test_bridge_delegation_rejects_eof_before_terminal_done():
     inner = _PrematureEOFBridge()
     runner = AgentRunner(inner, AgentRunnerConfig(timeout=None))
@@ -895,7 +853,6 @@ async def test_bridge_delegation_rejects_eof_before_terminal_done():
     assert runner.history == []
 
 
-@pytest.mark.asyncio
 async def test_bridge_delegation_closes_inner_stream_on_early_consumer_close():
     inner = _PostDoneHangingBridge()
     runner = AgentRunner(inner, AgentRunnerConfig(timeout=None))
@@ -930,7 +887,6 @@ class _HangingBridge:
         pass
 
 
-@pytest.mark.asyncio
 async def test_bridge_delegation_honors_configured_timeout():
     runner = AgentRunner(_HangingBridge(), AgentRunnerConfig(timeout=0.05))
     with pytest.raises(AgentTimeoutError) as exc:
@@ -939,7 +895,6 @@ async def test_bridge_delegation_honors_configured_timeout():
     assert runner.history == []
 
 
-@pytest.mark.asyncio
 async def test_configured_timeout_keeps_bridge_iteration_in_caller_task():
     caller_task = asyncio.current_task()
 
@@ -989,7 +944,6 @@ class _SucceedThenHangBridge:
         pass
 
 
-@pytest.mark.asyncio
 async def test_bridge_timeout_leaves_no_dangling_user_entry():
     # Regression: a timed-out bridge turn must not record a user message into
     # the runner's advisory shadow history, since the inner bridge owns the
@@ -1034,7 +988,6 @@ class _ContextCapturingBridge:
         pass
 
 
-@pytest.mark.asyncio
 async def test_bridge_delegation_forwards_runner_history_as_context():
     inner = _ContextCapturingBridge()
     runner = AgentRunner(inner)
@@ -1049,7 +1002,6 @@ async def test_bridge_delegation_forwards_runner_history_as_context():
     ]
 
 
-@pytest.mark.asyncio
 async def test_bridge_cannot_mutate_runner_history_through_forwarded_context() -> None:
     class MutatingContextBridge(_ContextCapturingBridge):
         async def invoke(self, turn_input, recorder, cancel_token=None):
@@ -1067,7 +1019,6 @@ async def test_bridge_cannot_mutate_runner_history_through_forwarded_context() -
     assert runner.history[0] == {"role": "user", "content": "first"}
 
 
-@pytest.mark.asyncio
 async def test_bridge_nonstring_event_text_does_not_commit_shadow_history() -> None:
     class InvalidTextBridge(_FakeBridge):
         async def invoke(self, turn_input, recorder, cancel_token=None):
@@ -1081,7 +1032,6 @@ async def test_bridge_nonstring_event_text_does_not_commit_shadow_history() -> N
     assert runner.history == []
 
 
-@pytest.mark.asyncio
 async def test_bridge_done_with_none_text_falls_back_to_accumulated_stream() -> None:
     """``done.text = None`` after streamed deltas must not abort the turn."""
 
@@ -1107,7 +1057,6 @@ async def test_bridge_done_with_none_text_falls_back_to_accumulated_stream() -> 
     ]
 
 
-@pytest.mark.asyncio
 async def test_bridge_done_without_any_streamed_text_commits_user_turn_only() -> None:
     """A ``done`` event carrying no text at all still ends the turn cleanly."""
 
@@ -1124,7 +1073,6 @@ async def test_bridge_done_without_any_streamed_text_commits_user_turn_only() ->
     assert runner.history == [{"role": "user", "content": "hello"}]
 
 
-@pytest.mark.asyncio
 async def test_bridge_tool_event_with_none_text_passes_through() -> None:
     """Duck-typed tool events legitimately carry ``text=None``."""
 
@@ -1146,7 +1094,6 @@ async def test_bridge_tool_event_with_none_text_passes_through() -> None:
     assert events[-1].text == "answer"
 
 
-@pytest.mark.asyncio
 async def test_bridge_owned_history_capability_suppresses_runner_shadow_context():
     class HistoryOwningBridge(_ContextCapturingBridge):
         MANAGES_CONVERSATION_HISTORY = True

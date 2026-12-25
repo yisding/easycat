@@ -407,7 +407,6 @@ class TestAtomicityOnCommitWriteFailure:
 class TestMCPShallowModeWarning:
     """AC2B.9 — shallow workflow with mcp_servers emits warning record."""
 
-    @pytest.mark.asyncio
     async def test_shallow_mcp_warning_emitted_once(self):
         """Warning is emitted exactly once per session, not per turn."""
         bridge = _generic_shallow_bridge()
@@ -429,7 +428,6 @@ class TestMCPShallowModeWarning:
         ]
         assert len(warnings) == 1
 
-    @pytest.mark.asyncio
     async def test_no_mcp_warning_without_servers(self):
         """No warning when mcp_servers is empty."""
         bridge = _generic_shallow_bridge()
@@ -452,7 +450,6 @@ class TestMCPShallowModeWarning:
 class TestMCPDeepModePassthrough:
     """AC2B.9 — deep-mode workflow reads mcp_servers from RecorderContext."""
 
-    @pytest.mark.asyncio
     async def test_deep_workflow_sees_mcp_servers(self):
         mcp = ("stdio://test-server", "https://remote.example.com/mcp")
 

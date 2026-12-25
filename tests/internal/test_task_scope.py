@@ -42,7 +42,6 @@ def test_background_scope_closes_coroutine_for_empty_name() -> None:
     assert coro.cr_frame is None
 
 
-@pytest.mark.asyncio
 async def test_background_scope_closes_coroutine_for_duplicate_name() -> None:
     scope = BackgroundTaskScope()
     release = asyncio.Event()
@@ -60,7 +59,6 @@ async def test_background_scope_closes_coroutine_for_duplicate_name() -> None:
     await active
 
 
-@pytest.mark.asyncio
 async def test_background_scope_prunes_completed_task() -> None:
     scope = BackgroundTaskScope()
 
@@ -73,7 +71,6 @@ async def test_background_scope_prunes_completed_task() -> None:
     assert scope.empty
 
 
-@pytest.mark.asyncio
 async def test_background_scope_can_delegate_error_logging(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
@@ -91,7 +88,6 @@ async def test_background_scope_can_delegate_error_logging(
     assert "Background task 'delegated' failed" not in caplog.text
 
 
-@pytest.mark.asyncio
 async def test_background_scope_replaces_named_task() -> None:
     scope = BackgroundTaskScope()
     first_started = asyncio.Event()
@@ -123,7 +119,6 @@ async def test_background_scope_replaces_named_task() -> None:
     assert scope.empty
 
 
-@pytest.mark.asyncio
 async def test_background_scope_cancel_detaches_name_immediately() -> None:
     scope = BackgroundTaskScope()
     started = asyncio.Event()
@@ -148,7 +143,6 @@ async def test_background_scope_cancel_detaches_name_immediately() -> None:
     assert cleaned_up.is_set()
 
 
-@pytest.mark.asyncio
 async def test_background_scope_cancel_detaches_current_task_without_cancelling_it() -> None:
     scope = BackgroundTaskScope()
     completed = asyncio.Event()
@@ -168,7 +162,6 @@ async def test_background_scope_cancel_detaches_current_task_without_cancelling_
     assert scope.empty
 
 
-@pytest.mark.asyncio
 async def test_background_scope_observes_task_exception(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
@@ -253,7 +246,6 @@ def test_runtime_scope_child_requires_attached_root_and_unique_name() -> None:
         root.create_child("worker")
 
 
-@pytest.mark.asyncio
 async def test_prune_empty_child_forgets_settled_owner_metadata() -> None:
     root = _attached_root("session", survivor_capacity=1)
     child = root.create_child("provider-attempt")
@@ -276,7 +268,6 @@ async def test_prune_empty_child_forgets_settled_owner_metadata() -> None:
     assert owner_id not in registry._owner_states
 
 
-@pytest.mark.asyncio
 async def test_prune_empty_child_preserves_retained_terminal_evidence() -> None:
     root = _attached_root("session")
     child = root.create_child("provider-attempt")
@@ -288,7 +279,6 @@ async def test_prune_empty_child_preserves_retained_terminal_evidence() -> None:
     assert child.terminal_results("close")
 
 
-@pytest.mark.asyncio
 async def test_runtime_scope_owned_child_charges_and_releases_both_quotas() -> None:
     supervisor = RuntimeSupervisor(capacity=2)
     root = _attached_root("session", supervisor=supervisor, survivor_capacity=2)
@@ -312,7 +302,6 @@ async def test_runtime_scope_owned_child_charges_and_releases_both_quotas() -> N
     assert supervisor.active_count == 0
 
 
-@pytest.mark.asyncio
 async def test_runtime_scope_children_share_root_capacity() -> None:
     supervisor = RuntimeSupervisor(capacity=2)
     root = _attached_root("session", supervisor=supervisor, survivor_capacity=1)
@@ -330,7 +319,6 @@ async def test_runtime_scope_children_share_root_capacity() -> None:
     await root.drain()
 
 
-@pytest.mark.asyncio
 async def test_runtime_scope_roots_share_runtime_capacity() -> None:
     supervisor = RuntimeSupervisor(capacity=1)
     first_root = _attached_root("first-root", supervisor=supervisor, survivor_capacity=1)
@@ -349,7 +337,6 @@ async def test_runtime_scope_roots_share_runtime_capacity() -> None:
     await first_root.drain()
 
 
-@pytest.mark.asyncio
 async def test_runtime_scope_adopts_task_when_caller_is_cancelled_during_start() -> None:
     supervisor = RuntimeSupervisor(capacity=1)
     root = _attached_root("session", supervisor=supervisor, survivor_capacity=1)
@@ -405,7 +392,6 @@ def test_runtime_member_policy_validates_deadline_contract() -> None:
         )
 
 
-@pytest.mark.asyncio
 async def test_hard_deadline_requires_an_owned_task() -> None:
     root = _attached_root("session")
     hard_policy = _task_policy(force_hard_deadline=0.1)
@@ -416,7 +402,6 @@ async def test_hard_deadline_requires_an_owned_task() -> None:
     assert raw_hard_deadline.cr_frame is None
 
 
-@pytest.mark.asyncio
 async def test_signal_cohort_selects_its_members_and_lets_them_finish() -> None:
     root = _attached_root("session")
     release = asyncio.Event()
@@ -436,7 +421,6 @@ async def test_signal_cohort_selects_its_members_and_lets_them_finish() -> None:
     await root.drain()
 
 
-@pytest.mark.asyncio
 async def test_runtime_task_policy_selects_independent_mode_cohorts() -> None:
     root = _attached_root("session")
     release = asyncio.Event()
@@ -450,7 +434,6 @@ async def test_runtime_task_policy_selects_independent_mode_cohorts() -> None:
     await root.drain()
 
 
-@pytest.mark.asyncio
 async def test_graceful_finish_member_completes_without_cancellation() -> None:
     root = _attached_root("session")
     release = asyncio.Event()
@@ -468,7 +451,6 @@ async def test_graceful_finish_member_completes_without_cancellation() -> None:
     assert root.state is RuntimeScopeState.CLOSED
 
 
-@pytest.mark.asyncio
 async def test_force_close_cancels_the_whole_cohort_before_awaiting_any_member() -> None:
     root = _attached_root("session")
     cleanup_observations: list[tuple[str, bool]] = []
@@ -493,7 +475,6 @@ async def test_force_close_cancels_the_whole_cohort_before_awaiting_any_member()
     assert sorted(cleanup_observations) == [("pipeline", True), ("tts", True)]
 
 
-@pytest.mark.asyncio
 async def test_close_respects_explicit_phase_order_without_total_ordering_siblings() -> None:
     root = _attached_root("session")
     events: list[str] = []
@@ -520,7 +501,6 @@ async def test_close_respects_explicit_phase_order_without_total_ordering_siblin
     assert max(pipeline_cancels) < events.index("tts:drained")
 
 
-@pytest.mark.asyncio
 async def test_finish_policy_propagates_failure_after_draining_siblings() -> None:
     root = _attached_root("session")
     sibling_drained = asyncio.Event()
@@ -544,7 +524,6 @@ async def test_finish_policy_propagates_failure_after_draining_siblings() -> Non
     assert root.empty
 
 
-@pytest.mark.asyncio
 async def test_cancel_policy_swallows_cancellation_cleanup_failure() -> None:
     root = _attached_root("session")
     policy = _task_policy(force_action=RuntimeTaskAction.CANCEL)
@@ -564,7 +543,6 @@ async def test_cancel_policy_swallows_cancellation_cleanup_failure() -> None:
     assert root.empty
 
 
-@pytest.mark.asyncio
 async def test_grace_deadline_escalates_finish_member_to_task_cancellation() -> None:
     root = _attached_root("session")
     cancelled = asyncio.Event()
@@ -587,7 +565,6 @@ async def test_grace_deadline_escalates_finish_member_to_task_cancellation() -> 
     assert cancelled.is_set()
 
 
-@pytest.mark.asyncio
 async def test_hard_deadline_parks_owned_survivor_and_completion_closes_scope() -> None:
     supervisor = RuntimeSupervisor(capacity=1)
     root = _attached_root("session", supervisor=supervisor, survivor_capacity=1)
@@ -621,7 +598,6 @@ async def test_hard_deadline_parks_owned_survivor_and_completion_closes_scope() 
     assert supervisor.active_count == 0
 
 
-@pytest.mark.asyncio
 async def test_force_close_supersedes_unbounded_graceful_close() -> None:
     root = _attached_root("session")
     started = asyncio.Event()
@@ -648,7 +624,6 @@ async def test_force_close_supersedes_unbounded_graceful_close() -> None:
     assert task.cancelled()
 
 
-@pytest.mark.asyncio
 async def test_concurrent_owned_close_callers_are_both_detached_from_force_cohort() -> None:
     root = _attached_root("session")
     begin = asyncio.Event()
@@ -672,7 +647,6 @@ async def test_concurrent_owned_close_callers_are_both_detached_from_force_cohor
     assert root.empty
 
 
-@pytest.mark.asyncio
 async def test_close_rejects_phase_list_that_omits_selected_member() -> None:
     root = _attached_root("session")
     root.create_task("work", asyncio.Event().wait(), policy=_task_policy())
@@ -684,7 +658,6 @@ async def test_close_rejects_phase_list_that_omits_selected_member() -> None:
     assert await root.close(force=True, phases=("work",)) is RuntimeScopeState.CLOSED
 
 
-@pytest.mark.asyncio
 async def test_close_propagates_cancelled_finish_member_after_marking_terminal() -> None:
     root = _attached_root("session")
     task = root.create_task("work", asyncio.Event().wait(), policy=_task_policy())
@@ -697,7 +670,6 @@ async def test_close_propagates_cancelled_finish_member_after_marking_terminal()
     assert root.state is RuntimeScopeState.CLOSED
 
 
-@pytest.mark.asyncio
 async def test_close_settles_remaining_cohorts_before_propagating_failure() -> None:
     root = _attached_root("session")
     later_finished = asyncio.Event()
@@ -723,7 +695,6 @@ async def test_close_settles_remaining_cohorts_before_propagating_failure() -> N
     assert root.empty
 
 
-@pytest.mark.asyncio
 async def test_closed_scope_rejects_all_admission_paths_without_running_factories() -> None:
     class RecordingSink:
         def __init__(self) -> None:
@@ -777,7 +748,6 @@ async def test_closed_scope_rejects_all_admission_paths_without_running_factorie
     ]
 
 
-@pytest.mark.asyncio
 async def test_cohort_signal_reports_selected_task_actions() -> None:
     root = _attached_root("session")
     blocker = asyncio.Event()
@@ -801,7 +771,6 @@ async def test_cohort_signal_reports_selected_task_actions() -> None:
     await root.drain_cohort(finish)
 
 
-@pytest.mark.asyncio
 async def test_cohort_signal_does_not_drain_task_after_ownership_transfer() -> None:
     root = _attached_root("session")
     detached = RuntimeScope(name="detached")
@@ -823,7 +792,6 @@ async def test_cohort_signal_does_not_drain_task_after_ownership_transfer() -> N
     await detached.drain("delivery")
 
 
-@pytest.mark.asyncio
 async def test_runtime_scope_finalizer_registration_rejects_duplicates_and_cohort_collisions() -> (
     None
 ):
@@ -852,7 +820,6 @@ async def test_runtime_scope_finalizer_registration_rejects_duplicates_and_cohor
     await other.cancel_and_drain()
 
 
-@pytest.mark.asyncio
 async def test_run_finalizer_shares_attempt_without_closing_task_admission() -> None:
     root = _attached_root("session")
     child = root.create_child("provider")
@@ -891,7 +858,6 @@ async def test_run_finalizer_shares_attempt_without_closing_task_admission() -> 
     assert calls == 1
 
 
-@pytest.mark.asyncio
 async def test_run_finalizer_retains_failure_and_retries_factory() -> None:
     root = _attached_root("session")
     attempts = 0
@@ -921,7 +887,6 @@ async def test_run_finalizer_retains_failure_and_retries_factory() -> None:
     assert attempts == 2
 
 
-@pytest.mark.asyncio
 async def test_run_finalizer_rejects_new_attempt_after_close_starts() -> None:
     root = _attached_root("session")
     release = asyncio.Event()
@@ -944,7 +909,6 @@ async def test_run_finalizer_rejects_new_attempt_after_close_starts() -> None:
     assert calls == 1
 
 
-@pytest.mark.asyncio
 async def test_close_runs_finalizers_at_explicit_positions_between_cohorts() -> None:
     root = _attached_root("session")
     events: list[str] = []
@@ -985,7 +949,6 @@ async def test_close_runs_finalizers_at_explicit_positions_between_cohorts() -> 
     assert result.unwrap() == "done"
 
 
-@pytest.mark.asyncio
 async def test_failed_finalizer_retains_error_and_retries_without_rerunning_successes() -> None:
     root = _attached_root("session")
     attempts = 0
@@ -1023,7 +986,6 @@ async def test_failed_finalizer_retains_error_and_retries_without_rerunning_succ
     assert results[1].unwrap() == "recovered"
 
 
-@pytest.mark.asyncio
 async def test_force_supersession_reuses_in_flight_finalizer_task() -> None:
     root = _attached_root("session")
     started = asyncio.Event()
@@ -1057,7 +1019,6 @@ async def test_force_supersession_reuses_in_flight_finalizer_task() -> None:
     assert len(root.terminal_results("disconnect")) == 1
 
 
-@pytest.mark.asyncio
 async def test_superseded_finalizer_retains_error_when_replacement_fails_before_join() -> None:
     root = _attached_root("session")
     started = asyncio.Event()
@@ -1101,7 +1062,6 @@ async def test_superseded_finalizer_retains_error_when_replacement_fails_before_
     assert root.terminal_results("disconnect") == results
 
 
-@pytest.mark.asyncio
 async def test_cancelled_finalizer_is_retained_and_propagated_as_cancellation() -> None:
     root = _attached_root("session")
 
@@ -1119,7 +1079,6 @@ async def test_cancelled_finalizer_is_retained_and_propagated_as_cancellation() 
         result.unwrap()
 
 
-@pytest.mark.asyncio
 async def test_finalizer_admission_closes_with_scope() -> None:
     root = _attached_root("session")
     await root.close(force=True)
@@ -1211,7 +1170,6 @@ def test_journaled_runtime_scope_does_not_record_or_leak_when_task_creation_fail
     assert sink.records == []
 
 
-@pytest.mark.asyncio
 async def test_journaled_runtime_scope_cancels_task_when_journaling_setup_fails() -> None:
     class FailingSink:
         def current_turn_id(self, turn_id: str | None = None) -> str | None:
@@ -1242,7 +1200,6 @@ async def test_journaled_runtime_scope_cancels_task_when_journaling_setup_fails(
     assert scope.empty
 
 
-@pytest.mark.asyncio
 async def test_runtime_scope_rejects_empty_name_before_scheduling_coroutine() -> None:
     scope = RuntimeScope()
     started = asyncio.Event()
@@ -1260,7 +1217,6 @@ async def test_runtime_scope_rejects_empty_name_before_scheduling_coroutine() ->
     assert scope.empty
 
 
-@pytest.mark.asyncio
 async def test_journaled_runtime_task_rejects_empty_name_before_recording_or_scheduling() -> None:
     class RecordingSink:
         def __init__(self) -> None:
@@ -1296,7 +1252,6 @@ async def test_journaled_runtime_task_rejects_empty_name_before_recording_or_sch
     assert scope.empty
 
 
-@pytest.mark.asyncio
 async def test_runtime_scope_drains_completed_task() -> None:
     scope = RuntimeScope()
 
@@ -1313,7 +1268,6 @@ async def test_runtime_scope_drains_completed_task() -> None:
     assert scope.empty
 
 
-@pytest.mark.asyncio
 async def test_runtime_scope_cancel_and_drain_cancels_task() -> None:
     scope = RuntimeScope()
     started = asyncio.Event()
@@ -1337,7 +1291,6 @@ async def test_runtime_scope_cancel_and_drain_cancels_task() -> None:
     assert scope.empty
 
 
-@pytest.mark.asyncio
 async def test_runtime_scope_cancel_and_drain_ignores_preexisting_cancellation_count() -> None:
     scope = RuntimeScope()
     started = asyncio.Event()
@@ -1372,7 +1325,6 @@ async def test_runtime_scope_cancel_and_drain_ignores_preexisting_cancellation_c
     assert scope.empty
 
 
-@pytest.mark.asyncio
 async def test_runtime_scope_cancel_and_drain_preserves_cancellation_pending_at_entry() -> None:
     scope = RuntimeScope()
     started = asyncio.Event()
@@ -1399,7 +1351,6 @@ async def test_runtime_scope_cancel_and_drain_preserves_cancellation_pending_at_
     assert scope.empty
 
 
-@pytest.mark.asyncio
 async def test_runtime_scope_cancel_and_drain_propagates_new_cancellation_count() -> None:
     scope = RuntimeScope()
     started = asyncio.Event()
@@ -1444,7 +1395,6 @@ async def test_runtime_scope_cancel_and_drain_propagates_new_cancellation_count(
     assert scope.empty
 
 
-@pytest.mark.asyncio
 async def test_runtime_scope_cancel_and_drain_detaches_caller_and_cancels_siblings() -> None:
     scope = RuntimeScope()
     sibling_started = asyncio.Event()
@@ -1480,7 +1430,6 @@ async def test_runtime_scope_cancel_and_drain_detaches_caller_and_cancels_siblin
     assert scope.empty
 
 
-@pytest.mark.asyncio
 async def test_runtime_scope_discard_detaches_without_cancelling_task() -> None:
     scope = RuntimeScope()
     started = asyncio.Event()
@@ -1507,7 +1456,6 @@ async def test_runtime_scope_discard_detaches_without_cancelling_task() -> None:
     assert completed.is_set()
 
 
-@pytest.mark.asyncio
 async def test_runtime_scope_discard_allows_current_task_to_detach_itself() -> None:
     scope = RuntimeScope()
 
@@ -1524,7 +1472,6 @@ async def test_runtime_scope_discard_allows_current_task_to_detach_itself() -> N
     await self_detach()
 
 
-@pytest.mark.asyncio
 async def test_runtime_scope_drain_propagates_task_exceptions() -> None:
     scope = RuntimeScope()
 
@@ -1540,7 +1487,6 @@ async def test_runtime_scope_drain_propagates_task_exceptions() -> None:
     assert scope.empty
 
 
-@pytest.mark.asyncio
 async def test_runtime_scope_drain_observes_completed_task_exceptions() -> None:
     scope = RuntimeScope()
 
@@ -1557,7 +1503,6 @@ async def test_runtime_scope_drain_observes_completed_task_exceptions() -> None:
     assert scope.empty
 
 
-@pytest.mark.asyncio
 async def test_runtime_scope_drain_can_suppress_member_errors_without_cancelling_work() -> None:
     scope = RuntimeScope()
     sibling_finished = False
@@ -1579,7 +1524,6 @@ async def test_runtime_scope_drain_can_suppress_member_errors_without_cancelling
     assert scope.empty
 
 
-@pytest.mark.asyncio
 async def test_suppressing_member_errors_still_propagates_drain_caller_cancellation() -> None:
     scope = RuntimeScope()
     started = asyncio.Event()
@@ -1603,7 +1547,6 @@ async def test_suppressing_member_errors_still_propagates_drain_caller_cancellat
     await scope.drain("emit", suppress_errors=True)
 
 
-@pytest.mark.asyncio
 async def test_runtime_scope_cancel_and_drain_preserves_caller_cancellation() -> None:
     scope = RuntimeScope()
     started = asyncio.Event()
@@ -1634,7 +1577,6 @@ async def test_runtime_scope_cancel_and_drain_preserves_caller_cancellation() ->
     assert scope.empty
 
 
-@pytest.mark.asyncio
 async def test_runtime_scope_drain_preserves_caller_cancellation_without_cancelling_task() -> None:
     scope = RuntimeScope()
     started = asyncio.Event()

@@ -71,7 +71,6 @@ class _QuietStreamingAgent(_TestBridgeBase):
         yield AgentBridgeEvent(kind="done", text="")
 
 
-@pytest.mark.asyncio
 async def test_run_streaming_agent_happy_path_emits_final_and_synthesizes() -> None:
     tts = FakeTTS()
     session = Session(_config(tts=tts))
@@ -89,7 +88,6 @@ async def test_run_streaming_agent_happy_path_emits_final_and_synthesizes() -> N
     assert tts.synthesized_texts == ["Reply."]
 
 
-@pytest.mark.asyncio
 async def test_done_only_agent_releases_first_tts_payload_gate() -> None:
     class DoneOnlyAgent(_TestBridgeBase):
         async def invoke(
@@ -110,7 +108,6 @@ async def test_done_only_agent_releases_first_tts_payload_gate() -> None:
     assert tts.synthesized_texts == ["Done only."]
 
 
-@pytest.mark.asyncio
 async def test_run_streaming_agent_ignores_independently_cancelled_tts_task(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -125,7 +122,6 @@ async def test_run_streaming_agent_ignores_independently_cancelled_tts_task(
     await session._spoken_reply.run("hello", token=None)
 
 
-@pytest.mark.asyncio
 async def test_stale_tts_settlement_preserves_successor_turn() -> None:
     session = Session(_config())
     old_turn = TurnContext("turn-before-barge-in", CancelToken())
@@ -154,7 +150,6 @@ async def test_stale_tts_settlement_preserves_successor_turn() -> None:
     assert session._turn_manager.state == TurnManagerState.USER_SPEAKING
 
 
-@pytest.mark.asyncio
 async def test_stale_tts_settlement_rejects_same_object_republication() -> None:
     session = Session(_config())
     turn = TurnContext("turn-reissued", CancelToken())
@@ -179,7 +174,6 @@ async def test_stale_tts_settlement_rejects_same_object_republication() -> None:
     assert session._turn_manager.state == TurnManagerState.USER_SPEAKING
 
 
-@pytest.mark.asyncio
 async def test_stale_tts_settlement_rejects_same_state_activity_republication() -> None:
     session = Session(_config())
     turn = TurnContext("turn-activity-reissued", CancelToken())
@@ -203,7 +197,6 @@ async def test_stale_tts_settlement_rejects_same_state_activity_republication() 
     assert session._turn_manager.state is TurnManagerState.BOT_SPEAKING
 
 
-@pytest.mark.asyncio
 async def test_tts_result_does_not_stamp_republished_turn(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -247,7 +240,6 @@ async def test_tts_result_does_not_stamp_republished_turn(
     assert turn.first_tts_audio_time is None
 
 
-@pytest.mark.asyncio
 async def test_run_streaming_agent_action_drain_triggers_stop() -> None:
     """A drained EndCallAction must call ``session.stop()`` once."""
     actions = SessionActions()
@@ -266,7 +258,6 @@ async def test_run_streaming_agent_action_drain_triggers_stop() -> None:
     assert not actions.no_interrupt
 
 
-@pytest.mark.asyncio
 async def test_run_streaming_agent_quiet_turn_still_drains_actions() -> None:
     """A queued action must still run when the agent speaks no text at all.
 
@@ -294,7 +285,6 @@ async def test_run_streaming_agent_quiet_turn_still_drains_actions() -> None:
     assert not actions.no_interrupt
 
 
-@pytest.mark.asyncio
 async def test_run_streaming_agent_quiet_turn_drains_transfer_call() -> None:
     """The quiet-turn drain is not ``end_call``-specific."""
     actions = SessionActions()
@@ -308,7 +298,6 @@ async def test_run_streaming_agent_quiet_turn_drains_transfer_call() -> None:
     assert not actions.no_interrupt
 
 
-@pytest.mark.asyncio
 async def test_run_streaming_agent_cancelled_quiet_turn_fences_actions() -> None:
     """A *cancelled* quiet turn drops its actions instead of running them.
 
@@ -337,7 +326,6 @@ async def test_run_streaming_agent_cancelled_quiet_turn_fences_actions() -> None
     ]
 
 
-@pytest.mark.asyncio
 async def test_run_streaming_agent_suppressed_playback_still_drains_actions() -> None:
     """A spoken turn whose playback was suppressed still settles its actions.
 
@@ -381,7 +369,6 @@ async def test_run_streaming_agent_suppressed_playback_still_drains_actions() ->
     assert not actions.no_interrupt
 
 
-@pytest.mark.asyncio
 async def test_agent_failure_fallback_keeps_turn_owned_until_tts_settles() -> None:
     tts = FakeTTS()
     session = Session(
@@ -421,7 +408,6 @@ async def test_agent_failure_fallback_keeps_turn_owned_until_tts_settles() -> No
     assert session._turn_manager.state == TurnManagerState.IDLE
 
 
-@pytest.mark.asyncio
 async def test_agent_failure_fallback_respects_playback_suppression() -> None:
     tts = FakeTTS()
     session = Session(
@@ -451,7 +437,6 @@ class _Gate:
         return self.buffering
 
 
-@pytest.mark.asyncio
 async def test_agent_failure_fallback_respects_classification_gate() -> None:
     gate = _Gate()
     tts = FakeTTS()
@@ -507,7 +492,6 @@ class _GateFlushingTTS(FakeTTS):
         self._gate.buffering = False
 
 
-@pytest.mark.asyncio
 async def test_gated_opener_preserves_turn_when_gate_flushes_mid_synthesis() -> None:
     """Regression: a gated opener whose gate flushes mid-synthesis must
     keep ``session._turn`` alive for gated-replay mark accounting.
@@ -548,7 +532,6 @@ class _CancelMidStreamAgent(_TestBridgeBase):
             await asyncio.sleep(0.01)
 
 
-@pytest.mark.asyncio
 async def test_barge_in_cancels_streaming_agent() -> None:
     """A cancel-token cancel mid-stream tears down both agent and TTS tasks."""
     tts = FakeTTS()
@@ -608,7 +591,6 @@ class _FailingTTS(FakeTTS):
         yield TTSEvent(type=TTSEventType.AUDIO, audio=_chunk())  # pragma: no cover
 
 
-@pytest.mark.asyncio
 async def test_agent_failure_emits_error_event() -> None:
     session = Session(_config(agent=_RaisingAgent()))
     errors: list[Error] = []
@@ -620,7 +602,6 @@ async def test_agent_failure_emits_error_event() -> None:
     assert any(e.stage == ErrorStage.AGENT for e in errors)
 
 
-@pytest.mark.asyncio
 async def test_tts_streaming_failure_emits_error_event() -> None:
     session = Session(_config(tts=_FailingTTS()))
     errors: list[Error] = []
@@ -632,7 +613,6 @@ async def test_tts_streaming_failure_emits_error_event() -> None:
     assert any(e.stage == ErrorStage.TTS for e in errors)
 
 
-@pytest.mark.asyncio
 async def test_tts_lifecycle_failure_finishes_bot_speaking_turn() -> None:
     session = Session(_config())
 
@@ -647,7 +627,6 @@ async def test_tts_lifecycle_failure_finishes_bot_speaking_turn() -> None:
     assert session._turn_manager.state == TurnManagerState.IDLE
 
 
-@pytest.mark.asyncio
 async def test_agent_and_tts_streaming_failures_emit_pipeline_exception_group() -> None:
     session = Session(_config(agent=_FailingAfterDeltaAgent(), tts=_FailingTTS()))
     errors: list[Error] = []
@@ -672,7 +651,6 @@ async def test_agent_and_tts_streaming_failures_emit_pipeline_exception_group() 
     assert "stage=tts" in getattr(group.exceptions[1], "__notes__", [])
 
 
-@pytest.mark.asyncio
 async def test_tts_consumer_starts_before_agent_consumer() -> None:
     """The TTS consumer must observe ``BotStartedSpeaking`` before AgentFinal."""
     started: list[str] = []
@@ -689,7 +667,6 @@ async def test_tts_consumer_starts_before_agent_consumer() -> None:
     assert started.index("bot") < started.index("final")
 
 
-@pytest.mark.asyncio
 async def test_first_tts_provider_overlaps_agent_delta_handler() -> None:
     class StartSignalingTTS(FakeTTS):
         def __init__(self) -> None:
@@ -728,7 +705,6 @@ async def test_first_tts_provider_overlaps_agent_delta_handler() -> None:
     assert order[:2] == ["agent_delta", "bot_started"]
 
 
-@pytest.mark.asyncio
 async def test_first_tts_lifecycle_rechecks_identity_after_delta_handler() -> None:
     handler_started = asyncio.Event()
     release_handler = asyncio.Event()
@@ -754,7 +730,6 @@ async def test_first_tts_lifecycle_rechecks_identity_after_delta_handler() -> No
     assert session._turn_manager.state is TurnManagerState.IDLE
 
 
-@pytest.mark.asyncio
 async def test_voice_stream_suppresses_output_yielded_after_identity_republication() -> None:
     class DelayedDeltaAgent(_TestBridgeBase):
         def __init__(self) -> None:
@@ -792,7 +767,6 @@ async def test_voice_stream_suppresses_output_yielded_after_identity_republicati
     assert tts.synthesized_texts == []
 
 
-@pytest.mark.asyncio
 async def test_first_tts_provider_starts_before_terminal_agent_event() -> None:
     class StartSignalingTTS(FakeTTS):
         def __init__(self) -> None:
@@ -828,7 +802,6 @@ async def test_first_tts_provider_starts_before_terminal_agent_event() -> None:
     assert provider_started_before_done is True
 
 
-@pytest.mark.asyncio
 async def test_agent_delta_handler_failure_rejects_speculative_tts() -> None:
     class StartSignalingTTS(FakeTTS):
         def __init__(self) -> None:
@@ -864,7 +837,6 @@ async def test_agent_delta_handler_failure_rejects_speculative_tts() -> None:
     assert any(event.stage == ErrorStage.AGENT for event in errors)
 
 
-@pytest.mark.asyncio
 async def test_first_tts_lifecycle_wait_is_outside_agent_timeout(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -957,7 +929,6 @@ async def test_first_synthesis_is_cancelled_and_drained_with_consumer(
     assert provider_tasks[0].cancelled()
 
 
-@pytest.mark.asyncio
 async def test_run_streaming_agent_emits_bot_stopped_after_drain() -> None:
     """``bot_stopped_speaking`` must be emitted after drain when not stopping."""
     stopped: list[BotStoppedSpeaking] = []
@@ -1051,7 +1022,6 @@ async def test_agent_final_cancellation_drains_tts_consumer(
     assert tts_consumer_finalized.is_set()
 
 
-@pytest.mark.asyncio
 async def test_run_streaming_agent_records_total_latency_metric() -> None:
     journal = InMemoryRingBuffer(capacity=64)
     session = Session(
@@ -1076,7 +1046,6 @@ async def test_run_streaming_agent_records_total_latency_metric() -> None:
     assert not any(record.name == "latency_budget_exceeded" for record in journal.read())
 
 
-@pytest.mark.asyncio
 async def test_suppressed_playback_keeps_draining_a_streaming_producer() -> None:
     """``cancel_tts_playback`` lets the agent write on, and its text is still read.
 
@@ -1130,7 +1099,6 @@ async def test_suppressed_playback_keeps_draining_a_streaming_producer() -> None
     assert session._turn_manager.state == TurnManagerState.IDLE
 
 
-@pytest.mark.asyncio
 async def test_agent_timeout_delivers_the_stop_sentinel_on_a_full_queue() -> None:
     """An agent timeout ends the turn while the payload queue is full.
 
@@ -1261,7 +1229,6 @@ async def test_long_reply_after_a_tts_failure_still_ends_the_turn() -> None:
     assert session._turn_manager.state == TurnManagerState.IDLE
 
 
-@pytest.mark.asyncio
 async def test_agent_timeout_emits_error() -> None:
     """Hitting the agent timeout emits an Error event."""
 

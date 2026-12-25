@@ -17,7 +17,6 @@ from ._langgraph_bridge_support import (
     _node_end,
     _node_start,
     _ReducerChannel,
-    pytest,
 )
 
 
@@ -46,7 +45,6 @@ class TestLangGraphBridgeReducerGuard:
         graph.channels = {"messages": LastValue()}
         assert bridge._messages_key_uses_add_messages() is False
 
-    @pytest.mark.asyncio
     async def test_plain_list_channel_skips_destructive_purge(self):
         graph = _MockCompiledGraph([_node_start("p", "n1"), _node_end("p", "n1")])
         graph.channels = {"messages": LastValue()}
@@ -65,7 +63,6 @@ class TestLangGraphBridgeReducerGuard:
         # Context was still forwarded for the turn, just untracked.
         assert bridge._transient_context_ids == []
 
-    @pytest.mark.asyncio
     async def test_reducer_channel_still_purges(self):
         graph = _MockCompiledGraph([_node_start("p", "n1"), _node_end("p", "n1")])
         graph.channels = {"messages": _ReducerChannel()}
@@ -83,7 +80,6 @@ class TestLangGraphBridgeReducerGuard:
         assert values["messages"]
         assert all(_id_of(m) for m in values["messages"])
 
-    @pytest.mark.asyncio
     async def test_generic_reducer_channel_skips_destructive_purge(self):
         # ``Annotated[list, operator.add]`` only appends, so a
         # ``RemoveMessage`` marker would be appended as a fresh tail
