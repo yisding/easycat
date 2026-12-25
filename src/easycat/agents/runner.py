@@ -13,7 +13,6 @@ history list and yields a single ``text_delta`` + ``done`` pair from
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import logging
 import time
 from collections import Counter
@@ -119,10 +118,7 @@ async def close_stream_after_done(stream: AsyncIterator[Any]) -> None:
     except Exception:  # noqa: BLE001, S110 intentional boundary or best-effort cleanup
         pass
 
-    aclose = getattr(stream, "aclose", None)
-    if aclose is not None:
-        with contextlib.suppress(Exception):
-            await aclose()
+    await aclose_quietly(stream)
 
 
 @dataclass

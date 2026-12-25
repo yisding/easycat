@@ -58,7 +58,6 @@ __all__ = [
     "_RemoteStream",
     "_SecretContext",
     "_TextEvent",
-    "_TrackingSource",
     "asyncio",
     "contextlib",
     "gc",
@@ -368,7 +367,7 @@ class _AdvanceThenBlockStream:
 
     A barge-in during the block drops the undelivered event 1 even though
     ``last_sequence`` has already moved past it -- mirroring the
-    ``_aiter_with_cancellation`` race where the loop body never runs for an
+    ``until_cancelled`` race where the loop body never runs for an
     event whose sequence the stream already counted.
     """
 
@@ -428,37 +427,3 @@ class _RemoteHitlClient(_RemoteClient):
 
     async def get_handler(self, handler_id: str) -> _HandlerData:
         return _HandlerData(handler_id, result="Remote done", context={"saved": True})
-
-
-class _TrackingSource:
-    """Async iterator whose generator runs a ``finally`` only when closed.
-
-    Mirrors a local workflow ``stream_events()`` generator: it yields one
-    item, then blocks idle waiting for the next step (so it is never
-    naturally drained). ``closed`` flips True only if the generator's
-    cleanup actually runs -- i.e. only if the wrapper closed the iterator.
-    """
-
-    def __init__(self) -> None:
-        self.closed = False
-        self.exhausted = False
-        self.read_task_names: list[str] = []
-        self._never = asyncio.Event()
-
-    def __aiter__(self) -> AsyncIterator[Any]:
-        return self._iterate()
-
-    async def _iterate(self) -> AsyncIterator[Any]:
-        try:
-            task = asyncio.current_task()
-            assert task is not None
-            self.read_task_names.append(task.get_name())
-            yield "first"
-            task = asyncio.current_task()
-            assert task is not None
-            self.read_task_names.append(task.get_name())
-            await self._never.wait()
-            yield "second"
-            self.exhausted = True
-        finally:
-            self.closed = True

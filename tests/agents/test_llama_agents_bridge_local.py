@@ -295,7 +295,7 @@ class TestLocalLlamaAgentsBridge:
 
         On the normal Session path invoke() runs with a cancel_token and many
         awaits elapse between user turns, so the abandoned
-        _aiter_with_cancellation wrapper is garbage-collected and its
+        until_cancelled wrapper is garbage-collected and its
         finalizer aclose()s its source. Before the fix that closed the very
         stream saved as _pending_local_stream, so the resumed turn streamed
         nothing from the post-response cursor and the workflow's answer was

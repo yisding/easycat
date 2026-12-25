@@ -9,16 +9,16 @@ markdown handling, and event emission.
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import logging
 import re
 import time
 import unicodedata
 from collections.abc import AsyncIterator, Awaitable, Callable
-from contextlib import AbstractContextManager
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass
 from typing import Any
 
+from easycat._internal.concurrency import aclose_quietly
 from easycat.agents.text_stream import AgentTextStream, AgentTextUpdate
 from easycat.events import (
     AgentDelta,
@@ -243,7 +243,7 @@ async def emit_tool_event(
     tool-call bookkeeping around the emit.
     """
     if kind == "tool_started":
-        span = tool_span() if tool_span is not None else contextlib.nullcontext()
+        span = tool_span() if tool_span is not None else nullcontext()
         with span:
             await emit(
                 ToolCallStarted(
@@ -927,20 +927,6 @@ class _AgentStreamConsumer:
 
     # ── Teardown ───────────────────────────────────────────────────
 
-    @staticmethod
-    async def _close_stream(stream: AsyncIterator[Any] | None) -> None:
-        # Defensively close the agent stream so a generator abandoned mid-
-        # iteration (e.g. on barge-in/cancellation) is finalized promptly
-        # rather than waiting for GC. Bridges already close their own upstream
-        # connections via async with/finally on cancel; this is hygiene that
-        # tightens the race window where the bridge frame is left suspended.
-        if stream is None:
-            return
-        aclose = getattr(stream, "aclose", None)
-        if aclose is not None:
-            with contextlib.suppress(Exception):
-                await aclose()
-
     async def _finish(self, stream: AsyncIterator[Any] | None) -> None:
         """Close the stream, queue the last text and stop the TTS consumer.
 
@@ -949,7 +935,9 @@ class _AgentStreamConsumer:
         """
         succeeded = False
         try:
-            await self._close_stream(stream)
+            # Close it now: an agent stream that is left half read by a barge-in
+            # would otherwise hold its connection until it is garbage collected.
+            await aclose_quietly(stream)
             if self._stream_succeeded():
                 self._resolve_first_tts_payload_gate(await self._buffer.flush())
                 succeeded = True

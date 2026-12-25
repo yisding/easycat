@@ -14,10 +14,12 @@ from collections.abc import AsyncGenerator, AsyncIterator, Callable, Mapping
 from typing import Any, Literal
 from uuid import uuid4
 
+from easycat._internal.concurrency import aclose_quietly
 from easycat._internal.event_tasks import RuntimeTaskScope
 from easycat._internal.teardown_budgets import (
     LLAMA_POST_CANCEL_AWAIT_TIMEOUT_S as _POST_CANCEL_AWAIT_TIMEOUT,
 )
+from easycat.agents._cancellation import until_cancelled
 from easycat.agents._helpers import pass_note_to_hook, truncated_reply
 from easycat.agents._interruption import journal_interruption
 from easycat.agents._state_serialization import serialize_framework_state
@@ -40,8 +42,6 @@ _RESET_CLEANUP_TASK = "llama_reset_cleanup"
 _RESET_CLEANUP_COHORT = "llama-reset-cleanup"
 _CANCEL_CLEANUP_TASK = "llama_cancel_cleanup"
 _CANCEL_CLEANUP_COHORT = "llama-cancel-cleanup"
-_STREAM_RACE_TASK = "llama_stream_race"
-_STREAM_RACE_COHORT = "llama-stream-race"
 
 
 _TEXT_FIELDS = (
@@ -465,7 +465,7 @@ class LlamaAgentsBridge:
         streamed_text = False
         cancelled = False
         failed = False
-        # _aiter_with_cancellation aclose()s its source on every
+        # until_cancelled aclose()s its source on every
         # non-exhaustive exit (cancel/teardown leak prevention). A HITL
         # pause exits this generator via ``return`` while the source is only
         # suspended, so without this adapter the abandoned wrapper's
@@ -477,7 +477,7 @@ class LlamaAgentsBridge:
         guarded_events = _SuspendableSource(events) if events is not None else None
         try:
             if guarded_events is not None:
-                async for workflow_event in _aiter_with_cancellation(guarded_events, cancel_token):
+                async for workflow_event in until_cancelled(guarded_events, cancel_token):
                     if _is_input_required_event(workflow_event):
                         guarded_events.suspend()
                         self._pending_local_handler = handler
@@ -727,7 +727,7 @@ class LlamaAgentsBridge:
                 include_internal_events=self._include_internal_events,
                 after_sequence=after_sequence,
             )
-            async for envelope in _aiter_with_cancellation(event_stream, cancel_token):
+            async for envelope in until_cancelled(event_stream, cancel_token):
                 self._remote_event_sequence = getattr(
                     event_stream, "last_sequence", self._remote_event_sequence
                 )
@@ -763,7 +763,7 @@ class LlamaAgentsBridge:
 
             if cancel_token is not None and cancel_token.is_cancelled:
                 cancelled = True
-                # The cancellation race in _aiter_with_cancellation drops the
+                # The cancellation race in until_cancelled drops the
                 # envelope that arrived alongside the barge-in, so the loop
                 # body above never advanced _remote_event_sequence for it even
                 # though event_stream.last_sequence has already moved past it.
@@ -1019,19 +1019,11 @@ async def _await_cleanup(awaitable: Any) -> None:
     await awaitable
 
 
-async def _aclose_iterator(iterator: Any) -> None:
-    """Best-effort close of ``iterator`` if it exposes ``aclose()``."""
-    aclose = getattr(iterator, "aclose", None)
-    if callable(aclose):
-        with contextlib.suppress(Exception):
-            await aclose()
-
-
 class _SuspendableSource:
     """Lets a HITL pause keep its underlying event stream open.
 
     ``_invoke_local`` pauses on an ``InputRequiredEvent`` by ``return``-ing
-    out of its ``async for`` over ``_aiter_with_cancellation(...)``. That
+    out of its ``async for`` over ``until_cancelled(...)``. That
     abandons the cancellation wrapper, whose finalizer aclose()s its source
     on any non-exhaustive exit -- which would close the live stream the
     bridge saved as ``_pending_local_stream`` for the next turn to resume,
@@ -1060,130 +1052,7 @@ class _SuspendableSource:
     async def aclose(self) -> None:
         if self._suspended:
             return
-        await _aclose_iterator(self._iter)
-
-
-async def _wait_for_cancel(cancel_token: CancelToken) -> None:
-    await cancel_token.wait()
-
-
-async def _close_stream_race(
-    race_tasks: RuntimeTaskScope,
-    cancel_wait: asyncio.Task[None],
-    next_item: asyncio.Task[Any] | None,
-    iterator: AsyncIterator[Any],
-    *,
-    exhausted: bool,
-) -> None:
-    """Reap both race arms, release their scope, then close the source."""
-    try:
-        if next_item is not None:
-            if not next_item.done():
-                next_item.cancel()
-            with contextlib.suppress(asyncio.CancelledError, StopAsyncIteration, Exception):
-                await next_item
-            race_tasks.discard_task(next_item)
-        cancel_wait.cancel()
-        with contextlib.suppress(asyncio.CancelledError):
-            await cancel_wait
-        race_tasks.discard_task(cancel_wait)
-    finally:
-        try:
-            await race_tasks.release_standalone_if_empty()
-        finally:
-            if not exhausted:
-                await _aclose_iterator(iterator)
-
-
-async def _aiter_with_cancellation(
-    source: AsyncIterator[Any],
-    cancel_token: CancelToken | None,
-) -> AsyncIterator[Any]:
-    """Yield from ``source``, stopping promptly when ``cancel_token`` fires.
-
-    A plain ``async for`` only observes cancellation *between* items, so a
-    barge-in while the workflow is busy on a long step (and the event stream
-    is idle waiting for the next item) would not be seen until the next
-    event is emitted -- often the final ``StopEvent``, by which point the
-    work has already finished.  Racing each ``__anext__()`` against
-    ``cancel_token.wait()`` lets the caller react while the stream is still
-    blocked.  Cancellation takes priority: a just-arrived item is dropped if
-    the token is already set, mirroring a top-of-loop cancel check.
-
-    On any non-exhaustive exit -- a cooperative cancel, a hard task cancel,
-    or the consumer closing ``invoke()`` mid-stream (``GeneratorExit`` from
-    ``aclose()``, the text-session interruption path) -- any in-flight
-    ``__anext__()`` read is cancelled and awaited and the underlying
-    ``source`` iterator is closed, so a local workflow's ``stream_events()``
-    generator and any background resources it owns are not leaked even if the
-    consumer is hard-cancelled while a read is still pending.  Only a fully
-    drained source is left alone: it has already run its own cleanup.
-    """
-    iterator = source.__aiter__()
-    exhausted = False
-
-    if cancel_token is None:
-        try:
-            while True:
-                try:
-                    item = await iterator.__anext__()
-                except StopAsyncIteration:
-                    exhausted = True
-                    return
-                yield item
-        finally:
-            if not exhausted:
-                await _aclose_iterator(iterator)
-        return
-
-    race_tasks = RuntimeTaskScope(
-        owner_label="llama-agents-stream-race",
-        member_name=_STREAM_RACE_TASK,
-        cohort=_STREAM_RACE_COHORT,
-        logger=logger,
-        failure_message="LlamaAgents stream race task failed",
-        drop_if_closed=False,
-    )
-    cancel_wait = race_tasks.create_task(
-        _wait_for_cancel(cancel_token),
-        task_name="easycat-llama-stream-cancel",
-    )
-    assert cancel_wait is not None
-    next_item: asyncio.Task[Any] | None = None
-    try:
-        while not cancel_token.is_cancelled:
-            next_item = race_tasks.create_awaitable_task(
-                iterator.__anext__(),
-                task_name="easycat-llama-stream-next",
-            )
-            assert next_item is not None
-            await asyncio.wait(
-                (next_item, cancel_wait),
-                return_when=asyncio.FIRST_COMPLETED,
-            )
-            if cancel_token.is_cancelled:
-                return
-            try:
-                item = next_item.result()
-            except StopAsyncIteration:
-                exhausted = True
-                return
-            # Read consumed; clear so the finally does not re-handle it and a
-            # hard cancel during ``yield`` is not mistaken for a pending read.
-            race_tasks.discard_task(next_item)
-            next_item = None
-            yield item
-    finally:
-        # A hard task cancel can land on ``asyncio.wait()`` above while the
-        # read is still pending; closing the iterator is not enough while
-        # ``__anext__()`` runs, so cancel and await it first.
-        await _close_stream_race(
-            race_tasks,
-            cancel_wait,
-            next_item,
-            iterator,
-            exhausted=exhausted,
-        )
+        await aclose_quietly(self._iter)
 
 
 _REMOTE_FAILURE_STATUSES = frozenset(
