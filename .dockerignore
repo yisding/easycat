@@ -31,7 +31,6 @@ site/
 .codex
 .codex/
 .claude/
-.pipecat-bench/
 
 # Not needed inside the image
 tests/

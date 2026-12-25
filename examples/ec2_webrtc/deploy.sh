@@ -128,7 +128,6 @@ if [ -d "$REPO_ROOT/src/easycat" ]; then
         --exclude='./.git' \
         --exclude='./.hypothesis' \
         --exclude='./.mypy_cache' \
-        --exclude='./.pipecat-bench' \
         --exclude='./.pytest_cache' \
         --exclude='./.ruff_cache' \
         --exclude='./.uv-cache' \

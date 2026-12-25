@@ -83,8 +83,8 @@ It also excludes local TLS certificate and private-key files matching
 `**/*.pem` and `**/*.key`.
 It also excludes common local tool caches and coding-agent state such as
 `.hypothesis/`, `.mypy_cache/`, `.pytest_cache/`, `.ruff_cache/`,
-`.uv-cache/`, `.agents/`, `.codex`, `.codex/`, `.claude/`, and
-`.pipecat-bench/` so local generated state is not uploaded as part of
+`.uv-cache/`, `.agents/`, `.codex`, `.codex/`, and `.claude/`
+so local generated state is not uploaded as part of
 `docker compose ... up --build`.
 Generated reports and docs sites such as `.coverage`, `.coverage.*`,
 `coverage.xml`, `htmlcov/`, and `site/` are excluded for the same reason.

@@ -130,7 +130,6 @@ def test_ec2_webrtc_deploy_does_not_copy_local_secret_or_cache_dirs() -> None:
         "./.git",
         "./.hypothesis",
         "./.mypy_cache",
-        "./.pipecat-bench",
         "./.pytest_cache",
         "./.ruff_cache",
         "./.uv-cache",
