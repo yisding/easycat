@@ -135,7 +135,7 @@ def test_the_time_of_each_step(cli: CliRunner, tmp_path: Path) -> None:
     )
 
     [turn] = _show_json(cli, path)["turns"]
-    shown = " ".join(_show(cli, path).split())
+    rows = [" ".join(line.split()) for line in _show(cli, path).splitlines()]
 
     assert (turn["turn_id"], turn["wall_ms"], turn["interruption_count"]) == ("t1", 600, 0)
     assert turn["milestones"] == {
@@ -149,7 +149,7 @@ def test_the_time_of_each_step(cli: CliRunner, tmp_path: Path) -> None:
     spans = {span["stage"]: (span["offset_ms"], span["duration_ms"]) for span in turn["spans"]}
     assert spans["stt"] == (50, 50)
     assert "tts" in spans
-    assert "t1 600.0 100.0 80.0 120.0 200.0 500.0 - 0 stt 50.0@50.0" in shown
+    assert "t1 600.0 100.0 80.0 120.0 200.0 500.0 - 0" in rows
 
 
 def test_a_caller_who_interrupts(cli: CliRunner, tmp_path: Path) -> None:

@@ -139,24 +139,18 @@ def _conversation_table(conversation: list[dict[str, str]]) -> Table:
 
 
 def _turns_table(turns: list[dict[str, Any]]) -> Table:
-    """One row for each turn: its steps, and the spans of its stages as ``duration@offset``."""
+    """One row for each turn. The spans of its stages are in ``--json`` and the debugger."""
     table = plain_table(f"Per-turn latency (ms), explained at {docs_page('latency.md')}")
     table.add_column("turn", no_wrap=True, overflow="fold")
     steps = (*CRITICAL_PATH, BARGE_IN)
-    for column in ("wall", *(label for label, _ in steps), "interrupts"):
+    for column in ("whole turn", *(label for label, _ in steps), "interrupts"):
         table.add_column(column, justify="right", no_wrap=True)
-    table.add_column("spans (dur@off)", overflow="fold")
     for turn in turns:
-        spans = [
-            (span["stage"], milliseconds(span["duration_ms"]), milliseconds(span["offset_ms"]))
-            for span in turn["spans"]
-        ]
         table.add_row(
             escape(str(turn["turn_id"])),
             milliseconds(turn["wall_ms"]),
             *(milliseconds(turn["milestones"].get(key)) for _, key in steps),
             str(turn["interruption_count"]),
-            escape(", ".join(f"{stage} {duration}@{offset}" for stage, duration, offset in spans)),
         )
     return table
 

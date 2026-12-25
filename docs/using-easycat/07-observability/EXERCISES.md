@@ -50,8 +50,9 @@ is wrong. If the transcript is wrong, listen.
 ## 3. Find out what `light` leaves out
 
 In `record_call`, change `debug="full"` to `debug="light"` and record again. Run `easycat show` on
-`good.bundle`. Which of these survive: what was said, the main latency columns, the `spans`? Can you still
-listen to it in `easycat debug`? Which of the three complaints in the README could you no longer settle?
+`good.bundle`. Which of these survive: what was said, the latency columns, the `spans` of the stages in
+`easycat show PATH --json`? Can you still listen to it in `easycat debug`? Which of the three complaints in
+the README could you no longer settle?
 
 ## 4. Follow one word
 
