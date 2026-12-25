@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
+from easycat.agents._langchain_events import StreamState, translate_stream_event
 from tests.agents._recorder_support import make_recorder
 
 from ._langchain_bridge_support import (
     Any,
     InMemoryRingBuffer,
     _MockAIMessageChunk,
-    translate_stream_event,
 )
 
 
@@ -79,7 +79,7 @@ class TestStreamEventTranslator:
         stay associated with the originating ``tool_started`` instead of
         getting empty strings — and must not re-announce a second start
         when the back-filled name reappears."""
-        state: dict[str, Any] = {}
+        state = StreamState()
         first = {
             "event": "on_chat_model_stream",
             "name": "ChatOpenAI",
@@ -242,7 +242,7 @@ class TestStreamEventTranslator:
         the parent that forwards the composed result.  Only the root
         run's stream is the final answer; child streams would
         double-speak intermediate values (``"a"``, ``"ab"``, ``"ab"``)."""
-        state: dict[str, Any] = {}
+        state = StreamState()
         events = [
             {
                 "event": "on_chain_start",
@@ -359,7 +359,7 @@ class TestStreamEventTranslator:
             def __init__(self, text: str) -> None:
                 self.text = text
 
-        state: dict[str, Any] = {}
+        state = StreamState()
         stream_event = {
             "event": "on_llm_stream",
             "name": "OpenAI",
@@ -385,7 +385,7 @@ class TestStreamEventTranslator:
         the parent chain's stream chunks carrying the same message are
         suppressed by ``chains_with_chat_model_descendants``.  Without the
         ``on_chat_model_end`` fallback the assistant goes silent."""
-        state: dict[str, Any] = {}
+        state = StreamState()
         start_event = {
             "event": "on_chat_model_start",
             "name": "ChatOpenAI",
@@ -410,7 +410,7 @@ class TestStreamEventTranslator:
         plus a terminal ``on_chat_model_end`` carrying the full message.
         The end-of-model fallback must dedupe by ``run_id`` so the
         response isn't doubled on top of the already-streamed tokens."""
-        state: dict[str, Any] = {}
+        state = StreamState()
         stream_event = {
             "event": "on_chat_model_stream",
             "name": "ChatOpenAI",
@@ -450,7 +450,7 @@ class TestStreamEventTranslator:
             "run_id": "m1",
             "data": {"chunk": chunk},
         }
-        state: dict[str, Any] = {}
+        state = StreamState()
         chunk_out = list(translate_stream_event(chunk_event, state=state))
         # Both started events come from the chat_model chunk path; the
         # framework's on_tool_start events that follow must dedupe.

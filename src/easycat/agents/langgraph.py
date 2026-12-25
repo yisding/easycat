@@ -29,8 +29,7 @@ from easycat.agents._context import normalize_context_messages
 from easycat.agents._helpers import merge_runnable_configs, truncated_reply
 from easycat.agents._interruption import InterruptionJournal
 from easycat.agents._langchain_events import (
-    cancellation_drain_state,
-    route_tool_cancellation_events,
+    StreamState,
     stream_event_object,
     translate_stream_event,
 )
@@ -70,6 +69,7 @@ class _LangGraphTurnAccumulator:
     """What :meth:`LangGraphBridge._drive_stream` learned, for the code that runs after it."""
 
     accumulated: str = ""
+    state: StreamState = field(default_factory=StreamState)
     # Text from ``get_stream_writer`` does not count. A graph can speak its progress and
     # then answer with a final message, which nothing has spoken yet.
     model_text_streamed: bool = False
@@ -311,9 +311,6 @@ class LangGraphBridge:
         # Runs that ended while a parallel one was open above them. The recorder closes
         # units in the reverse order only, so they wait for it.
         ended_runs: set[str] = set()
-        # State of ``translate_stream_event``, to report each tool call and text once.
-        tool_state: dict[str, Any] = {}
-        cancelled = False
 
         async def commit_cancelled_turn() -> None:
             await self._commit_partial_assistant(acc.accumulated, recorder)
@@ -338,14 +335,7 @@ class LangGraphBridge:
 
             stream = self._graph.astream_events(input_payload, **stream_kwargs)
             async for event in stream:
-                requested = bool(cancel_token and cancel_token.is_cancelled)
-                cancelled, stop_now = cancellation_drain_state(
-                    requested=requested,
-                    active=cancelled,
-                    state=tool_state,
-                    recorder=recorder,
-                )
-                if stop_now:
+                if acc.state.should_stop(cancel_token, recorder):
                     await commit_cancelled_turn()
                     break
 
@@ -359,9 +349,7 @@ class LangGraphBridge:
                     open_cursors=open_cursors,
                     last_node_by_ns=last_node_by_ns,
                     ended_runs=ended_runs,
-                    tool_state=tool_state,
                     acc=acc,
-                    cancelled=cancelled,
                 )
                 for bridge_event in bridge_events:
                     yield bridge_event
@@ -397,25 +385,21 @@ class LangGraphBridge:
         open_cursors: dict[str, ExecutionCursor],
         last_node_by_ns: dict[tuple[str, ...], tuple[str, Any]],
         ended_runs: set[str],
-        tool_state: dict[str, Any],
         acc: _LangGraphTurnAccumulator,
-        cancelled: bool,
-    ) -> tuple[tuple[AgentBridgeEvent, ...], bool]:
+    ) -> tuple[list[AgentBridgeEvent], bool]:
         if graph_chunk := graph_stream_chunk(event):
-            if cancelled:
-                return (), False
+            if acc.state.cancelled:
+                return [], False
             mode_name, payload = graph_chunk
-            bridge_events = tuple(graph_chunk_events(mode_name, payload))
+            bridge_events = list(graph_chunk_events(mode_name, payload))
             for bridge_event in bridge_events:
                 if bridge_event.kind == "text_delta":
                     acc.accumulated += bridge_event.text
             return bridge_events, False
 
         track_open_units(event, recorder, agent_cursor, open_cursors, last_node_by_ns, ended_runs)
-        bridge_events, stop_after_event = route_tool_cancellation_events(
-            translate_stream_event(event, recorder, state=tool_state),
-            tool_state,
-            cancelled=cancelled,
+        bridge_events, stop_after_event = acc.state.pass_on(
+            translate_stream_event(event, recorder, acc.state)
         )
         for bridge_event in bridge_events:
             if bridge_event.kind == "text_delta":

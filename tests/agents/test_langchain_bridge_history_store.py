@@ -277,7 +277,6 @@ class TestLangChainBridgeResetBeforeFirstTurn:
 
         bridge = LangChainBridge(runnable, session_id="sess-A")
         # No turn has run yet → _resolved_* are still unset.
-        assert bridge._resolved_session_id is None
         bridge.reset()
         assert store.messages == []
 

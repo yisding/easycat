@@ -9,7 +9,6 @@ from typing import Any
 
 import pytest
 
-from easycat.agents._langchain_events import translate_stream_event
 from easycat.agents.base import (
     NULL_RECORDER,
     AgentTurnInput,
@@ -52,7 +51,6 @@ __all__ = [
     "_role_of_msg",
     "asyncio",
     "pytest",
-    "translate_stream_event",
 ]
 
 

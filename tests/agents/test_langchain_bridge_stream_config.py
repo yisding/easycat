@@ -158,7 +158,7 @@ class TestLangChainBridgeStreamConfig:
             pass
         async for _ in bridge_b.invoke(AgentTurnInput.from_text("b"), NULL_RECORDER):
             pass
-        sid_a = bridge_a._resolved_session_id
-        sid_b = bridge_b._resolved_session_id
+        sid_a = bridge_a._resolved_configurable["session_id"]
+        sid_b = bridge_b._resolved_configurable["session_id"]
         assert sid_a and sid_b and sid_a != sid_b
         assert "null" not in (sid_a, sid_b)
