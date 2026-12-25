@@ -16,6 +16,8 @@ from easycat.cli._app import app
 from easycat.cli.diagnose import doctor as doctor_module
 from easycat.cli.diagnose._results import CheckResult
 
+pytestmark = pytest.mark.usefixtures("good_computer")
+
 
 @pytest.fixture(autouse=True)
 def empty_folder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, no_keys: None) -> None:
@@ -26,13 +28,6 @@ def _doctor(cli: CliRunner, *arguments: str) -> tuple[int, dict[str, dict[str, A
     """Return the exit code, and each check by its name."""
     result = cli.invoke(app, ["doctor", *arguments, "--json"])
     return result.exit_code, {row["name"]: row for row in json.loads(result.stdout)["checks"]}
-
-
-@pytest.fixture(autouse=True)
-def good_computer(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Hide what the machine that runs the tests lacks. ``test_host_checks`` tests that."""
-    for check in ("check_microphone", "check_disk_space"):
-        monkeypatch.setattr(doctor_module, check, lambda: CheckResult("computer", "ok", ""))
 
 
 def test_no_key_is_not_a_failure(cli: CliRunner, probed: list[str]) -> None:

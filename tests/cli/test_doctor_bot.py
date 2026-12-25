@@ -149,7 +149,7 @@ class TestInAProject:
 
         assert set(_rows(report, "fail")) == {"bot", "OPENAI_API_KEY", "SUPPORT_DESK_URL"}
 
-    def test_a_provider_is_checked_alone(self, cli: CliRunner) -> None:
+    def test_a_provider_is_checked_alone(self, cli: CliRunner, good_computer: None) -> None:
         _, report = _doctor(cli, "--provider", "deepgram")
 
         assert report["target"] is None

@@ -12,6 +12,7 @@ from typer.testing import CliRunner
 
 from easycat._provider_registry import credential_env_vars
 from easycat.cli._app import _register_commands
+from easycat.cli.diagnose._results import CheckResult
 
 _BOT = """
 from easycat import VoiceApp
@@ -34,6 +35,15 @@ def no_keys(monkeypatch: pytest.MonkeyPatch) -> None:
     """Unset every key that this computer may have."""
     for name in {*credential_env_vars().values(), "TWILIO_AUTH_TOKEN", "TWILIO_STREAM_URL"}:
         monkeypatch.delenv(name, raising=False)
+
+
+@pytest.fixture
+def good_computer(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Hide what the machine that runs the tests lacks. ``test_host_checks`` tests that."""
+    for check in ("check_microphone", "check_disk_space"):
+        monkeypatch.setattr(
+            f"easycat.cli.diagnose.doctor.{check}", lambda: CheckResult("computer", "ok", "")
+        )
 
 
 @pytest.fixture

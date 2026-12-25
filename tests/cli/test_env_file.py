@@ -98,7 +98,7 @@ def test_serve_gives_the_variables_to_the_bot(
 
 
 def test_doctor_counts_the_keys_in_the_file(
-    cli: CliRunner, env_file: Path, no_keys: None, probed: list[str]
+    cli: CliRunner, env_file: Path, no_keys: None, good_computer: None, probed: list[str]
 ) -> None:
     env_file.write_text("DEEPGRAM_API_KEY=dg-from-the-file\n")
 
