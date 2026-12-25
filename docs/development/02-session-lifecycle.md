@@ -351,8 +351,8 @@ continue to own it or terminate the resource boundary that contains it.
 
 The accepted lifecycle contract and postmortem surface are summarized in the
 [session lifecycle reference](../reference/session-lifecycle.md). The
-force-escalation and streaming-prompt cases are tested in
-[`tests/session/test_session_streaming_behavior.py`](../../tests/session/test_session_streaming_behavior.py).
+force-escalation and prompt cases are tested in
+[`tests/session/test_prompt_agent.py`](../../tests/session/test_prompt_agent.py).
 
 ## 2.8 Postmortem State
 

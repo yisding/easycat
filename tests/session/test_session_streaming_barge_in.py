@@ -1,287 +1,195 @@
-"""Session streaming barge-in and interruption tests."""
+"""What a barge-in does to a reply that is still being written or spoken."""
 
 from __future__ import annotations
 
 import asyncio
 from collections.abc import AsyncIterator
+from typing import Any
 from unittest.mock import Mock
 
 import pytest
 
-from easycat.agents.base import AgentBridgeEvent, AgentRecorder, AgentTurnInput
 from easycat.agents.runner import AgentRunner
-from easycat.audio.format import AudioChunk
 from easycat.cancel import CancelToken
 from easycat.events import (
     AgentDelta,
     BotStartedSpeaking,
     BotStoppedSpeaking,
-    Event,
     ToolCallResult,
     ToolCallStarted,
     TTSEvent,
     TTSEventType,
-    VADStartSpeaking,
-    VADStopSpeaking,
 )
 from easycat.journal import InMemoryRingBuffer
 from easycat.session._session import Session
 from easycat.session._turn_context import TurnContext
-from easycat.session._types import SessionParts
 from easycat.session.interruption import TtsChunk
 from easycat.tts.input import TTSInput
-from tests._bridge_helpers import _TestBridgeBase
+from tests._fakes import FakeTransport, FakeTTS
 from tests.session._session_streaming_helpers import (
-    _FAST_TURN,
-    FakeNoiseReducer,
-    FakeSTT,
-    FakeTransport,
-    FakeTTS,
-    FakeVAD,
     FastDoneAgent,
+    ScriptedAgent,
     SlowStartTTS,
     SlowStreamingAgent,
     SlowToolCallingAgent,
     _chunk,
+    make_voice_session,
+    text_reply,
 )
 
 
-def _arm_first_agent_delta(session: Session) -> asyncio.Event:
-    """Return an event set when the active turn emits its first text delta."""
-    first_delta = asyncio.Event()
-    session.event_bus.subscribe(AgentDelta, lambda _event: first_delta.set())
-    return first_delta
+def _session_with_a_caller(agent: Any, **parts: Any) -> Session:
+    """A session whose caller says one thing."""
+    return make_voice_session(agent, transport=FakeTransport([_chunk(), _chunk()]), **parts)
 
 
-async def _wait_for_active_cancel_token(
-    session: Session,
-    first_delta: asyncio.Event,
-) -> CancelToken:
-    """Wait for real agent output and return the turn token that produced it."""
-    await asyncio.wait_for(first_delta.wait(), timeout=1.0)
+def _arm(session: Session, event_type: type) -> asyncio.Event:
+    """Return an event that is set at the first ``event_type``. Call it before ``start()``."""
+    seen = asyncio.Event()
+    session.on(event_type, lambda _event: seen.set())
+    return seen
+
+
+async def _cancel_token_after(session: Session, seen: asyncio.Event) -> CancelToken:
+    """Wait for ``seen`` and return the token of the turn that is running then."""
+    await asyncio.wait_for(seen.wait(), timeout=1.0)
     assert session._turn is not None
     return session._turn.cancel_token
 
 
-async def test_session_streaming_barge_in_cancellation():
-    """Barge-in during streaming should stop agent output via cancel token."""
+# ── While the agent is writing ───────────────────────────────────
 
-    class InterruptibleAgent(_TestBridgeBase):
-        """Agent that checks cancel token and stops."""
 
-        def __init__(self) -> None:
-            super().__init__()
-            self.cancel_observed = asyncio.Event()
-
-        async def invoke(
-            self,
-            turn_input: AgentTurnInput,
-            recorder: AgentRecorder,
-            cancel_token: CancelToken | None = None,
-        ) -> AsyncIterator[AgentBridgeEvent]:
-            text = turn_input.text
-            _ = recorder, text
-            for word in ["Hello ", "world. ", "This ", "is ", "a ", "long ", "response."]:
-                if cancel_token and cancel_token.is_cancelled:
-                    self.cancel_observed.set()
-                    break
-                yield AgentBridgeEvent(kind="text_delta", text=word)
-                await asyncio.sleep(0.03)
-            yield AgentBridgeEvent(kind="done", text="")
-
-    # Custom VAD that triggers barge-in mid-stream
-    class BargeInVAD:
-        def __init__(self) -> None:
-
-            super().__init__()
-            self._n = 0
-
-        async def process(self, chunk: AudioChunk) -> AsyncIterator[Event]:
-            self._n += 1
-            if self._n == 1:
-                yield VADStartSpeaking()
-            elif self._n == 2:
-                yield VADStopSpeaking()
-            # Chunk 3+: more audio arrives during agent streaming
-            # (In a real scenario, barge-in would trigger cancel_turn)
-
-        def configure(self, **kwargs: object) -> None:
-            pass
-
-    transport = FakeTransport(chunks=[_chunk(), _chunk()])
-    agent = InterruptibleAgent()
-    config = SessionParts(
-        transport=transport,
-        vad=BargeInVAD(),
-        stt=FakeSTT(transcript="test"),
-        agent=agent,
-        tts=FakeTTS(),
-        noise_reducer=FakeNoiseReducer(),
-        turn_taking=_FAST_TURN,
-    )
-    session = Session(config)
-
+async def test_a_barge_in_stops_the_agent_after_a_word_or_two() -> None:
+    agent = SlowStreamingAgent()
+    session = _session_with_a_caller(agent)
     deltas: list[AgentDelta] = []
-    first_delta = _arm_first_agent_delta(session)
-    session.event_bus.subscribe(AgentDelta, deltas.append)
+    session.on(AgentDelta, deltas.append)
+    first_delta = _arm(session, AgentDelta)
 
-    await session.start()
-    try:
-        token = await _wait_for_active_cancel_token(session, first_delta)
+    async with session:
+        token = await _cancel_token_after(session, first_delta)
         token.cancel()
         await asyncio.wait_for(agent.cancel_observed.wait(), timeout=1.0)
-    finally:
-        await session.stop()
 
     assert 1 <= len(deltas) <= 2
 
 
-async def test_session_barge_in_completes_tool_calls():
-    """Barge-in during a tool call should let the tool finish and emit its result."""
+async def test_a_running_tool_call_may_finish() -> None:
+    session = _session_with_a_caller(SlowToolCallingAgent())
+    started: list[ToolCallStarted] = []
+    results: list[ToolCallResult] = []
+    session.on(ToolCallStarted, started.append)
+    session.on(ToolCallResult, results.append)
+    tool_started = _arm(session, ToolCallStarted)
+    tool_finished = _arm(session, ToolCallResult)
+
+    async with session:
+        token = await _cancel_token_after(session, tool_started)
+        token.cancel()
+        await asyncio.wait_for(tool_finished.wait(), timeout=1.0)
+
+    assert [event.tool_name for event in started] == ["database_update"]
+    assert [event.result for event in results] == ["row updated"]
+
+
+@pytest.mark.parametrize("mode", ["truncate", "message"])
+async def test_the_agent_is_told_what_was_heard(mode: str) -> None:
+    """Nothing here: its first words wait for the end of a sentence that never comes."""
     agent = SlowToolCallingAgent()
-    transport = FakeTransport(chunks=[_chunk(), _chunk()])
-    config = SessionParts(
-        transport=transport,
-        vad=FakeVAD(),
-        stt=FakeSTT(transcript="do the thing"),
-        agent=agent,
-        tts=FakeTTS(),
-        noise_reducer=FakeNoiseReducer(),
-        turn_taking=_FAST_TURN,
-    )
-    session = Session(config)
+    session = _session_with_a_caller(agent, interruption_mode=mode)
+    first_delta = _arm(session, AgentDelta)
 
-    tool_started: list[ToolCallStarted] = []
-    tool_results: list[ToolCallResult] = []
-    tool_started_event = asyncio.Event()
-    tool_result_event = asyncio.Event()
-
-    def record_tool_started(event: ToolCallStarted) -> None:
-        tool_started.append(event)
-        tool_started_event.set()
-
-    def record_tool_result(event: ToolCallResult) -> None:
-        tool_results.append(event)
-        tool_result_event.set()
-
-    session.event_bus.subscribe(ToolCallStarted, record_tool_started)
-    session.event_bus.subscribe(ToolCallResult, record_tool_result)
-
-    await session.start()
-    try:
-        await asyncio.wait_for(tool_started_event.wait(), timeout=1.0)
-
-        # Simulate barge-in while tool call is in-flight.
-        assert session._turn is not None
-        session._turn.cancel_token.cancel()
-
-        await asyncio.wait_for(tool_result_event.wait(), timeout=1.0)
-    finally:
-        await session.stop()
-
-    # Tool call started AND result should both have been emitted
-    assert len(tool_started) == 1
-    assert tool_started[0].tool_name == "database_update"
-    assert len(tool_results) == 1
-    assert tool_results[0].result == "row updated"
-
-
-async def test_session_barge_in_corrects_the_agent_history():
-    """After barge-in the session tells the agent what the caller heard.
-
-    The SlowToolCallingAgent emits a single sentence fragment before
-    starting a tool call.  Because the fragment never crosses a sentence
-    boundary it stays in the text buffer and is never sent to TTS, so the
-    audio-based estimation correctly reports "" — the user never heard it.
-    """
-    agent = SlowToolCallingAgent()
-    transport = FakeTransport(chunks=[_chunk(), _chunk()])
-    config = SessionParts(
-        transport=transport,
-        vad=FakeVAD(),
-        stt=FakeSTT(transcript="do the thing"),
-        agent=agent,
-        tts=FakeTTS(),
-        noise_reducer=FakeNoiseReducer(),
-        turn_taking=_FAST_TURN,
-    )
-    session = Session(config)
-    first_delta = _arm_first_agent_delta(session)
-
-    await session.start()
-    try:
-        token = await _wait_for_active_cancel_token(session, first_delta)
+    async with session:
+        token = await _cancel_token_after(session, first_delta)
         token.cancel()
         await asyncio.wait_for(agent.interruption_observed.wait(), timeout=1.0)
-    finally:
-        await session.stop()
 
     assert agent.interruption_notified
-    # Text never reached TTS (single sentence fragment still in buffer),
-    # so audio-based estimation yields empty string.
     assert agent.interruption_text_spoken == ""
-    # Default mode is "truncate"
-    assert agent.interruption_mode == "truncate"
+    assert agent.interruption_mode == mode
 
 
-async def test_session_barge_in_after_agent_done_corrects_the_agent_history():
-    """Cancellation during TTS playback should still notify interruption."""
-    agent = FastDoneAgent()
-    tts = SlowStartTTS()
-    session = Session(
-        SessionParts(
-            transport=FakeTransport(),
-            vad=FakeVAD(),
-            stt=FakeSTT(transcript="test"),
-            agent=agent,
-            tts=tts,
-            noise_reducer=FakeNoiseReducer(),
-            turn_taking=_FAST_TURN,
-        )
-    )
-    token = CancelToken()
-    session._turn = TurnContext("test-turn", token)
+async def test_a_runner_notes_the_interruption_once() -> None:
+    agent = SlowToolCallingAgent()
+    runner = AgentRunner(agent)
+    session = _session_with_a_caller(runner, interruption_mode="message")
+    first_delta = _arm(session, AgentDelta)
 
-    async def _cancel_during_tts_playback() -> None:
-        await agent.finished.wait()
-        await tts.started.wait()
+    async with session:
+        token = await _cancel_token_after(session, first_delta)
         token.cancel()
+        await asyncio.wait_for(agent.interruption_observed.wait(), timeout=1.0)
 
-    cancel_task = asyncio.create_task(_cancel_during_tts_playback())
-    await session._spoken_reply.run("test", token=token)
-    await cancel_task
+    notes = [
+        entry
+        for entry in runner.history
+        if entry["role"] == "system" and "interrupted" in entry["content"].lower()
+    ]
+    assert len(notes) == 1
+
+
+# ── While the reply is spoken, after the agent has finished ──────
+
+
+async def _reply_and_cancel_before_audio(
+    session: Session, agent: FastDoneAgent, tts: SlowStartTTS, turn: TurnContext
+) -> None:
+    session._turn = turn
+    reply = asyncio.create_task(session._spoken_reply.run("test", token=turn.cancel_token))
+    await agent.finished.wait()
+    await tts.started.wait()
+    turn.cancel_token.cancel()
+    await reply
+
+
+async def test_a_cancel_during_playback_corrects_the_agent_history() -> None:
+    agent, tts = FastDoneAgent(), SlowStartTTS()
+    session = make_voice_session(agent, tts=tts)
+
+    await _reply_and_cancel_before_audio(
+        session, agent, tts, TurnContext("test-turn", CancelToken())
+    )
 
     assert agent.interruption_notified
     assert agent.interruption_text_spoken == ""
     assert agent.interruption_mode == "truncate"
 
 
-async def test_session_barge_in_streaming_task_cancel_records_interruption():
-    agent = FastDoneAgent()
-    tts = SlowStartTTS()
-    session = Session(
-        SessionParts(
-            transport=FakeTransport(),
-            vad=FakeVAD(),
-            stt=FakeSTT(transcript="test"),
-            agent=agent,
-            tts=tts,
-            noise_reducer=FakeNoiseReducer(),
-            turn_taking=_FAST_TURN,
-        )
-    )
-    token = CancelToken()
-    turn = TurnContext("turn-cancelled-streaming", token)
+async def test_a_cancel_between_two_chunks_corrects_the_agent_history() -> None:
+    class SlowTTS(FakeTTS):
+        async def synthesize(self, payload: TTSInput) -> AsyncIterator[TTSEvent]:
+            for _ in range(5):
+                await asyncio.sleep(0.1)
+                yield TTSEvent(type=TTSEventType.AUDIO, audio=_chunk())
+
+    agent = ScriptedAgent(*text_reply("Hello world."))
+    session = _session_with_a_caller(agent, tts=SlowTTS())
+    playback_started = _arm(session, BotStartedSpeaking)
+
+    async with session:
+        token = await _cancel_token_after(session, playback_started)
+        token.cancel()
+        await asyncio.wait_for(agent.interruption_observed.wait(), timeout=1.0)
+
+    assert agent.interruption_notified
+    assert agent.interruption_mode == "truncate"
+
+
+async def test_cancelling_the_task_of_the_reply_corrects_the_agent_history() -> None:
+    agent, tts = FastDoneAgent(), SlowStartTTS()
+    session = make_voice_session(agent, tts=tts)
+    turn = TurnContext("turn-cancelled-streaming", CancelToken())
     session._turn = turn
 
-    run_task = asyncio.create_task(session._spoken_reply.run("test", token=token))
+    reply = asyncio.create_task(session._spoken_reply.run("test", token=turn.cancel_token))
     try:
         await agent.finished.wait()
         await tts.started.wait()
         turn.record_barge_in()
-        run_task.cancel()
+        reply.cancel()
         with pytest.raises(asyncio.CancelledError):
-            await run_task
+            await reply
     finally:
         await session.stop()
 
@@ -291,45 +199,25 @@ async def test_session_barge_in_streaming_task_cancel_records_interruption():
 
 
 @pytest.mark.parametrize("notified", [True, False])
-async def test_session_barge_in_writes_interruption_journal_record(
+async def test_the_journal_says_whether_the_agent_took_the_correction(
     notified: bool, monkeypatch: pytest.MonkeyPatch
-):
-    agent = FastDoneAgent()
-    tts = SlowStartTTS()
+) -> None:
+    agent, tts = FastDoneAgent(), SlowStartTTS()
     journal = InMemoryRingBuffer()
-    session = Session(
-        SessionParts(
-            transport=FakeTransport(),
-            vad=FakeVAD(),
-            stt=FakeSTT(transcript="test"),
-            agent=agent,
-            tts=tts,
-            noise_reducer=FakeNoiseReducer(),
-            turn_taking=_FAST_TURN,
-            journal=journal,
-        )
-    )
+    session = make_voice_session(agent, tts=tts, journal=journal)
     if not notified:
         failing_bridge = Mock(side_effect=RuntimeError("history is read-only"))
         monkeypatch.setattr(agent, "apply_interruption", failing_bridge)
-    token = CancelToken()
-    session._turn = TurnContext("turn-interruption-journal", token)
 
-    async def _cancel_during_tts_playback() -> None:
-        await agent.finished.wait()
-        await tts.started.wait()
-        token.cancel()
+    await _reply_and_cancel_before_audio(
+        session, agent, tts, TurnContext("turn-interruption-journal", CancelToken())
+    )
 
-    cancel_task = asyncio.create_task(_cancel_during_tts_playback())
-    await session._spoken_reply.run("test", token=token)
-    await cancel_task
-
-    records = [
+    [record] = [
         record for record in journal.read() if record.name == "assistant_interruption_notified"
     ]
-    assert len(records) == 1
-    assert records[0].turn_id == "turn-interruption-journal"
-    assert records[0].data == {
+    assert record.turn_id == "turn-interruption-journal"
+    assert record.data == {
         "source": "streaming_turn",
         "mode": "truncate",
         "text_spoken": "",
@@ -337,612 +225,121 @@ async def test_session_barge_in_writes_interruption_journal_record(
     }
 
 
-async def test_session_barge_in_message_mode():
-    """When interruption_mode='message', the agent gets a note."""
-    agent = SlowToolCallingAgent()
-    transport = FakeTransport(chunks=[_chunk(), _chunk()])
-    config = SessionParts(
-        transport=transport,
-        vad=FakeVAD(),
-        stt=FakeSTT(transcript="do the thing"),
-        agent=agent,
-        tts=FakeTTS(),
-        noise_reducer=FakeNoiseReducer(),
-        turn_taking=_FAST_TURN,
-        interruption_mode="message",
-    )
-    session = Session(config)
-    first_delta = _arm_first_agent_delta(session)
-
-    await session.start()
-    try:
-        token = await _wait_for_active_cancel_token(session, first_delta)
-        token.cancel()
-        await asyncio.wait_for(agent.interruption_observed.wait(), timeout=1.0)
-    finally:
-        await session.stop()
-
-    assert agent.interruption_notified
-    assert agent.interruption_mode == "message"
-
-
-async def test_session_barge_in_with_agent_runner_adds_single_interruption_note():
-    """Wrapped AgentRunner should record exactly one interruption note."""
-    agent = SlowToolCallingAgent()
-    runner = AgentRunner(agent)
-    transport = FakeTransport(chunks=[_chunk(), _chunk()])
-    config = SessionParts(
-        transport=transport,
-        vad=FakeVAD(),
-        stt=FakeSTT(transcript="do the thing"),
-        agent=runner,
-        tts=FakeTTS(),
-        noise_reducer=FakeNoiseReducer(),
-        turn_taking=_FAST_TURN,
-        interruption_mode="message",
-    )
-    session = Session(config)
-    first_delta = _arm_first_agent_delta(session)
-
-    await session.start()
-    try:
-        token = await _wait_for_active_cancel_token(session, first_delta)
-        token.cancel()
-        await asyncio.wait_for(agent.interruption_observed.wait(), timeout=1.0)
-    finally:
-        await session.stop()
-
-    interruption_notes = [
-        entry
-        for entry in runner.history
-        if entry["role"] == "system" and "interrupted" in entry["content"].lower()
-    ]
-    assert len(interruption_notes) == 1
-
-
-async def test_session_barge_in_without_tool_calls_stops_immediately():
-    """Barge-in with no tool calls in flight should stop the stream quickly."""
-    agent = SlowStreamingAgent()
-    transport = FakeTransport(chunks=[_chunk(), _chunk()])
-    config = SessionParts(
-        transport=transport,
-        vad=FakeVAD(),
-        stt=FakeSTT(transcript="test"),
-        agent=agent,
-        tts=FakeTTS(),
-        noise_reducer=FakeNoiseReducer(),
-        turn_taking=_FAST_TURN,
-    )
-    session = Session(config)
-
-    deltas: list[AgentDelta] = []
-    first_delta = _arm_first_agent_delta(session)
-    session.event_bus.subscribe(AgentDelta, deltas.append)
-
-    await session.start()
-    try:
-        token = await _wait_for_active_cancel_token(session, first_delta)
-        token.cancel()
-        await asyncio.wait_for(agent.cancel_observed.wait(), timeout=1.0)
-    finally:
-        await session.stop()
-
-    assert 1 <= len(deltas) <= 2
-
-
-async def test_session_barge_in_during_tts_playback():
-    """Cancellation after agent stream completes but during TTS playback
-    still tells the agent what was heard."""
-
-    class FastAgent(_TestBridgeBase):
-        """Completes instantly with a full sentence."""
-
-        interruption_notified = False
-        interruption_text_spoken = ""
-        interruption_mode = ""
-
-        async def invoke(
-            self,
-            turn_input: AgentTurnInput,
-            recorder: AgentRecorder,
-            cancel_token: CancelToken | None = None,
-        ) -> AsyncIterator[AgentBridgeEvent]:
-            text = turn_input.text
-            _ = recorder, text
-            yield AgentBridgeEvent(kind="text_delta", text="Hello world.")
-            yield AgentBridgeEvent(kind="done", text="Hello world.")
-
-    class SlowTTS:
-        """TTS that yields audio slowly so cancel can arrive mid-playback."""
-
-        def __init__(self) -> None:
-            self.started = asyncio.Event()
-
-        async def synthesize(self, payload: TTSInput) -> AsyncIterator[TTSEvent]:
-            self.started.set()
-            for _ in range(5):
-                await asyncio.sleep(0.1)
-                yield TTSEvent(type=TTSEventType.AUDIO, audio=_chunk())
-
-        async def stop(self) -> None:
-            pass
-
-        async def cancel(self) -> None:
-            pass
-
-    agent = FastAgent()
-    tts = SlowTTS()
-    transport = FakeTransport(chunks=[_chunk(), _chunk()])
-    config = SessionParts(
-        transport=transport,
-        vad=FakeVAD(),
-        stt=FakeSTT(transcript="hello"),
-        agent=agent,
-        tts=tts,
-        noise_reducer=FakeNoiseReducer(),
-        turn_taking=_FAST_TURN,
-    )
-    session = Session(config)
-    first_delta = _arm_first_agent_delta(session)
-    playback_started = asyncio.Event()
-    session.event_bus.subscribe(BotStartedSpeaking, lambda _event: playback_started.set())
-
-    await session.start()
-    try:
-        token = await _wait_for_active_cancel_token(session, first_delta)
-        await asyncio.wait_for(tts.started.wait(), timeout=1.0)
-        await asyncio.wait_for(playback_started.wait(), timeout=1.0)
-        token.cancel()
-        await asyncio.wait_for(agent.interruption_observed.wait(), timeout=1.0)
-    finally:
-        await session.stop()
-
-    assert agent.interruption_notified
-    assert agent.interruption_mode == "truncate"
-
-
-async def test_session_barge_in_records_dequeued_unsynthesized_text_as_incomplete():
-    """Cancellation after dequeue should still count unsynthesized text as incomplete."""
-
-    token = CancelToken()
-
-    class TwoSentenceAgent(_TestBridgeBase):
-        interruption_notified = False
-
-        async def invoke(
-            self,
-            turn_input: AgentTurnInput,
-            recorder: AgentRecorder,
-            cancel_token: CancelToken | None = None,
-        ) -> AsyncIterator[AgentBridgeEvent]:
-            text = turn_input.text
-            _ = recorder, text
-            yield AgentBridgeEvent(kind="text_delta", text="First sentence. ")
-            yield AgentBridgeEvent(kind="text_delta", text="Second sentence.")
-            yield AgentBridgeEvent(
-                kind="done",
-                text="First sentence. Second sentence.",
-            )
-
-    class CancelAfterFirstChunkTTS:
-        def __init__(self) -> None:
-            self.calls = 0
-
-        async def synthesize(self, payload: TTSInput) -> AsyncIterator[TTSEvent]:
-            self.calls += 1
-            if self.calls == 1:
-                yield TTSEvent(type=TTSEventType.AUDIO, audio=_chunk())
-                await asyncio.sleep(0.2)
-                token.cancel()
-                return
-            pytest.fail("Second TTS chunk should not be synthesized after cancellation")
-
-        async def stop(self) -> None:
-            pass
-
-        async def cancel(self) -> None:
-            pass
-
-    agent = TwoSentenceAgent()
-    tts = CancelAfterFirstChunkTTS()
-    session = Session(
-        SessionParts(
-            transport=FakeTransport(),
-            vad=FakeVAD(),
-            stt=FakeSTT(transcript="hello"),
-            agent=agent,
-            tts=tts,
-            noise_reducer=FakeNoiseReducer(),
-            turn_taking=_FAST_TURN,
-        )
-    )
-
-    await session.start()
-    try:
-        session._turn = TurnContext("test-turn", token)
-        await session._spoken_reply.run("hello", token=token)
-    finally:
-        await session.stop()
-
-    assert agent.interruption_notified
-
-
-async def test_session_barge_in_records_queued_unsynthesized_text_as_incomplete():
-    """Cancellation should also account for chunks still left in the TTS queue."""
-
-    token = CancelToken()
-
-    class ThreeSentenceAgent(_TestBridgeBase):
-        interruption_notified = False
-
-        async def invoke(
-            self,
-            turn_input: AgentTurnInput,
-            recorder: AgentRecorder,
-            cancel_token: CancelToken | None = None,
-        ) -> AsyncIterator[AgentBridgeEvent]:
-            text = turn_input.text
-            _ = recorder, text
-            yield AgentBridgeEvent(
-                kind="text_delta",
-                text="First sentence. Second sentence. ",
-            )
-            yield AgentBridgeEvent(kind="text_delta", text="Third sentence.")
-            yield AgentBridgeEvent(
-                kind="done",
-                text="First sentence. Second sentence. Third sentence.",
-            )
-
-    class CancelAfterFirstChunkTTS:
-        def __init__(self) -> None:
-            self.calls = 0
-
-        async def synthesize(self, payload: TTSInput) -> AsyncIterator[TTSEvent]:
-            self.calls += 1
-            if self.calls == 1:
-                yield TTSEvent(type=TTSEventType.AUDIO, audio=_chunk())
-                token.cancel()
-                return
-            pytest.fail("No additional chunks should be synthesized after cancellation")
-
-        async def stop(self) -> None:
-            pass
-
-        async def cancel(self) -> None:
-            pass
-
-    agent = ThreeSentenceAgent()
-    session = Session(
-        SessionParts(
-            transport=FakeTransport(),
-            vad=FakeVAD(),
-            stt=FakeSTT(transcript="hello"),
-            agent=agent,
-            tts=CancelAfterFirstChunkTTS(),
-            noise_reducer=FakeNoiseReducer(),
-            turn_taking=_FAST_TURN,
-        )
-    )
-
-    await session.start()
-    try:
-        session._turn = TurnContext("test-turn", token)
-        await session._spoken_reply.run("hello", token=token)
-    finally:
-        await session.stop()
-
-    assert agent.interruption_notified
-
-
-async def test_session_barge_in_drain_records_timeline_strings(monkeypatch: pytest.MonkeyPatch):
-    """Queued leftovers should be normalized to timeline strings before interruption math."""
-
-    token = CancelToken()
-    captured = {"called": False}
-
-    class TwoSentenceAgent(_TestBridgeBase):
-        async def invoke(
-            self,
-            turn_input: AgentTurnInput,
-            recorder: AgentRecorder,
-            cancel_token: CancelToken | None = None,
-        ) -> AsyncIterator[AgentBridgeEvent]:
-            text = turn_input.text
-            _ = recorder, text
-            yield AgentBridgeEvent(kind="text_delta", text="First sentence. ")
-            yield AgentBridgeEvent(kind="text_delta", text="Second sentence.")
-            yield AgentBridgeEvent(
-                kind="done",
-                text="First sentence. Second sentence.",
-            )
-
-    class ExplodingTTS:
-        async def synthesize(self, payload: TTSInput) -> AsyncIterator[TTSEvent]:
-            token.cancel()
-            raise RuntimeError("boom")
-            yield  # pragma: no cover
-
-        async def stop(self) -> None:
-            pass
-
-        async def cancel(self) -> None:
-            pass
-
-    def _fake_heard_bytes(*args: object, **kwargs: object) -> int:
-        return 1
-
-    def _assert_string_chunks(
-        chunks: list[TtsChunk],
-        audio_bytes_sent: int,
-        **_kwargs: object,
-    ) -> str:
-        captured["called"] = True
-        assert audio_bytes_sent == 1
-        assert all(isinstance(chunk.text, str) for chunk in chunks)
-        return ""
-
-    monkeypatch.setattr(
-        "easycat.session.interruption._audio_bytes_likely_heard_hybrid", _fake_heard_bytes
-    )
-    monkeypatch.setattr(
-        "easycat.session.interruption._estimate_text_spoken", _assert_string_chunks
-    )
-
-    session = Session(
-        SessionParts(
-            transport=FakeTransport(),
-            vad=FakeVAD(),
-            stt=FakeSTT(transcript="hello"),
-            agent=TwoSentenceAgent(),
-            tts=ExplodingTTS(),
-            noise_reducer=FakeNoiseReducer(),
-            turn_taking=_FAST_TURN,
-        )
-    )
-
-    await session.start()
-    try:
-        session._turn = TurnContext("test-turn", token)
-        await session._spoken_reply.run("hello", token=token)
-    finally:
-        await session.stop()
-
-    assert captured["called"]
-
-
-def _arm_playback_finished(session: Session) -> asyncio.Event:
-    """Arm a ``BotStoppedSpeaking`` waiter; call before ``session.start()``.
-
-    The late-cancel tests below must cancel only after playback has fully
-    completed. A fixed sleep can elapse while playback is still in flight on a
-    slow runner, turning the intended *late* cancel into a mid-playback
-    interruption. ``BotStoppedSpeaking`` is emitted after the turn's
-    ``playback_cut_short`` flag is decided, so a cancel issued after this
-    event can never be attributed to playback.
-    """
-    done = asyncio.Event()
-    session.event_bus.subscribe(BotStoppedSpeaking, lambda _e: done.set())
-    return done
-
-
-async def test_session_barge_in_after_full_playback_leaves_the_agent_history_alone():
-    """If all synthesized audio is already delivered, interruption should not rewrite history."""
-
-    class FastAgent(_TestBridgeBase):
-        interruption_notified = False
-
-        async def invoke(
-            self,
-            turn_input: AgentTurnInput,
-            recorder: AgentRecorder,
-            cancel_token: CancelToken | None = None,
-        ) -> AsyncIterator[AgentBridgeEvent]:
-            text = turn_input.text
-            _ = recorder, text
-            yield AgentBridgeEvent(kind="text_delta", text="Hello world.")
-            yield AgentBridgeEvent(kind="done", text="Hello world.")
-
-    class OneShotTTS:
-        async def synthesize(self, payload: TTSInput) -> AsyncIterator[TTSEvent]:
-            yield TTSEvent(type=TTSEventType.AUDIO, audio=_chunk())
-
-        async def stop(self) -> None:
-            pass
-
-        async def cancel(self) -> None:
-            pass
-
-    agent = FastAgent()
-    session = Session(
-        SessionParts(
-            transport=FakeTransport(chunks=[_chunk(), _chunk()]),
-            vad=FakeVAD(),
-            stt=FakeSTT(transcript="hello"),
-            agent=agent,
-            tts=OneShotTTS(),
-            noise_reducer=FakeNoiseReducer(),
-            turn_taking=_FAST_TURN,
-        )
-    )
-
-    first_delta = _arm_first_agent_delta(session)
-    playback_finished = _arm_playback_finished(session)
-    await session.start()
-    token = await _wait_for_active_cancel_token(session, first_delta)
-    await asyncio.wait_for(playback_finished.wait(), timeout=5.0)
-
-    # Cancel after playback has already completed; this should not be treated
-    # as an interruption that mutates agent history.
-    token.cancel()
-
-    await asyncio.sleep(0.1)
-    await session.stop()
-
-    assert not agent.interruption_notified
-
-
-async def test_session_barge_in_after_full_playback_keeps_agent_runner_history():
-    """Late cancel after full playback should not truncate AgentRunner history."""
-
-    class FastAgent(_TestBridgeBase):
-        async def invoke(
-            self,
-            turn_input: AgentTurnInput,
-            recorder: AgentRecorder,
-            cancel_token: CancelToken | None = None,
-        ) -> AsyncIterator[AgentBridgeEvent]:
-            text = turn_input.text
-            _ = recorder, text
-            yield AgentBridgeEvent(kind="text_delta", text="Hello world.")
-            yield AgentBridgeEvent(kind="done", text="Hello world.")
-
-    class OneShotTTS:
-        async def synthesize(self, payload: TTSInput) -> AsyncIterator[TTSEvent]:
-            yield TTSEvent(type=TTSEventType.AUDIO, audio=_chunk())
-
-        async def stop(self) -> None:
-            pass
-
-        async def cancel(self) -> None:
-            pass
-
-    runner = AgentRunner(FastAgent())
-    session = Session(
-        SessionParts(
-            transport=FakeTransport(chunks=[_chunk(), _chunk()]),
-            vad=FakeVAD(),
-            stt=FakeSTT(transcript="hello"),
-            agent=runner,
-            tts=OneShotTTS(),
-            noise_reducer=FakeNoiseReducer(),
-            turn_taking=_FAST_TURN,
-        )
-    )
-
-    first_delta = _arm_first_agent_delta(session)
-    playback_finished = _arm_playback_finished(session)
-    await session.start()
-    token = await _wait_for_active_cancel_token(session, first_delta)
-    await asyncio.wait_for(playback_finished.wait(), timeout=5.0)
-
-    token.cancel()
-
-    await asyncio.sleep(0.1)
-    await session.stop()
-
-    assert runner.history[-1] == {"role": "assistant", "content": "Hello world."}
-
-
-async def test_session_barge_in_after_full_multichunk_playback_keeps_history():
-    """Late cancel after full multi-chunk playback should not truncate history."""
-
-    class MultiSentenceAgent(_TestBridgeBase):
-        async def invoke(
-            self,
-            turn_input: AgentTurnInput,
-            recorder: AgentRecorder,
-            cancel_token: CancelToken | None = None,
-        ) -> AsyncIterator[AgentBridgeEvent]:
-            text = turn_input.text
-            _ = recorder, text
-            yield AgentBridgeEvent(kind="text_delta", text="First sentence. ")
-            yield AgentBridgeEvent(kind="text_delta", text="Second sentence.")
-            yield AgentBridgeEvent(
-                kind="done",
-                text="First sentence. Second sentence.",
-            )
-
-    runner = AgentRunner(MultiSentenceAgent())
-    tts = FakeTTS()
-    session = Session(
-        SessionParts(
-            transport=FakeTransport(chunks=[_chunk(), _chunk()]),
-            vad=FakeVAD(),
-            stt=FakeSTT(transcript="hello"),
-            agent=runner,
-            tts=tts,
-            noise_reducer=FakeNoiseReducer(),
-            turn_taking=_FAST_TURN,
-        )
-    )
-
-    first_delta = _arm_first_agent_delta(session)
-    playback_finished = _arm_playback_finished(session)
-    await session.start()
-    token = await _wait_for_active_cancel_token(session, first_delta)
-    await asyncio.wait_for(playback_finished.wait(), timeout=5.0)
-
-    token.cancel()
-
-    await asyncio.sleep(0.1)
-    await session.stop()
-
-    assert tts.synthesized_texts == ["First sentence. ", "Second sentence."]
-    assert runner.history[-1] == {
-        "role": "assistant",
-        "content": "First sentence. Second sentence.",
-    }
-
-
-async def test_streaming_interruption_prefers_cancel_token_timestamp(
+async def test_the_cutoff_is_the_time_of_the_cancel_not_of_an_earlier_barge_in(
     monkeypatch: pytest.MonkeyPatch,
-):
-    """Interruption cutoff should prefer token.cancelled_at over last barge-in time."""
+) -> None:
+    cutoffs: list[float | None] = []
 
-    class CapturingAgent(FastDoneAgent):
-        pass
-
-    captured: dict[str, float | None] = {"cutoff": None}
-
-    def _capture_cutoff(
-        send_log: list[tuple[float, int, float]],
-        playback_ack_log: list[tuple[float, int]],
-        cutoff_time: float | None,
-        *,
-        ack_stale_ms: int,
-        ack_tail_cap_ms: int,
-        **_: object,
+    def capture_cutoff(
+        send_log: object, playback_ack_log: object, cutoff_time: float | None, **_: object
     ) -> int:
-        captured["cutoff"] = cutoff_time
+        cutoffs.append(cutoff_time)
         return 0
 
     monkeypatch.setattr(
-        "easycat.session.interruption._audio_bytes_likely_heard_hybrid", _capture_cutoff
+        "easycat.session.interruption._audio_bytes_likely_heard_hybrid", capture_cutoff
     )
+    agent, tts = FastDoneAgent(), SlowStartTTS()
+    turn = TurnContext("test-turn", CancelToken())
+    turn.last_barge_in_time = 20.0
 
-    agent = CapturingAgent()
-    tts = SlowStartTTS()
-    session = Session(
-        SessionParts(
-            transport=FakeTransport(),
-            vad=FakeVAD(),
-            stt=FakeSTT(transcript="test"),
-            agent=agent,
-            tts=tts,
-            noise_reducer=FakeNoiseReducer(),
-            turn_taking=_FAST_TURN,
-        )
-    )
+    await _reply_and_cancel_before_audio(make_voice_session(agent, tts=tts), agent, tts, turn)
 
+    assert turn.cancel_token.cancelled_at is not None
+    assert cutoffs[-1] == pytest.approx(turn.cancel_token.cancelled_at)
+
+
+# ── Text that waits for the TTS was not heard ────────────────────
+
+
+@pytest.mark.parametrize(
+    ("deltas", "pause_before_cancel"),
+    [
+        pytest.param(["First sentence. ", "Second sentence."], 0.2, id="taken-from-the-queue"),
+        pytest.param(
+            ["First sentence. Second sentence. ", "Third sentence."], 0, id="still-in-the-queue"
+        ),
+    ],
+)
+async def test_text_that_was_never_synthesized_counts_as_not_heard(
+    deltas: list[str], pause_before_cancel: float
+) -> None:
     token = CancelToken()
-    session._turn = TurnContext("test-turn", token)
-    # A stale barge-in timestamp that must NOT be chosen as the cutoff once the
-    # token carries its own cancellation time. ``cancelled_at`` is a real
-    # monotonic timestamp (orders of magnitude larger than this sentinel), so a
-    # mismatch is unambiguous.
-    session._turn.last_barge_in_time = 20.0
 
-    async def _cancel_during_tts_playback() -> None:
-        await agent.finished.wait()
-        await tts.started.wait()
+    class CancelAfterFirstChunkTTS(FakeTTS):
+        calls = 0
+
+        async def synthesize(self, payload: TTSInput) -> AsyncIterator[TTSEvent]:
+            self.calls += 1
+            assert self.calls == 1, "nothing is synthesized after the cancel"
+            yield TTSEvent(type=TTSEventType.AUDIO, audio=_chunk())
+            await asyncio.sleep(pause_before_cancel)
+            token.cancel()
+
+    agent = ScriptedAgent(*text_reply(*deltas))
+    tts = CancelAfterFirstChunkTTS()
+    session = make_voice_session(agent, tts=tts)
+
+    async with session:
+        session._turn = TurnContext("test-turn", token)
+        await session._spoken_reply.run("hello", token=token)
+
+    assert tts.calls == 1
+    assert agent.interruption_notified
+
+
+async def test_text_left_in_the_queue_is_counted_as_text(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    token = CancelToken()
+    counted: list[TtsChunk] = []
+
+    class ExplodingTTS(FakeTTS):
+        async def synthesize(self, payload: TTSInput) -> AsyncIterator[TTSEvent]:
+            token.cancel()
+            raise RuntimeError("boom")
+            yield
+
+    def capture_chunks(chunks: list[TtsChunk], audio_bytes_sent: int, **_: object) -> str:
+        assert audio_bytes_sent == 1
+        counted.extend(chunks)
+        return ""
+
+    monkeypatch.setattr(
+        "easycat.session.interruption._audio_bytes_likely_heard_hybrid", lambda *_, **__: 1
+    )
+    monkeypatch.setattr("easycat.session.interruption._estimate_text_spoken", capture_chunks)
+    agent = ScriptedAgent(*text_reply("First sentence. ", "Second sentence."))
+    session = make_voice_session(agent, tts=ExplodingTTS())
+
+    async with session:
+        session._turn = TurnContext("test-turn", token)
+        await session._spoken_reply.run("hello", token=token)
+
+    assert counted
+    assert all(isinstance(chunk.text, str) for chunk in counted)
+
+
+# ── After the reply was heard in full ────────────────────────────
+
+
+@pytest.mark.parametrize(
+    "deltas", [["Hello world."], ["First sentence. ", "Second sentence."]], ids=["one", "two"]
+)
+async def test_a_cancel_after_the_last_word_changes_nothing(deltas: list[str]) -> None:
+    agent = ScriptedAgent(*text_reply(*deltas))
+    runner = AgentRunner(agent)
+    tts = FakeTTS()
+    session = _session_with_a_caller(runner, tts=tts)
+    first_delta = _arm(session, AgentDelta)
+    playback_finished = _arm(session, BotStoppedSpeaking)
+
+    async with session:
+        token = await _cancel_token_after(session, first_delta)
+        await asyncio.wait_for(playback_finished.wait(), timeout=5.0)
         token.cancel()
+        await asyncio.sleep(0.1)
 
-    cancel_task = asyncio.create_task(_cancel_during_tts_playback())
-    await session._spoken_reply.run("test", token=token)
-    await cancel_task
-
-    # The cutoff must come from the token's own cancellation time (set by
-    # cancel() during playback), not the stale barge-in time.
-    assert token.cancelled_at is not None
-    assert captured["cutoff"] == pytest.approx(token.cancelled_at)
-    assert captured["cutoff"] != pytest.approx(20.0)
+    assert tts.synthesized_texts == deltas
+    assert not agent.interruption_notified
+    assert runner.history[-1] == {"role": "assistant", "content": "".join(deltas)}

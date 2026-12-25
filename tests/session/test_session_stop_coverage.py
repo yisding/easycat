@@ -60,7 +60,7 @@ STOP_COVERAGE = {
             "both modes keep the required order of the closing steps"
         ),
     },
-    "test_session_streaming_behavior.py": {
+    "test_prompt_agent.py": {
         "test_graceful_stop_drains_application_prompt": "graceful lets a prompt finish",
         "test_graceful_stop_rejects_new_application_prompt_during_drain": (
             "graceful refuses a second prompt while it drains"

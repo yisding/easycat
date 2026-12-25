@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncIterator
 from unittest.mock import AsyncMock
 
 import pytest
@@ -13,51 +13,15 @@ from easycat.agents.runner import AgentRunner
 from easycat.cancel import CancelToken
 from easycat.events import AgentFinal, BotStoppedSpeaking
 from easycat.journal import InMemoryRingBuffer
-from easycat.session._session import Session
 from easycat.session._turn_context import TurnContext
-from easycat.session._types import SessionParts
 from tests._bridge_helpers import _TestBridgeBase
+from tests._fakes import FakeTransport, FakeTTS
 from tests.session._session_streaming_helpers import (
-    _FAST_TURN,
-    FakeNoiseReducer,
-    FakeSTT,
-    FakeTransport,
-    FakeTTS,
-    FakeVAD,
+    ScriptedAgent,
     _chunk,
+    make_voice_session,
+    text_reply,
 )
-
-
-class _ScriptedAgent(_TestBridgeBase):
-    """Streams the given deltas, and then the whole text."""
-
-    def __init__(self, deltas: Sequence[str]) -> None:
-        super().__init__()
-        self._deltas = deltas
-
-    async def invoke(
-        self,
-        turn_input: AgentTurnInput,
-        recorder: AgentRecorder,
-        cancel_token: CancelToken | None = None,
-    ) -> AsyncIterator[AgentBridgeEvent]:
-        for delta in self._deltas:
-            yield AgentBridgeEvent(kind="text_delta", text=delta)
-        yield AgentBridgeEvent(kind="done", text="".join(self._deltas))
-
-
-def _parts(agent: object, **overrides: object) -> SessionParts:
-    fields = {
-        "transport": FakeTransport(),
-        "vad": FakeVAD(),
-        "stt": FakeSTT(transcript="help"),
-        "agent": agent,
-        "tts": FakeTTS(),
-        "noise_reducer": FakeNoiseReducer(),
-        "turn_taking": _FAST_TURN,
-        "strip_markdown": True,
-    }
-    return SessionParts(**(fields | overrides))
 
 
 @pytest.mark.parametrize(
@@ -96,7 +60,9 @@ async def test_a_reply_is_spoken_and_reported_without_markdown(
 ) -> None:
     tts = FakeTTS()
     transport = FakeTransport(chunks=[_chunk(), _chunk()])
-    session = Session(_parts(_ScriptedAgent(deltas), tts=tts, transport=transport))
+    session = make_voice_session(
+        ScriptedAgent(*text_reply(*deltas)), tts=tts, transport=transport, strip_markdown=True
+    )
     finals: list[str] = []
     turn_finished = asyncio.Event()
     session.on(AgentFinal, lambda event: finals.append(event.text))
@@ -111,8 +77,8 @@ async def test_a_reply_is_spoken_and_reported_without_markdown(
 
 async def test_the_journal_shows_what_was_stripped() -> None:
     journal = InMemoryRingBuffer()
-    agent = _ScriptedAgent(["Go to **Settings", "** first."])
-    session = Session(_parts(agent, journal=journal))
+    agent = ScriptedAgent(*text_reply("Go to **Settings", "** first."))
+    session = make_voice_session(agent, journal=journal, strip_markdown=True)
     session._turn = TurnContext("turn-stream-markdown", CancelToken())
     session._action_runner.drain = AsyncMock(return_value=False)
 
@@ -153,7 +119,7 @@ async def test_a_failed_turn_leaves_the_earlier_history_alone() -> None:
             raise RuntimeError("agent failed mid-stream")
 
     runner = AgentRunner(FlakyAgent())
-    session = Session(_parts(runner))
+    session = make_voice_session(runner, strip_markdown=True)
 
     session._turn = TurnContext("turn-1", CancelToken())
     await session._spoken_reply.run("first", token=None)

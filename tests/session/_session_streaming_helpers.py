@@ -4,27 +4,80 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import AsyncIterator
+from typing import Any
 
 from easycat.agents.base import AgentBridgeEvent, AgentRecorder, AgentTurnInput
 from easycat.audio.format import PCM16_MONO_16K, AudioChunk
+from easycat.audio.noise_reduction import PassthroughNoiseReducer
 from easycat.cancel import CancelToken
 from easycat.events import TTSEvent, TTSEventType
+from easycat.session import Session
+from easycat.session._types import SessionParts
 from easycat.session.turn_manager import TurnTakingConfig
 from easycat.tts.input import TTSInput
 from tests._bridge_helpers import _TestBridgeBase
 from tests._fakes import FakeSTT, FakeTransport, FakeTTS, FakeVAD
 
 _FAST_TURN = TurnTakingConfig(end_of_turn_silence_ms=1)
-__all__ = ["FakeSTT", "FakeTTS", "FakeTransport", "FakeVAD"]
 
 
 def _chunk(n: int = 320) -> AudioChunk:
     return AudioChunk(data=bytes(n), format=PCM16_MONO_16K)
 
 
-class FakeNoiseReducer:
-    async def process(self, chunk: AudioChunk) -> AudioChunk:
-        return chunk
+def make_voice_session(agent: Any, **parts: Any) -> Session:
+    """Make a voice session around ``agent``, with fakes for the parts that are not given."""
+    defaults: dict[str, Any] = {
+        "transport": FakeTransport(),
+        "vad": FakeVAD(),
+        "stt": FakeSTT(transcript="hello"),
+        "tts": FakeTTS(),
+        "noise_reducer": PassthroughNoiseReducer(),
+        "turn_taking": _FAST_TURN,
+    }
+    return Session(SessionParts(agent=agent, **(defaults | parts)))
+
+
+class HeldOpenTransport(FakeTransport):
+    """Yields its chunks, and then keeps the call open until it is disconnected."""
+
+    def __init__(self, chunks: list[AudioChunk]) -> None:
+        super().__init__(chunks=chunks)
+        self._closed = asyncio.Event()
+
+    async def disconnect(self) -> None:
+        await super().disconnect()
+        self._closed.set()
+
+    async def receive_audio(self) -> AsyncIterator[AudioChunk]:
+        for chunk in self.chunks:
+            yield chunk
+        await self._closed.wait()
+
+
+class ScriptedAgent(_TestBridgeBase):
+    """Streams the same events in every turn."""
+
+    def __init__(self, *events: AgentBridgeEvent) -> None:
+        super().__init__()
+        self._events = events
+
+    async def invoke(
+        self,
+        turn_input: AgentTurnInput,
+        recorder: AgentRecorder,
+        cancel_token: CancelToken | None = None,
+    ) -> AsyncIterator[AgentBridgeEvent]:
+        for event in self._events:
+            yield event
+
+
+def text_reply(*deltas: str) -> list[AgentBridgeEvent]:
+    """The events of a reply that comes in the given pieces."""
+    return [
+        *(AgentBridgeEvent(kind="text_delta", text=delta) for delta in deltas),
+        AgentBridgeEvent(kind="done", text="".join(deltas)),
+    ]
 
 
 class ContextCapturingBridge(_TestBridgeBase):
@@ -40,89 +93,9 @@ class ContextCapturingBridge(_TestBridgeBase):
         recorder: AgentRecorder,
         cancel_token: CancelToken | None = None,
     ) -> AsyncIterator[AgentBridgeEvent]:
-        _ = recorder, cancel_token
         self.inputs.append(turn_input)
         self.contexts.append(list(turn_input.context))
         yield AgentBridgeEvent(kind="done", text=f"{self.response_prefix}:{turn_input.text}")
-
-
-class StreamingUpperAgent(_TestBridgeBase):
-    """Streaming agent that uppercases and streams word by word."""
-
-    async def invoke(
-        self,
-        turn_input: AgentTurnInput,
-        recorder: AgentRecorder,
-        cancel_token: CancelToken | None = None,
-    ) -> AsyncIterator[AgentBridgeEvent]:
-        text = turn_input.text
-        _ = recorder, text
-        words = text.upper().split()
-        for i, word in enumerate(words):
-            if cancel_token and cancel_token.is_cancelled:
-                break
-            delta = word if i == 0 else f" {word}"
-            yield AgentBridgeEvent(kind="text_delta", text=delta)
-        full = " ".join(words)
-        yield AgentBridgeEvent(kind="done", text=full)
-
-
-class StreamingSentenceAgent(_TestBridgeBase):
-    """Streams text with sentence boundaries for incremental TTS testing."""
-
-    async def invoke(
-        self,
-        turn_input: AgentTurnInput,
-        recorder: AgentRecorder,
-        cancel_token: CancelToken | None = None,
-    ) -> AsyncIterator[AgentBridgeEvent]:
-        text = turn_input.text
-        _ = recorder, text
-        chunks = ["Hello world. ", "How are you? ", "I am fine."]
-        for chunk in chunks:
-            if cancel_token and cancel_token.is_cancelled:
-                break
-            yield AgentBridgeEvent(kind="text_delta", text=chunk)
-        yield AgentBridgeEvent(
-            kind="done",
-            text="Hello world. How are you? I am fine.",
-        )
-
-
-class StreamingToolCallingAgent(_TestBridgeBase):
-    """Streaming agent that calls a tool during response."""
-
-    async def invoke(
-        self,
-        turn_input: AgentTurnInput,
-        recorder: AgentRecorder,
-        cancel_token: CancelToken | None = None,
-    ) -> AsyncIterator[AgentBridgeEvent]:
-        text = turn_input.text
-        _ = recorder, text
-        yield AgentBridgeEvent(
-            kind="tool_started",
-            tool_name="calculator",
-            call_id="call_abc",
-        )
-        yield AgentBridgeEvent(
-            kind="tool_delta",
-            call_id="call_abc",
-            text="computing...",
-        )
-        yield AgentBridgeEvent(
-            kind="tool_result",
-            call_id="call_abc",
-            result="42",
-        )
-        yield AgentBridgeEvent(
-            kind="text_delta",
-            text="The result is 42.",
-        )
-        yield AgentBridgeEvent(
-            kind="done",
-            text="The result is 42.",
-        )
 
 
 class SlowStreamingAgent(_TestBridgeBase):
@@ -140,8 +113,6 @@ class SlowStreamingAgent(_TestBridgeBase):
         recorder: AgentRecorder,
         cancel_token: CancelToken | None = None,
     ) -> AsyncIterator[AgentBridgeEvent]:
-        text = turn_input.text
-        _ = recorder, text
         for word in self._WORDS:
             if cancel_token and cancel_token.is_cancelled:
                 self.cancel_observed.set()
@@ -160,73 +131,14 @@ class FailingStreamingAgent(_TestBridgeBase):
         recorder: AgentRecorder,
         cancel_token: CancelToken | None = None,
     ) -> AsyncIterator[AgentBridgeEvent]:
-        text = turn_input.text
-        _ = recorder, text
         yield AgentBridgeEvent(kind="text_delta", text="start ")
         raise RuntimeError("agent failed mid-stream")
-
-
-class PostDoneStreamingAgent(_TestBridgeBase):
-    """Agent that incorrectly keeps emitting events after DONE."""
-
-    async def invoke(
-        self,
-        turn_input: AgentTurnInput,
-        recorder: AgentRecorder,
-        cancel_token: CancelToken | None = None,
-    ) -> AsyncIterator[AgentBridgeEvent]:
-        text = turn_input.text
-        _ = recorder, text
-        yield AgentBridgeEvent(kind="text_delta", text="Alpha.")
-        yield AgentBridgeEvent(kind="done", text="Alpha.")
-        yield AgentBridgeEvent(
-            kind="tool_started",
-            tool_name="late_tool",
-            call_id="call_late",
-        )
-        yield AgentBridgeEvent(kind="text_delta", text=" Beta.")
-
-
-class StructuredOnlyStreamingAgent(_TestBridgeBase):
-    """Agent that completes with structured output and no text."""
-
-    async def invoke(
-        self,
-        turn_input: AgentTurnInput,
-        recorder: AgentRecorder,
-        cancel_token: CancelToken | None = None,
-    ) -> AsyncIterator[AgentBridgeEvent]:
-        text = turn_input.text
-        _ = recorder, text
-        yield AgentBridgeEvent(
-            kind="done",
-            text="",
-            structured_output={"answer": 42},
-        )
-
-
-class DoneOnlyStreamingAgent(_TestBridgeBase):
-    """Agent that emits only a DONE event with full text (no TEXT_DELTA events)."""
-
-    async def invoke(
-        self,
-        turn_input: AgentTurnInput,
-        recorder: AgentRecorder,
-        cancel_token: CancelToken | None = None,
-    ) -> AsyncIterator[AgentBridgeEvent]:
-        text = turn_input.text
-        _ = recorder, text
-        yield AgentBridgeEvent(
-            kind="done",
-            text="Hello from done-only bridge.",
-        )
 
 
 class TimeoutThenRecoverStreamingAgent(_TestBridgeBase):
     """Agent that times out once, then succeeds on the next turn."""
 
     def __init__(self) -> None:
-
         super().__init__()
         self.calls = 0
 
@@ -236,8 +148,6 @@ class TimeoutThenRecoverStreamingAgent(_TestBridgeBase):
         recorder: AgentRecorder,
         cancel_token: CancelToken | None = None,
     ) -> AsyncIterator[AgentBridgeEvent]:
-        text = turn_input.text
-        _ = recorder, text
         self.calls += 1
         if self.calls == 1:
             await asyncio.sleep(0.05)
@@ -263,15 +173,7 @@ class TimeoutThenRecoverTTS(FakeTTS):
 
 
 class SlowToolCallingAgent(_TestBridgeBase):
-    """Streaming agent with a tool call that takes time, allowing
-    cancellation to arrive mid-tool."""
-
-    def __init__(self) -> None:
-
-        super().__init__()
-        self.interruption_notified = False
-        self.interruption_text_spoken = ""
-        self.interruption_mode = ""
+    """Says half a sentence, and then runs a tool long enough to be interrupted in it."""
 
     async def invoke(
         self,
@@ -279,46 +181,23 @@ class SlowToolCallingAgent(_TestBridgeBase):
         recorder: AgentRecorder,
         cancel_token: CancelToken | None = None,
     ) -> AsyncIterator[AgentBridgeEvent]:
-        text = turn_input.text
-        _ = recorder, text
-        # Text before tool — deliberately unterminated so lookahead keeps
-        # it buffered instead of flushing it to TTS before the tool runs.
-        text = turn_input.text
-        _ = recorder, text
         yield AgentBridgeEvent(kind="text_delta", text="Let me look")
-        # Tool lifecycle
         yield AgentBridgeEvent(
-            kind="tool_started",
-            tool_name="database_update",
-            call_id="call_xyz",
+            kind="tool_started", tool_name="database_update", call_id="call_xyz"
         )
-        yield AgentBridgeEvent(
-            kind="tool_delta",
-            call_id="call_xyz",
-            text="updating...",
-        )
-        # Simulate slow tool — cancellation arrives here
+        yield AgentBridgeEvent(kind="tool_delta", call_id="call_xyz", text="updating...")
         await asyncio.sleep(0.1)
-        yield AgentBridgeEvent(
-            kind="tool_result",
-            call_id="call_xyz",
-            result="row updated",
-        )
-        # Text after tool (should be skipped on barge-in)
+        yield AgentBridgeEvent(kind="tool_result", call_id="call_xyz", result="row updated")
         yield AgentBridgeEvent(kind="text_delta", text="Done!")
         yield AgentBridgeEvent(kind="done", text="Done!")
 
 
-class FastDoneAgent(_TestBridgeBase):
-    """Agent that completes quickly and supports interruption notifications."""
+class FastDoneAgent(ScriptedAgent):
+    """Answers at once, and says when it has."""
 
     def __init__(self) -> None:
-
-        super().__init__()
+        super().__init__(*text_reply("Quick reply."))
         self.finished = asyncio.Event()
-        self.interruption_notified = False
-        self.interruption_text_spoken = ""
-        self.interruption_mode = ""
 
     async def invoke(
         self,
@@ -326,10 +205,8 @@ class FastDoneAgent(_TestBridgeBase):
         recorder: AgentRecorder,
         cancel_token: CancelToken | None = None,
     ) -> AsyncIterator[AgentBridgeEvent]:
-        text = turn_input.text
-        _ = recorder, text
-        yield AgentBridgeEvent(kind="text_delta", text="Quick reply.")
-        yield AgentBridgeEvent(kind="done", text="Quick reply.")
+        async for event in super().invoke(turn_input, recorder, cancel_token):
+            yield event
         self.finished.set()
 
 
