@@ -1,62 +1,49 @@
+"""Fakes of the parts of OpenTelemetry that EasyCat calls. They remember what they are given."""
+
 from __future__ import annotations
 
-# ruff: noqa: F401
-import asyncio
-import json
-import logging
-import re
-from collections.abc import Iterator
-from pathlib import Path
-
-import pytest
-
-from easycat._internal import telemetry
-
-REPO_ROOT = Path(__file__).resolve().parents[2]
+from typing import Any
 
 
 class _FakeSpan:
-    def __enter__(self):
-        return self
+    def __enter__(self) -> None:
+        pass
 
-    def __exit__(self, exc_type, exc, tb):
+    def __exit__(self, *_exc: object) -> bool:
         return False
 
 
 class _FakeTracer:
     def __init__(self) -> None:
-        self.started: list[tuple[str, dict[str, object]]] = []
+        self.started: list[tuple[str, dict[str, Any]]] = []
 
-    def start_as_current_span(self, name: str, attributes: dict[str, object]):
+    def start_as_current_span(self, name: str, attributes: dict[str, Any]) -> _FakeSpan:
         self.started.append((name, attributes))
         return _FakeSpan()
 
 
 class _FakeCounter:
     def __init__(self) -> None:
-        self.adds: list[tuple[int | float, dict[str, object]]] = []
+        self.adds: list[tuple[float, dict[str, Any]]] = []
 
-    def add(self, value: float, attributes: dict[str, object]) -> None:
+    def add(self, value: float, attributes: dict[str, Any]) -> None:
         self.adds.append((value, attributes))
 
 
 class _FakeHistogram:
     def __init__(self) -> None:
-        self.records: list[tuple[int | float, dict[str, object]]] = []
+        self.records: list[tuple[float, dict[str, Any]]] = []
 
-    def record(self, value: float, attributes: dict[str, object]) -> None:
+    def record(self, value: float, attributes: dict[str, Any]) -> None:
         self.records.append((value, attributes))
 
 
 class _FakeObservableGauge:
-    def __init__(self, callbacks: list[object]) -> None:
+    def __init__(self, callbacks: list[Any]) -> None:
         self._callbacks = callbacks
 
-    def collect(self) -> list[tuple[int | float, dict[str, object]]]:
-        observations: list[tuple[int | float, dict[str, object]]] = []
-        for callback in self._callbacks:
-            observations.extend(callback(None))
-        return observations
+    def collect(self) -> list[tuple[float, dict[str, Any]]]:
+        return [value for callback in self._callbacks for value in callback(None)]
 
 
 class _FakeMeter:
@@ -66,53 +53,13 @@ class _FakeMeter:
         self.gauges: dict[str, _FakeObservableGauge] = {}
 
     def create_counter(self, name: str) -> _FakeCounter:
-        counter = _FakeCounter()
-        self.counters[name] = counter
-        return counter
+        self.counters[name] = _FakeCounter()
+        return self.counters[name]
 
     def create_histogram(self, name: str) -> _FakeHistogram:
-        histogram = _FakeHistogram()
-        self.histograms[name] = histogram
-        return histogram
+        self.histograms[name] = _FakeHistogram()
+        return self.histograms[name]
 
-    def create_observable_gauge(
-        self,
-        name: str,
-        callbacks: list[object] | None = None,
-    ) -> _FakeObservableGauge:
-        gauge = _FakeObservableGauge(callbacks or [])
-        self.gauges[name] = gauge
-        return gauge
-
-
-def _clear_observability_state() -> None:
-    telemetry._COUNTERS.clear()
-    telemetry._HISTOGRAMS.clear()
-    telemetry._GAUGES.clear()
-    telemetry._GAUGE_VALUES.clear()
-    telemetry._get_meter.cache_clear()
-    telemetry._get_tracer.cache_clear()
-    with telemetry._ACTIVE_SESSIONS_LOCK:
-        telemetry._ACTIVE_SESSIONS = 0
-
-
-@pytest.fixture(autouse=True)
-def reset_observability_state() -> Iterator[None]:
-    _clear_observability_state()
-    try:
-        yield
-    finally:
-        _clear_observability_state()
-
-
-def _make_run_ctx() -> object:
-    from easycat.session._run_context import RunContext
-
-    return RunContext(run_id="r1", session_id="s1", runtime_mode="chained_pipeline")
-
-
-def _make_turn_ctx() -> object:
-    from easycat.cancel import CancelToken
-    from easycat.session._turn_context import TurnContext
-
-    return TurnContext(turn_id="turn-1", cancel_token=CancelToken())
+    def create_observable_gauge(self, name: str, callbacks: list[Any]) -> _FakeObservableGauge:
+        self.gauges[name] = _FakeObservableGauge(callbacks)
+        return self.gauges[name]
