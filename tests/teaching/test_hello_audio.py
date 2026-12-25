@@ -1,11 +1,12 @@
 from __future__ import annotations
 
-import importlib.util
 import sys
 import types
 from pathlib import Path
 
 import pytest
+
+from tests.teaching._lessons import load_script
 
 ROOT = Path(__file__).resolve().parents[2]
 CHAPTER = ROOT / "docs" / "teaching" / "00-hello-audio"
@@ -13,12 +14,7 @@ CHAPTER = ROOT / "docs" / "teaching" / "00-hello-audio"
 
 def _load_chapter(monkeypatch):
     monkeypatch.setitem(sys.modules, "sounddevice", types.SimpleNamespace(OutputStream=None))
-    monkeypatch.syspath_prepend(str(CHAPTER))
-    spec = importlib.util.spec_from_file_location("teaching_00_hello_audio", CHAPTER / "main.py")
-    assert spec and spec.loader
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+    return load_script(CHAPTER / "main.py")
 
 
 def test_chunk_demo_models_source_wait_without_claiming_acoustic_latency(

@@ -11,9 +11,10 @@ from pathlib import Path
 
 import pytest
 
-from easycat import RunBundle
-from easycat.config import EasyConfig
+from easycat import RunBundle, VoiceApp
+from easycat.session._resolve import resolve
 from easycat.smart_turn import SmartTurnConfig
+from tests._fakes import FakeTransport
 from tests.teaching import _script_runner as script_runner
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -101,9 +102,8 @@ def test_provider_chapter_says_who_ends_the_turn(stt: str, monkeypatch) -> None:
     readme = (FEATURE_LADDER / "02-providers-and-voices" / "README.md").read_text(encoding="utf-8")
     row = next(line for line in readme.splitlines() if line.startswith(f"| `{stt}`"))
 
-    # The local preset turns smart turn off exactly when the STT ends turns itself.
-    provider_ends_turns = not EasyConfig.mic(agent=None, stt=stt).smart_turn.enabled
-    assert ("**the provider**" in row) is provider_ends_turns
+    parts = resolve(VoiceApp(lambda text: text, stt=stt), FakeTransport(), os.environ)
+    assert ("**the provider**" in row) is parts.stt_ends_turns
 
 
 def test_provider_chapter_lists_builtin_providers_without_credentials() -> None:
@@ -282,7 +282,7 @@ def test_observability_pair_supports_show_replay_and_diff_without_credentials(
     candidate = bundles / "candidate.bundle"
     easycat = Path(sys.executable).with_name("easycat")
     show = script_runner.run(
-        [str(easycat), "bundles", "show", str(baseline), "--json"],
+        [str(easycat), "show", str(baseline), "--json"],
         cwd=REPO_ROOT,
         check=True,
         capture_output=True,
@@ -339,9 +339,16 @@ def test_observability_incidents_record_what_each_caller_met_without_credentials
     assert first_token_ms["slow"] - first_token_ms["good"] > 1_500
 
     # The caller heard nothing in one call, and was misheard in the other.
-    assert "bot " not in _run_offline(script, "read", str(tmp_path / "silent.bundle"))
-    misheard = _run_offline(script, "read", str(tmp_path / "wrong.bundle"))
-    assert "caller  what are your opening offers" in misheard
+    said = {}
+    for name in ("silent", "wrong"):
+        records = RunBundle.load(tmp_path / f"{name}.bundle").records()
+        said[name] = [
+            record["data"]["text"]
+            for record in records
+            if record["name"] in ("stt_final", "agent_final")
+        ]
+    assert said["silent"] == ["what are your opening hours"]
+    assert said["wrong"][0] == "what are your opening offers"
 
 
 def test_testing_evals_suite_passes_and_latency_budget_can_fail_without_credentials() -> None:
@@ -542,7 +549,8 @@ def test_production_ops_checkpoint_runs_and_can_persist_a_clean_journal(tmp_path
     )
 
     assert (
-        "PASS policy: public bind has auth, capacity, and bounded drain windows" in result.stdout
+        "PASS policy: a public server has a token, a limit of callers, and time to drain"
+        in result.stdout
     )
     assert (
         "PASS health: draining fails readiness and raw metric paths are rejected" in result.stdout

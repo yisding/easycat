@@ -6,10 +6,7 @@ long after your last sound it was ready. Writes a debug bundle to ``runs/``.
 Dependencies:
     uv sync --extra quickstart --group dev
     export OPENAI_API_KEY=...
-    uv run easycat doctor
-    uv run easycat doctor --env-file .env         # if keys live in .env
-    uv run easycat doctor --env-file .env --json  # for parseable checks
-    Add `--env-file .env` after `uv run` on script commands if keys live in `.env`.
+    If the keys live in `.env`, add `--env-file .env` after `uv run`.
 
 Run:
     uv run python docs/teaching/02-transcribe/batch.py

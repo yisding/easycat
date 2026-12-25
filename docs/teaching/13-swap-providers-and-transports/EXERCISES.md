@@ -66,7 +66,7 @@ C still gives 1,450: the wait drops from 500 to 200 ms, but everyone is waiting 
 
 ## 2. A third provider mix
 
-Add `--provider-mix cartesia` to `main.py`, with Cartesia for both STT and TTS. Before you run
+Add a mix called `cartesia` to `main.py`, with Cartesia for both STT and TTS. Before you run
 anything, write down how many lines you expect to change, who will decide on your laptop that you
 have finished speaking, and whether you will still be able to interrupt the bot.
 
@@ -82,9 +82,9 @@ Try it first, then open one hint at a time.
 <details markdown="1">
 <summary>Hint 1 of 4</summary>
 
-Cartesia is already registered on both sides, so `provider_mix()` only has to return
-   `{"stt": "cartesia", "tts": "cartesia"}`. Add the name to the `--provider-mix` choices and refuse to
-   start without `CARTESIA_API_KEY`, as the other mix does.
+Cartesia is already registered on both sides, so `PROVIDER_MIXES` needs one more line:
+   `"cartesia": {"stt": "cartesia", "tts": "cartesia"},`. The command line takes its choices from there,
+   and `app.run()` says so if `CARTESIA_API_KEY` is missing.
 
 </details>
 
@@ -108,7 +108,7 @@ One way is `"cartesia/ink-whisper"`, a model that leaves the decision to EasyCat
 <details markdown="1">
 <summary>Hint 4 of 4</summary>
 
-To hear the mix you need a key and `uv sync --extra quickstart --extra cartesia --group dev`. With plain
+To hear the mix you need a key. With plain
    `cartesia`, `uv run easycat latency PATH` shows next to nothing under `stt->req`: there is no endpoint
    wait left to sit out. The time Cartesia takes to decide is in `vad->stt`.
 
@@ -177,8 +177,8 @@ Try it first, then open one hint at a time.
 <details markdown="1">
 <summary>Hint 1 of 4</summary>
 
-Create `actions = SessionActions()`, pass `session_actions=actions` to `EasyConfig`, and let the tool call
-   `actions.send_dtmf("1")`, which queues a `SendDTMFAction`. [Chapter 14](../14-bring-your-own-agent/) shows the same
+Pass `session_actions=SessionActions` to `VoiceApp`, and let the tool call
+   `ctx.context.send_dtmf("1")`, which queues a `SendDTMFAction`. [Chapter 14](../14-bring-your-own-agent/) shows the same
    queue at work.
 
 </details>

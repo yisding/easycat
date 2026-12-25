@@ -329,7 +329,7 @@ async def test_the_code_in_the_setup_guide_places_a_call(
 ) -> None:
     if not somebody_answers:
         monkeypatch.setattr("easycat.telephony.outbound.LONGEST_RINGING_S", 0.05)
-    guide = (Path(__file__).parents[2] / "docs/reference/telnyx-setup.md").read_text()
+    guide = (Path(__file__).parents[2] / "docs/reference/telephony.md").read_text()
     [_, code] = guide.split("## Place a call")[1].split("```python\n", 1)
     monkeypatch.setenv("TELNYX_VOICE_FROM", US)
     monkeypatch.setenv("TELNYX_API_KEY", "KEY")

@@ -145,93 +145,42 @@ def test_editors_and_the_interpreter_see_the_same_exports(package: str) -> None:
         assert getattr(module, name) is getattr(importlib.import_module(owner), name)
 
 
-def test_public_api_contract_doc_tracks_top_level_exports() -> None:
-    doc = Path("docs/public-api.md").read_text(encoding="utf-8")
+def test_the_app_page_lists_every_top_level_name() -> None:
+    page = Path("docs/reference/voice-app.md").read_text(encoding="utf-8")
+    section = page.split("\n## Imports\n", 1)[1]
 
-    documented = _documented_top_level_allowlist(doc)
-    missing = sorted(set(easycat.__all__) - documented)
-    extra = sorted(documented - set(easycat.__all__))
-
-    assert not missing, "docs/public-api.md missing exports: " + ", ".join(missing)
-    assert not extra, "docs/public-api.md lists non-exported names: " + ", ".join(extra)
+    assert re.findall(r"^- `(\w+)`$", section, re.MULTILINE) == list(PUBLIC_API_SNAPSHOT)
 
 
-def test_public_api_contract_doc_has_unique_allowlist_entries() -> None:
-    doc = Path("docs/public-api.md").read_text(encoding="utf-8")
-    documented = _documented_top_level_allowlist_entries(doc)
-    duplicates = sorted({name for name in documented if documented.count(name) > 1})
+@pytest.mark.parametrize(
+    ("module", "page", "surface"),
+    [
+        ("easycat.transports", "docs/extending/transport.md", TRANSPORT_EXTENSION_SURFACE),
+        ("easycat.testing", "docs/testing-and-evals.md", TESTING_EXTENSION_SURFACE),
+        ("easycat.agents", "docs/extending/agent-bridge.md", AGENT_BRIDGE_EXTENSION_SURFACE),
+    ],
+)
+def test_the_guides_name_everything_that_an_extension_can_use(
+    module: str, page: str, surface: tuple[str, ...]
+) -> None:
+    public = importlib.import_module(module)
+    guide = set(re.findall(r"\w+", Path(page).read_text(encoding="utf-8")))
+    guide.add("scripted_turn_config")  # No guide teaches it. It goes with easycat.config.
 
-    assert not duplicates, "docs/public-api.md duplicates exports: " + ", ".join(duplicates)
-
-
-def test_transport_extension_surface_is_public_and_documented() -> None:
-    """`easycat.transports` exposes the out-of-tree transport building blocks.
-
-    Provider authors subclass ``AudioQueueMixin`` / ``ServerTransportBase``
-    and subscribe to ``TransportDegraded``; the extension surface must stay
-    importable from ``easycat.transports`` and documented in
-    ``docs/public-api.md``.
-    """
-    from easycat import transports
-
-    doc = Path("docs/public-api.md").read_text(encoding="utf-8")
-    try:
-        section = doc.split("## Transport Extension Surface", 1)[1].split(
-            "## Top-Level Allowlist", 1
-        )[0]
-    except IndexError as exc:
-        raise AssertionError(
-            "docs/public-api.md is missing the Transport Extension Surface section"
-        ) from exc
-
-    for name in TRANSPORT_EXTENSION_SURFACE:
-        assert name in transports.__all__, f"easycat.transports.__all__ missing {name}"
-        assert getattr(transports, name) is not None
-        assert f"`{name}`" in section, f"docs/public-api.md does not document {name}"
-
-    from easycat.events import TransportDegraded as events_transport_degraded
-    from easycat.transports import TransportDegraded as transports_transport_degraded
-
-    assert transports_transport_degraded is events_transport_degraded
+    assert [name for name in surface if name not in public.__all__] == []
+    assert [name for name in surface if not hasattr(public, name)] == []
+    assert [name for name in surface if name not in guide] == []
 
 
-def test_provider_testing_extension_surface_is_public_and_documented() -> None:
-    from easycat import testing
-
-    doc = Path("docs/public-api.md").read_text(encoding="utf-8")
-    try:
-        section = doc.split("## Provider Testing Extension Surface", 1)[1].split(
-            "## Agent Bridge Extension Surface", 1
-        )[0]
-    except IndexError as exc:
-        raise AssertionError(
-            "docs/public-api.md is missing the Provider Testing Extension Surface section"
-        ) from exc
-
-    assert tuple(testing.__all__) == TESTING_EXTENSION_SURFACE
-    for name in TESTING_EXTENSION_SURFACE:
-        assert getattr(testing, name) is not None
-        assert f"`{name}`" in section, f"docs/public-api.md does not document {name}"
-
-
-def test_agent_bridge_extension_surface_is_public_and_documented() -> None:
-    """`easycat.agents` exposes the supported bridge seam."""
-    from easycat import agents
-
-    doc = Path("docs/public-api.md").read_text(encoding="utf-8")
-    try:
-        section = doc.split("## Agent Bridge Extension Surface", 1)[1].split(
-            "## Top-Level Allowlist", 1
-        )[0]
-    except IndexError as exc:
-        raise AssertionError(
-            "docs/public-api.md is missing the Agent Bridge Extension Surface section"
-        ) from exc
-
-    assert tuple(agents.__all__) == AGENT_BRIDGE_EXTENSION_SURFACE
-    for name in AGENT_BRIDGE_EXTENSION_SURFACE:
-        assert getattr(agents, name) is not None
-        assert f"`{name}`" in section, f"docs/public-api.md does not document {name}"
+@pytest.mark.parametrize(
+    ("module", "surface"),
+    [
+        ("easycat.testing", TESTING_EXTENSION_SURFACE),
+        ("easycat.agents", AGENT_BRIDGE_EXTENSION_SURFACE),
+    ],
+)
+def test_the_extension_modules_export_nothing_else(module: str, surface: tuple[str, ...]) -> None:
+    assert tuple(importlib.import_module(module).__all__) == surface
 
 
 def test_servers_belong_to_the_server_package() -> None:
@@ -354,25 +303,6 @@ def _easycat_imports_from_markdown(path: Path) -> Iterable[tuple[int, str]]:
                     name = part.strip().split(" as ", 1)[0]
                     if name:
                         yield offset, name
-
-
-def _documented_top_level_allowlist(doc: str) -> set[str]:
-    return set(_documented_top_level_allowlist_entries(doc))
-
-
-def _documented_top_level_allowlist_entries(doc: str) -> list[str]:
-    try:
-        section = doc.split("## Top-Level Allowlist", maxsplit=1)[1]
-    except IndexError as exc:
-        raise AssertionError("docs/public-api.md is missing the Top-Level Allowlist") from exc
-
-    names: list[str] = []
-    for line in section.splitlines():
-        stripped = line.strip()
-        if not stripped.startswith("- `") or not stripped.endswith("`"):
-            continue
-        names.append(stripped.removeprefix("- `").removesuffix("`"))
-    return names
 
 
 def test_reader_facing_surfaces_use_only_public_top_level_imports() -> None:

@@ -36,7 +36,7 @@ provider or a tool.
 ## Run a bot
 
 `easycat serve bot.py twilio` imports the file, takes the `VoiceApp` called `app`, and calls `app.run("twilio")`. Any
-place works, and `browser` is the default. Write `bot.py:support` for another
+[place](reference/voice-app.md#where-it-runs) works, and `browser` is the default. Write `bot.py:support` for another
 name, or `my_package.bots:support` for a module. `--host` and `--port` change where a server listens. On a phone server,
 `--port` is the port of the webhook.
 
@@ -55,8 +55,8 @@ Each template is a project with a bot, a `README.md`, an `AGENTS.md` for coding 
 templates `provider-stt`, `provider-tts` and `provider-vad` are packages with a provider of your own.
 
 The project installs EasyCat from the checkout that you ran the command from. To install it anywhere else, add
-`--easycat-git https://github.com/yisding/easycat.git --easycat-git-rev COMMIT`. `--config` takes every answer at once,
-as JSON; `easycat explain init-schema` describes it.
+`--easycat-git https://github.com/yisding/easycat.git --easycat-git-rev COMMIT`. `--config FILE` reads the answers from
+a JSON file.
 
 ## In scripts
 

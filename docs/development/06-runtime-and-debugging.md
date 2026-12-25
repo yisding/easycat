@@ -63,9 +63,8 @@ surfaces are not redundant.
 - session id and optional turn id;
 - kind and stable name;
 - wall, monotonic, and CPU timing;
-- JSON-safe data and optional structured error;
-- optional content-addressed input/output refs; and
-- tags.
+- JSON-safe data and optional structured error; and
+- optional content-addressed input/output refs.
 
 ```mermaid
 classDiagram
@@ -80,7 +79,6 @@ classDiagram
         ErrorInfo? error
         str? input_ref
         str? output_ref
-        frozenset tags
     }
     class ExecutionJournal {
         append()
@@ -93,7 +91,6 @@ classDiagram
     class JournalView {
         read()
         slice()
-        filter_by_stage()
         filter_by_turn()
         follow()
     }
@@ -142,7 +139,7 @@ I/O does not run directly on the audio loop.
 ## 6.5 Debug Modes
 
 [`session/_build.py`](../../src/easycat/session/_build.py) turns the level of a
-[`DebugConfig`](../../src/easycat/session/debug.py), which `EasyConfig` calls `debug`,
+[`DebugConfig`](../../src/easycat/session/debug.py), the `debug` of a `VoiceApp`,
 into a precise evidence contract:
 
 | Mode | Journal | Stage detail/artifacts | Intended use |
@@ -165,8 +162,7 @@ flowchart TD
 
 Light-mode eviction is observable through dropped-record counts and synthetic
 follow gaps. Full-mode durability, clean-close, recovery, and retention are
-specified in
-[`src/easycat/journal/DURABILITY.md`](../../src/easycat/journal/DURABILITY.md).
+specified in [Observability](../observability.md#files-and-space).
 
 Debug level, capacity, retention, redaction, and audio
 capture consent are orthogonal. Increasing debug detail does not override
@@ -181,7 +177,7 @@ sensitive.
 ```mermaid
 flowchart LR
     LIVE["live content"]
-    WRITE{"journal_redaction"}
+    WRITE{"DebugConfig.redaction"}
     RAW["secret-redacted,\nreplay-rich journal"]
     PII["irreversibly\nPII-redacted journal"]
     VIEW["CLI/debug view\nshare-safe projection"]
@@ -196,7 +192,7 @@ flowchart LR
 ```
 
 The default write policy removes credentials while retaining replay-critical
-content. `journal_redaction="pii"` is an explicit irreversible choice.
+content. `DebugConfig(redaction="pii")` is an explicit irreversible choice.
 Redacted CLI output and coding-agent exports apply another share-safe
 projection regardless of raw policy.
 
@@ -224,8 +220,7 @@ stateDiagram-v2
 ```
 
 The turn manager journals each ordinary lifecycle transition with from-state,
-to-state, reason, and turn id. `reset()` and compatibility setup return to
-IDLE silently (`observe=False`), so a turn can end with no closing
+to-state, reason, and turn id. `reset()` returns to IDLE silently (`observe=False`), so a turn can end with no closing
 `turn_state_changed` record; corroborate with `turn_ended`, `stt_final`, and
 task terminal records. Agent recorders add framework unit entry/exit, tool
 phases, handoffs, state commits, and cancellation boundaries. Together these
@@ -236,9 +231,8 @@ Stable task and record names matter. Python object ids and wall-clock-only
 labels do not survive replay.
 
 Scope terminal results complement journal evidence when teardown code must
-preserve an exception for its direct caller. Each retained result identifies
-its lifecycle owner, member name, task/finalizer kind, and terminal status;
-the scope keeps it until the owner inspects or pops it.
+preserve an exception for its direct caller. The scope keeps the result of each
+finalizer, with its owner, name, and terminal status.
 
 ## 6.8 Bundles
 
@@ -284,7 +278,7 @@ observed.
 
 [`bundles/annotations.py`](../../src/easycat/bundles/annotations.py) therefore keeps
 verdicts in a JSON **sidecar** at `<bundle>.annotations.json`, a flat
-`{turn_id: record}` map so both the debugger SPA and `easycat bundles show` can
+`{turn_id: record}` map so both the debugger SPA and `easycat show` can
 hydrate a per-turn verdict in O(1). Writes are read-modify-write under a file
 lock with an atomic temp-file rename, mirroring `bundles/export.py`, so a crash
 mid-write cannot corrupt an existing sidecar. The module also owns the
@@ -310,25 +304,24 @@ happened and not what the current code would do.
 calls raise `ReplayError` when a record refers to audio the bundle does not
 contain, so a truncated recording cannot pass for a complete one.
 
-`easycat journal promote` copies one turn into its own bundle and prints a test
+`easycat promote` copies one turn into its own bundle and prints a test
 that checks that recording. To test new code against an old turn, feed the
 recorded input to your agent or recognizer in a test of your own.
 
-See [`tests/bundles/test_replay.py`](../../tests/bundles/test_replay.py) and
-[`tests/bundles/test_replay_and_bundle.py`](../../tests/bundles/test_replay_and_bundle.py).
+See [`tests/bundles/test_replay.py`](../../tests/bundles/test_replay.py).
 
 ## 6.10 Debugger and CLI
 
 The CLI and browser debugger are projections over the same records, serializer,
 and bundle model:
 
-- `easycat bundles list/show/export`
-- `easycat inspect`
-- `easycat replay`
-- `easycat latency`
-- `easycat journal grep/follow/promote`
-- `easycat diff`
-- `easycat debugger serve`
+- `easycat list` finds recordings, and `easycat show` sums one up;
+- `easycat latency`, `easycat diff`, and `easycat replay` look closer;
+- `easycat grep` and `easycat tail` search and follow a journal, without showing
+  what was said;
+- `easycat export` and `easycat promote` write a copy for somebody else, or for a
+  test; and
+- `easycat debug` opens the browser debugger.
 
 The debugger server is in [`debugger/`](../../src/easycat/debugger). Its leaf
 modules separate source adapters, record filtering, audio coercion, and AEC
@@ -347,7 +340,7 @@ When a report says “the bot cut me off and then spoke over me”:
 2. Run a summary and issues rollup:
 
    ```bash
-   uv run easycat bundles show PATH --issues
+   uv run easycat show PATH --issues
    ```
 
 3. Identify the affected turn and inspect `turn_state_changed`,
@@ -360,7 +353,7 @@ When a report says “the bot cut me off and then spoke over me”:
 7. Cut the turn out into its own bundle:
 
    ```bash
-   uv run easycat journal promote PATH TURN_ID --out regression.bundle
+   uv run easycat promote PATH TURN_ID --out regression.bundle
    ```
 
 8. Write the smallest deterministic failing test before changing timing

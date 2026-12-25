@@ -38,28 +38,39 @@ The next sections explain each line, and then the second half of the output.
 ## One connection, one fresh session
 
 A session holds one person's audio queues, turn state and conversation. Share it and two people are
-talking into one conversation. So you give the server a function that builds a new config for each
-caller:
+talking into one conversation. EasyCat makes a session for each caller. An agent that remembers
+something has to be new for each caller too, so you pass a function that makes one:
 
 ```python
-from easycat.config import EasyConfig
-from easycat.server import run_websocket_config_server
+from easycat import VoiceApp
 
 
-def config_for(transport):
-    return EasyConfig(transport=transport, agent=build_agent())
+def build_agent():
+    return Receptionist()  # its memory lives in the object
 
 
-run_websocket_config_server(config_for)
+VoiceApp(build_agent).run("websocket")
 ```
 
-EasyCat calls `config_for` once for every caller it accepts, and hands it that caller's own transport.
-That is why A and B are in conversations 1 and 2, and why the later caller gets a new conversation 3
-and not a used one.
+EasyCat calls `build_agent` once for every caller it accepts. That is why A and B are in conversations 1
+and 2, and why the later caller gets a new conversation 3 and not a used one. Without arguments to fill
+in, the class itself will do: `VoiceApp(Receptionist)`. An agent from a framework, such as `Agent(...)`,
+can be passed as it is, because EasyCat keeps its history outside it.
 
 Build everything that remembers something inside the function: the agent, its history, an open order. A
 thing that never changes, or a client documented as safe to share, such as a database pool, can live
 outside. If callers ever hear each other's answers, look for an object created at import time.
+
+When the bot depends on who is calling, `run` takes a function that sees each caller first:
+
+```python
+def for_this_caller(app, transport):
+    customer = look_up(transport)
+    return app.replace(greeting=f"Hello, {customer.name}.")
+
+
+app.run("websocket", per_session=for_this_caller)
+```
 
 ## Every caller shares one event loop
 
@@ -89,32 +100,24 @@ rest.
 The stranger was refused before EasyCat created a session, opened a provider connection or used a
 slot. If checks came later, anybody could fill your server without a password.
 
-Set a token on the server and send it with each connection:
-
-```python
-WebSocketSessionServerConfig(auth_token=token)  # from easycat.transports
-```
+Put a token in `EASYCAT_SERVE_TOKEN`, or pass `serve_token=` to `run`, and send it with each connection:
 
 ```text
 Authorization: Bearer <token>
 ```
 
-`run_websocket_config_server(config_for)`, called without a config object, reads the token from
-`EASYCAT_SERVE_TOKEN`. As soon as you pass a config object, that variable is ignored and `auth_token=` is what
-counts. `serve_websocket_config_sessions` never reads it. (`VoiceApp` falls back to it either way.)
-
-Browsers cannot add that header to a WebSocket. `run_websocket_config_server(..., allow_query_token=True)`
-accepts the token in the address instead, but addresses end up in logs and histories, so keep that for
+Browsers cannot add that header to a WebSocket. `app.run("websocket", allow_query_token=True)` accepts
+the token in the address instead, but addresses end up in logs and histories, so keep that for
 development.
 
 A token answers "may you come in?" It does not say who is calling. When different customers need
-different agents or data, use a signed token per caller and read it again inside `config_for`. The
+different agents or data, use a signed token per caller and read it again in `per_session`. The
 production guide shows [the full pattern](../../deployment/production-servers.md#binding-a-typed-principal).
 
 ### Non-loopback binds fail closed
 
 `127.0.0.1` can only be reached from your own machine, so no token is required there. Listen on
-`0.0.0.0` without one and EasyCat raises `ValueError` before it opens the port. If you meet that
+`0.0.0.0` without one and EasyCat raises `EasyConfigError` before it opens the port. If you meet that
 error in a deployment, add the token. `unsafe_allow_no_auth=True` turns the check off, and leaves
 your model bill open to whoever finds the address.
 
@@ -138,11 +141,11 @@ To choose `max_sessions`:
 The limit applies to one process. Four worker processes with `max_sessions=20` accept 80 calls in
 total, and each process knows only its own.
 
-## The helper owns connection teardown
+## The server ends the session when the connection ends
 
 A caller can disappear at any time: a tunnel, a flat battery, a crash while the session is starting.
-In every case the server helper stops the session and gives the slot back, which is how the later
-caller got in. If you build your own server around `Session`, that becomes your job.
+In every case the server stops the session and gives the slot back, which is how the later caller got
+in. In a server of your own, `await SessionManager().run(session)` does the same for one connection.
 
 `main.py` takes the parts out of the server so you can see them work, including when a session fails
 while starting or stopping:
@@ -163,13 +166,12 @@ PASS bind guard: public unauthenticated endpoint failed closed
 
 | You want | Use |
 |---|---|
-| One conversation on this computer | `VoiceApp.run("local")` |
-| A WebSocket server and nothing else | `run_websocket_config_server(...)` |
-| The same, inside your own asyncio program | `serve_websocket_config_sessions(...)` |
-| Browsers, with the microphone page included | `run_webrtc_config_server(...)` |
-| Your `VoiceApp` in any of these places, from the shell | `uv run easycat serve bot.py PLACE` |
-| Phone calls | [chapter 10](../10-telephony/) |
-| HTTP/3 clients | `run_webtransport_config_server(...)`, see the [production guide](../../deployment/production-servers.md#webtransport-servers) |
+| Browsers, with the microphone page included | `app.run("browser")` |
+| Your own client, over a WebSocket | `app.run("websocket")` |
+| The same over HTTP/3 | `app.run("webtransport")`, see the [production guide](../../deployment/production-servers.md#webtransport-servers) |
+| Phone calls | `app.run("twilio")` or `app.run("telnyx")`, see [chapter 10](../10-telephony/) |
+| Any of these inside your own asyncio program | `await app.serve(...)`, with the same arguments |
+| Any of these from the shell | `uv run easycat serve bot.py browser` |
 
 **WebRTC or WebSocket?** For people in browsers, choose WebRTC. It was made for unreliable networks: a
 late packet is skipped, and the call moves on. A WebSocket delivers everything in order, so one lost
@@ -225,7 +227,7 @@ signal: take the server out of the load balancer, and stop the process when `/me
 
 > A caller heard somebody else's order number. What do I look for?
 
-Something that remembers a conversation and was created outside `config_for`.
+Something that remembers a conversation and was created outside `build_agent`.
 
 > Does `max_sessions=64` make caller 65 wait?
 

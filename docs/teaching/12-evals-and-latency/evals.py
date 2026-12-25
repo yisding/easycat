@@ -98,7 +98,7 @@ def _stats_from_records(records, *, bundle_name: str) -> dict:
     if len(heard) != 1:
         raise ValueError(
             f"{bundle_name}: expected exactly one stt_final, found {len(heard)}; "
-            "cut one turn out of a longer call with `easycat journal promote`"
+            "cut one turn out of a longer call with `easycat promote`"
         )
     try:
         parts = split_the_wait(records)

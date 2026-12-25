@@ -18,16 +18,14 @@ import json
 import socket
 import time
 from collections.abc import AsyncIterator, Callable
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass, field
 
 import websockets
 
-from easycat.config import EasyConfig
-from easycat.server import serve_websocket_config_sessions
-from easycat.session.turn_manager import TurnTakingConfig
+from easycat import TurnTakingConfig, VoiceApp
+from easycat.server import WebSocketServerConfig
 from easycat.testing.scripted import ScriptedSTT, ScriptedTTS, ScriptedVAD
-from easycat.transports import WebSocketSessionServerConfig
 
 TOKEN = "chapter-9-demo-token"
 FRAME = bytes(640)  # 20 ms of silence at 16 kHz, 16-bit mono
@@ -73,40 +71,43 @@ class Call:
 
 @asynccontextmanager
 async def running_server(*, max_sessions: int, lookup: Callable | None = None):
-    """Serve on a free local port. Every connection gets its own config."""
+    """Serve on a free local port. Every caller gets an agent and a voice of their own."""
     numbers = itertools.count(1)
 
-    def config_for(transport) -> EasyConfig:  # EasyCat calls this once per accepted caller
+    def next_receptionist() -> Receptionist:  # EasyCat calls this once per accepted caller
         number = next(numbers)
-        return EasyConfig(
-            transport=transport,
-            agent=Receptionist(number, lookup if number == 1 else None),
-            stt=ScriptedSTT("hello"),
-            tts=SteadyVoice(REPLY_FRAMES),
-            vad=ScriptedVAD(start_chunk=1, stop_chunk=4),
-            turn_taking=TurnTakingConfig(end_of_turn_silence_ms=1),
-            debug="off",
-        )
+        return Receptionist(number, lookup if number == 1 else None)
 
+    app = VoiceApp(
+        next_receptionist,
+        stt=lambda: ScriptedSTT("hello"),
+        tts=lambda: SteadyVoice(REPLY_FRAMES),
+        vad=lambda: ScriptedVAD(start_chunk=1, stop_chunk=4),
+        turn_taking=TurnTakingConfig(end_of_turn_silence_ms=1),
+        debug="off",
+    )
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
         port = probe.getsockname()[1]
+    url = f"ws://127.0.0.1:{port}"
+    config = WebSocketServerConfig(port=port, max_sessions=max_sessions, serve_token=TOKEN)
     stop = asyncio.Event()
-    server = asyncio.create_task(
-        serve_websocket_config_sessions(
-            config_for,
-            WebSocketSessionServerConfig(port=port, max_sessions=max_sessions, auth_token=TOKEN),
-            stop_event=stop,
-            announce=False,
-            runtime_feedback=False,
-        )
-    )
-    await asyncio.sleep(0.3)  # let it start listening
+    server = asyncio.create_task(app.serve(config, stop=stop, feedback="off"))
     try:
-        yield f"ws://127.0.0.1:{port}"
+        await until_it_listens(url)
+        yield url
     finally:
         stop.set()
         await server
+
+
+async def until_it_listens(url: str) -> None:
+    async with asyncio.timeout(10):
+        while True:
+            with suppress(ConnectionRefusedError):
+                await dial(url, token=None)
+                return
+            await asyncio.sleep(0.05)
 
 
 async def dial(url: str, *, token: str | None = TOKEN) -> Call:

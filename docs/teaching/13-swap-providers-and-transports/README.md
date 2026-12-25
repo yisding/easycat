@@ -40,16 +40,11 @@ follows from everything a transport brings along besides the sound.
 ## Prerequisites
 
 - [Chapter 12](../12-evals-and-latency/), for reading latency numbers.
-- `uv sync --extra quickstart --extra deepgram --extra elevenlabs --group dev`. Leave out the last
-  two extras if you only want the OpenAI mix. Add `--extra browser` for the browser or
+- `uv sync --extra quickstart --group dev`. Add `--extra browser` for the browser or
   `--extra twilio` for the phone.
-- `OPENAI_API_KEY`, and for the second mix `DEEPGRAM_API_KEY` and `ELEVENLABS_API_KEY`. Check them
-  with `uv run easycat doctor`, or `uv run easycat doctor --env-file .env` if they live in `.env`;
-  in that case also add `--env-file .env` after `uv run` in the commands below. A script can read
-  the result of `uv run easycat doctor --env-file .env --json`.
-- Live runs may incur charges and send your audio and transcripts to those providers: review your
-  billing and usage limits and their provider data-handling policies, and use non-sensitive test
-  content.
+- `OPENAI_API_KEY`, and for the second mix `DEEPGRAM_API_KEY` and `ELEVENLABS_API_KEY`. If they live
+  in `.env`, add `--env-file .env` after `uv run` in the commands below.
+- Live runs cost money and send your voice to these providers, so say nothing private.
 
 Without keys you can still do the checkpoint, the three other probes and two of the exercises.
 
@@ -62,19 +57,19 @@ uv run python docs/teaching/13-swap-providers-and-transports/main.py --provider-
 uv run python docs/teaching/13-swap-providers-and-transports/main.py --provider-mix deepgram-eleven
 ```
 
-Then keep the providers and change the line. Start this and open
-`http://localhost:8080/webrtc_client.html`:
+Then keep the providers and change the line. Start this and open the address it prints:
 
 ```bash
-uv run python docs/teaching/13-swap-providers-and-transports/main.py --transport webrtc
+uv run python docs/teaching/13-swap-providers-and-transports/main.py --transport browser
 ```
 
-`--transport twilio` works too, but a phone call also needs a public address and a webhook that
-tells Twilio where to connect. [`examples/twilio_app.py`](../../../examples/twilio_app.py) has both.
+`--transport twilio` works too, but a phone call also needs a phone number at Twilio and a public
+address for your computer. [Phone calls](../../reference/telephony.md) explains how to get both.
 
-This is the first script in the ladder without its own pipeline code. `create_session(config)`
-builds the whole thing, and the rest of `main.py` chooses the parts. Each run saves a bundle and
-prints the command that measures it.
+This is the first script in the ladder without its own pipeline code. You describe the bot once, as
+a `VoiceApp`, and `app.run("local")`, `app.run("browser")` or `app.run("twilio")` builds everything
+around it. The rest of `main.py` chooses the parts. Each call is saved as a bundle, and at the end
+the script prints the command that measures the last one.
 
 ## Which swap makes the bot faster?
 
@@ -162,10 +157,10 @@ The sum leaves out three things:
 In `main.py` a provider is a string:
 
 ```python
-if name == "openai":
-    return {"stt": "openai-realtime", "tts": "openai"}
-if name == "deepgram-eleven":
-    return {"stt": "deepgram/nova-2", "tts": "elevenlabs"}
+PROVIDER_MIXES = {
+    "openai": {"stt": "openai-realtime", "tts": "openai"},
+    "deepgram-eleven": {"stt": "deepgram/nova-2", "tts": "elevenlabs"},
+}
 ```
 
 EasyCat looks up the part before the slash in a catalogue, turns the string into a config object and
@@ -215,7 +210,7 @@ down it as a message. The difference is part of "TTS first byte", so measure it 
 The transport decides how the sound gets to you and back. Along with it come a sample rate, a codec,
 a way of handling lost packets, and an answer to who removes the echo.
 
-| | Local | WebRTC | Twilio |
+| | Local | Browser (WebRTC) | Twilio |
 |---|---|---|---|
 | Where the caller is | at this computer | in a browser | on a phone |
 | On the wire | nothing, just the sound card | Opus, usually over UDP | mu-law over a WebSocket (TCP) |
@@ -256,8 +251,8 @@ phone audio rather than on your headset.
 ### Defaults that change along with it
 
 Echo cancellation and Smart Turn are EasyCat settings, and yet their defaults depend on the
-transport. `matrix_probe.py` builds the config of every combination in `main.py`, with placeholder
-keys and without connecting anywhere, and prints what EasyCat chose:
+transport. `matrix_probe.py` goes through every combination in `main.py`, with placeholder keys and
+without connecting anywhere, and prints what EasyCat chose:
 
 ```bash
 uv run python docs/teaching/13-swap-providers-and-transports/matrix_probe.py
@@ -266,7 +261,7 @@ uv run python docs/teaching/13-swap-providers-and-transports/matrix_probe.py
 ```text
                         vad_used_for        smart_turn  echo_cancellation  speech_sent_at_hz
 openai-local            turns and barge-in  true        true               24000
-openai-webrtc           turns and barge-in  false       true               16000
+openai-browser          turns and barge-in  false       true               16000
 openai-twilio           turns and barge-in  false       false               8000
 deepgram/flux-local     barge-in only       false       true               24000
 ```
@@ -275,8 +270,9 @@ deepgram/flux-local     barge-in only       false       true               24000
 
 This explains the slow phone bot from the beginning. On your laptop, Smart Turn often let the agent
 start early. On the phone it is off unless you ask for it with `smart_turn=True`, so every turn
-waits for the timer. If a bot behaves differently after a transport swap, compare the resolved
-settings first.
+waits for the timer. If a bot behaves differently after a transport swap, compare these settings
+first. In your own program, `print(app.check("twilio"))` lists them, along with anything that is
+still missing.
 
 ## One call, several sample rates
 
@@ -290,7 +286,7 @@ uv run python docs/teaching/13-swap-providers-and-transports/format_boundaries.p
 
 For the bot's voice, the best conversion is none. If the TTS can produce the rate the line needs,
 EasyCat asks for it. If it cannot, EasyCat converts once, before sending. You do not have to set
-anything: `EasyConfig` looks at the transport and fills in the rates of the TTS.
+anything: the session looks at the transport and fills in the rates of the TTS.
 
 ```bash
 uv run python docs/teaching/13-swap-providers-and-transports/tts_alignment_probe.py
@@ -304,13 +300,12 @@ For a call over Twilio, that gives:
 | ElevenLabs | 16,000 | 8,000 | converted once |
 | OpenAI | 24,000 | 8,000 | always delivers 24,000, converted once |
 
-The `controls` at the top of the output are two cases in which EasyCat keeps its hands off: you
-turned the alignment off with `auto_align_tts_output_to_transport=False`, or you set a rate
-yourself. In both, matching the line is your job.
+The first entry of the output is the case in which EasyCat keeps its hands off: you set
+`output_format` in the TTS config yourself. Then matching the line is your job.
 
 ## Measure your swap
 
-Each run of `main.py` leaves a bundle in `runs/`. One command reads the waits from it:
+Each call leaves a bundle in `runs/`. One command reads the waits from it:
 
 ```bash
 uv run easycat latency PATH
@@ -330,7 +325,7 @@ browser's `getStats()`, or a recording of a real call.
 
 | You are building | Try first | Because |
 |---|---|---|
-| A voice feature on a web page | `openai-realtime` + `openai` on WebRTC | one key, survives bad wifi, the browser cancels echo |
+| A voice feature on a web page | `openai-realtime` + `openai` in the browser | one key, survives bad wifi, the browser cancels echo |
 | A phone line | `deepgram/nova-2` or `openai-realtime` on Twilio, with `smart_turn=True` | Smart Turn works with both; compare their error rate on phone audio |
 | A kiosk or a device in a room | the same on Local | the microphone and speaker are yours, and EasyCat cancels the echo |
 | Something that may not send audio out | your own STT and TTS on Local | any class with the methods above works: see [extending EasyCat](../../extending/) |
@@ -339,7 +334,7 @@ These are starting points and not rankings. The ranking comes from your own twen
 
 ## How EasyCat does it
 
-You now hand all the work to `create_session()`. None of it is new to you: every toy from chapters 4
+You now hand all the work to `VoiceApp`. None of it is new to you: every toy from chapters 4
 to 11 has a grown-up counterpart in `src/easycat/`. When you debug a real bot, this is where to
 look.
 

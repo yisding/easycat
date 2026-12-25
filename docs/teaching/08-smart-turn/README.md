@@ -158,14 +158,10 @@ it shows how the rule works, and says nothing about how good the model is.
 
 - [Chapter 6](../06-streaming-agent/), because this bot is that one with a new detector. It has no
   tools, so that every wait you hear is the detector's.
-- `uv sync --extra quickstart --extra deepgram --group dev`. The model is included.
-- `OPENAI_API_KEY` and `DEEPGRAM_API_KEY`, for `main.py` only. Check them with
-  `uv run easycat doctor`, or `uv run easycat doctor --env-file .env` if they live in `.env`; in
-  that case also add `--env-file .env` after `uv run` in the commands below. A script can
-  read the result of `uv run easycat doctor --env-file .env --json`.
-- Live runs may incur charges and send your audio and transcripts to those providers:
-  review your billing and usage limits and their provider data-handling policies, and use
-  non-sensitive test content.
+- `uv sync --extra quickstart --group dev`. The model is included.
+- `OPENAI_API_KEY` and `DEEPGRAM_API_KEY`, for `main.py` only. If they live in `.env`, add
+  `--env-file .env` after `uv run` in the commands below.
+- Live runs cost money and send your voice to these providers, so say nothing private.
 
 ## Run it
 
@@ -231,7 +227,7 @@ measured this chapter with the turn gap, you would conclude that it does nothing
 ## How the code does it
 
 The detector from chapter 4 was either idle or speaking. Now it has a third state,
-<!-- auto:linkhash src=main.py symbol=MiniTurnDetector -->[`pending`](./main.py#L69-L183), for "there is a
+<!-- auto:linkhash src=main.py symbol=MiniTurnDetector -->[`pending`](./main.py#L66-L180), for "there is a
 pause and I am not convinced". This is the heart of it, shortened:
 
 ```python
@@ -304,7 +300,7 @@ digit number should simply wait longer.
 | asks after 200 ms of quiet, about 350 in practice | asks as soon as the voice detector reports a pause: 50 ms by setting, about 190 in practice ([chapter 4](../04-vad-preroll/) measured both) | about 150 ms of waiting on every turn |
 | "not done" allows 800 ms more | allows `end_of_turn_silence_ms` more, 500 by default (`TurnManager` in `session/turn_manager.py`) | a turn that never ends |
 | stops with an error if the model fails | an error, or no answer within 2 seconds, counts as "not done" | a call that dies because of a helper |
-| always on | on by default for the local microphone, and off if the STT service finds the end of the turn itself. Otherwise you choose, with `EasyConfig(smart_turn=True)` | two judges that disagree |
+| always on | on by default for the local microphone, and off if the STT service finds the end of the turn itself. Otherwise you choose, with `VoiceApp(agent, smart_turn=True)` | two judges that disagree |
 | loaded before the microphone opens | warmed up while the session starts | a slow first turn |
 | after a wrong "done", answers half a sentence | when you go on speaking, cancels the reply that was on its way and starts a new turn | an answer to a question you had not finished |
 
@@ -386,12 +382,12 @@ This chapter starts from chapter 6, so the tools from chapter 7 are gone again.
 +``endpoint_wait_probe.py --table`` compares the two rules without one.
 
  Dependencies:
--    uv sync --extra quickstart --extra deepgram --group dev
-+    uv sync --extra quickstart --extra deepgram --group dev     # includes smart-turn
+-    uv sync --extra quickstart --group dev
++    uv sync --extra quickstart --group dev     # includes smart-turn
      export OPENAI_API_KEY=...
      export DEEPGRAM_API_KEY=...
-     uv run easycat doctor
-@@ -21,6 +21,7 @@
+     If the keys live in `.env`, add `--env-file .env` after `uv run`.
+@@ -18,6 +18,7 @@
 
  from __future__ import annotations
 
@@ -399,7 +395,7 @@ This chapter starts from chapter 6, so the tools from chapter 7 are gone again.
  import asyncio
  import collections
  import os
-@@ -31,6 +32,7 @@
+@@ -28,6 +29,7 @@
 
  from openai import AsyncOpenAI
 
@@ -407,7 +403,7 @@ This chapter starts from chapter 6, so the tools from chapter 7 are gone again.
  from easycat.audio import PCM16_MONO_24K, AudioChunk
  from easycat.bundles import export_debug_bundle
  from easycat.events import (
-@@ -43,6 +45,7 @@
+@@ -40,6 +42,7 @@
  from easycat.journal import InMemoryRingBuffer, JournalRecordKind
  from easycat.providers import close_if_supported
  from easycat.session import split_at_sentence_boundaries
@@ -415,7 +411,7 @@ This chapter starts from chapter 6, so the tools from chapter 7 are gone again.
  from easycat.stt.factory import create_stt
  from easycat.text.markdown import strip_markdown
  from easycat.transports import LocalTransportConfig
-@@ -52,45 +55,132 @@
+@@ -49,45 +52,132 @@
  from easycat.vad import VADConfig
  from easycat.vad.factory import create_vad
 
@@ -563,7 +559,7 @@ This chapter starts from chapter 6, so the tools from chapter 7 are gone again.
 
 
  async def stream_sentences_to_tts(
-@@ -323,10 +413,27 @@
+@@ -320,10 +410,27 @@
      print(f"\nWrote bundle → {path}")
 
 
@@ -591,7 +587,7 @@ This chapter starts from chapter 6, so the tools from chapter 7 are gone again.
      journal = InMemoryRingBuffer(capacity=10_000)
      transport = LocalTransport(LocalTransportConfig(audio_format=PCM16_MONO_24K))
 
-@@ -334,14 +441,20 @@
+@@ -331,14 +438,20 @@
          return create_stt("deepgram", sample_rate=24000, event_bus=EventBus())
 
      print("Wear headphones. Nothing here cancels echo yet, so on speakers the bot hears itself.")
@@ -614,7 +610,7 @@ This chapter starts from chapter 6, so the tools from chapter 7 are gone again.
 
              client = AsyncOpenAI()
              resources.push_async_callback(close_if_supported, client)
-@@ -351,13 +464,13 @@
+@@ -348,13 +461,13 @@
              tts = create_tts("openai")
              resources.push_async_callback(close_if_supported, tts)
 

@@ -1,602 +1,172 @@
-# EasyCat Architecture
+# Architecture
 
-This page explains how EasyCat fits together: the audio pipeline, the
-`session/` orchestrator package, the packages around it, the agent
-bridges, and the fallback chains. It is the maintained home for architecture
-prose; [CLAUDE.md](../CLAUDE.md) keeps only a short orientation map that links
-here. Pair this explanation with the reference pages for
-[events](reference/events.md), [EasyConfig fields](reference/easyconfig.md),
-and the [session lifecycle](reference/session-lifecycle.md).
+This page is for people who change EasyCat. It shows how the parts fit together, who owns what, and which decisions stand.
+The [developer textbook](development/) explains the same ground slowly, with the reasons and the traps.
 
-## Pipeline Flow
+## One turn
 
-Transport (audio in) → EchoCanceller → NoiseReducer → VAD → STT →
-[SmartTurn] → Agent → TTS → Transport (audio out).
+```text
+microphone, browser or phone
+  → transport → echo cancellation → noise reduction → voice activity detection (VAD)
+  → speech-to-text (STT) → [is the turn over?] → agent → text-to-speech (TTS) → transport
+  → speaker
+```
 
-AEC runs on the raw mic signal *before* NoiseReducer because NR's nonlinear
-processing breaks AEC convergence.
+- Echo cancellation comes before noise reduction. Noise reduction bends the sound in ways that the canceller cannot follow.
+- The canceller listens to what the transport accepted for playing. What the TTS produced may never have been heard.
+- Text goes from the agent to the TTS sentence by sentence, so the bot starts to speak before the answer is complete.
+- The turn has five states: idle, the user speaks, the user pauses, the answer is on its way, the bot speaks. When the user
+  speaks in one of the last two, that is a *barge-in*, and the bot stops.
 
-The `EchoCanceller` also consumes bot playback accepted by the transport as
-reference audio (fed in by `session/_echo_reference.py`) so it can subtract the
-bot's own voice from the captured mic signal.
+## From a description to a conversation
 
-## Describing and Running a Bot
+```text
+VoiceApp ──run, serve──▶ _launch ──▶ one session per caller
+    └──────session─────────────────▶ resolve() ──▶ build() ──▶ Session
+```
 
-- `app.py` — `VoiceApp`, a frozen description of a bot, and what users call:
-  `run()`, `serve()`, `session()`, `check()` and `replace()`. It holds names,
-  configs, live parts or factories, and decides nothing.
-- `_launch/` — what happens behind those calls. `places.py` turns a word such as
-  `"browser"` into its settings object. `check.py` lists what is missing there,
-  without opening anything. `sessions.py` makes one session, and calls the
-  factories of the app for it. `runner.py` runs a conversation or a server until it
-  is over or stopped, and owns signals and the banner. `terminal.py` prints and
-  reads the terminal.
-- `server/config.py`, `telephony/twilio_server.py` and `telephony/telnyx_server.py`
-  — one settings object per kind of server. Each server module has one
-  `serve(app, config, ...)` coroutine that opens a session per caller.
+1. **`VoiceApp`** (`app.py`) says what the bot is made of. It is frozen, and decides nothing.
+2. **`_launch/`** is behind `run()`, `serve()` and `check()`. It turns a word such as `"browser"` into settings, owns signals
+   and the banner, and asks for a session for each caller.
+3. **`resolve()`** (`session/_resolve.py`) makes every choice that the description leaves open: which provider with which
+   key, who ends the turns, whether to cancel echo. It builds nothing and opens nothing, so a server, a test and
+   `app.check()` can all ask it. A value that is wrong everywhere raises. What this machine lacks becomes a `Problem`.
+4. **`build()`** (`session/_build.py`) constructs what was chosen, and closes it again if a later step fails.
+5. **`Session`** (`session/_session.py`) runs one conversation.
 
-## The Session Package
+A new rule about which part to use belongs into `resolve()`, with a row in `tests/session/test_resolve.py`.
 
-`session/` contains the core orchestrator. Key files:
+## The packages
 
-- `session/_resolve.py` — `resolve(description, where) -> Resolved` makes every
-  choice a bot's description leaves open, with one short function per choice, and
-  lists what would stop the bot on this machine. It has no side effects.
-- `session/_build.py` — `build(resolved) -> Session` constructs what was chosen, in
-  a fixed order, and closes what it has built when a later step fails.
-- `session/_session.py` — `Session` class. Owns the public lifecycle API
-  (start/stop/cancel_turn/reset_state/send_text/etc.) and turn-pointer state.
-  `Session.__init__` is a short field-assignment shell that ends with a single
-  `build_components(self, cfg)` call — a newcomer can scan the constructor in
-  under a minute.
-- `session/_components.py` — `build_components(session, cfg) -> SessionComponents`.
-  Constructs the 7 stages, the shared `RunContext`, the `no-turn`
-  `TurnContext`, the journal sink, the outbound audio queue, and every
-  collaborator (AudioInput/AudioOutput/STTCommitter/TTSScheduler/TurnRunner/GreetingController),
-  and makes their event-bus subscriptions and TurnManager bindings. Returns a frozen
-  `SessionComponents` bundle the constructor unpacks onto private fields.
-- `session/_wiring.py` — `SessionWiringContext`, a typed frozen dataclass of
-  late-binding getters/setters (current_turn, is_running, enable_* flags,
-  provider getters, emit, drain_session_actions,
-  caller_id_system_message, stop, …) built once from the live Session and
-  passed to every collaborator constructor. Also holds `_SessionTurnHandle`
-  (the `TurnHandle` adapter). Imports `Session` only under `TYPE_CHECKING`.
-- `session/_greeting.py` — `GreetingController`. Speaks the greeting once, via the
-  bypass synth path: when the session starts, or on a phone on the first
-  `CallAnswered` (a warm-transfer re-answer is ignored).
-- `session/_caller_id.py` — `CallerIdState`. Holds the caller/callee identity
-  + exposure policy and renders the caller-ID system message.
-  `Session.call_identity` / `caller_id_exposure` delegate here;
-  `private_identity` is the raw value that `session/_build.py` completes with what
-  a phone transport reports.
-- `session/_telephony_facade.py` — `TelephonyFacade` exposed as
-  `session.telephony`. Wraps the helper list with `.get(type)`.
-- `session/_streaming.py` — `consume_agent_stream()` reads the events of an agent
-  and passes its text on to the TTS.
-- `session/_sentence_buffer.py` — `SentenceBuffer` cuts that text into sentences
-  while it arrives, and removes markdown.
-- `session/_turn_runner.py` — Drives a single turn end-to-end (agent run →
-  streaming → TTS scheduling).
-- `session/_audio_input.py` — Takes captured audio through echo cancellation,
-  noise reduction and the VAD to the STT provider.
-- `session/_audio_output.py` — Sends queued audio to the transport and knows how
-  much of it was heard. `session/_echo_reference.py` gives the echo canceller what
-  the bot played.
-- `session/_dtmf_burst.py` — sends in-band DTMF tone frames for
-  `Session.play_dtmf_tones()` as one runtime-scope task that caller
-  cancellation cannot truncate. It waits for queued TTS to drain, takes the
-  outbound send lock, sends a playout fence mark and arms the transport's
-  `ProtectedPlayback` guard before the first tone frame, then resolves the
-  playback handle from the guard's completion mark. A mark-only transport
-  resolves through an `easycat_dtmf_N` playback mark, and a bare
-  transport resolves `"estimated"`. Tone frames feed the AEC reference
-  (resampled to the near-end rate), emit `AudioOut` with `turn_id=None`, and
-  never count toward a turn's audio bytes. Under `"pii"` journal redaction,
-  their `AudioOut` and captured copies are silence of the same length.
-- `session/media_output.py` — `SessionMediaOutput`, a weak-reference
-  adapter exposing `play_dtmf_tones()` and `synthesize_bypass()` to helpers
-  that must not keep a session alive. `wire_outbound_pipeline` binds a
-  per-session `InBandDTMFDelivery` to it.
-- `session/_tts_scheduler.py` — `TTSScheduler.prepare()` builds and
-  normalizes TTS payload text before scheduling synthesis/playback.
-- `session/_stt_committer.py` — Commits finalized STT transcripts into the
-  turn lifecycle.
-- `session/interruption.py` — Audio-byte estimation for barge-in: maps TTS
-  output back to what the user heard.
-- `text/sentences.py` — Cuts a streamed reply into whole sentences.
-- `text/open_markdown.py` — Tells whether the streamed text stops inside a
-  Markdown span, so it has to be held back.
-- `session/_application_records.py` / `session/_dtmf_output.py` — validation
-  for `Session.record()` entries, and conversion of rendered DTMF tones to the
-  transport's output format.
-- `session/debug.py` — `DebugConfig`, how much of a conversation is recorded and
-  where. `session/_emergency_export.py` writes a debug bundle when the process exits
-  abnormally.
-- `session/_types.py` — `SessionParts` (the live objects and values a `Session`
-  is assembled from), `TurnState`, `Agent` protocol.
+Read the table from the top. A package imports only from the rows below its own, and `just lint` checks that.
 
-## Core Modules Around the Session
+| Package | What is in it |
+|---|---|
+| `cli/` | the `easycat` command, and the templates of `easycat init` |
+| `testing/` | [test helpers for users](testing-and-evals.md), stand-ins for providers, and contract tests for new ones |
+| `server/` | the browser, WebSocket and WebTransport servers, and what all servers share: login, capacity, health, metrics, `SessionManager` |
+| `session/` | one conversation. Start with its docstring, then `_turn_runner.py`, which drives a turn. |
+| `debugger/` | the web page that shows recordings |
+| `bundles/` | reading a recording back: summary, problems, latency, export |
+| `agents/` | one bridge per agent framework |
+| `stt/`, `tts/`, `vad/`, `smart_turn/` | one file per provider |
+| `transports/` | one class for each way in and out |
+| `text/` | sentences, Markdown, and what the TTS should not read out |
+| `journal/` | writing a recording |
+| `audio/` | formats, conversion, echo cancellation, noise reduction, key tones |
+| `_internal/` | plumbing: owned tasks, locks, provider tables, environment variables |
 
-- `config/easy.py` — `EasyConfig` and `TextSessionConfig` translate their fields into a
-  `VoiceApp`. Field-by-field documentation lives in the
-  [EasyConfig reference](reference/easyconfig.md).
-- `telephony/config.py` — `TelephonyConfig`, the settings of phone calls.
-- `events.py` — `EventBus` pub/sub with sync/async handlers. Two event
-  layers: provider-scoped (`STTEvent`, `TTSEvent`) emitted by providers,
-  mapped to EasyCat-level events (`STTFinal`, `TTSAudio`, `TurnStarted`,
-  etc.) by Session. The full catalog lives in the
-  [events reference](reference/events.md).
-- `providers.py` — `@runtime_checkable` Protocol definitions for all provider
-  interfaces (`STTProvider`, `TTSProvider`, `VADProvider`, `Transport`,
-  `NoiseReducer`, `EchoCanceller`). Providers use duck typing, not
-  inheritance. The second half of the file holds the optional capabilities,
-  such as `playback_acknowledgements()` and `protected_playback()`. The
-  `ProtectedPlayback` protocol lets a transport hold a barge-in `clear` until
-  an in-band DTMF burst has played; see
-  [Extending transports](extending/transport.md).
-- `session/turn_manager.py` — 5-state FSM (IDLE → USER_SPEAKING → USER_PAUSED →
-  PROCESSING → BOT_SPEAKING) with pre-roll buffering and interruption
-  detection. Supports VAD (automatic) and PUSH_TO_TALK turn modes.
-- `journal/` — the record of what a session did. `ExecutionJournal` records
-  events, spans, and metrics. `JournalView` provides query access. The
-  journal is the single source of truth for all observability.
-  `journal/memory.py` holds the in-memory journal (`debug="light"`)
-  and `journal/sqlite.py` the on-disk one (`debug="full"`).
-- `redaction.py` — the rules that strip secrets and personal data from
-  journals, bundles, and CLI output.
-- `session/_stages/` — one small class per provider call. Each stage says how its
-  provider is called and what to record; `ProviderStage` in
-  `session/_stages/provider_stage.py` does the recording, failure, and latency work for
-  all of them. `session/_stages/records.py` writes the journal records and
-  `session/_stages/capture.py` stores the audio, with consent.
-- `bundles/` — `RunBundle` for serializing/loading complete session
-  recordings. `load_bundle()` for test fixtures. `bundles/serialize.py` is
-  the canonical record/config → JSON-safe-dict walk shared by the bundle
-  exporter and the debugger (one serializer, so live views and exported
-  bundles cannot drift).
-- `debugger/` — aiohttp debugger UI for live journals and exported bundles.
-  `debugger/server.py` holds the entry points and assembles the app from
-  `RouteGroup`s, one per concern: `debugger/_core_routes.py` (read-only
-  inspection), `debugger/_audio_routes.py` (WAV and waveform),
-  `debugger/_aec_routes.py`, `debugger/_bundle_routes.py` (replay, export,
-  annotations), `debugger/_dev_routes.py` (the dev session selector), and
-  `debugger/_live_feed.py` (the WebSocket). `debugger/_origin_guard.py`
-  refuses cross-origin requests to all of them. Behind the routes,
-  `debugger/_sources.py` adapts journals and bundles to `DebuggerSource`,
-  `debugger/records.py` filters and searches records,
-  `debugger/_aec_diagnostics.py` shapes the `debugger/_aec.py` signal math,
-  and `debugger/_audio.py` coerces PCM.
-- `cli/` — Typer command surface for `init`, `doctor`, `bundles`,
-  `inspect`, and `replay`. The `bundles`/`journal` command
-  implementations live one-per-file under `cli/debug/` (follow, grep,
-  diff, export, promote, latency, replay), with `cli/debug/bundles.py`
-  as the Typer app assembly.
-  `cli/diagnose/` splits `doctor` into the command, environment checks, and
-  host checks.
-- `server/` — the browser, WebSocket, and WebTransport servers plus what every
-  server shares: `server/capacity.py` holds `CapacityGate` (session cap and
-  draining), `server/health.py` answers `/health/live`, `/health/ready`, and
-  `/metrics` for these servers and the phone servers,
-  and `server/websocket_runtime.py` holds `WebSocketSessionRuntime`.
-  Application code imports these names from `easycat.server`.
-  `_internal/auth.py` owns the unified `AuthPolicy` / `BearerTokenAuth` layer,
-  and `transports/webrtc_signaling.py` holds `WebRTCSignalingHandlers`, the
-  single copy of the stateless WebRTC config/stats/health/root/CORS
-  handlers that both the singleton `transports/webrtc.py` transport and the
-  multi-session `server/browser.py` delegate to.
-- `_internal/` — plumbing that several packages use and no application should
-  import: task ownership (`_internal/task_scope.py`), locks and counters
-  (`_internal/concurrency.py`), logging, metrics, the provider tables, and
-  small helpers such as loopback-host and auth-token normalization
-  (`_internal/net.py`) and env-var flag parsing (`_internal/env.py`).
-- `_provider_registry.py` — every provider family's table in one place, for the
-  CLI and error messages. It imports all the provider packages, so it sits
-  above them at the package root.
-- `smart_turn/` — Optional ONNX-based endpoint detection that classifies
-  whether a user has finished speaking, enabling faster turn transitions
-  without waiting for silence timeout.
-- `audio/dtmf_tones.py` — ITU-T Q.23 DTMF tone rendering
-  (`DTMFToneConfig`, `render_dtmf_pcm16`, `render_dtmf_mulaw`) and the
-  `DTMFTonePlayback` handle. A leaf with no numpy dependency that imports only
-  the stdlib and `audio/g711.py`, so `session/` can render tones without
-  importing `telephony/`. `easycat.telephony` re-exports its public names.
-- `session/_turn_context.py` — `TurnContext` per-turn state (timing,
-  playback tracking, cancel token; created fresh each turn) and the
-  `TurnHandle` protocol. The stages receive one with every call.
+`telephony/` stands apart. Its servers are above `server/`, and its helpers for the wire are below `transports/`. The files
+next to the packages are `events.py`, `providers.py` (what each kind of provider must do), `errors.py`, `redaction.py`,
+`cancel.py`, and `recipes.py` (agents ready to use).
 
-## Provider Subpackages
+## Who owns what
 
-`stt/`, `tts/`, `vad/`, `transports/`, `telephony/`: one provider per file,
-each implementing the corresponding Protocol. Base classes (`STTBase`,
-`TTSBase`, `ServerTransportBase`) provide shared plumbing; `AudioQueueMixin`,
-`ServerTransportBase`, and `TransportDegraded` are re-exported from
-`easycat.transports` for out-of-tree transports (see
-[extending/](extending/README.md)).
+Most trouble comes from two places that both think they own a thing.
 
-Providers that differ only in wire format share a base. The Twilio and Telnyx
-transports build on `transports/_telephony_protocol.py` and
-`transports/_telephony_lifecycle.py`, and keep their message formats in
-`transports/_twilio_messages.py` and `transports/_telnyx_messages.py`; both
-carriers' voice servers run on `telephony/_voice_server.py`. Cartesia and ElevenLabs share the
-persistent multi-context socket path in `tts/_multi_context_base.py`.
-`transports/webtransport.py` owns the WebTransport listener and re-exports the
-public names; HTTP/3 CONNECT handling, per-session streams, and the
-per-connection transport live in `transports/_webtransport_h3.py`,
-`transports/_webtransport_session.py`, and
-`transports/_webtransport_connection.py`.
-
-`stt/factory.py` and `tts/factory.py` each build a `ProviderCatalog`
-(`_internal/provider_catalog.py`) from one `ProviderSpec` per backend. Construction,
-doctor, scaffolding, and redaction all read that spec. To add a new STT/TTS
-provider, write its module and add one spec. `create_stt(spec, **options)` and
-`create_tts(spec, **options)` build a provider from a name, a config, or an
-already built provider.
-
-## Agent Bridges
-
-`agents/` defines `AgentBridge` (the single contract
-between Session and agents) with implementations `OpenAIAgentsBridge`,
-`PydanticAIBridge`, `GenericWorkflowBridge`, `RemoteResponsesAPIBridge`,
-`LlamaAgentsBridge`, `LangChainBridge`, and `LangGraphBridge`. `AgentRunner`
-(in `agents/runner.py`) implements `AgentBridge`
-by wrapping a simple `async run(text) -> str` object — used for basic agents
-that need timeout/cancellation/history. `auto_adapt_agent()` in
-`agents/factory.py` detects known framework objects and returns
-the right bridge. `agents/_langchain_messages.py` holds the
-message handling common to the LangChain and LangGraph bridges.
-
-`agents/_openai_agents_mcp.py` turns the MCP server URIs in
-`EasyConfig.mcp_servers` into OpenAI Agents SDK servers and owns their
-connections. An MCP client has to be closed by the task that connected it, and
-every turn runs in its own task, so each server has one background task that
-connects it, waits, and closes it. The bridge connects during warmup or on the
-first turn and closes in `aclose()`. Servers the user built belong to the user.
-Sessions can share one SDK `Agent`, so the bridge runs a copy of it carrying
-the extra servers and never changes the original.
-
-Bridge text is either a flat sequence of unindexed `text_delta` events or an
-indexed sequence whose `text_replace` snapshots replace complete response
-parts and whose deltas append within those parts. Session repairs replacements
-before TTS admission; a replacement that crosses admitted speech clears and
-suppresses the rest of that turn's playback while preserving the corrected
-final transcript.
-
-## Dual-Backend Fallback
-
-- VAD: `create_vad` auto-resolves Silero → FunASR → TEN and raises if
-  none resolve. When the STT provider ends the turns (`native_endpointing`), the
-  VAD only detects barge-in, so `create_session` logs a warning and runs without
-  it instead of failing.
-- Noise reduction: `create_noise_reducer` uses RNNoise when it is installed,
-  else passthrough.
-- Echo cancellation: `create_echo_canceller` builds from
-  `EchoCancellationConfig` — LiveKitAEC when enabled and available, else
-  `PassthroughAEC`; `EasyConfig` derives a transport-aware default via
-  `enable_echo_cancellation`.
-
-VAD and noise reduction can each be forced to a single backend via
-`VADConfig.backend` / `NoiseReducerConfig.backend`.
-
-## Key Patterns
-
-- **Protocol over inheritance** — all providers defined as `typing.Protocol`
-  in `providers.py`.
-- **Async-first** — all I/O is async; providers are async iterators.
-- **Cooperative cancellation** — `CancelToken` (not exceptions) for turn/TTS
-  cancellation.
-- **Describe, then build** — `VoiceApp(...)` describes, and `app.session(...)` builds
-  a `Session`. `create_stt()`, `create_tts()`, `create_vad()` and
-  `create_noise_reducer()` build one part.
-- **Event bus injection** — a provider config that declares optional
-  `event_bus` receives the session bus when unset; no provider requires it.
-  Injected STT/TTS/VAD/noise/AEC/transport instances that emit
-  provider-scoped events expose synchronous `set_event_bus(bus)`. Private
-  attribute probes are compatibility-only.
-- **Silent stand-ins** (`session/_silent.py`) — `NoopSTT`, `NoopTTS`,
-  `NoopVAD`, `NoopTransport` fill the parts a session was built without, such
-  as every audio stage of a text session.
-- **Scripted providers** (`testing/scripted.py`) — `ScriptedSTT`,
-  `ScriptedTTS`, `ScriptedVAD`, `ScriptedTransport` play one voice turn in
-  tests and demos with no microphone, key, or network.
-
-## Firm Architecture Decisions
-
-**Status: accepted.** These decisions are the default for implementation,
-review, and release work. They exist to prevent a new audit or isolated fix
-from reopening a settled cross-cutting contract. A change that contradicts
-one of them must update this section first, explain the migration and
-compatibility impact, and update the named contract tests in the same pull
-request. A passing implementation test alone is not enough to reverse a
-decision.
-
-### Public API and session lifecycle
-
-- `await session.stop(force=False)` is the single public graceful teardown
-  operation. It drains in-flight work before releasing every owned backend.
-- `await session.stop(force=True)` is the single public forceful teardown
-  operation. It cancels in-flight work first and then performs the same
-  complete backend teardown. `async with session:` uses this mode on exit.
-- `stop()` is idempotent. There are no separate public `close()` or
-  `destroy()` phases and no aliases for them.
-- A clean stop preserves a read-only postmortem view for
-  `session.journal.read()` and `session.export_debug_bundle(...)`.
-- The curated top-level exports and the documented bridge/provider protocols
-  are the public API. New exports require an intentional public-API update;
-  removals require a documented deprecation and migration period, including
-  before 1.0.
-
-This supersedes proposals to restore teardown aliases, expose backend-specific
-close phases, or infer the public API from everything importable. Enforce it in
-`tests/test_public_api.py` and the session lifecycle teardown tests.
-
-### Interruption, cancellation, and agent history
-
-- Barge-in stops audible output immediately: cancel TTS generation and clear
-  buffered transport playback without waiting for agent or tool cleanup.
-- Transport playback acknowledgements are authoritative for what the user
-  heard. When a transport cannot acknowledge playback, EasyCat uses a
-  conservative delivered-audio estimate rather than treating generated text
-  as delivered text.
-- Audio cutoff, model generation cancellation, and tool/action cancellation
-  are separate policies. A non-interruptible tool may finish, but it never
-  keeps audio playing.
-- Assistant history commits only content known to have been delivered. The
-  current user request survives interruption; undelivered assistant output
-  does not.
-- Every stateful bridge is session-owned unless its contract explicitly
-  declares safe sharing. Each turn uses one authoritative history key.
-  Framework checkpoints and conversational history are separate state and
-  must not overwrite each other.
-- Cancellation-resistant tasks remain owned until they finish or their
-  resource boundary is forcibly terminated. A queue, send, journal append, or
-  cleanup task cannot be detached merely to make a timeout appear bounded.
-
-This supersedes generated-text history commits, bridge-global mutable history,
-and coupling audible cutoff to tool completion. Enforce the shared semantics
-through `tests/contracts/test_agent_bridge_contracts.py`, the bridge-specific
-cancellation suites, and session cancellation/lifecycle tests.
-
-### Journal completeness, privacy, and retention
-
-The three debug modes have distinct, stable meanings:
-
-| Mode | Journal contract |
-| --- | --- |
-| `off` | No session journal or captured artifacts. |
-| `light` | Bounded in-memory turn, control, event, and error history; no per-frame audio artifacts. Any eviction is counted and surfaced. |
-| `full` | Durable, replay-complete stage detail and configured artifacts. |
-
-- Audio persistence is controlled by the separate capture-consent policy.
-  Raising the debug mode never bypasses that policy.
-- Raw journals are PII-bearing diagnostic data. The default write policy
-  removes credentials and secrets while preserving replay-critical content.
-  Irreversible PII redaction is an explicit policy choice.
-- Redacted CLI views and coding-agent context exports apply their own
-  share-safe projection regardless of the raw journal policy.
-- Redaction, storage backend, durability, capacity, and retention are
-  independent settings; changing one must not silently change another.
-- Live export reads a stable journal and artifact snapshot or reports a
-  sequence gap. It never presents a racing partial export as complete.
-
-This supersedes treating light mode as per-frame capture, treating raw bundles
-as share-safe, and coupling retention to redaction. Enforce the matrix in the
-EasyConfig default tests, journal backend tests, bundle/export tests, and
-redaction contract tests.
-
-### Provider and extension boundaries
-
-- `providers.py` owns structural protocols. Provider implementations use
-  structural typing and do not need framework inheritance.
-- Provider catalogs are the sole source of construction metadata:
-  implementation/config classes, capabilities, credentials, install extras,
-  probe modules, entry points, and sensitive API domains.
-- Provider identity is role-qualified. STT, TTS, VAD, audio-processing, and
-  transport registrations cannot silently overwrite one another because they
-  reuse a display name or install extra.
-- Factories, doctor, scaffolding, validation, and redaction derive their views
-  from the catalogs. They do not maintain parallel provider lists.
-- Runtime dependencies such as the event bus are injected centrally at the
-  factory boundary.
-- Provider failures map to the stable EasyCat error taxonomy and are published
-  without awaiting application handlers while provider lifecycle locks are
-  held.
-- A public provider guarantee describes observable behavior. An accepted
-  control request is not documented as a guaranteed transcript unless every
-  shipped implementation and the installable contract kit prove it.
-
-This supersedes name-only cross-catalog merges, hand-maintained capability
-tables, and provider-specific exception surfaces. Enforce it through
-`tests/contracts/`, `tests/testing/`, the provider session matrix, and public
-API tests.
-
-### Streaming audio format and clock semantics
-
-- `AudioChunk.format` is authoritative at every boundary. EasyCat has no
-  implicit process-wide sample rate.
-- Resampling and other streaming conversion keep state across chunks. Splitting
-  identical input at different chunk boundaries must not materially change the
-  resulting audio, duration, or sample accounting.
-- Conversion happens once at a named provider or transport boundary. Live
-  paths use the selected quality backend when available and use the documented
-  fallback only when it is not.
-- The AEC far-end reference is the normalized audio accepted for outbound
-  playback, not raw provider output or a pre-send approximation.
-- VAD debounce, pre-roll, playback progress, and interruption estimates use
-  audio position rather than event-loop scheduling time.
-- Observability handlers never sit on the serialized audio delivery path in a
-  way that can delay, abort, or mis-account an already accepted frame.
-
-This supersedes stateless per-frame resampling, repeated implicit conversions,
-and wall-clock VAD accounting. Enforce it with chunk-split equivalence,
-duration-drift, AEC reference, VAD/pre-roll, and transport accounting tests.
-
-### Toolchain, dependency majors, and extras
-
-- CI uses the exact version in `.github/actions/setup`; contributors may use any
-  compatible `0.12.x` or `0.13.x` release accepted by `pyproject.toml`.
-  `[tool.uv].required-version` accepts the compatible contributor range that
-  can faithfully consume the committed lockfile. The `uv_build` requirement is
-  an independent bounded build-backend range.
-- A dependency extra never spans behaviorally incompatible SDK majors.
-  PydanticAI and LangChain major lines are explicitly named and tested in
-  isolated environments. PydanticAI 1 and 2, and LangChain 0.3 and 1.x, are all
-  supported.
-- Extras describe dependencies, not whether a capability exists. Provider
-  discovery comes from the catalog, and a provider without an SDK has no extra.
-- `quickstart` contains the smallest supported happy path. Heavy audio
-  processing, AEC, alternative frameworks, and server stacks remain opt-in.
-- The `all` extra is generated or mechanically validated from the supported
-  dependency extras, with intentional license or major-version exclusions
-  listed once.
-- Minimum-version, current-version, and incompatible-major coverage run in
-  distinct CI lanes; widening a range requires evidence from the corresponding
-  lane.
-
-This supersedes alternating between exact and ranged uv policy in the same
-field, allowing one SDK extra to cross a major boundary, and using empty extras
-as discovery metadata. Enforce it in `tests/test_dependency_policy.py`, extras
-matrix tests, minimum-version CI, and release validation.
-
-### Documentation and test selection
-
-- Human explanations are authored prose. Schema-derived references and generated
-  command blocks have exactly one generator and one checked-in output, and a
-  test fails when the two differ.
-- Documentation tests check what can break for a reader: links, anchors,
-  generated references, and code that runs. They do not assert wording.
-- Tests that execute product behavior stay in the fast loop.
-- `just test-fast` is deterministic, credential-free, and time-bounded.
-  Optional extras, supported minimums, and real installed SDK contracts run in
-  dedicated CI or nightly jobs. Live provider tests stay explicitly marked
-  and separate.
-- In-process documentation/script tests restore every module and global they
-  replace; otherwise they use subprocess isolation.
-
-This supersedes exact-prose guards, multiple generated sources of truth, and
-moving behavioral coverage out of the fast loop for convenience. Enforce it
-with `just test` and `just docs`.
-
-### Transport ingress and server ownership
-
-- Public ingress authenticates and validates resource bounds before minting a
-  stream token, constructing providers, or starting a session.
-- The server modules and their shared capacity/auth helpers own multi-session
-  admission, startup rollback, draining, and shutdown. Runnable examples and
-  scaffolds delegate to those helpers instead of maintaining alternate
-  production lifecycle implementations.
-- In-progress startup is not published as a live session. Shutdown cancels and
-  rolls it back; successfully started sessions are registered before normal
-  handling continues.
-- Inbound audio and outbound event queues are byte/count bounded. Forced
-  shutdown and stalled-send bounds use hard deadlines that do not wait
-  indefinitely for cancellation acknowledgement.
-- Public configuration additions preserve existing positional field order or
-  are keyword-only.
-
-This supersedes authenticate-after-allocation flows, independently managed
-example servers, unbounded transport queues, and soft timeouts presented as
-hard deadlines. Enforce it with transport contracts, server lifecycle tests,
-telephony authentication tests, and public configuration compatibility tests.
-
-## Layer Ownership
-
-The highest-risk architectural failure mode is overlapping abstractions that
-each own a different version of session construction, server lifecycle, or
-debugging. The **Must Not Own** column is the load-bearing half:
-
-| Layer | Owns | Must Not Own |
+| Part | Owns | Does not own |
 |---|---|---|
-| `Session` | One conversation/call/client pipeline and lifecycle. | Process routing, multi-client server policy, deployment auth. |
-| `VoiceApp` | What a bot is made of, and the words for where it runs. | Live state of a call, or choices that depend on the machine. |
-| `_launch` | Signals, the banner, and one session per caller. | Which part a setting stands for, and how a server drains. |
-| `ServerConfig` | Address, token, and limits of one server. | The bot that answers. |
-| Journals/bundles | Durable truth for runtime inspection and replay. | Application configuration. |
-| Evals | CI-friendly assertions over conversations, journals, and runtime metrics. | Live transport implementation details. |
+| `VoiceApp` | what a bot is made of, and the words for where it runs | the state of a call, and choices that depend on the machine |
+| `_launch` | signals, the banner, one session per caller | what a setting means, and how a server shuts down |
+| A server and its settings | address, token, limits, startup and shutdown | the bot that answers |
+| `Session` | one conversation, its providers and its tasks | other conversations, logins, limits |
+| Turn manager | whose turn it is | tasks and providers |
+| Turn runner | the work of one turn | when a turn starts |
+| Provider | its connection and its protocol | turns, and what the application does |
+| Journal and bundles | the record of what happened | settings, and the behavior of the app |
+| Agent framework | tools, memory, handoffs, prompts | sound |
 
-`Session` is the per-call pipeline object: STT, TTS, VAD, noise reduction, echo
-cancellation, transport, agent bridge, event bus, turn state, the
-start/stop/cancel/reset/send-text lifecycle, the journal sink, and telephony
-helper attachment for a single session. Do not turn it into a server or a
-registry — active session limits, readiness, auth, route mounting, and graceful
-process shutdown belong above it.
+## Agents
 
-`VoiceApp` is the complete declaration of a bot. Anything that makes sessions takes
-one and calls `app.session(...)`, and a server lets the user change it for each caller
-with `per_session`.
+`Session` knows one interface, `AgentBridge` in `agents/base.py`. `agents/factory.py` recognizes the objects of the supported
+frameworks and picks the bridge, and everything with an `async run(text)` method goes through `AgentRunner`.
 
-Deciding and constructing are two steps. `resolve()` in `session/_resolve.py` makes
-every choice: which provider each role uses and with which key, who ends the turns,
-whether echo is cancelled, which audio format the TTS sends. It builds no provider,
-imports no optional package, opens no socket or device, and changes neither its input
-nor the process, so a test, a preview, and a server can all ask it. It reads the
-environment once, through one argument. A value that is wrong everywhere raises; what
-this machine lacks, such as a key or an extra, becomes a `Problem` in the result.
-`build()` in `session/_build.py` constructs what was chosen and decides nothing. A new
-rule about which part to use belongs in the resolver, with a row in
-`tests/session/test_resolve.py`.
+- A bridge yields deltas, which are appended, or whole parts, which may replace earlier ones. If a replacement changes words
+  that are already being spoken, the rest of that turn is silent and the transcript keeps the corrected text.
+- An MCP client must be closed by the task that opened it, and every turn runs in a task of its own. So
+  `agents/_openai_agents_mcp.py` gives each server a task that opens it, waits, and closes it.
 
-Every catalog must answer "is this value already a live provider?" the same way, so
-that rule lives in the stdlib-only leaf `easycat._internal.provider_instances`.
+[Agent bridges](extending/agent-bridge.md) explains the interface.
 
-## Non-goals
+## When a part is missing
 
-Permanently out of bounds: voice-to-voice realtime APIs, an EasyCat-native tool
-API, an EasyCat-native MCP client or tool registry, an EasyCat-native
-planner/router, EasyCat-native memory or a prompt compiler, an EasyCat-native
-multi-agent abstraction beyond compatibility bridges, and a hosted
-observability backend.
+- **VAD** tries Silero, FunASR, then TEN, and says what to install if there is none. If the STT provider ends the turns
+  itself, a VAD only helps the user interrupt, so the session warns and goes on without.
+- **Noise reduction** uses RNNoise if it is installed, and otherwise passes the sound through.
+- **Echo cancellation** is on for `"local"` and `"browser"` if the `aec` package is installed. Phones and other clients cancel
+  echo themselves.
 
-### Chained only: why voice-to-voice is out of scope
+Name a backend in the settings, and a missing one is an error.
 
-Chained voice pipelines (STT → agent → TTS) and voice-to-voice realtime
-sessions (bidirectional audio streamed through one model) look similar at
-30,000 feet and are fundamentally different at every altitude that matters for
-a runtime:
+## Firm architecture decisions
 
-| Axis | Chained pipeline | Voice-to-voice realtime |
-|---|---|---|
-| Audio flow | Discrete turns: user audio → transcript → agent → audio | Continuous bidirectional stream, no turn boundary |
-| Latency target | P50 <1.0s, P90 <1.6s (acceptable conversational) | P50 <300ms, P90 <500ms (human-native) |
-| State shape | Text history + delivered-audio ledger | Live multimodal session state owned by the model |
-| Transcripts | Always available (STT output) | Partial, delayed, or absent |
-| Interruption | Cancel TTS queue + patch text history | Session-level cancel signal to live model |
-| Tool calls | Between turns | Mid-audio-stream while audio flows both ways |
-| Cost model | STT seconds + text tokens + TTS characters | Audio input/output tokens (10–30× per-word cost) |
-| Provider landscape | Deepgram, Cartesia, ElevenLabs, OpenAI STT/TTS | OpenAI Realtime, Gemini Live |
-| Failure modes | STT errors, VAD false positives, TTS drift | Model hallucinations, WebSocket drops, audio token overruns |
-| Debugging primitives | Recorded STT input, recorded TTS output, turn-by-turn journal | Recorded bidirectional audio |
+These are settled. If you want to change one, change this list in the same pull request, together with its tests, and say
+why. The tests are below `tests/`.
 
-Serving both with one runtime would force every abstraction to satisfy both the
-"discrete turn with clean STT/Agent/TTS boundaries" model and the "continuous
-multimodal session" model, so every abstraction would compromise on both. The
-`Stage` protocol would grow fused-stage escape hatches, the journal would need
-partial deferred records, the interruption contract would need two code paths,
-the debugger UI would need two views,
-and users would need two mental models. The common-runtime savings are small;
-the per-abstraction compromises compound everywhere.
+### Sessions
 
-The debug-first thesis is *only* credible if the runtime can answer "what
-happened, and at which stage" uniformly. Chained pipelines support that
-completely: transcripts, VAD and Smart Turn decisions, agent text, and TTS audio
-are recorded, and every stage boundary is journaled. Voice-to-voice sessions do
-not: transcripts are provider-decided, audio is bidirectional and huge, tool
-calls happen mid-stream without commit boundaries, and "which stage was slow"
-collapses into "the model was slow, we don't know why".
+| Decision | Guarded by |
+|---|---|
+| `stop()` is the only way to end a session, and it may be called twice. It first lets the bot finish, or cancels everything with `force=True`. Then both release everything. | `session/test_session_stop.py`, `session/test_session_stop_ordering.py` |
+| After `stop()`, the journal can still be read and exported. | `session/test_session_stop.py` |
+| Every task has an owner that waits for it. Nothing is left behind to make a timeout look good. | `internal/test_task_scope.py`, `internal/test_teardown_budgets.py` |
+| What users may import is a short list. Adding to it is a decision. | `test_public_api.py` |
 
-Users who want voice-to-voice should use the provider SDK directly (OpenAI
-Realtime, Gemini Live). EasyCat's contribution is a debug-first runtime for the
-chained pipeline, and that is what it optimizes for end to end.
+### Interruptions
 
-## Related Pages
+| Decision | Guarded by |
+|---|---|
+| A barge-in silences the bot at once. It does not wait for the agent or for a tool. | `session/test_session_streaming_barge_in.py` |
+| Silence, stopping the model and stopping a tool are three things. A tool may finish its work, unheard. | `agents/test_langchain_langgraph_tool_drain.py`, `agents/test_openai_agents_bridge_cancellation.py` |
+| The agent remembers only what the caller has heard. The transport says what was played. If it cannot, EasyCat makes a careful estimate. | `session/test_playout_tail.py`, `session/test_interruption_property.py` |
+| Two sessions never share a memory. Each has a bridge of its own, even if they share the agent. | `agents/test_factory_reusable_spec.py` |
 
-- [Developer textbook](development/) — the chapter-by-chapter newcomer path
-  through architecture, source ownership, tests, pitfalls, and change recipes.
-- [Events reference](reference/events.md) — every public event type and when
-  it fires.
-- [EasyConfig field reference](reference/easyconfig.md) — every construction field.
-- [Session lifecycle](reference/session-lifecycle.md) — start, stop/force,
-  and postmortem journal reads.
-- [Public API contract](public-api.md) — the stable top-level import surface.
-- [Maintainer guide](../CLAUDE.md) — commands and the short orientation map.
-- [Observability](observability.md) — journals, bundles, the debugger UI,
-  metrics, and traces.
+### Recordings
+
+| Decision | Guarded by |
+|---|---|
+| `"off"` records nothing. `"light"` records turns, words and errors in memory, and counts what it had to drop. `"full"` records everything on disk. | `journal/`, `session/test_debug_config.py` |
+| A recording never holds a key or a password. It does hold what people said, unless `redaction="pii"`. | `journal/test_sanitize.py`, `core/test_redaction_property.py` |
+| Sound is recorded only if `capture_audio` allows it, at every level of detail. | `session/test_audio_capture_consent.py` |
+| A copy of a running session is complete, or says what is missing. | `bundles/test_export.py` |
+
+### Providers
+
+| Decision | Guarded by |
+|---|---|
+| A provider implements a protocol from `providers.py`. It inherits from nothing. | `contracts/`, `testing/test_contract_kit.py` |
+| Each STT and TTS provider has one `ProviderSpec`: its classes, key, extra and addresses. Construction, `doctor`, `init` and redaction all read it. | `contracts/test_provider_catalog_metadata.py` |
+| A provider's failure becomes an EasyCat error, and reaches the application without holding up the provider. | `providers/test_provider_errors.py` |
+| Peers stay: all transports, all bridges, and both generations of PydanticAI and LangChain ([why](../plan/roadmap/2026-08-03-peer-set-adr.md)). | `contracts/test_provider_surface_matrix.py` |
+| Two versions of an SDK that behave differently get two extras. `quickstart` has the smallest set that works. | `test_dependency_policy.py`, `test_extras_matrix.py` |
+
+### Sound
+
+| Decision | Guarded by |
+|---|---|
+| Each `AudioChunk` says its format. There is no sample rate for the whole program. | `audio/test_audio_format.py` |
+| Conversion happens once, at a border, and gives the same sound however the chunks are cut. | `audio/test_audio_convert_property.py` |
+| Durations are counted in samples. The clock of the event loop does not decide when somebody paused. | `session/test_turn_manager.py`, `vad/` |
+| A slow event handler does not hold up the sound. | `session/test_audio_output.py` |
+
+### Servers
+
+| Decision | Guarded by |
+|---|---|
+| Check the token and the limits first. Only then create a session or open a provider. | `server/test_auth.py`, `telephony/` |
+| Shutdown has a hard end, and also undoes sessions that are still starting. | `server/test_shutdown_draining.py`, `server/test_websocket_runtime_drain.py` |
+| Queues have a limit, in items or in bytes. | `audio/test_bounded_queue.py`, `contracts/test_transport_contracts.py` |
+| Examples and templates use these servers, and have none of their own. | `examples/`, `cli/` |
+
+### Documentation
+
+A test checks what can break for a reader: links, names, commands and code. No test checks wording. A list that comes from
+the code has one generator and one test that compares the two.
+
+## What EasyCat will not do
+
+No tool API, memory, planner, prompt compiler or agent framework of its own: use the one you like. No hosted service for
+recordings.
+
+No voice-to-voice models such as OpenAI Realtime conversations or Gemini Live. EasyCat can say what happened in each step
+because there are steps, and with one model from sound to sound there are none. Use the SDK of the provider for those.

@@ -3,11 +3,9 @@
 from __future__ import annotations
 
 import asyncio
-import importlib.util
 import json
 import runpy
 import sys
-import types
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -16,6 +14,7 @@ import pytest
 from easycat.events import STTEvent, STTEventType, TTSEventType
 from easycat.journal import InMemoryRingBuffer
 from tests.teaching import _script_runner as script_runner
+from tests.teaching._lessons import load_script
 
 ROOT = Path(__file__).resolve().parents[2]
 CHAPTER = ROOT / "docs" / "teaching" / "07-tools"
@@ -24,12 +23,8 @@ PROBE = CHAPTER / "tool_timeline_probe.py"
 
 @pytest.fixture
 def chapter(monkeypatch):
-    monkeypatch.setitem(sys.modules, "openai", types.SimpleNamespace(AsyncOpenAI=object))
     monkeypatch.setattr(sys, "argv", ["main.py"])
-    spec = importlib.util.spec_from_file_location("teaching_07_tools", CHAPTER / "main.py")
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+    module = load_script(CHAPTER / "main.py")
     monkeypatch.setattr(module, "FILLER_AFTER_S", 0.02)
 
     async def slow(**_kwargs) -> str:

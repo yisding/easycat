@@ -2,14 +2,13 @@
 
 from __future__ import annotations
 
-import importlib.util
-import sys
 import types
 from pathlib import Path
 
 import pytest
 
 from easycat.events import STTEvent, STTEventType, TTSEventType
+from tests.teaching._lessons import load_script
 from tests.teaching._source_guards import assert_sources_match
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -63,11 +62,7 @@ class ScriptedTransport:
 async def test_sentence_counts_add_up_to_the_turn(
     chunks_per_sentence, decisions, sentence_counts, message, monkeypatch, capsys
 ) -> None:
-    monkeypatch.setitem(sys.modules, "openai", types.SimpleNamespace(AsyncOpenAI=object))
-    spec = importlib.util.spec_from_file_location("teaching_06_delivery", CHAPTER / "main.py")
-    assert spec and spec.loader
-    chapter = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(chapter)
+    chapter = load_script(CHAPTER / "main.py")
 
     async def scripted_agent(_client, _text, queue, _journal) -> None:
         for number in range(len(chunks_per_sentence)):

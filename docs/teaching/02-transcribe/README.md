@@ -156,14 +156,10 @@ that is the trade-off behind half of this course.
 ## Prerequisites
 
 - [Chapter 0](../00-hello-audio/) for dBFS, [chapter 1](../01-echo/) for the transport.
-- `uv sync --extra quickstart --group dev`, or
-  `uv sync --extra quickstart --extra deepgram --group dev` if you want to try Deepgram too.
-- `OPENAI_API_KEY`, and `DEEPGRAM_API_KEY` for `--provider deepgram`. Check them with
-  `uv run easycat doctor`, or `uv run easycat doctor --env-file .env` if they live in `.env`; in
-  that case also add `--env-file .env` after `uv run` in the commands below.
-- Live runs may incur charges and send your audio and transcripts to those providers: review your
-  billing and usage limits and their provider data-handling policies, and use non-sensitive test
-  content.
+- `uv sync --extra quickstart --group dev`
+- `OPENAI_API_KEY`, and `DEEPGRAM_API_KEY` for `--provider deepgram`. If they live in `.env`, add
+  `--env-file .env` after `uv run` in the commands below.
+- Live runs cost money and send your voice to these providers, so say nothing private.
 
 The checkpoint, `sound_picture.py` and exercises 1 and 4 need no key, and only exercise 1 of those
 needs a microphone.
@@ -346,7 +342,7 @@ hard "they have finished" is to decide.
 ```diff
 --- docs/teaching/01-echo/main.py
 +++ docs/teaching/02-transcribe/streaming.py
-@@ -1,85 +1,254 @@
+@@ -1,85 +1,250 @@
 -"""Chapter 1 — Echo.
 -
 -Mic → speaker, continuously, through EasyCat's ``Transport`` protocol.
@@ -367,13 +363,9 @@ hard "they have finished" is to decide.
 +
 +Dependencies:
 +    uv sync --extra quickstart --group dev
-+    uv sync --extra quickstart --extra deepgram --group dev  # for --provider deepgram
 +    export OPENAI_API_KEY=...
 +    export DEEPGRAM_API_KEY=...  # for --provider deepgram
-+    uv run easycat doctor
-+    uv run easycat doctor --env-file .env         # if keys live in .env
-+    uv run easycat doctor --env-file .env --json  # for parseable checks
-+    Add `--env-file .env` after `uv run` on script commands if keys live in `.env`.
++    If the keys live in `.env`, add `--env-file .env` after `uv run`.
 +
 +Run:
 +    uv run python docs/teaching/02-transcribe/streaming.py

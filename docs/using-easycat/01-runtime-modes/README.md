@@ -21,13 +21,10 @@ differences before your users find them.
 - Python 3.11+ and the app from [chapter 0](../00-first-voice-app/).
 - `uv sync --extra quickstart --extra browser --extra twilio --group dev` from the
   repository root. `browser` adds browser mode and `twilio` adds Twilio.
-- `OPENAI_API_KEY`. Check it with `uv run easycat doctor`, or
-  `uv run easycat doctor --env-file .env` if it lives in `.env`; in that case also
-  add `--env-file .env` after `uv run` in the commands below.
+- `OPENAI_API_KEY`. If it lives in `.env`, add `--env-file .env` after `uv run`
+  in the commands below.
 - For Twilio only: `TWILIO_STREAM_URL` and `TWILIO_AUTH_TOKEN`, explained
   [below](#twilio).
-- In a script, `uv run easycat doctor --json` or
-  `uv run easycat doctor --env-file .env --json` prints the same checks as JSON.
 - Live runs send audio and transcripts to your providers and may cost money.
 
 ## What changes from place to place
@@ -82,12 +79,6 @@ uv run python docs/using-easycat/01-runtime-modes/main.py websocket
 uv run python docs/using-easycat/01-runtime-modes/main.py twilio
 ```
 
-With the key in a project `.env`:
-
-```bash
-uv run --env-file .env python docs/using-easycat/01-runtime-modes/main.py browser
-```
-
 ### Local
 
 One microphone, one pair of speakers, one conversation. It ends when you press
@@ -126,7 +117,7 @@ you:
    sends it when the caller interrupts. If the client ignores it, the bot talks on for
    as long as its buffer lasts.
 
-The [browser playground guide](../../browser-playground.md) documents every message.
+[The browser protocol](../../reference/browser-protocol.md) lists every message.
 
 ### Twilio
 

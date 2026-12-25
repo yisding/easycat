@@ -14,13 +14,10 @@ from __future__ import annotations
 
 import argparse
 import asyncio
-import os
 import time
 from pathlib import Path
 
-from easycat import Session, SessionManager
-from easycat.bundles import export_debug_bundle
-from easycat.config import EasyConfig, create_session
+from easycat import Session, SessionManager, VoiceApp
 from easycat.events import STTEvent, STTEventType, VADStartSpeaking, VADStopSpeaking
 from easycat.testing.scripted import ScriptedSTT, ScriptedTransport, ScriptedTTS, ScriptedVAD
 
@@ -106,17 +103,13 @@ class ShopVoice(ScriptedTTS):
 
 
 def answer_call(name: str, questions):
-    return create_session(
-        EasyConfig(
-            agent=ShopAgent(),
-            transport=PhoneLine(450),
-            vad=ScriptedCaller(questions),
-            stt=ScriptedRecogniser(questions),
-            tts=ShopVoice(10),
-            smart_turn=False,
-            session_id=name,
-        )
+    app = VoiceApp(
+        ShopAgent(),
+        vad=ScriptedCaller(questions),
+        stt=ScriptedRecogniser(questions),
+        tts=ShopVoice(10),
     )
+    return app.session(PhoneLine(450), session_id=name)
 
 
 async def take_calls() -> dict[str, Session]:
@@ -140,7 +133,7 @@ def record(out_dir: Path) -> list[Path]:
     paths = []
     for name, session in calls.items():
         paths.append(out_dir / f"{name}.bundle")
-        export_debug_bundle(session, paths[-1], overwrite=True)
+        session.export_debug_bundle(paths[-1], overwrite=True)
     return paths
 
 
@@ -157,5 +150,4 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    os.environ.setdefault("EASYCAT_LOG_LEVEL", "error")
     main()

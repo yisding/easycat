@@ -2,26 +2,17 @@
 
 from __future__ import annotations
 
-import importlib.util
 import json
 import sys
 from pathlib import Path
 
 from tests.teaching import _script_runner as script_runner
+from tests.teaching._lessons import load_script
 
 ROOT = Path(__file__).resolve().parents[2]
 CHAPTER = ROOT / "docs" / "teaching" / "11-journal"
 INVESTIGATE = CHAPTER / "investigate.py"
 BUNDLE = CHAPTER / "bundles" / "bug_02_tts_stutter.bundle"
-
-
-def load_investigator():
-    spec = importlib.util.spec_from_file_location("teaching_ch11_session_context", INVESTIGATE)
-    assert spec and spec.loader
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module
-    spec.loader.exec_module(module)
-    return module
 
 
 def test_session_context_probe_finds_the_cause_outside_the_turn() -> None:
@@ -51,7 +42,7 @@ def test_session_context_probe_finds_the_cause_outside_the_turn() -> None:
 
 
 def test_context_join_does_not_mix_unscoped_records_from_other_sessions() -> None:
-    investigator = load_investigator()
+    investigator = load_script(INVESTIGATE)
     records = [
         {"sequence": 1, "session_id": "a", "turn_id": None, "name": "config", "data": {}},
         {"sequence": 2, "session_id": "a", "turn_id": "target", "name": "turn", "data": {}},

@@ -15,29 +15,26 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 from contextlib import nullcontext
+from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from websockets.datastructures import Headers
 from websockets.http11 import Request
 
+from easycat import VoiceApp
 from easycat.journal import (
     JournalRecordKind,
     ReadonlySqliteJournal,
     SqliteJournal,
     sweep_crashed_journals,
 )
-from easycat.server import (
-    BearerTokenAuth,
-    CapacityGate,
-    enforce_bind_guard,
-)
-from easycat.server import (
-    metrics as server_metrics,
-)
+from easycat.server import BearerTokenAuth, CapacityGate, WebSocketServerConfig
+from easycat.server import metrics as server_metrics
 from easycat.server.health import OperationalEndpoints
-from easycat.transports import WebSocketSessionServerConfig
+from easycat.testing import ScriptedAgent, ScriptedSTT, ScriptedTTS, ScriptedVAD
 
 SESSION_ID = "chapter-11-ops-checkpoint"
 
@@ -52,29 +49,28 @@ def parse_data_dir() -> Path | None:
     return parser.parse_args().data_dir
 
 
-def check_process_policy() -> WebSocketSessionServerConfig:
-    config = WebSocketSessionServerConfig(
+def check_process_policy() -> WebSocketServerConfig:
+    # Scripted parts, so that the check is about the server and needs no key.
+    app = VoiceApp(ScriptedAgent, stt=ScriptedSTT, tts=ScriptedTTS, vad=ScriptedVAD)
+    config = WebSocketServerConfig(
         host="0.0.0.0",
         port=8080,
-        auth_token="offline-checkpoint-token",
+        serve_token="offline-checkpoint-token",
         max_sessions=2,
         drain_timeout_s=20.0,
-        force_shutdown_timeout_s=5.0,
     )
-    # The server makes this check before it opens the port.
-    enforce_bind_guard(host=config.host, auth=BearerTokenAuth(token=config.auth_token))
-    try:
-        enforce_bind_guard(host=config.host, auth=BearerTokenAuth(token=None))
-    except ValueError:
-        print("PASS policy: public bind has auth, capacity, and bounded drain windows")
-    else:
-        raise AssertionError("a public bind without a token was accepted")
+    # ``app.run`` makes the same check before it opens the port.
+    assert app.check(config).ok
+    os.environ.pop("EASYCAT_SERVE_TOKEN", None)  # Pretend that somebody forgot the token.
+    open_to_all = app.check(replace(config, serve_token=None))
+    assert [problem.kind for problem in open_to_all.problems] == ["unsafe-bind"]
+    print("PASS policy: a public server has a token, a limit of callers, and time to drain")
     return config
 
 
-def check_health_and_metrics(config: WebSocketSessionServerConfig) -> None:
+def check_health_and_metrics(config: WebSocketServerConfig) -> None:
     gate: CapacityGate[int] = CapacityGate(config.max_sessions)
-    endpoints = OperationalEndpoints(gate, auth=BearerTokenAuth(token=config.auth_token))
+    endpoints = OperationalEndpoints(gate, auth=BearerTokenAuth(token=config.serve_token))
 
     def ask(path: str, headers: Headers | None = None) -> tuple[int, dict[str, object]]:
         """Ask what a running WebSocket server would answer to this GET request."""
@@ -92,7 +88,7 @@ def check_health_and_metrics(config: WebSocketSessionServerConfig) -> None:
     assert ask("/health/live") == (200, {"status": "ok"})
 
     assert ask("/metrics")[0] == 401
-    status, counts = ask("/metrics", Headers(Authorization=f"Bearer {config.auth_token}"))
+    status, counts = ask("/metrics", Headers(Authorization=f"Bearer {config.serve_token}"))
     assert (status, counts["active_sessions"]) == (200, 1)
     try:
         server_metrics.record_request(

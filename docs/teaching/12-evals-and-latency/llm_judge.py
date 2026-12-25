@@ -9,10 +9,7 @@ how the reply sounded. Compare its scores with your own before you rely on them.
 
 Dependencies:
     export OPENAI_API_KEY=...
-    uv run easycat doctor
-    uv run easycat doctor --env-file .env         # if the key lives in .env
-    uv run easycat doctor --env-file .env --json  # for parseable checks
-    Add `--env-file .env` after `uv run` on script commands if the key lives in `.env`.
+    If the keys live in `.env`, add `--env-file .env` after `uv run`.
 """
 
 from __future__ import annotations

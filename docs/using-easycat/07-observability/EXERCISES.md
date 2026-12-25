@@ -9,17 +9,17 @@ uv run python docs/using-easycat/07-observability/main.py incidents .easycat/tut
 ## 1. Predict the row, then make it
 
 In `main.py`, class `Voice` waits 0.15 seconds before the first sound. Change that to 1.2 seconds.
-Which one column of the latency table will grow, and what will `vad→tts` be, roughly? Write both down,
+Which one column of the latency table will grow, and what will `vad->tts` be, roughly? Write both down,
 record again, and check with:
 
 ```bash
-uv run easycat bundles show .easycat/tutorial/ch07/good.bundle
+uv run easycat show .easycat/tutorial/ch07/good.bundle
 ```
 
 <details markdown="1">
 <summary>What you should see</summary>
 
-Only `agent→tts` grows, to about 1,200 ms, and `vad→tts` becomes about 2,100: 500 for the end-of-turn
+Only `token->tts` grows, to about 1,200 ms, and `vad->tts` becomes about 2,100: 500 for the end-of-turn
 wait, 400 for the agent and 1,200 for the voice.
 
 </details>
@@ -39,7 +39,7 @@ For each complaint, name the first command you would run and what in its output 
 <details markdown="1">
 <summary>One set of answers</summary>
 
-1. `inspect --issues`: an error on that turn, or an empty transcript. 2. The conversation. A question
+1. `show --issues`: an error on that turn, or an empty transcript. 2. The conversation. A question
 split over two turns, or a reply to half a sentence, means the turn ended too early
 ([chapter 3](../03-conversation-controls/)). 3. `latency`: compare P50 with P95, then open a slow
 turn and see which column differs. 4. The conversation again. If the transcript is right, the agent
@@ -49,14 +49,14 @@ is wrong. If the transcript is wrong, listen.
 
 ## 3. Find out what `light` leaves out
 
-In `record_call`, change `debug="full"` to `debug="light"` and record again. Run `bundles show` on
-`good.bundle`. Which of these survive: the latency columns, the `spans`, the artifact count, the
-conversation from `read`? Which of the three complaints in the README could you no longer settle?
+In `record_call`, change `debug="full"` to `debug="light"` and record again. Run `easycat show` on
+`good.bundle`. Which of these survive: what was said, the main latency columns, the `spans`? Can you still
+listen to it in `easycat debug`? Which of the three complaints in the README could you no longer settle?
 
 ## 4. Follow one word
 
 ```bash
-uv run easycat journal grep .easycat/tutorial/ch07/wrong.bundle --query offers
+uv run easycat grep .easycat/tutorial/ch07/wrong.bundle --query offers
 ```
 
 The matches show where the word is stored without showing the text around it. Which record is the
@@ -88,7 +88,7 @@ uv run python docs/using-easycat/07-observability/main.py record .easycat/tutori
 ```
 
 In `record_bundle`, drop the explicit `export_debug_bundle(...)` call and pass `record_to=path.parent`
-to `create_text_session(...)` instead. Look at the file name you get. When do you want that, and when
+to `VoiceApp(...)` instead. Look at the file name you get. When do you want that, and when
 do you want to choose the name yourself?
 
 ## Done when

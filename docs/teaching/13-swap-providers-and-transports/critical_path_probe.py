@@ -15,12 +15,10 @@ from __future__ import annotations
 
 import asyncio
 import json
-import os
 from dataclasses import dataclass, replace
 
-from easycat.config import EasyConfig, create_session
+from easycat import TurnTakingConfig, VoiceApp
 from easycat.events import BotStoppedSpeaking, STTEvent, STTEventType
-from easycat.session.turn_manager import TurnTakingConfig
 from easycat.testing.scripted import ScriptedSTT, ScriptedTransport, ScriptedTTS, ScriptedVAD
 
 FRAME_S = 0.02
@@ -119,16 +117,13 @@ def predict_ms(parts: Parts) -> int:
 
 async def measure(parts: Parts) -> dict[str, int]:
     """Run one spoken turn and read the milestone times from its journal."""
-    session = create_session(
-        EasyConfig(
-            transport=PacedTransport(200),
-            vad=ScriptedVAD(start_chunk=2, stop_chunk=20),
-            stt=SlowSTT(parts),
-            agent=SlowAgent(parts),
-            tts=SlowTTS(parts),
-            smart_turn=False,
-        )
+    app = VoiceApp(
+        SlowAgent(parts),
+        vad=ScriptedVAD(start_chunk=2, stop_chunk=20),
+        stt=SlowSTT(parts),
+        tts=SlowTTS(parts),
     )
+    session = app.session(PacedTransport(200))
     replied = asyncio.Event()
     session.on(BotStoppedSpeaking, lambda _event: replied.set())
     async with session:
@@ -165,5 +160,4 @@ async def probe() -> dict[str, object]:
 
 
 if __name__ == "__main__":
-    os.environ.setdefault("EASYCAT_LOG_LEVEL", "error")  # keep the output to one JSON document
     print(json.dumps(asyncio.run(probe()), indent=2))

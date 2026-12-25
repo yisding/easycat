@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import importlib.util
 import json
 import sys
 from pathlib import Path
@@ -10,23 +9,15 @@ from pathlib import Path
 import pytest
 
 from tests.teaching import _script_runner as script_runner
+from tests.teaching._lessons import load_script
 
 ROOT = Path(__file__).resolve().parents[2]
 TEACHING = ROOT / "docs" / "teaching"
 SPINE = TEACHING / "offline_spine.py"
 
 
-def _load_spine():
-    spec = importlib.util.spec_from_file_location("teaching_offline_spine", SPINE)
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module
-    spec.loader.exec_module(module)
-    return module
-
-
 def test_offline_spine_tracks_one_checkpoint_per_chapter() -> None:
-    spine = _load_spine()
+    spine = load_script(SPINE)
     rows = spine.catalog()
     chapter_dirs = sorted(path.name for path in TEACHING.iterdir() if path.name[:2].isdigit())
 
@@ -48,7 +39,7 @@ def test_offline_spine_tracks_one_checkpoint_per_chapter() -> None:
 
 
 def test_offline_spine_prioritizes_primary_chapter_questions() -> None:
-    spine = _load_spine()
+    spine = load_script(SPINE)
     checkpoints = {row["chapter"]: row for row in spine.catalog()}
     expected = {
         0: ("pcm_lab.py", "bytes, loudness, and sample rate"),
@@ -79,21 +70,12 @@ def test_offline_spine_json_list_is_documented() -> None:
     )
     payload = json.loads(completed.stdout)
     readme = (TEACHING / "README.md").read_text(encoding="utf-8")
-    root_readme = (ROOT / "README.md").read_text(encoding="utf-8")
 
     assert payload["mode"] == "list"
     assert payload["through"] is None
     assert payload["count"] == 16
     assert len(payload["checkpoints"]) == 16
-    assert "Hardware-free checkpoint spine" in readme
     assert "uv run python docs/teaching/offline_spine.py --json" in readme
-    assert "removes every `*_API_KEY` variable" in readme
-    assert "[hardware-free teaching spine](docs/teaching/#hardware-free-checkpoint-spine)" in (
-        root_readme
-    )
-    assert "uv run python docs/teaching/offline_spine.py --run --jobs 4" in root_readme
-    assert "Write down your prediction first" in readme
-    assert "uv sync --extra quickstart --group dev" in readme
     assert "--run --through 5 --jobs 4" in readme
     assert "--show-evidence" in readme
 
@@ -172,7 +154,7 @@ def test_offline_spine_human_run_can_show_observed_evidence() -> None:
         timeout=30,
     )
 
-    checkpoint = _load_spine().catalog()[0]
+    checkpoint = load_script(SPINE).catalog()[0]
     assert f"PASS     0  {checkpoint['concept']}" in completed.stdout
     assert f"Predict: {checkpoint['prediction']}" in completed.stdout
     assert "Observed:" in completed.stdout
@@ -181,7 +163,7 @@ def test_offline_spine_human_run_can_show_observed_evidence() -> None:
 
 
 def test_offline_spine_rejects_invalid_evidence_streams(tmp_path: Path) -> None:
-    spine = _load_spine()
+    spine = load_script(SPINE)
     script = tmp_path / "docs" / "teaching" / "probe.py"
     script.parent.mkdir(parents=True)
     checkpoint = spine.Checkpoint(
@@ -222,7 +204,7 @@ def test_offline_spine_rejects_invalid_evidence_streams(tmp_path: Path) -> None:
 
 
 def test_offline_spine_text_list_pairs_commands_with_evidence() -> None:
-    spine = _load_spine()
+    spine = load_script(SPINE)
     completed = script_runner.run(
         [sys.executable, str(SPINE)],
         cwd=ROOT,

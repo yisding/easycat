@@ -2,27 +2,14 @@
 
 from __future__ import annotations
 
-import importlib.util
-import sys
-import types
 from pathlib import Path
 
 import numpy as np
-import pytest
+
+from tests.teaching._lessons import load_script
 
 ROOT = Path(__file__).resolve().parents[2]
 CHAPTER = ROOT / "docs" / "teaching" / "10-cleaning-signal"
-
-
-def _load(monkeypatch: pytest.MonkeyPatch, stem: str) -> types.ModuleType:
-    monkeypatch.setitem(sys.modules, "openai", types.SimpleNamespace(AsyncOpenAI=object))
-    module_name = f"teaching_10_cleaning_signal_{stem}"
-    spec = importlib.util.spec_from_file_location(module_name, CHAPTER / f"{stem}.py")
-    assert spec and spec.loader
-    module = importlib.util.module_from_spec(spec)
-    monkeypatch.setitem(sys.modules, module_name, module)
-    spec.loader.exec_module(module)
-    return module
 
 
 class RecordingStage:
@@ -38,10 +25,8 @@ class RecordingStage:
         return f"{chunk}>{self.name}"
 
 
-async def test_played_audio_reaches_the_canceller_before_the_microphone_chunk(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    chapter = _load(monkeypatch, "main")
+async def test_played_audio_reaches_the_canceller_before_the_microphone_chunk() -> None:
+    chapter = load_script(CHAPTER / "main.py")
     log: list[str] = []
 
     class Transport:
@@ -84,20 +69,16 @@ async def _reference_after_sending(chapter, transport_type) -> tuple[list, list]
     return before, transport.drain_aec_reference_frames()
 
 
-async def test_main_gets_a_reference_only_for_sound_that_was_played(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    chapter = _load(monkeypatch, "main")
+async def test_main_gets_a_reference_only_for_sound_that_was_played() -> None:
+    chapter = load_script(CHAPTER / "main.py")
     before, after = await _reference_after_sending(chapter, chapter.LocalTransport)
     assert before == []
     assert [len(frame.data) for frame in after] == [960]
 
 
-async def test_wrong_order_hands_over_audio_that_is_only_queued(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    chapter = _load(monkeypatch, "main")
-    wrong = _load(monkeypatch, "wrong_order")
+async def test_wrong_order_hands_over_audio_that_is_only_queued() -> None:
+    chapter = load_script(CHAPTER / "main.py")
+    wrong = load_script(CHAPTER / "wrong_order.py")
 
     before, after = await _reference_after_sending(chapter, wrong.MODES["early-reference"])
     assert sum(len(frame.data) for frame in before) == 48_000  # a whole second too soon

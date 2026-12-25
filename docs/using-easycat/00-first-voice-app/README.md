@@ -13,11 +13,7 @@ interrupt. `VoiceApp` puts all of that around your agent.
 - Python 3.11+, a microphone, and headphones.
 - `uv sync --extra quickstart --group dev` from the repository root.
 - `OPENAI_API_KEY`, used for speech recognition, the agent, and the voice. Check the key
-  and the microphone with `uv run easycat doctor`. If the key lives in `.env`, use
-  `uv run easycat doctor --env-file .env`, and add `--env-file .env` after `uv run` in
-  the command below.
-- In a script, `uv run easycat doctor --json` or
-  `uv run easycat doctor --env-file .env --json` prints the same checks as JSON.
+  and the microphone with `uv run easycat doctor`, which also reads a `.env` file.
 - Live runs send your voice and the transcript to OpenAI and may cost money. Use nothing
   you would not want to share.
 

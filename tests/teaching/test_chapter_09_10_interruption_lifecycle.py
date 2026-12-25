@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 import asyncio
-import importlib.util
-import sys
 import types
 from pathlib import Path
 
 import pytest
+
+from tests.teaching._lessons import load_script
 
 ROOT = Path(__file__).parents[2]
 TEACHING = ROOT / "docs" / "teaching"
@@ -23,21 +23,6 @@ ALL_SCRIPTS = [CHAPTER_9 / "ignore.py", *CANCEL_SCRIPTS]
 
 def script_id(path: Path) -> str:
     return f"{path.parent.name}-{path.stem}"
-
-
-@pytest.fixture(autouse=True)
-def _stub_optional_openai(monkeypatch) -> None:
-    monkeypatch.setitem(sys.modules, "openai", types.SimpleNamespace(AsyncOpenAI=object))
-
-
-def load_script(path: Path):
-    module_name = f"teaching_lifecycle_{path.parent.name}_{path.stem}"
-    spec = importlib.util.spec_from_file_location(module_name, path)
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[module_name] = module
-    spec.loader.exec_module(module)
-    return module
 
 
 class FakeJournal:

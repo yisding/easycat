@@ -1,9 +1,6 @@
 from __future__ import annotations
 
-import importlib.util
 import json
-import sys
-import types
 from pathlib import Path
 
 from typer.testing import CliRunner
@@ -11,20 +8,10 @@ from typer.testing import CliRunner
 from easycat.bundles.issues import IssueThresholds
 from easycat.cli._app import _register_commands, app
 from easycat.testing.turns import load_bundle
+from tests.teaching._lessons import load_script
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 CHAPTER = REPO_ROOT / "docs" / "teaching" / "11-journal"
-
-
-def _load_chapter_module(filename: str) -> types.ModuleType:
-    path = CHAPTER / filename
-    module_name = f"teaching_ch11_{path.stem}"
-    spec = importlib.util.spec_from_file_location(module_name, path)
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module
-    spec.loader.exec_module(module)
-    return module
 
 
 def test_checked_in_bundle_supports_real_turn_queries() -> None:
@@ -60,7 +47,7 @@ def test_checked_in_bundle_supports_real_turn_queries() -> None:
 
 
 def test_investigate_queries_combine_public_bundle_filters() -> None:
-    chapter = _load_chapter_module("investigate.py")
+    chapter = load_script(CHAPTER / "investigate.py")
     bundle = load_bundle(CHAPTER / "bundles" / "bug_03_ghost_interruption.bundle")
 
     records = chapter.query_records(bundle, turn="ch11-bug03-turn-2", name="stt_final")
@@ -74,7 +61,7 @@ def test_investigate_queries_combine_public_bundle_filters() -> None:
 
 
 def test_investigate_name_filter_accepts_wildcards() -> None:
-    chapter = _load_chapter_module("investigate.py")
+    chapter = load_script(CHAPTER / "investigate.py")
     bundle = load_bundle(CHAPTER / "bundles" / "bug_02_tts_stutter.bundle")
 
     assert [r["name"] for r in chapter.query_records(bundle, name="ws_*")] == [
@@ -86,7 +73,7 @@ def test_investigate_name_filter_accepts_wildcards() -> None:
 
 
 def test_generator_rebuilds_the_checked_in_recordings(tmp_path: Path) -> None:
-    generator = _load_chapter_module("generate_bundles.py")
+    generator = load_script(CHAPTER / "generate_bundles.py")
 
     generator.main(["--output-root", str(tmp_path)])
 
@@ -100,7 +87,7 @@ def test_easycat_tools_read_the_recordings() -> None:
     _register_commands()
     found = {}
     for path in sorted((CHAPTER / "bundles").glob("*.bundle")):
-        result = CliRunner().invoke(app, ["bundles", "show", str(path), "--json"])
+        result = CliRunner().invoke(app, ["show", str(path), "--json"])
         assert result.exit_code == 0, result.output
         summary = json.loads(result.stdout)
         assert summary["turns"][0]["milestones"]["vad_endpoint_to_stt_final_ms"] == 180.0
@@ -114,7 +101,7 @@ def test_easycat_tools_read_the_recordings() -> None:
 
 
 def test_second_recording_goes_silent_for_less_than_the_dead_air_limit() -> None:
-    """The solutions give this as the reason why ``easycat inspect`` stays quiet."""
+    """The solutions give this as the reason why ``easycat show --issues`` stays quiet."""
     bundle = load_bundle(CHAPTER / "bundles" / "bug_02_tts_stutter.bundle")
     heard_until, silences = None, []
     for record in bundle.records():

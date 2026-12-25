@@ -10,32 +10,32 @@ The first maintainer skill is knowing which layer owns a question.
 
 ## 1.1 The Public Product and the Runtime Beneath It
 
-Application authors encounter a progression of surfaces:
+Application authors see the top of this diagram. The rest is below it:
 
 ```mermaid
 flowchart TB
-    APP["VoiceApp\nproduct + serving modes"]
-    EASY["EasyConfig\nfriendly provider descriptors"]
-    FACTORY["create_session()\nresolution + wiring"]
+    APP["VoiceApp\nwhat the bot is, and where it runs"]
+    RESOLVE["resolve()\nmake every open choice"]
+    BUILD["build()\nconstruct the parts"]
     SESSION["Session\none conversation"]
     COLLAB["session collaborators\nrouter / committer / runner / scheduler"]
     STAGES["stages\nrecordable boundaries"]
     PROVIDERS["providers\nSTT / TTS / VAD / transport / audio processing"]
 
-    APP --> EASY --> FACTORY --> SESSION --> COLLAB --> STAGES --> PROVIDERS
+    APP --> RESOLVE --> BUILD --> SESSION --> COLLAB --> STAGES --> PROVIDERS
 ```
 
-The progression is a ladder, not a set of competing APIs:
+These are layers, not a set of competing APIs:
 
-- [`VoiceApp`](../../src/easycat/app.py) chooses a product mode
-  (`local`, `text`, `browser`, `websocket`, `webtransport`, `twilio`, or `telnyx`) and owns the
-  synchronous versus asynchronous serving entrance.
-- [`EasyConfig`](../../src/easycat/config/easy.py) accepts provider names,
-  typed provider configs, and a small number of prebuilt objects.
-- [`create_session`](../../src/easycat/config/easy.py) hands that description to
-  [`resolve`](../../src/easycat/session/_resolve.py), which makes every choice left
-  open, and the result to [`build`](../../src/easycat/session/_build.py), which
-  constructs the providers and the session.
+- [`VoiceApp`](../../src/easycat/app.py) describes a bot with provider names, typed
+  configs, factories, or live objects, and offers the places where it can run:
+  `local`, `text`, `browser`, `websocket`, `webtransport`, `twilio`, and `telnyx`.
+  `run()` blocks, `serve()` is for a program with an event loop of its own, and
+  `session()` makes one conversation.
+- [`resolve`](../../src/easycat/session/_resolve.py) makes every choice that the
+  description leaves open, and constructs nothing.
+- [`build`](../../src/easycat/session/_build.py) constructs the providers and the
+  session that were chosen.
 - [`Session`](../../src/easycat/session/_session.py) owns exactly one
   conversation and delegates focused concerns to collaborators.
 - [`stages`](../../src/easycat/session/_stages) wrap live boundaries with uniform
@@ -43,18 +43,17 @@ The progression is a ladder, not a set of competing APIs:
 - [`providers.py`](../../src/easycat/providers.py) defines structural
   interfaces. Implementations live in the provider subpackages.
 
-Do not bypass a rung merely because the lower layer is importable. A change to
-`VoiceApp` is product-surface work; a change to `SessionParts` is private
-runtime work. They have different compatibility obligations.
+Do not skip a layer merely because the lower one is importable. A change to
+`VoiceApp` changes what every user has to learn. A change to `SessionParts` is
+private runtime work.
 
 ## 1.2 Feature Map
 
-The table below is an ownership map, not a marketing list.
+The table says who owns what.
 
 | Capability | Primary implementation | Neighboring contracts |
 | --- | --- | --- |
-| Product modes and dev mode | [`app.py`](../../src/easycat/app.py) | [`tests/test_app.py`](../../tests/test_app.py) |
-| Friendly configuration and presets | [`config/easy.py`](../../src/easycat/config/easy.py) | [EasyConfig reference](../reference/easyconfig.md) |
+| The settings of a bot, and the places where it runs | [`app.py`](../../src/easycat/app.py) | [VoiceApp reference](../reference/voice-app.md), [`tests/test_app.py`](../../tests/test_app.py) |
 | Choosing the parts of a session | [`session/_resolve.py`](../../src/easycat/session/_resolve.py) | [`tests/session/test_resolve.py`](../../tests/session/test_resolve.py) |
 | Session construction | [`session/_build.py`](../../src/easycat/session/_build.py) | [`session/_types.py`](../../src/easycat/session/_types.py) |
 | Audio in and out | [`session/_audio_input.py`](../../src/easycat/session/_audio_input.py), [`session/_audio_output.py`](../../src/easycat/session/_audio_output.py) | [`audio/format.py`](../../src/easycat/audio/format.py) |
@@ -96,8 +95,7 @@ flowchart TD
 `vad/` do not import each other. The contracts are in
 [`pyproject.toml`](../../pyproject.toml).
 
-Two packages are in no row. `config/` names every other package, because
-`EasyConfig` can describe any of them. `telephony/` is on both sides of
+`telephony/` is in no row. It is on both sides of
 `transports/`: its voice servers use the transports, and the Twilio and Telnyx
 transports use its call identity, stream tokens and DTMF parser.
 
@@ -199,8 +197,8 @@ from silently drifting.
   `TTSAudio` are EasyCat session events.
 - A transport returning `True` means it accepted a chunk at its contract
   boundary. It does not universally prove that a human heard it.
-- `EasyConfig` fields can be descriptors; `Session.from_providers(...)` takes
-  live instances.
+- A field of `VoiceApp` can be a name, a config, a factory, or a live object.
+  `SessionParts` holds live objects only, and is private.
 - Everything importable from a submodule is not automatically stable public
   API.
 
@@ -212,7 +210,7 @@ Before continuing, answer:
    `"deepgram/nova-2"`?
 2. Which object owns a single turn's playback acknowledgements?
 3. A provider in `stt/` needs a helper from `session/`. What do you change?
-4. Where would you add a stable top-level import, and which test would change?
+4. Where would you add a top-level import, and which test would change?
 5. Which plane should record that an interrupt signal passed through the TTS
    stage, and which plane actually stops TTS?
 

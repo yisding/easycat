@@ -11,9 +11,9 @@ Maintainers intentionally refreshing the checked-in fixtures can omit
 
 Nothing is recorded live. Each function writes down, millisecond by millisecond,
 what EasyCat would have journaled if that bug had happened. Only record names that
-EasyCat itself writes are accepted, so ``easycat bundles show``, ``easycat latency``
-and ``easycat inspect`` read these files like any other. They are shortened: a real
-session also writes warm-up, task, heartbeat, and agent-framework records.
+EasyCat itself writes are accepted, so ``easycat show`` and ``easycat latency``
+read these files like any other. They are shortened: a real session also writes
+warm-up, task, heartbeat, and agent-framework records.
 """
 
 import argparse

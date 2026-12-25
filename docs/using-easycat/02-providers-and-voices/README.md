@@ -18,17 +18,12 @@ This chapter keeps `local` mode and one agent, and changes only the speech provi
 ## Prerequisites
 
 - Python 3.11+ and the app from [chapter 0](../00-first-voice-app/).
-- `uv sync --extra quickstart --extra deepgram --extra elevenlabs --group dev` from the
+- `uv sync --extra quickstart --group dev` from the
   repository root.
-- `OPENAI_API_KEY` for the agent and for OpenAI speech. Check it with
-  `uv run easycat doctor`, or `uv run easycat doctor --env-file .env` if it lives in
-  `.env`; in that case also add `--env-file .env` after `uv run` below.
-- `DEEPGRAM_API_KEY` for the `deepgram-stt` and `elevenlabs-voice` profiles:
-  `uv run easycat doctor --provider deepgram`.
-- `ELEVENLABS_API_KEY` for the `elevenlabs-voice` profile:
-  `uv run easycat doctor --provider elevenlabs`.
-- In a script, `uv run easycat doctor --json` or
-  `uv run easycat doctor --env-file .env --json` prints the same checks as JSON.
+- `OPENAI_API_KEY` for the agent and for OpenAI speech. If your keys live in `.env`, add
+  `--env-file .env` after `uv run` in the commands below.
+- `DEEPGRAM_API_KEY` for the `deepgram-stt` and `elevenlabs-voice` profiles.
+- `ELEVENLABS_API_KEY` for the `elevenlabs-voice` profile.
 - Live runs send audio and text to those providers and may cost money.
 
 The `list` command needs no key.
@@ -40,12 +35,6 @@ uv run python docs/using-easycat/02-providers-and-voices/main.py list
 uv run python docs/using-easycat/02-providers-and-voices/main.py openai --voice alloy
 uv run python docs/using-easycat/02-providers-and-voices/main.py deepgram-stt --voice nova
 uv run python docs/using-easycat/02-providers-and-voices/main.py elevenlabs-voice
-```
-
-With keys in `.env`:
-
-```bash
-uv run --env-file .env python docs/using-easycat/02-providers-and-voices/main.py deepgram-stt
 ```
 
 Each profile moves one thing, so you know what you are hearing:
@@ -205,7 +194,7 @@ uv run python docs/using-easycat/02-providers-and-voices/main.py deepgram-stt --
 uv run easycat latency runs/SESSION.zip
 ```
 
-In your own app that is one field: `EasyConfig.mic(..., record_to="runs")`. Here is the
+In your own app that is one field: `VoiceApp(agent, record_to="runs")`. Here is the
 report for a scripted session, where the agent and the voice were stand-ins that answer
 almost at once:
 

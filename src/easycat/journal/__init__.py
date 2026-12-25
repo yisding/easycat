@@ -4,7 +4,7 @@ A journal is an ordered list of records: every provider call, every turn, every
 error. ``memory`` keeps it in a ring buffer and ``sqlite`` keeps it on disk.
 ``artifacts`` stores the audio next to it, ``sanitize`` keeps secrets out of it,
 and ``retention`` and ``crash_sweep`` tidy up what older sessions left behind.
-DURABILITY.md says what survives a crash.
+docs/observability.md says what survives a crash.
 """
 
 from easycat.journal.artifacts import (

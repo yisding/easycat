@@ -2,9 +2,7 @@
 
 from __future__ import annotations
 
-import importlib.util
 import json
-import sys
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -13,20 +11,15 @@ import pytest
 from easycat.agents import GenericWorkflowBridge
 from easycat.agents.base import NULL_RECORDER
 from easycat.session.actions import EndCallAction, SessionActions
+from tests.teaching._lessons import load_script
 
 ROOT = Path(__file__).resolve().parents[2]
 MAIN = ROOT / "docs" / "teaching" / "14-bring-your-own-agent" / "main.py"
 
 
 @pytest.mark.asyncio
-async def test_goodbye_turn_queues_a_hang_up_and_snapshots_no_words(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    spec = importlib.util.spec_from_file_location("teaching_ch14_snapshot", MAIN)
-    assert spec is not None and spec.loader is not None
-    chapter = importlib.util.module_from_spec(spec)
-    monkeypatch.setitem(sys.modules, spec.name, chapter)
-    spec.loader.exec_module(chapter)
+async def test_goodbye_turn_queues_a_hang_up_and_snapshots_no_words() -> None:
+    chapter = load_script(MAIN)
 
     actions = SessionActions()
     workflow = chapter.MyWorkflow(SimpleNamespace(), actions)
