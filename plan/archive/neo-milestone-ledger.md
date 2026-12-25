@@ -3,7 +3,7 @@
 > **Status: historical record.** Archived 2026-08-03, replacing the ten
 > documents that were `plan/neo/`. Current source of truth: the shipped code
 > and its docs — [../../docs/architecture.md](../../docs/architecture.md) for
-> the layering, [../../docs/public-api.md](../../docs/public-api.md) for the
+> the layering, [../../docs/reference/voice-app.md](../../docs/reference/voice-app.md) for the
 > surface — plus [../roadmap/open-backlog.md](../roadmap/open-backlog.md) for
 > the parts of Phase 3 that are still open. Nothing in this file is
 > actionable.

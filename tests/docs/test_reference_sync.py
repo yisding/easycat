@@ -6,11 +6,12 @@ import dataclasses
 import re
 from pathlib import Path
 
-from easycat import events
+import pytest
+
+from easycat import DebugConfig, VoiceApp, events
 from easycat.cli import _app
 from easycat.cli.debug.bundles import bundles_app
 from easycat.cli.diagnose._codes import META_ENTRIES
-from easycat.config import EasyConfig
 from easycat.events import Event
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -32,10 +33,15 @@ def test_events_reference_tracks_public_event_types() -> None:
     assert _section_bullets("docs/reference/events.md", "Event Catalog") == exported
 
 
-def test_easyconfig_reference_tracks_config_fields() -> None:
-    documented = _section_bullets("docs/reference/easyconfig.md", "Construction Fields")
+@pytest.mark.parametrize(
+    ("heading", "settings"), [("## Settings", VoiceApp), ("### DebugConfig", DebugConfig)]
+)
+def test_the_app_page_lists_every_setting_once(heading: str, settings: type) -> None:
+    page = (REPO_ROOT / "docs/reference/voice-app.md").read_text(encoding="utf-8")
+    table = page.split(f"\n{heading}\n", 1)[1].split("\n#", 1)[0]
 
-    assert documented == {field.name for field in dataclasses.fields(EasyConfig)}
+    documented = re.findall(r"^\| `(\w+)` \|", table, re.MULTILINE)
+    assert sorted(documented) == sorted(field.name for field in dataclasses.fields(settings))
 
 
 def test_cli_reference_lists_every_command() -> None:

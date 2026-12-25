@@ -2,7 +2,7 @@
 
 > **Status: historical record.** Archived 2026-08-04 from
 > `plan/peripherals/onramp-zen-dx-plan.md`. Current source of truth:
-> [../../docs/public-api.md](../../docs/public-api.md) for the public surface
+> [../../docs/reference/voice-app.md](../../docs/reference/voice-app.md) for the public surface
 > and [../peripherals/README.md](../peripherals/README.md) for the DX items
 > that are still open. Its backlog is empty — all thirteen ranked changes are
 > marked landed, folded, or dropped.

@@ -1,48 +1,27 @@
-# Journal Record Reference
+# Journal records
 
-This page is the compatibility contract for record names emitted by EasyCat's
-built-in runtime. It complements the storage and lifecycle details in the
-[session lifecycle reference](session-lifecycle.md).
+EasyCat writes down what happens in a session, one record after another: the journal. This page lists every kind of
+record. [Observability](../observability.md) shows the commands that read them, and `session.journal.read()` returns
+them in Python.
 
-Record names and the required `data` keys below are stable across compatible
-releases. New optional keys may be added. Readers should ignore keys they do not
-recognize, and should treat a missing optional key as unknown rather than as a
-zero, empty string, or false value. Write-time redaction can replace a value
-while preserving its key.
-
-Applications can append namespaced records with `Session.record(...)`. Those
-application-defined names are outside this built-in vocabulary.
-
-Run `uv run easycat explain journal` for a terminal summary.
-
-## Record Envelope
-
-Every record has:
-
-| Field | Type | Contract |
+| Field | Type | What it is |
 |---|---|---|
-| `sequence` | `int` | Monotonic within a journal, except the documented `-1` degraded marker and `0` recovery marker. |
-| `session_id` | `str` | Session that owns the record. |
-| `kind` | `JournalRecordKind` | Discriminator shown in the catalog below. |
-| `name` | `str` | Stable built-in name shown below. |
-| `timing` | `TimingInfo` | Wall, monotonic, and process CPU clocks in nanoseconds. |
-| `turn_id` | `str or null` | Turn correlation when the record belongs to a turn. |
-| `data` | `dict[str, Any]` | Record payload. Required and optional keys are cataloged below. |
-| `error` | `ErrorInfo or null` | Structured exception snapshot when present. |
-| `input_ref` | `str or null` | Artifact reference for captured input. |
-| `output_ref` | `str or null` | Artifact reference for captured output. |
-| `tags` | `frozenset[str]` | Stable filtering tags. |
+| `sequence` | `int` | The place in the journal, counted from 1. |
+| `session_id` | `str` | The session. |
+| `turn_id` | `str or null` | The turn, if the record belongs to one. |
+| `name` | `str` | What happened: a name from the tables below. |
+| `kind` | `JournalRecordKind` | The sort of record. |
+| `timing` | `TimingInfo` | Three clocks in nanoseconds: the time of day, a clock that only goes forward, and CPU time. |
+| `data` | `dict[str, Any]` | The details, as listed below. |
+| `error` | `ErrorInfo or null` | The exception, if there was one. |
+| `input_ref`, `output_ref` | `str or null` | The sound or the state that belongs to the record, stored apart from it. |
 
-`EVENT`, `METRIC`, `CONTROL`, `FRAMEWORK_TRANSITION`, `DEGRADED`, and
-`RECOVERY` below are `JournalRecordKind` values. `SPAN_START` and `SPAN_END`
-remain available to journal users but EasyCat does not currently emit a named
-built-in record with either kind.
+A required key is always there. An optional key is missing when nobody knows the value. Redaction replaces a value and
+keeps its key.
 
 ## Pipeline Records
 
-Variable stage payloads share one name. The required keys are common to every
-variant; the optional column lists the built-in stage-specific keys that a
-reader may inspect.
+All stages use the names `stage_start`, `stage_complete` and `stage_error`. The optional keys depend on the stage.
 
 | Name | Kind | Required `data` keys | Optional or variant `data` keys |
 |---|---|---|---|
@@ -66,8 +45,7 @@ reader may inspect.
 
 ## Session Event Records
 
-These records project EasyCat events. The event's `session_id` and `turn_id`
-remain top-level envelope fields, not `data` keys.
+Most of the [events](events.md) of a session are also records.
 
 | Name | Kind | Required `data` keys | Optional or variant `data` keys |
 |---|---|---|---|
@@ -82,7 +60,7 @@ remain top-level envelope fields, not `data` keys.
 | `call_screening` | `EVENT` | `call_sid: str`, `platform: str` | - |
 | `error` | `EVENT` | `stage: str`; top-level `error` is present | `provider: str`, `code: str`, `elapsed_ms: number`, `sequence: int`, `record_ref: str` |
 | `interruption` | `CONTROL` | - | - |
-| `playback_mark_ack` | `EVENT` | - | `mark_name: str`; older compatible bundles can omit it. |
+| `playback_mark_ack` | `EVENT` | - | `mark_name: str` |
 | `session_action_completed` | `EVENT` | `action: object`, `executor: str`, `result: object` | Sensitive action/result values can be redacted. |
 | `session_action_failed` | `EVENT` | `action: object`, `error: str` | `executor: str`; sensitive action values can be redacted. |
 | `session_action_requested` | `EVENT` | `action: object` | Sensitive action values can be redacted. |
@@ -94,16 +72,16 @@ remain top-level envelope fields, not `data` keys.
 | `tool_call_delta` | `EVENT` | `call_id: str`, `delta: str` | - |
 | `tool_call_result` | `EVENT` | `call_id: str`, `result: str` | - |
 | `tool_call_started` | `EVENT` | `tool_name: str`, `call_id: str` | - |
-| `transport_degraded` | `EVENT` or `CONTROL` | `reason: str`, `detail: str`, `fatal: bool` | `provider: str`; fatal records use `CONTROL`; recoverable records use `EVENT`. |
+| `transport_degraded` | `EVENT` or `CONTROL` | `reason: str`, `detail: str`, `fatal: bool` | `provider: str`. A fatal one is a `CONTROL` record. |
 | `tts_audio` | `EVENT` | `audio_bytes: int`, `duration_ms: number`, `sample_rate: int`, `channels: int`, `sample_width: int`, `encoding: str`, `bypass_gate: bool` | - |
 | `tts_markers` | `EVENT` | `markers: list` | - |
 | `turn_ended` | `EVENT` | - | - |
 | `turn_started` | `EVENT` | - | - |
 | `vad_start_speaking` | `EVENT` | - | - |
 | `vad_stop_speaking` | `EVENT` | - | - |
-| `ws_reconnect_attempt` | `EVENT` | - | `provider: str`, `attempt: int`; older compatible bundles can omit both keys. |
-| `ws_reconnect_failure` | `EVENT` | - | `provider: str`, `error: str`; older compatible bundles can omit both keys. |
-| `ws_reconnect_success` | `EVENT` | - | `provider: str`; older compatible bundles can omit it. |
+| `ws_reconnect_attempt` | `EVENT` | - | `provider: str`, `attempt: int` |
+| `ws_reconnect_failure` | `EVENT` | - | `provider: str`, `error: str` |
+| `ws_reconnect_success` | `EVENT` | - | `provider: str` |
 
 ## Runtime Control Records
 
@@ -111,8 +89,8 @@ remain top-level envelope fields, not `data` keys.
 |---|---|---|---|
 | `assistant_interruption_notified` | `EVENT` | `source: str`, `mode: str`, `text_spoken: str`, `notified: bool` | - |
 | `audio_queue_drop` | `EVENT` | `queue: str`, `kind: str`, `queue_len: int`, `total_drops: int` | - |
-| `dtmf_tones_completed` | `EVENT` | `mark_name: str or null`, `outcome: str` | `outcome` is `played`, `timeout`, `disconnected`, or `estimated`; never carries the digits. |
-| `dtmf_tones_sent` | `EVENT` | `tone_count: int`, `duration_ms: int`, `mark_name: str or null`, `transport_kind: str`, `fence: bool` | `tone_count` excludes `w`/`W` pauses; session-scoped (no turn); never carries the digits. |
+| `dtmf_tones_completed` | `EVENT` | `mark_name: str or null`, `outcome: str` | `outcome` is `played`, `timeout`, `disconnected` or `estimated`. The digits are never recorded. |
+| `dtmf_tones_sent` | `EVENT` | `tone_count: int`, `duration_ms: int`, `mark_name: str or null`, `transport_kind: str`, `fence: bool` | `tone_count` leaves out the pauses `w` and `W`. The digits are never recorded. |
 | `pipeline_heartbeat` | `EVENT` | `interval_ms: int`, `loop_lag_ms: number`, `outbound_queue_len: int`, `outbound_queue_drops: int` | - |
 | `task_cancelled` | `EVENT` | `task_name: str` | - |
 | `task_completed` | `EVENT` | `task_name: str` | - |
@@ -120,12 +98,10 @@ remain top-level envelope fields, not `data` keys.
 | `task_rejected` | `EVENT` | `task_name: str`, `reason: str` | - |
 | `task_scheduled` | `EVENT` | `task_name: str` | - |
 | `turn_state_changed` | `EVENT` | `from: str`, `to: str`, `reason: str or null` | - |
-| `warmup_completed` | `EVENT` | `elapsed_ms: number`, `components: list[object]` | Each component object contains `component: str` and `elapsed_ms: number`. |
+| `warmup_completed` | `EVENT` | `elapsed_ms: number`, `components: list[object]` | Each component has `component: str` and `elapsed_ms: number`. |
 | `warmup_failed` | `CONTROL` | `component: str`, `elapsed_ms: number`, `exc_type: str` | - |
 
 ## Agent Bridge Records
-
-Every bridge record includes `run_id: str` in `data`.
 
 | Name | Kind | Required `data` keys | Optional or variant `data` keys |
 |---|---|---|---|
@@ -134,39 +110,27 @@ Every bridge record includes `run_id: str` in `data`.
 | `framework_handoff` | `FRAMEWORK_TRANSITION` | `run_id: str`, `from_unit: str or null`, `to_unit: str`, `handoff_reason: str or null` | - |
 | `interruption_apply_failed` | `FRAMEWORK_TRANSITION` | `run_id: str`, `mutation_kind: str`, `pre_state_ref: str or null`, `post_state_ref: str or null` | Top-level `error` can be present. |
 | `state_committed` | `FRAMEWORK_TRANSITION` | `run_id: str`, `mutation_kind: str`, `pre_state_ref: str or null`, `post_state_ref: str or null`, `direction: str` | - |
-| `state_snapshot` | `FRAMEWORK_TRANSITION` | `run_id: str`, `state_ref: str` | `output_ref` points at captured snapshot bytes when stored. |
+| `state_snapshot` | `FRAMEWORK_TRANSITION` | `run_id: str`, `state_ref: str` | `output_ref` is the stored snapshot. |
 | `tool_phase_changed` | `FRAMEWORK_TRANSITION` | `run_id: str`, `phase: str`, `tool_name: str`, `args_ref: str or null`, `result_ref: str or null`, `call_id: str or null` | - |
 | `unit_entered` | `FRAMEWORK_TRANSITION` | `run_id: str`, `unit_id: str`, `unit_kind: str`, `display_name: str`, `parent_unit_id: str or null`, `committable: bool`, `direction: str` | - |
 | `unit_exited` | `FRAMEWORK_TRANSITION` | `run_id: str`, `unit_id: str`, `unit_kind: str`, `display_name: str`, `committable: bool`, `exit_reason: str or null`, `direction: str` | - |
 
-## Backend Marker Records
+## Records of the Journal Itself
 
 | Name | Kind | Required `data` keys | Optional or variant `data` keys |
 |---|---|---|---|
-| `buffer_overflow` | `CONTROL` | `dropped_from: str` | `gap: int` for a lagging `JournalView.follow()` cursor. |
-| `journal_degraded` | `DEGRADED` | `error_type: str`, `error_message: str` | Uses sequence `-1`; inspect `JournalView.degraded` for the live health signal. |
-| `recovered_session` | `RECOVERY` | `recovered_record_count: int`, `original_session_id: str` | Uses sequence `0` when SQLite recovers an unclean prior session. |
+| `buffer_overflow` | `CONTROL` | `dropped_from: str` | `gap: int`, when `session.journal.follow()` was too slow |
+| `journal_degraded` | `DEGRADED` | `error_type: str`, `error_message: str` | The journal itself failed. Its `sequence` is `-1`. `session.journal.degraded` tells you while the session runs. |
+| `recovered_session` | `RECOVERY` | `recovered_record_count: int`, `original_session_id: str` | The program died during this session, and the recording was repaired later. Its `sequence` is `0`. |
 
-## Application Records
+## Records of Your Own
 
-Use `session.record("app.<name>", data={...})` to append application facts to
-the same live journal as EasyCat's runtime records. The method forces
-`JournalRecordKind.EVENT`, accepts optional `turn_id` and `tags`, and applies
-the journal's normal write-time redaction unchanged. Payloads must contain
-JSON-native values with finite numbers and are snapshotted at the call
-boundary. Tags are canonicalized to a `frozenset`; each tag must be non-empty
-and cannot contain commas. An omitted `turn_id` inherits the active turn while
-explicit `None` keeps the record session-scoped.
-
-The `app.` namespace is required. Built-in names are rejected, and calls after
-`session.stop()` raise `RuntimeError` because the preserved postmortem journal
-is read-only. With journaling disabled, a valid call is a no-op.
+`session.record("app.order_found", data={"order": "42"})` adds a record. Its name must start with `app.`, and `data` holds
+what JSON can hold. It belongs to the current turn unless you pass `turn_id`, where `None` means no turn. The records are
+redacted like all others. After `session.stop()` the journal can only be read, so `record` raises a `RuntimeError`.
 
 ## Contract Guard
 
-`easycat.journal.record_contracts` defines the built-in names, allowed kinds,
-and required keys enforced at write time.
-`tests/journal/test_journal_record_contract.py` independently extracts producer
-names from the full source tree and compares the runtime registry with every
-catalog cell on this page. Adding or changing a built-in record therefore
-requires an intentional runtime contract and documentation update.
+`easycat.journal.record_contracts` names every record with its kinds and its required keys, and
+`tests/journal/test_journal_record_contract.py` compares it with the source and with this page. When you add a record,
+change all three.

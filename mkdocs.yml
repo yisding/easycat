@@ -1,7 +1,5 @@
 site_name: EasyCat
-site_description: >-
-  Learn voice pipelines from scratch with the 16-chapter teaching ladder,
-  then look up the production API in the reference docs.
+site_description: Build voice bots in Python, with any agent framework and any speech provider.
 site_url: https://yisding.github.io/easycat/
 repo_url: https://github.com/yisding/easycat
 repo_name: yisding/easycat
@@ -53,10 +51,8 @@ markdown_extensions:
       pygments_lang_class: true
   - pymdownx.inlinehilite
   - pymdownx.superfences:
-      # The `!!python/name:` tag below requires MkDocs's default YAML
-      # loader (UnsafeLoader). This is intentional — pymdown-extensions
-      # ships its Mermaid fence formatter as a callable that must be
-      # resolved at load time. Don't switch this file to SafeLoader.
+      # The `!!python/name:` tag needs MkDocs's own YAML loader. A safe loader cannot read
+      # this file.
       custom_fences:
         - name: mermaid
           class: mermaid
@@ -175,41 +171,40 @@ nav:
           - Chapter 15 — Operate in production:
               - teaching/15-operate-in-production/README.md
               - Exercises: teaching/15-operate-in-production/EXERCISES.md
-      - From EasyConfig to Session: from-easyconfig-to-session.md
-      - Testing and evals: testing-and-evals.md
-  - Develop:
-      - Maintainer textbook: development/README.md
-      - Chapter 1 — System map: development/01-system-map.md
-      - Chapter 2 — Session construction and lifecycle: development/02-session-lifecycle.md
-      - Chapter 3 — Audio and turn-taking: development/03-audio-and-turns.md
-      - Chapter 4 — Agents, streaming, and interruption: development/04-agents-and-interruption.md
-      - Chapter 5 — Providers, stages, and extensions: development/05-providers-and-extensions.md
-      - Chapter 6 — Runtime, journals, and debugging: development/06-runtime-and-debugging.md
-      - Chapter 7 — Transports and production servers: development/07-transports-and-production.md
-      - Chapter 8 — Development and testing: development/08-development-and-testing.md
-      - Chapter 9 — Decisions and pitfalls: development/09-decisions-and-pitfalls.md
-      - Chapter 10 — Guided change recipes: development/10-guided-change-recipes.md
   - Reference:
       - Installation: install.md
-      - CLI: cli.md
-      - Architecture: architecture.md
-      - Error codes: reference/error-codes.md
+      - VoiceApp: reference/voice-app.md
+      - Session: reference/session.md
       - Events: reference/events.md
-      - EasyConfig fields: reference/easyconfig.md
-      - Journal records: reference/journal-records.md
-      - Telnyx Call Control setup: reference/telnyx-setup.md
-      - Session lifecycle: reference/session-lifecycle.md
-      - Public API contract: public-api.md
-      - Extending providers:
-          - extending/README.md
-          - STT: extending/stt.md
-          - TTS: extending/tts.md
-          - VAD: extending/vad.md
-          - Transport: extending/transport.md
-          - Agent bridge: extending/agent-bridge.md
+      - Phone calls: reference/telephony.md
+      - Command line: cli.md
+      - Error codes: reference/error-codes.md
+      - The browser protocol: reference/browser-protocol.md
+  - Operate:
+      - Testing: testing-and-evals.md
       - Latency: latency.md
+      - Production servers: deployment/production-servers.md
+      - Docker: deployment/docker.md
       - Observability: observability.md
-      - Browser playground: browser-playground.md
-      - Deployment:
-          - Docker: deployment/docker.md
-          - Production servers: deployment/production-servers.md
+      - Journal records: reference/journal-records.md
+  - Extend:
+      - Extending EasyCat:
+          - extending/README.md
+          - Speech to text: extending/stt.md
+          - Text to speech: extending/tts.md
+          - Voice detection: extending/vad.md
+          - Transports: extending/transport.md
+          - Agents and bridges: extending/agent-bridge.md
+      - Architecture: architecture.md
+      - Developer textbook:
+          - development/README.md
+          - Chapter 1 — System map: development/01-system-map.md
+          - Chapter 2 — Session construction and lifecycle: development/02-session-lifecycle.md
+          - Chapter 3 — Audio and turn-taking: development/03-audio-and-turns.md
+          - Chapter 4 — Agents, streaming, and interruption: development/04-agents-and-interruption.md
+          - Chapter 5 — Providers, stages, and extensions: development/05-providers-and-extensions.md
+          - Chapter 6 — Runtime, journals, and debugging: development/06-runtime-and-debugging.md
+          - Chapter 7 — Transports and production servers: development/07-transports-and-production.md
+          - Chapter 8 — Development and testing: development/08-development-and-testing.md
+          - Chapter 9 — Decisions and pitfalls: development/09-decisions-and-pitfalls.md
+          - Chapter 10 — Guided change recipes: development/10-guided-change-recipes.md

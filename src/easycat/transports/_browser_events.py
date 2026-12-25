@@ -25,7 +25,7 @@ Wire format (one JSON object per message, ``schema_version`` 1)::
 ``turn_latency`` measures the user-perceived response gap: the time from the
 final user transcript (``STTFinal``) to the first bot audio
 (``BotStartedSpeaking``) of the same turn. The maintained reader-facing
-description of this protocol lives in ``docs/browser-playground.md``.
+description of this protocol lives in ``docs/reference/browser-protocol.md``.
 """
 
 from __future__ import annotations

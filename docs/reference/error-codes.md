@@ -1,37 +1,17 @@
-# Error Code Reference
+# Error codes
 
-Every EasyCat failure with a stable identity carries an `EASYCAT_Exxx` code.
-This page is **generated** from the registry in
-[`src/easycat/errors.py`](../../src/easycat/errors.py) by
-`scripts/regen_error_codes.py` — the same registry `easycat explain` reads, so
-the two can never disagree. Do not edit it by hand; edit the `register(...)`
-call and re-run the script.
-
-For one code in the terminal, with your own context substituted into the
-headline:
+Many errors of EasyCat start with a code such as `EASYCAT_E304`. This page says what each code
+means, what causes it, and what to do. The terminal says the same:
 
 ```bash
 uv run easycat explain EASYCAT_E304
 uv run easycat explain --list
 ```
 
-Maintainers: after editing a `register(...)` call, refresh this page and verify
-it is current with
+A word in brackets stands for the value that your error message shows.
 
-```bash
-uv run python scripts/regen_error_codes.py
-uv run python scripts/regen_error_codes.py --check
-```
-
-Several fixes below tell you to verify credentials with
-`uv run easycat doctor --env-file .env`; add `--json`
-(`uv run easycat doctor --env-file .env --json`) when a script needs to read
-the result instead of a person.
-
-Codes are namespaced by range, and every entry below lists what the code
-means, what causes it, and how to fix it. Headlines are `str.format` templates:
-the raising code substitutes its own context, which `easycat explain` also does
-for the fix text.
+`scripts/regen_error_codes.py` writes this page from
+[`src/easycat/errors.py`](../../src/easycat/errors.py). Change the text there, and run it again.
 
 ## E1xx — Scaffolding
 

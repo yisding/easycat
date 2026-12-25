@@ -8,7 +8,7 @@ to a single audio session. The wire protocol uses:
     latency; see ``transports/_browser_events.py``).
 
 The maintained reader-facing description of the wire protocol lives in
-``docs/browser-playground.md``.
+``docs/reference/browser-protocol.md``.
 """
 
 from __future__ import annotations
@@ -320,7 +320,7 @@ class WebSocketTransport(_WebSocketProtocolMixin, ServerTransportBase):
         :mod:`easycat.transports._browser_events`).
 
     The maintained reader-facing description of this protocol lives in
-    ``docs/browser-playground.md``.
+    ``docs/reference/browser-protocol.md``.
     """
 
     transport_kind = "websocket"

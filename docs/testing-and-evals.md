@@ -1,156 +1,114 @@
-# Testing and Evals
+# Testing
 
-How to test an EasyCat agent, from fully offline regression tests to
-live-audio validation. Work up the ladder; each rung costs more (keys,
-time, flakiness) and catches a different class of failure. Every rung
-shares one vocabulary: journal records, read through the helpers in
-`easycat.testing`.
+A bot can go wrong in its words, in the machinery that moves sound, or at a provider. Test each where it is cheapest.
+Everything here is in `easycat.testing`. Chapter 8 of the tutorial, [Test the
+Experience](using-easycat/08-testing-evals/README.md), explains how to choose good cases.
 
-## The ladder
+| Test | What is real | Needs a key | Finds |
+|---|---|---|---|
+| [A text turn](#text-turns) | your agent and its tools | only your agent's | wrong answers, wrong tools, errors |
+| [A scripted voice turn](#a-voice-turn-without-sound) | the whole pipeline, without sound | only your agent's | answers that are never spoken |
+| [A recording](#recordings) | one call that happened | no | what went wrong in it |
+| [A live call](#live-calls) | everything | yes | bad keys, slow providers, bad recognition |
 
-| Rung | What runs | Needs keys? | Catches |
-| --- | --- | --- | --- |
-| 1. Bundle fixtures | Assertions over a checked-in `RunBundle` | No | Wrong claims about one recorded call |
-| 2. Text turns | One or more real agent-bridge turns via `send_text` (Noop audio) | No (stub agent) / yes (real agent) | Turn pipeline, tool calls, latency budgets |
-| 3. Metrics and judges | Percentiles, WER, barge-in F1, LLM-as-judge | Judge needs `OPENAI_API_KEY` | Conversational quality drift |
-| 4. Live audio | Full pipeline against real providers | Yes | Provider and audio-path integration |
+Your agent is real in the first two. If it calls a model, the test costs money. Give it a scripted model to stay
+offline, as the tests of an `easycat init` project do.
 
-## Rung 1 — bundle fixtures
-
-Export a bundle from a failing session (`session.export_debug_bundle(...)`),
-check it into your test fixtures, and assert on its records. The
-`easycat_bundle` pytest fixture ships with the library:
+## Text turns
 
 ```python
-from easycat.testing import assert_no_error, assert_tool_called
-
-
-def test_refund_flow_regression(easycat_bundle):
-    # Point this at a bundle exported from your own regression session.
-    bundle = easycat_bundle("artifacts/regression/refund_flow.zip")
-    assert_no_error(bundle)
-    assert_tool_called(bundle, tool_name="lookup_order")
-```
-
-This reads the recording and runs none of your code, so it stays green when
-your agent changes. To catch a change, put the same question to the agent on
-rung 2.
-
-The helper suite — `assert_exact_match`, `assert_regex`,
-`assert_turn_completed`, `assert_no_error`, `assert_tool_called` —
-raises plain `AssertionError`s with the offending record payload, so
-it also works outside pytest.
-
-## Rung 2 — text turns
-
-`run_text_turn()` sends one message to your agent as text, without any
-audio. Give it your `VoiceApp`, an agent, or a session from
-`app.session("text")`. It returns a journal-backed `TurnResult` that
-the rung-1 helpers accept directly:
-
-```python
-from easycat.testing import (
-    assert_latency,
-    assert_no_error,
-    assert_turn_completed,
-    run_scripted_audio_turn,
-    run_text_turn,
-    run_text_turns,
-)
+from easycat.testing import assert_no_error, assert_regex, assert_tool_called, run_text_turn
 
 from bot import app
 
 
-async def test_agent_turn():
-    result = await run_text_turn(app, "What are your hours?")
-    assert_turn_completed(result)
-    assert_no_error(result)
-    assert "open" in result.response.lower()
-    assert_latency(result, max_ms=5000.0, percentile="p95")
+async def test_a_refund() -> None:
+    turn = await run_text_turn(app, "I want my money back for order 7.")
 
-
-async def test_two_turns_on_one_session():
-    hello, followup = await run_text_turns(app, ["hello", "and after that?"])
-    assert hello.turn_id != followup.turn_id
-    assert_latency([hello, followup], max_ms=5000.0, percentile="p95")
-
-
-async def test_the_audio_pipeline_reaches_the_agent():
-    result = await run_scripted_audio_turn(app, transcript="hello")
-    assert_turn_completed(result)
+    assert_no_error(turn)
+    assert_regex(turn, pattern="refund")
+    assert_tool_called(turn, tool_name="lookup_order")
 ```
 
-`run_text_turns()` runs a whole scenario against one session, in order,
-and returns one `TurnResult` per input — the list goes straight into
-`assert_latency`. `run_scripted_audio_turn()` drives one turn through
-the real *audio* pipeline (transport → VAD → STT → agent → TTS) with
-scripted stub I/O: no microphone, no provider extra, no network. Its
-audio is synthetic, so it checks pipeline wiring, not speech quality.
-The scripting covers the *audio* stages only — the agent you pass is
-used as given, so the turn is key-free exactly when that agent is (the
-templates pass a keyless stand-in; a real framework agent still calls
-its model).
+`run_text_turn` takes your `VoiceApp`, your agent, or a session from `app.session("text")`. The `TurnResult` that it
+returns has `response`, `latency_ms`, and `journal_records`, which hold everything that happened. `run_text_turns(app,
+["Hello", "And tomorrow?"])` has a whole conversation and returns one result per turn.
 
-`assert_latency` reuses the percentile code behind `easycat latency`, so
-both report the same numbers for the same turns. Every scaffolded
-template ships this pattern as `tests/test_agent.py` — offline and
-key-free: the project's own SDK-free logic (in `tools.py`, where the
-template has one) runs for real, `agent.py`'s wiring is asserted as
-built behind `pytest.importorskip`, and a scripted stand-in for the
-model drives the text and audio pipelines. Every
-scaffold ships an `AGENTS.md` documenting its tests; run them with
-`uv run pytest` inside the project. A green run means
-the app is wired and the pipeline is healthy; it says nothing about
-live model quality, which is what rungs 3 and 4 are for. The repo's own coverage for
-these helpers lives in the debug test suite:
+| Check | Passes when |
+|---|---|
+| `assert_turn_completed(turn)` | the turn reached its end |
+| `assert_no_error(turn)` | nothing failed |
+| `assert_exact_match(turn, expected="...")` | the answer is exactly this |
+| `assert_regex(turn, pattern="...")` | the answer contains this |
+| `assert_tool_called(turn, tool_name="...")` | the agent called this tool |
+| `assert_latency(turns, max_ms=800, percentile="p95")` | the turns were fast enough |
+| `await assert_llm_judge(turn, min_score=4)` | a model gives the answer at least this score, by `JUDGE_RUBRIC` or your `rubric=` |
 
-```bash
-uv run pytest tests/testing/test_turns.py
-```
+`assert_llm_judge` asks OpenAI. `judge=` takes a function of yours instead, `async (transcript, rubric) -> scores`.
 
-## Rung 3 — metrics and judges
+## A voice turn without sound
 
-Teaching chapter 12 ([`docs/teaching/12-evals-and-latency`](teaching/12-evals-and-latency/))
-walks through P50/P95 latency, WER, and barge-in F1 over checked-in
-bundles. Its LLM-as-judge rubric is promoted into the library as
-`assert_llm_judge`:
+`run_scripted_audio_turn` sends one turn through the real pipeline, with scripted parts in place of the microphone and
+the speech providers:
 
 ```python
-from easycat.testing import assert_llm_judge
+from easycat.testing import assert_turn_completed, run_scripted_audio_turn
 
 
-async def test_turn_quality():
-    result = await run_text_turn(my_agent, "I want a refund")
-    verdict = await assert_llm_judge(result, min_score=4)
+async def test_the_answer_is_spoken() -> None:
+    turn = await run_scripted_audio_turn(app, transcript="Hello")
+    assert_turn_completed(turn)
 ```
 
-The default judge calls OpenAI (set `OPENAI_API_KEY`); pass `judge=`
-— any `async (transcript, rubric) -> mapping` — to keep CI offline or
-to use another provider. The standalone chapter script still works on
-any exported bundle:
+`scripted_session(app, transcript="Hello")` gives you the same session to steer yourself, for example to subscribe to its
+events. Use the parts alone to run a server without keys:
 
-```bash
-uv run python docs/teaching/12-evals-and-latency/llm_judge.py docs/teaching/12-evals-and-latency/bundles/turn_01_fast.bundle
+```python
+from easycat import VoiceApp
+from easycat.testing import ScriptedAgent, ScriptedSTT, ScriptedTTS, ScriptedVAD
+
+VoiceApp(ScriptedAgent, stt=ScriptedSTT, tts=ScriptedTTS, vad=ScriptedVAD).run("browser")
 ```
 
-## Rung 4 — live audio
+`ScriptedTransport` is a caller who sends a few chunks and leaves, and `silent_pcm16_chunk()` makes one chunk.
+`scripted_turn_providers()` returns a `ScriptedTurnProviders` with all of the parts.
 
-Once text-level behavior is pinned down, validate the full audio
-pipeline against real providers. Check the keys first (add
-`--env-file .env` when they live in a file):
+## Recordings
 
-```bash
-uv run easycat doctor
-uv run easycat doctor --env-file .env --json
+The checks also read a [debug bundle](observability.md). Export one from a call that went wrong, or cut one turn out of
+it with `easycat promote PATH TURN_ID --out tests/refund.zip`:
+
+```python
+def test_what_the_caller_met(easycat_bundle) -> None:
+    call = easycat_bundle("tests/refund.zip")
+    assert_no_error(call)
 ```
 
-Record a real conversation with `EasyConfig.mic(agent=agent,
-record_to=".easycat/runs")`, then read its latency:
+The fixture `easycat_bundle` comes with EasyCat. `load_bundle(path)` does the same without pytest. A recording never
+changes, so this tests your understanding of the failure, not your agent. Put what the caller said into a text turn for
+that. A recording has the caller's words and voice, so think before you commit one.
+
+For checks of your own, `iter_records`, `find_record`, `turn_records` and `extract_transcript` read the records of a
+`TurnResult` or a bundle. Both are a `RecordSource`. [Journal records](reference/journal-records.md) lists the kinds.
+
+## Live calls
+
+Record a few real conversations with `VoiceApp(agent, record_to="runs")`, and look at them:
 
 ```bash
-uv run easycat bundles list
+uv run easycat list --path runs
 uv run easycat latency PATH
 ```
 
-To test EasyCat itself against the real providers, set their keys in this
-repository and run `just test-live`. It can cost money.
+[Chapter 12 of the scratch course](teaching/12-evals-and-latency/README.md) measures recognition errors and
+interruptions in such recordings.
+
+## A provider of your own
+
+The contract suites hold a provider to the protocol that EasyCat's own follow. Subclass the one for your part:
+`STTProviderContractSuite`, `TTSProviderContractSuite`, `VADProviderContractSuite`, `TransportContractSuite` or
+`AgentBridgeContractSuite`. The [extending guides](extending/README.md#test-it) show how. For another kind of
+part, `ProviderContractSuite` and `ContractSuite` have what they share.
+
+`RecordingAgentRecorder` collects what a bridge writes, `AGENT_BRIDGE_EVENT_KINDS` lists the events that it may send, and
+`contains_unredacted_sensitive_text` tells whether a key slipped into a text.
