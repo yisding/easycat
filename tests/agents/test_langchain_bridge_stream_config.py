@@ -2,19 +2,16 @@
 
 from __future__ import annotations
 
-from tests.agents._recorder_support import make_recorder
+import pytest
 
-from ._langchain_bridge_support import (
-    NULL_RECORDER,
-    AgentTurnInput,
-    InMemoryRingBuffer,
-    JournalAgentRecorder,
-    LangChainBridge,
-    RecorderContext,
-    _MockAIMessageChunk,
-    _MockRunnable,
-    pytest,
-)
+from easycat.agents.base import NULL_RECORDER, AgentTurnInput, RecorderContext
+from easycat.agents.langchain import LangChainBridge
+from easycat.agents.recorder import JournalAgentRecorder
+from easycat.journal import InMemoryRingBuffer
+from tests.agents._recorder_support import make_recorder
+from tests.agents._stream_events import stream_event
+
+from ._langchain_bridge_support import _MockAIMessageChunk, _MockRunnable
 
 pytestmark = pytest.mark.usefixtures("langchain_messages")
 
@@ -32,13 +29,9 @@ class TestLangChainBridgeStreamConfig:
     def _runnable() -> _MockRunnable:
         return _MockRunnable(
             [
-                {
-                    "event": "on_chat_model_stream",
-                    "name": "ChatOpenAI",
-                    "run_id": "m",
-                    "parent_ids": [],
-                    "data": {"chunk": _MockAIMessageChunk(content="hi")},
-                }
+                stream_event(
+                    "chat_model_stream", "ChatOpenAI", "m", chunk=_MockAIMessageChunk(content="hi")
+                )
             ]
         )
 

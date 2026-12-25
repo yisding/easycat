@@ -8,18 +8,12 @@ from typing import Any
 
 import pytest
 
+from easycat.agents.base import AgentTurnInput, BridgeInputError
+from easycat.agents.langgraph import LangGraphBridge
+from easycat.journal import InMemoryRingBuffer
 from tests.agents._recorder_support import make_recorder
 
-from ._langgraph_bridge_support import (
-    AgentTurnInput,
-    BridgeInputError,
-    InMemoryRingBuffer,
-    LangGraphBridge,
-    _MockCompiledGraph,
-    _MockMessage,
-    _MockState,
-    _model_stream,
-)
+from ._langgraph_bridge_support import _MockCompiledGraph, _MockMessage, _MockState, _model_stream
 
 
 class _AnsweredGraph(_MockCompiledGraph):

@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
+from easycat.agents.base import AgentTurnInput
+from easycat.agents.langgraph import LangGraphBridge
 from tests.agents._recorder_support import make_recorder
 
 from ._langgraph_bridge_support import (
-    AgentTurnInput,
-    LangGraphBridge,
     LastValue,
     _content,
     _FormattedAddMessagesChannel,

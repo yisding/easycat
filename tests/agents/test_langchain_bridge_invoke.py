@@ -2,25 +2,26 @@
 
 from __future__ import annotations
 
+import asyncio
+from collections.abc import AsyncIterator
+from typing import Any
+
+import pytest
+
+from easycat.agents.base import AgentTurnInput, BridgeInputError
+from easycat.agents.langchain import LangChainBridge
+from easycat.agents.runner import AgentRunner, AgentRunnerConfig
+from easycat.cancel import CancelToken
+from easycat.journal import InMemoryRingBuffer
+from easycat.timeouts import AgentTimeoutError
 from tests.agents._recorder_support import make_recorder
+from tests.agents._stream_events import stream_event
 
 from ._langchain_bridge_support import (
-    AgentRunner,
-    AgentRunnerConfig,
-    AgentTimeoutError,
-    AgentTurnInput,
-    Any,
-    AsyncIterator,
-    BridgeInputError,
-    CancelToken,
-    InMemoryRingBuffer,
-    LangChainBridge,
     _content_of_history_item,
     _MockAIMessageChunk,
     _MockRunnable,
     _role_of_msg,
-    asyncio,
-    pytest,
 )
 
 pytestmark = pytest.mark.usefixtures("langchain_messages")
@@ -59,48 +60,18 @@ class TestLangChainBridgeInvoke:
         chunk2 = _MockAIMessageChunk(content="world")
         runnable = _MockRunnable(
             [
-                {
-                    "event": "on_chain_start",
-                    "name": "RunnableSequence",
-                    "run_id": "c",
-                    "parent_ids": [],
-                    "data": {},
-                },
-                {
-                    "event": "on_chat_model_start",
-                    "name": "ChatOpenAI",
-                    "run_id": "m",
-                    "parent_ids": ["c"],
-                    "data": {},
-                },
-                {
-                    "event": "on_chat_model_stream",
-                    "name": "ChatOpenAI",
-                    "run_id": "m",
-                    "parent_ids": ["c"],
-                    "data": {"chunk": chunk},
-                },
-                {
-                    "event": "on_chat_model_stream",
-                    "name": "ChatOpenAI",
-                    "run_id": "m",
-                    "parent_ids": ["c"],
-                    "data": {"chunk": chunk2},
-                },
-                {
-                    "event": "on_chat_model_end",
-                    "name": "ChatOpenAI",
-                    "run_id": "m",
-                    "parent_ids": ["c"],
-                    "data": {"output": _MockAIMessageChunk(content="hello world")},
-                },
-                {
-                    "event": "on_chain_end",
-                    "name": "RunnableSequence",
-                    "run_id": "c",
-                    "parent_ids": [],
-                    "data": {"output": "hello world"},
-                },
+                stream_event("chain_start", "RunnableSequence", "c"),
+                stream_event("chat_model_start", "ChatOpenAI", "m", "c"),
+                stream_event("chat_model_stream", "ChatOpenAI", "m", "c", chunk=chunk),
+                stream_event("chat_model_stream", "ChatOpenAI", "m", "c", chunk=chunk2),
+                stream_event(
+                    "chat_model_end",
+                    "ChatOpenAI",
+                    "m",
+                    "c",
+                    output=_MockAIMessageChunk(content="hello world"),
+                ),
+                stream_event("chain_end", "RunnableSequence", "c", output="hello world"),
             ]
         )
         bridge = LangChainBridge(runnable)
@@ -129,13 +100,12 @@ class TestLangChainBridgeInvoke:
         runnable = _MockRunnable(
             [
                 ["not an event object"],
-                {
-                    "event": "on_chat_model_stream",
-                    "name": "ChatOpenAI",
-                    "run_id": "m",
-                    "parent_ids": [],
-                    "data": {"chunk": _MockAIMessageChunk(content="still works")},
-                },
+                stream_event(
+                    "chat_model_stream",
+                    "ChatOpenAI",
+                    "m",
+                    chunk=_MockAIMessageChunk(content="still works"),
+                ),
             ]
         )
         bridge = LangChainBridge(runnable)
@@ -158,13 +128,12 @@ class TestLangChainBridgeInvoke:
                     "parent_ids": 1,
                     "data": {},
                 },
-                {
-                    "event": "on_chat_model_stream",
-                    "name": "ChatOpenAI",
-                    "run_id": "m",
-                    "parent_ids": [],
-                    "data": {"chunk": _MockAIMessageChunk(content="still works")},
-                },
+                stream_event(
+                    "chat_model_stream",
+                    "ChatOpenAI",
+                    "m",
+                    chunk=_MockAIMessageChunk(content="still works"),
+                ),
             ]
         )
         bridge = LangChainBridge(runnable)
@@ -188,51 +157,15 @@ class TestLangChainBridgeInvoke:
         chunk_b = _MockAIMessageChunk(content="B")
         runnable = _MockRunnable(
             [
-                {
-                    "event": "on_chat_model_start",
-                    "name": "ChatA",
-                    "run_id": "m-a",
-                    "parent_ids": [],
-                    "data": {},
-                },
-                {
-                    "event": "on_chat_model_start",
-                    "name": "ChatB",
-                    "run_id": "m-b",
-                    "parent_ids": [],
-                    "data": {},
-                },
-                {
-                    "event": "on_chat_model_stream",
-                    "name": "ChatA",
-                    "run_id": "m-a",
-                    "parent_ids": [],
-                    "data": {"chunk": chunk_a},
-                },
-                {
-                    "event": "on_chat_model_stream",
-                    "name": "ChatB",
-                    "run_id": "m-b",
-                    "parent_ids": [],
-                    "data": {"chunk": chunk_b},
-                },
+                stream_event("chat_model_start", "ChatA", "m-a"),
+                stream_event("chat_model_start", "ChatB", "m-b"),
+                stream_event("chat_model_stream", "ChatA", "m-a", chunk=chunk_a),
+                stream_event("chat_model_stream", "ChatB", "m-b", chunk=chunk_b),
                 # ``m-a`` ends first while ``m-b`` is still on top of the
                 # recorder stack — naive ``record_unit_exited`` here would
                 # raise ``RecorderInvariantError``.
-                {
-                    "event": "on_chat_model_end",
-                    "name": "ChatA",
-                    "run_id": "m-a",
-                    "parent_ids": [],
-                    "data": {"output": chunk_a},
-                },
-                {
-                    "event": "on_chat_model_end",
-                    "name": "ChatB",
-                    "run_id": "m-b",
-                    "parent_ids": [],
-                    "data": {"output": chunk_b},
-                },
+                stream_event("chat_model_end", "ChatA", "m-a", output=chunk_a),
+                stream_event("chat_model_end", "ChatB", "m-b", output=chunk_b),
             ]
         )
         bridge = LangChainBridge(runnable)
@@ -262,13 +195,7 @@ class TestLangChainBridgeInvoke:
         chunk = _MockAIMessageChunk(content="will-never-emit")
         runnable = _MockRunnable(
             [
-                {
-                    "event": "on_chat_model_stream",
-                    "data": {"chunk": chunk},
-                    "name": "ChatOpenAI",
-                    "run_id": "m",
-                    "parent_ids": [],
-                },
+                stream_event("chat_model_stream", "ChatOpenAI", "m", chunk=chunk),
             ]
         )
         bridge = LangChainBridge(runnable)
@@ -295,13 +222,7 @@ class TestLangChainBridgeInvoke:
         )
         runnable = _MockRunnable(
             [
-                {
-                    "event": "on_chat_model_stream",
-                    "name": "ChatOpenAI",
-                    "run_id": "m",
-                    "parent_ids": [],
-                    "data": {"chunk": chunk},
-                },
+                stream_event("chat_model_stream", "ChatOpenAI", "m", chunk=chunk),
             ]
         )
         bridge = LangChainBridge(runnable)
@@ -322,34 +243,10 @@ class TestLangChainBridgeInvoke:
         produce empty ``done`` events."""
         runnable = _MockRunnable(
             [
-                {
-                    "event": "on_chain_start",
-                    "name": "RunnableLambda",
-                    "run_id": "l1",
-                    "parent_ids": [],
-                    "data": {},
-                },
-                {
-                    "event": "on_chain_stream",
-                    "name": "RunnableLambda",
-                    "run_id": "l1",
-                    "parent_ids": [],
-                    "data": {"chunk": "hello "},
-                },
-                {
-                    "event": "on_chain_stream",
-                    "name": "RunnableLambda",
-                    "run_id": "l1",
-                    "parent_ids": [],
-                    "data": {"chunk": "world"},
-                },
-                {
-                    "event": "on_chain_end",
-                    "name": "RunnableLambda",
-                    "run_id": "l1",
-                    "parent_ids": [],
-                    "data": {"output": "hello world"},
-                },
+                stream_event("chain_start", "RunnableLambda", "l1"),
+                stream_event("chain_stream", "RunnableLambda", "l1", chunk="hello "),
+                stream_event("chain_stream", "RunnableLambda", "l1", chunk="world"),
+                stream_event("chain_end", "RunnableLambda", "l1", output="hello world"),
             ]
         )
         bridge = LangChainBridge(runnable)
@@ -370,69 +267,15 @@ class TestLangChainBridgeInvoke:
         real answer."""
         runnable = _MockRunnable(
             [
-                {
-                    "event": "on_chain_start",
-                    "name": "RunnableSequence",
-                    "run_id": "seq",
-                    "parent_ids": [],
-                    "data": {},
-                },
-                {
-                    "event": "on_chain_start",
-                    "name": "RunnableLambda",
-                    "run_id": "f",
-                    "parent_ids": ["seq"],
-                    "data": {},
-                },
-                {
-                    "event": "on_chain_stream",
-                    "name": "RunnableLambda",
-                    "run_id": "f",
-                    "parent_ids": ["seq"],
-                    "data": {"chunk": "a"},
-                },
-                {
-                    "event": "on_chain_end",
-                    "name": "RunnableLambda",
-                    "run_id": "f",
-                    "parent_ids": ["seq"],
-                    "data": {"output": "a"},
-                },
-                {
-                    "event": "on_chain_start",
-                    "name": "RunnableLambda",
-                    "run_id": "g",
-                    "parent_ids": ["seq"],
-                    "data": {},
-                },
-                {
-                    "event": "on_chain_stream",
-                    "name": "RunnableLambda",
-                    "run_id": "g",
-                    "parent_ids": ["seq"],
-                    "data": {"chunk": "ab"},
-                },
-                {
-                    "event": "on_chain_end",
-                    "name": "RunnableLambda",
-                    "run_id": "g",
-                    "parent_ids": ["seq"],
-                    "data": {"output": "ab"},
-                },
-                {
-                    "event": "on_chain_stream",
-                    "name": "RunnableSequence",
-                    "run_id": "seq",
-                    "parent_ids": [],
-                    "data": {"chunk": "ab"},
-                },
-                {
-                    "event": "on_chain_end",
-                    "name": "RunnableSequence",
-                    "run_id": "seq",
-                    "parent_ids": [],
-                    "data": {"output": "ab"},
-                },
+                stream_event("chain_start", "RunnableSequence", "seq"),
+                stream_event("chain_start", "RunnableLambda", "f", "seq"),
+                stream_event("chain_stream", "RunnableLambda", "f", "seq", chunk="a"),
+                stream_event("chain_end", "RunnableLambda", "f", "seq", output="a"),
+                stream_event("chain_start", "RunnableLambda", "g", "seq"),
+                stream_event("chain_stream", "RunnableLambda", "g", "seq", chunk="ab"),
+                stream_event("chain_end", "RunnableLambda", "g", "seq", output="ab"),
+                stream_event("chain_stream", "RunnableSequence", "seq", chunk="ab"),
+                stream_event("chain_end", "RunnableSequence", "seq", output="ab"),
             ]
         )
         bridge = LangChainBridge(runnable)
@@ -458,28 +301,10 @@ class TestLangChainBridgeInvoke:
             async def astream_events(
                 self, input: Any, **kwargs: Any
             ) -> AsyncIterator[dict[str, Any]]:
-                yield {
-                    "event": "on_chain_start",
-                    "name": "RunnableSequence",
-                    "run_id": "seq",
-                    "parent_ids": [],
-                    "data": {},
-                }
-                yield {
-                    "event": "on_chat_model_start",
-                    "name": "ChatOpenAI",
-                    "run_id": "m",
-                    "parent_ids": ["seq"],
-                    "data": {},
-                }
+                yield stream_event("chain_start", "RunnableSequence", "seq")
+                yield stream_event("chat_model_start", "ChatOpenAI", "m", "seq")
                 await asyncio.Event().wait()
-                yield {  # pragma: no cover — cancelled before this fires
-                    "event": "on_chain_end",
-                    "name": "RunnableSequence",
-                    "run_id": "seq",
-                    "parent_ids": [],
-                    "data": {},
-                }
+                yield stream_event("chain_end", "RunnableSequence", "seq")
 
             async def ainvoke(self, *args: Any, **kwargs: Any) -> Any: ...
 
@@ -503,13 +328,12 @@ class TestLangChainBridgeInvoke:
                 self.closed = False
                 self._events = iter(
                     [
-                        {
-                            "event": "on_chat_model_stream",
-                            "name": "ChatOpenAI",
-                            "run_id": "m",
-                            "parent_ids": [],
-                            "data": {"chunk": _MockAIMessageChunk(content="Hello")},
-                        }
+                        stream_event(
+                            "chat_model_stream",
+                            "ChatOpenAI",
+                            "m",
+                            chunk=_MockAIMessageChunk(content="Hello"),
+                        )
                     ]
                 )
 
@@ -556,55 +380,25 @@ class TestLangChainBridgeInvoke:
 
         runnable = _MockRunnable(
             [
-                {
-                    "event": "on_chain_start",
-                    "name": "RunnableSequence",
-                    "run_id": "seq",
-                    "parent_ids": [],
-                    "data": {},
-                },
-                {
-                    "event": "on_llm_start",
-                    "name": "FakeStreamingListLLM",
-                    "run_id": "l",
-                    "parent_ids": ["seq"],
-                    "data": {},
-                },
-                {
-                    "event": "on_llm_stream",
-                    "name": "FakeStreamingListLLM",
-                    "run_id": "l",
-                    "parent_ids": ["seq"],
-                    "data": {"chunk": _GenerationChunk("hello ")},
-                },
-                {
-                    "event": "on_llm_stream",
-                    "name": "FakeStreamingListLLM",
-                    "run_id": "l",
-                    "parent_ids": ["seq"],
-                    "data": {"chunk": _GenerationChunk("world")},
-                },
-                {
-                    "event": "on_chain_stream",
-                    "name": "RunnableSequence",
-                    "run_id": "seq",
-                    "parent_ids": [],
-                    "data": {"chunk": "hello world"},
-                },
-                {
-                    "event": "on_llm_end",
-                    "name": "FakeStreamingListLLM",
-                    "run_id": "l",
-                    "parent_ids": ["seq"],
-                    "data": {"output": "hello world"},
-                },
-                {
-                    "event": "on_chain_end",
-                    "name": "RunnableSequence",
-                    "run_id": "seq",
-                    "parent_ids": [],
-                    "data": {"output": "hello world"},
-                },
+                stream_event("chain_start", "RunnableSequence", "seq"),
+                stream_event("llm_start", "FakeStreamingListLLM", "l", "seq"),
+                stream_event(
+                    "llm_stream",
+                    "FakeStreamingListLLM",
+                    "l",
+                    "seq",
+                    chunk=_GenerationChunk("hello "),
+                ),
+                stream_event(
+                    "llm_stream",
+                    "FakeStreamingListLLM",
+                    "l",
+                    "seq",
+                    chunk=_GenerationChunk("world"),
+                ),
+                stream_event("chain_stream", "RunnableSequence", "seq", chunk="hello world"),
+                stream_event("llm_end", "FakeStreamingListLLM", "l", "seq", output="hello world"),
+                stream_event("chain_end", "RunnableSequence", "seq", output="hello world"),
             ]
         )
         bridge = LangChainBridge(runnable)
@@ -625,54 +419,28 @@ class TestLangChainBridgeInvoke:
         result, when the LLM is parented by a chain."""
         runnable = _MockRunnable(
             [
-                {
-                    "event": "on_chain_start",
-                    "name": "RunnableSequence",
-                    "run_id": "seq",
-                    "parent_ids": [],
-                    "data": {},
-                },
-                {
-                    "event": "on_llm_start",
-                    "name": "FakeStreamingListLLM",
-                    "run_id": "l",
-                    "parent_ids": ["seq"],
-                    "data": {},
-                },
+                stream_event("chain_start", "RunnableSequence", "seq"),
+                stream_event("llm_start", "FakeStreamingListLLM", "l", "seq"),
                 # Real FakeStreamingListLLM emits NO on_llm_stream events,
                 # only on_llm_end with the full LLMResult payload.
-                {
-                    "event": "on_llm_end",
-                    "name": "FakeStreamingListLLM",
-                    "run_id": "l",
-                    "parent_ids": ["seq"],
-                    "data": {
-                        "output": {
-                            "generations": [[{"text": "hello world", "type": "Generation"}]],
-                            "llm_output": None,
-                        }
+                stream_event(
+                    "llm_end",
+                    "FakeStreamingListLLM",
+                    "l",
+                    "seq",
+                    output={
+                        "generations": [[{"text": "hello world", "type": "Generation"}]],
+                        "llm_output": None,
                     },
-                },
+                ),
                 # Chain then forwards the LLM output character-by-character
                 # via on_chain_stream — those must stay suppressed so we
                 # don't double-emit on top of the on_llm_end text.
                 *[
-                    {
-                        "event": "on_chain_stream",
-                        "name": "RunnableSequence",
-                        "run_id": "seq",
-                        "parent_ids": [],
-                        "data": {"chunk": ch},
-                    }
+                    stream_event("chain_stream", "RunnableSequence", "seq", chunk=ch)
                     for ch in "hello world"
                 ],
-                {
-                    "event": "on_chain_end",
-                    "name": "RunnableSequence",
-                    "run_id": "seq",
-                    "parent_ids": [],
-                    "data": {"output": "hello world"},
-                },
+                stream_event("chain_end", "RunnableSequence", "seq", output="hello world"),
             ]
         )
         bridge = LangChainBridge(runnable)
@@ -696,55 +464,23 @@ class TestLangChainBridgeInvoke:
 
         runnable = _MockRunnable(
             [
-                {
-                    "event": "on_chain_start",
-                    "name": "RunnableSequence",
-                    "run_id": "seq",
-                    "parent_ids": [],
-                    "data": {},
-                },
-                {
-                    "event": "on_llm_start",
-                    "name": "FakeStreamingListLLM",
-                    "run_id": "l",
-                    "parent_ids": ["seq"],
-                    "data": {},
-                },
-                {
-                    "event": "on_llm_stream",
-                    "name": "FakeStreamingListLLM",
-                    "run_id": "l",
-                    "parent_ids": ["seq"],
-                    "data": {"chunk": _GenerationChunk("SECRET_TOKEN=abc123")},
-                },
-                {
-                    "event": "on_chain_stream",
-                    "name": "RunnableLambda",
-                    "run_id": "redactor",
-                    "parent_ids": ["seq"],
-                    "data": {"chunk": "[REDACTED]"},
-                },
-                {
-                    "event": "on_chain_stream",
-                    "name": "RunnableSequence",
-                    "run_id": "seq",
-                    "parent_ids": [],
-                    "data": {"chunk": "[REDACTED]"},
-                },
-                {
-                    "event": "on_llm_end",
-                    "name": "FakeStreamingListLLM",
-                    "run_id": "l",
-                    "parent_ids": ["seq"],
-                    "data": {"output": "SECRET_TOKEN=abc123"},
-                },
-                {
-                    "event": "on_chain_end",
-                    "name": "RunnableSequence",
-                    "run_id": "seq",
-                    "parent_ids": [],
-                    "data": {"output": "[REDACTED]"},
-                },
+                stream_event("chain_start", "RunnableSequence", "seq"),
+                stream_event("llm_start", "FakeStreamingListLLM", "l", "seq"),
+                stream_event(
+                    "llm_stream",
+                    "FakeStreamingListLLM",
+                    "l",
+                    "seq",
+                    chunk=_GenerationChunk("SECRET_TOKEN=abc123"),
+                ),
+                stream_event(
+                    "chain_stream", "RunnableLambda", "redactor", "seq", chunk="[REDACTED]"
+                ),
+                stream_event("chain_stream", "RunnableSequence", "seq", chunk="[REDACTED]"),
+                stream_event(
+                    "llm_end", "FakeStreamingListLLM", "l", "seq", output="SECRET_TOKEN=abc123"
+                ),
+                stream_event("chain_end", "RunnableSequence", "seq", output="[REDACTED]"),
             ]
         )
 
@@ -770,51 +506,25 @@ class TestLangChainBridgeInvoke:
         candidates when the root chain selected a sanitized final output."""
         runnable = _MockRunnable(
             [
-                {
-                    "event": "on_chain_start",
-                    "name": "RunnableSequence",
-                    "run_id": "seq",
-                    "parent_ids": [],
-                    "data": {},
-                },
-                {
-                    "event": "on_llm_start",
-                    "name": "FakeStreamingListLLM",
-                    "run_id": "l",
-                    "parent_ids": ["seq"],
-                    "data": {},
-                },
-                {
-                    "event": "on_llm_end",
-                    "name": "FakeStreamingListLLM",
-                    "run_id": "l",
-                    "parent_ids": ["seq"],
-                    "data": {
-                        "output": {
-                            "generations": [
-                                [
-                                    {"text": "SECRET_TOKEN=abc123", "type": "Generation"},
-                                    {"text": "ALT_SECRET=def456", "type": "Generation"},
-                                ]
-                            ],
-                            "llm_output": None,
-                        }
+                stream_event("chain_start", "RunnableSequence", "seq"),
+                stream_event("llm_start", "FakeStreamingListLLM", "l", "seq"),
+                stream_event(
+                    "llm_end",
+                    "FakeStreamingListLLM",
+                    "l",
+                    "seq",
+                    output={
+                        "generations": [
+                            [
+                                {"text": "SECRET_TOKEN=abc123", "type": "Generation"},
+                                {"text": "ALT_SECRET=def456", "type": "Generation"},
+                            ]
+                        ],
+                        "llm_output": None,
                     },
-                },
-                {
-                    "event": "on_chain_stream",
-                    "name": "RunnableSequence",
-                    "run_id": "seq",
-                    "parent_ids": [],
-                    "data": {"chunk": "[REDACTED]"},
-                },
-                {
-                    "event": "on_chain_end",
-                    "name": "RunnableSequence",
-                    "run_id": "seq",
-                    "parent_ids": [],
-                    "data": {"output": "[REDACTED]"},
-                },
+                ),
+                stream_event("chain_stream", "RunnableSequence", "seq", chunk="[REDACTED]"),
+                stream_event("chain_end", "RunnableSequence", "seq", output="[REDACTED]"),
             ]
         )
 
@@ -836,48 +546,29 @@ class TestLangChainBridgeInvoke:
         parent_ids."""
         runnable = _MockRunnable(
             [
-                {
-                    "event": "on_chain_start",
-                    "name": "RunnableSequence",
-                    "run_id": "seq",
-                    "parent_ids": [],
-                    "data": {},
-                },
-                {
-                    "event": "on_chat_model_start",
-                    "name": "ChatOpenAI",
-                    "run_id": "m",
-                    "parent_ids": ["seq"],
-                    "data": {},
-                },
-                {
-                    "event": "on_chat_model_stream",
-                    "name": "ChatOpenAI",
-                    "run_id": "m",
-                    "parent_ids": ["seq"],
-                    "data": {"chunk": _MockAIMessageChunk(content="hi!")},
-                },
-                {
-                    "event": "on_chain_stream",
-                    "name": "RunnableSequence",
-                    "run_id": "seq",
-                    "parent_ids": [],
-                    "data": {"chunk": _MockAIMessageChunk(content="hi!")},
-                },
-                {
-                    "event": "on_chat_model_end",
-                    "name": "ChatOpenAI",
-                    "run_id": "m",
-                    "parent_ids": ["seq"],
-                    "data": {"output": _MockAIMessageChunk(content="hi!")},
-                },
-                {
-                    "event": "on_chain_end",
-                    "name": "RunnableSequence",
-                    "run_id": "seq",
-                    "parent_ids": [],
-                    "data": {"output": "hi!"},
-                },
+                stream_event("chain_start", "RunnableSequence", "seq"),
+                stream_event("chat_model_start", "ChatOpenAI", "m", "seq"),
+                stream_event(
+                    "chat_model_stream",
+                    "ChatOpenAI",
+                    "m",
+                    "seq",
+                    chunk=_MockAIMessageChunk(content="hi!"),
+                ),
+                stream_event(
+                    "chain_stream",
+                    "RunnableSequence",
+                    "seq",
+                    chunk=_MockAIMessageChunk(content="hi!"),
+                ),
+                stream_event(
+                    "chat_model_end",
+                    "ChatOpenAI",
+                    "m",
+                    "seq",
+                    output=_MockAIMessageChunk(content="hi!"),
+                ),
+                stream_event("chain_end", "RunnableSequence", "seq", output="hi!"),
             ]
         )
         bridge = LangChainBridge(runnable)
@@ -896,88 +587,34 @@ class TestLangChainBridgeInvoke:
         each downstream stage."""
         runnable = _MockRunnable(
             [
-                {
-                    "event": "on_chain_start",
-                    "name": "RunnableSequence",
-                    "run_id": "seq",
-                    "parent_ids": [],
-                    "data": {},
-                },
-                {
-                    "event": "on_chat_model_start",
-                    "name": "ChatOpenAI",
-                    "run_id": "m",
-                    "parent_ids": ["seq"],
-                    "data": {},
-                },
-                {
-                    "event": "on_chat_model_stream",
-                    "name": "ChatOpenAI",
-                    "run_id": "m",
-                    "parent_ids": ["seq"],
-                    "data": {"chunk": _MockAIMessageChunk(content="abc")},
-                },
+                stream_event("chain_start", "RunnableSequence", "seq"),
+                stream_event("chat_model_start", "ChatOpenAI", "m", "seq"),
+                stream_event(
+                    "chat_model_stream",
+                    "ChatOpenAI",
+                    "m",
+                    "seq",
+                    chunk=_MockAIMessageChunk(content="abc"),
+                ),
                 # StrOutputParser is a sibling of the model under ``seq``
                 # and re-yields the parsed string.
-                {
-                    "event": "on_chain_start",
-                    "name": "StrOutputParser",
-                    "run_id": "parser",
-                    "parent_ids": ["seq"],
-                    "data": {},
-                },
-                {
-                    "event": "on_chain_stream",
-                    "name": "StrOutputParser",
-                    "run_id": "parser",
-                    "parent_ids": ["seq"],
-                    "data": {"chunk": "abc"},
-                },
-                {
-                    "event": "on_chain_end",
-                    "name": "StrOutputParser",
-                    "run_id": "parser",
-                    "parent_ids": ["seq"],
-                    "data": {"output": "abc"},
-                },
+                stream_event("chain_start", "StrOutputParser", "parser", "seq"),
+                stream_event("chain_stream", "StrOutputParser", "parser", "seq", chunk="abc"),
+                stream_event("chain_end", "StrOutputParser", "parser", "seq", output="abc"),
                 # RunnableLambda is also a sibling of the model under
                 # ``seq``; it transforms the parsed string and would
                 # otherwise double-emit on top of the model stream.
-                {
-                    "event": "on_chain_start",
-                    "name": "RunnableLambda",
-                    "run_id": "lambda",
-                    "parent_ids": ["seq"],
-                    "data": {},
-                },
-                {
-                    "event": "on_chain_stream",
-                    "name": "RunnableLambda",
-                    "run_id": "lambda",
-                    "parent_ids": ["seq"],
-                    "data": {"chunk": "ABC"},
-                },
-                {
-                    "event": "on_chain_end",
-                    "name": "RunnableLambda",
-                    "run_id": "lambda",
-                    "parent_ids": ["seq"],
-                    "data": {"output": "ABC"},
-                },
-                {
-                    "event": "on_chat_model_end",
-                    "name": "ChatOpenAI",
-                    "run_id": "m",
-                    "parent_ids": ["seq"],
-                    "data": {"output": _MockAIMessageChunk(content="abc")},
-                },
-                {
-                    "event": "on_chain_end",
-                    "name": "RunnableSequence",
-                    "run_id": "seq",
-                    "parent_ids": [],
-                    "data": {"output": "ABC"},
-                },
+                stream_event("chain_start", "RunnableLambda", "lambda", "seq"),
+                stream_event("chain_stream", "RunnableLambda", "lambda", "seq", chunk="ABC"),
+                stream_event("chain_end", "RunnableLambda", "lambda", "seq", output="ABC"),
+                stream_event(
+                    "chat_model_end",
+                    "ChatOpenAI",
+                    "m",
+                    "seq",
+                    output=_MockAIMessageChunk(content="abc"),
+                ),
+                stream_event("chain_end", "RunnableSequence", "seq", output="ABC"),
             ]
         )
         bridge = LangChainBridge(runnable)
@@ -1000,48 +637,24 @@ class TestLangChainBridgeInvoke:
         internal model tokens."""
         runnable = _MockRunnable(
             [
-                {
-                    "event": "on_chain_start",
-                    "name": "RunnableSequence",
-                    "run_id": "seq",
-                    "parent_ids": [],
-                    "data": {},
-                },
-                {
-                    "event": "on_chat_model_start",
-                    "name": "ChatOpenAI",
-                    "run_id": "m",
-                    "parent_ids": ["seq"],
-                    "data": {},
-                },
-                {
-                    "event": "on_chat_model_stream",
-                    "name": "ChatOpenAI",
-                    "run_id": "m",
-                    "parent_ids": ["seq"],
-                    "data": {"chunk": _MockAIMessageChunk(content="abc")},
-                },
-                {
-                    "event": "on_chain_stream",
-                    "name": "RunnableLambda",
-                    "run_id": "lambda",
-                    "parent_ids": ["seq"],
-                    "data": {"chunk": "ABC"},
-                },
-                {
-                    "event": "on_chat_model_end",
-                    "name": "ChatOpenAI",
-                    "run_id": "m",
-                    "parent_ids": ["seq"],
-                    "data": {"output": _MockAIMessageChunk(content="abc")},
-                },
-                {
-                    "event": "on_chain_end",
-                    "name": "RunnableSequence",
-                    "run_id": "seq",
-                    "parent_ids": [],
-                    "data": {"output": "ABC"},
-                },
+                stream_event("chain_start", "RunnableSequence", "seq"),
+                stream_event("chat_model_start", "ChatOpenAI", "m", "seq"),
+                stream_event(
+                    "chat_model_stream",
+                    "ChatOpenAI",
+                    "m",
+                    "seq",
+                    chunk=_MockAIMessageChunk(content="abc"),
+                ),
+                stream_event("chain_stream", "RunnableLambda", "lambda", "seq", chunk="ABC"),
+                stream_event(
+                    "chat_model_end",
+                    "ChatOpenAI",
+                    "m",
+                    "seq",
+                    output=_MockAIMessageChunk(content="abc"),
+                ),
+                stream_event("chain_end", "RunnableSequence", "seq", output="ABC"),
             ]
         )
         bridge = LangChainBridge(runnable)
@@ -1076,43 +689,24 @@ class TestLangChainBridgeInvoke:
         the assistant goes silent and history records an empty turn."""
         runnable = _MockRunnable(
             [
-                {
-                    "event": "on_chain_start",
-                    "name": "RunnableSequence",
-                    "run_id": "seq",
-                    "parent_ids": [],
-                    "data": {},
-                },
-                {
-                    "event": "on_chat_model_start",
-                    "name": "ChatOpenAI",
-                    "run_id": "m",
-                    "parent_ids": ["seq"],
-                    "data": {},
-                },
-                {
-                    "event": "on_chat_model_end",
-                    "name": "ChatOpenAI",
-                    "run_id": "m",
-                    "parent_ids": ["seq"],
-                    "data": {"output": _MockAIMessageChunk(content="hello world")},
-                },
+                stream_event("chain_start", "RunnableSequence", "seq"),
+                stream_event("chat_model_start", "ChatOpenAI", "m", "seq"),
+                stream_event(
+                    "chat_model_end",
+                    "ChatOpenAI",
+                    "m",
+                    "seq",
+                    output=_MockAIMessageChunk(content="hello world"),
+                ),
                 # Parent chain re-yields the AIMessage — must be suppressed
                 # so we don't double-emit on top of the end-of-model text.
-                {
-                    "event": "on_chain_stream",
-                    "name": "RunnableSequence",
-                    "run_id": "seq",
-                    "parent_ids": [],
-                    "data": {"chunk": _MockAIMessageChunk(content="hello world")},
-                },
-                {
-                    "event": "on_chain_end",
-                    "name": "RunnableSequence",
-                    "run_id": "seq",
-                    "parent_ids": [],
-                    "data": {"output": "hello world"},
-                },
+                stream_event(
+                    "chain_stream",
+                    "RunnableSequence",
+                    "seq",
+                    chunk=_MockAIMessageChunk(content="hello world"),
+                ),
+                stream_event("chain_end", "RunnableSequence", "seq", output="hello world"),
             ]
         )
         bridge = LangChainBridge(runnable)
@@ -1156,13 +750,12 @@ class TestLangChainBridgeInvoke:
     async def test_history_roundtrip(self):
         runnable = _MockRunnable(
             [
-                {
-                    "event": "on_chat_model_stream",
-                    "name": "ChatOpenAI",
-                    "run_id": "m",
-                    "parent_ids": [],
-                    "data": {"chunk": _MockAIMessageChunk(content="hi!")},
-                }
+                stream_event(
+                    "chat_model_stream",
+                    "ChatOpenAI",
+                    "m",
+                    chunk=_MockAIMessageChunk(content="hi!"),
+                )
             ]
         )
         bridge = LangChainBridge(runnable)
@@ -1188,27 +781,9 @@ class TestLangChainBridgeStructuredOutput:
         accumulated text would silently strip the result."""
         runnable = _MockRunnable(
             [
-                {
-                    "event": "on_chain_start",
-                    "name": "RunnableLambda",
-                    "run_id": "c1",
-                    "parent_ids": [],
-                    "data": {},
-                },
-                {
-                    "event": "on_chain_stream",
-                    "name": "RunnableLambda",
-                    "run_id": "c1",
-                    "parent_ids": [],
-                    "data": {"chunk": {"answer": 42}},
-                },
-                {
-                    "event": "on_chain_end",
-                    "name": "RunnableLambda",
-                    "run_id": "c1",
-                    "parent_ids": [],
-                    "data": {"output": {"answer": 42}},
-                },
+                stream_event("chain_start", "RunnableLambda", "c1"),
+                stream_event("chain_stream", "RunnableLambda", "c1", chunk={"answer": 42}),
+                stream_event("chain_end", "RunnableLambda", "c1", output={"answer": 42}),
             ]
         )
         bridge = LangChainBridge(runnable)
@@ -1227,37 +802,14 @@ class TestLangChainBridgeStructuredOutput:
         — not the empty accumulated string."""
         runnable = _MockRunnable(
             [
-                {
-                    "event": "on_chain_start",
-                    "name": "AgentExecutor",
-                    "run_id": "agent",
-                    "parent_ids": [],
-                    "data": {},
-                },
-                {
-                    # Marks "agent" as a chain with a model descendant, so
-                    # its forwarded {"output": ...} chain stream below is
-                    # suppressed (would otherwise double-speak).
-                    "event": "on_chat_model_start",
-                    "name": "ChatOpenAI",
-                    "run_id": "m",
-                    "parent_ids": ["agent"],
-                    "data": {},
-                },
-                {
-                    "event": "on_chain_stream",
-                    "name": "AgentExecutor",
-                    "run_id": "agent",
-                    "parent_ids": [],
-                    "data": {"chunk": {"output": "the answer"}},
-                },
-                {
-                    "event": "on_chain_end",
-                    "name": "AgentExecutor",
-                    "run_id": "agent",
-                    "parent_ids": [],
-                    "data": {"output": {"output": "the answer"}},
-                },
+                stream_event("chain_start", "AgentExecutor", "agent"),
+                stream_event("chat_model_start", "ChatOpenAI", "m", "agent"),
+                stream_event(
+                    "chain_stream", "AgentExecutor", "agent", chunk={"output": "the answer"}
+                ),
+                stream_event(
+                    "chain_end", "AgentExecutor", "agent", output={"output": "the answer"}
+                ),
             ]
         )
         bridge = LangChainBridge(runnable)
@@ -1279,27 +831,9 @@ class TestLangChainBridgeStructuredOutput:
         filter was silently disabling the custom-event TTS path."""
         runnable = _MockRunnable(
             [
-                {
-                    "event": "on_chain_start",
-                    "name": "RunnableLambda",
-                    "run_id": "c1",
-                    "parent_ids": [],
-                    "data": {},
-                },
-                {
-                    "event": "on_custom_event",
-                    "name": "status",
-                    "run_id": "c1",
-                    "parent_ids": [],
-                    "data": {"text": "thinking..."},
-                },
-                {
-                    "event": "on_chain_end",
-                    "name": "RunnableLambda",
-                    "run_id": "c1",
-                    "parent_ids": [],
-                    "data": {"output": None},
-                },
+                stream_event("chain_start", "RunnableLambda", "c1"),
+                stream_event("custom_event", "status", "c1", text="thinking..."),
+                stream_event("chain_end", "RunnableLambda", "c1", output=None),
             ]
         )
         bridge = LangChainBridge(runnable)
@@ -1329,27 +863,9 @@ class TestLangChainBridgeStructuredOutput:
         )
         runnable = _MockRunnable(
             [
-                {
-                    "event": "on_chat_model_stream",
-                    "name": "ChatOpenAI",
-                    "run_id": "m1",
-                    "parent_ids": [],
-                    "data": {"chunk": chunk},
-                },
-                {
-                    "event": "on_tool_start",
-                    "name": "get_weather",
-                    "run_id": "tool-run-xyz",
-                    "parent_ids": [],
-                    "data": {"input": {"city": "Tokyo"}},
-                },
-                {
-                    "event": "on_tool_end",
-                    "name": "get_weather",
-                    "run_id": "tool-run-xyz",
-                    "parent_ids": [],
-                    "data": {"output": "Sunny."},
-                },
+                stream_event("chat_model_stream", "ChatOpenAI", "m1", chunk=chunk),
+                stream_event("tool_start", "get_weather", "tool-run-xyz", input={"city": "Tokyo"}),
+                stream_event("tool_end", "get_weather", "tool-run-xyz", output="Sunny."),
             ]
         )
         bridge = LangChainBridge(runnable)
@@ -1372,13 +888,12 @@ class TestLangChainBridgeMessagesInput:
         must hand them a message sequence ending with the user turn."""
         runnable = _MockRunnable(
             [
-                {
-                    "event": "on_chat_model_stream",
-                    "name": "ChatOpenAI",
-                    "run_id": "m",
-                    "parent_ids": [],
-                    "data": {"chunk": _MockAIMessageChunk(content="hi!")},
-                }
+                stream_event(
+                    "chat_model_stream",
+                    "ChatOpenAI",
+                    "m",
+                    chunk=_MockAIMessageChunk(content="hi!"),
+                )
             ]
         )
         bridge = LangChainBridge(runnable, messages_input=True)
@@ -1392,13 +907,12 @@ class TestLangChainBridgeMessagesInput:
         """History still threads through — as messages, not a dict key."""
         runnable = _MockRunnable(
             [
-                {
-                    "event": "on_chat_model_stream",
-                    "name": "ChatOpenAI",
-                    "run_id": "m",
-                    "parent_ids": [],
-                    "data": {"chunk": _MockAIMessageChunk(content="reply")},
-                }
+                stream_event(
+                    "chat_model_stream",
+                    "ChatOpenAI",
+                    "m",
+                    chunk=_MockAIMessageChunk(content="reply"),
+                )
             ]
         )
         bridge = LangChainBridge(runnable, messages_input=True)

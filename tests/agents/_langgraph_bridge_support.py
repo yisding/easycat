@@ -2,62 +2,11 @@
 
 from __future__ import annotations
 
-import asyncio
 import functools
 from collections.abc import AsyncIterator
 from typing import Any
 
-import pytest
-
-from easycat.agents.base import (
-    AgentTurnInput,
-    BridgeInputError,
-    RecorderContext,
-    UnitKind,
-)
-from easycat.agents.langgraph import LangGraphBridge
-from easycat.agents.recorder import JournalAgentRecorder
-from easycat.agents.runner import AgentRunner, AgentRunnerConfig
-from easycat.cancel import CancelToken
-from easycat.journal import InMemoryRingBuffer
-from easycat.timeouts import AgentTimeoutError
-
-__all__ = [
-    "AgentRunner",
-    "AgentRunnerConfig",
-    "AgentTimeoutError",
-    "AgentTurnInput",
-    "Any",
-    "AsyncIterator",
-    "BridgeInputError",
-    "CancelToken",
-    "InMemoryRingBuffer",
-    "JournalAgentRecorder",
-    "LangGraphBridge",
-    "LastValue",
-    "RecorderContext",
-    "UnitKind",
-    "_BoundConfigGraph",
-    "_CancelAfter",
-    "_ConfigRecordingGraph",
-    "_FormattedAddMessagesChannel",
-    "_GenericReducerChannel",
-    "_MockAIMessageChunk",
-    "_MockCheckpointer",
-    "_MockCompiledGraph",
-    "_MockMessage",
-    "_MockState",
-    "_ReducerChannel",
-    "_content",
-    "_fake_add_messages",
-    "_id_of",
-    "_model_stream",
-    "_node_end",
-    "_node_start",
-    "asyncio",
-    "functools",
-    "pytest",
-]
+from tests.agents._stream_events import stream_event
 
 
 class _MockAIMessageChunk:
@@ -167,35 +116,31 @@ class _MockCompiledGraph:
 def _node_start(
     node: str, run_id: str, checkpoint_id: str = "cp-1", step: int = 1
 ) -> dict[str, Any]:
-    return {
-        "event": "on_chain_start",
-        "name": node,
-        "run_id": run_id,
-        "parent_ids": [],
-        "data": {},
-        "metadata": {
+    return stream_event(
+        "chain_start",
+        node,
+        run_id,
+        metadata={
             "langgraph_node": node,
             "langgraph_step": step,
             "langgraph_checkpoint_ns": "",
             "checkpoint_id": checkpoint_id,
             "thread_id": "t-1",
         },
-    }
+    )
 
 
 def _node_end(node: str, run_id: str, checkpoint_id: str = "cp-1") -> dict[str, Any]:
-    return {
-        "event": "on_chain_end",
-        "name": node,
-        "run_id": run_id,
-        "parent_ids": [],
-        "data": {},
-        "metadata": {
+    return stream_event(
+        "chain_end",
+        node,
+        run_id,
+        metadata={
             "langgraph_node": node,
             "langgraph_checkpoint_ns": "",
             "checkpoint_id": checkpoint_id,
         },
-    }
+    )
 
 
 def _model_stream(

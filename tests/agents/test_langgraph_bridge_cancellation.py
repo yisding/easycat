@@ -2,16 +2,20 @@
 
 from __future__ import annotations
 
+import asyncio
+from collections.abc import AsyncIterator
+from typing import Any
+
+import pytest
+
+from easycat.agents.base import AgentTurnInput
+from easycat.agents.langgraph import LangGraphBridge
+from easycat.agents.runner import AgentRunner, AgentRunnerConfig
+from easycat.timeouts import AgentTimeoutError
 from tests.agents._recorder_support import make_recorder
+from tests.agents._stream_events import stream_event
 
 from ._langgraph_bridge_support import (
-    AgentRunner,
-    AgentRunnerConfig,
-    AgentTimeoutError,
-    AgentTurnInput,
-    Any,
-    AsyncIterator,
-    LangGraphBridge,
     _CancelAfter,
     _content,
     _MockCompiledGraph,
@@ -20,8 +24,6 @@ from ._langgraph_bridge_support import (
     _model_stream,
     _node_end,
     _node_start,
-    asyncio,
-    pytest,
 )
 
 
@@ -177,13 +179,13 @@ class TestLangGraphBridgeNoAiMessageThisTurn:
                 ]
             }
         )
-        custom_chunk = {
-            "event": "on_chain_stream",
-            "name": "LangGraph",
-            "run_id": "g1",
-            "data": {"chunk": ("custom", {"text": "**progress**"})},
-            "metadata": {},
-        }
+        custom_chunk = stream_event(
+            "chain_stream",
+            "LangGraph",
+            "g1",
+            metadata={},
+            chunk=("custom", {"text": "**progress**"}),
+        )
         scripted = [
             _node_start("route", "n1"),
             custom_chunk,

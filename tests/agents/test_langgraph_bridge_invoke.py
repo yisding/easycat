@@ -2,19 +2,22 @@
 
 from __future__ import annotations
 
+import asyncio
+from collections.abc import AsyncIterator
+from typing import Any
+
+import pytest
+
+from easycat.agents.base import AgentTurnInput, BridgeInputError
+from easycat.agents.langgraph import LangGraphBridge
+from easycat.agents.runner import AgentRunner, AgentRunnerConfig
+from easycat.cancel import CancelToken
+from easycat.journal import InMemoryRingBuffer
+from easycat.timeouts import AgentTimeoutError
 from tests.agents._recorder_support import make_recorder
+from tests.agents._stream_events import stream_event
 
 from ._langgraph_bridge_support import (
-    AgentRunner,
-    AgentRunnerConfig,
-    AgentTimeoutError,
-    AgentTurnInput,
-    Any,
-    AsyncIterator,
-    BridgeInputError,
-    CancelToken,
-    InMemoryRingBuffer,
-    LangGraphBridge,
     _MockAIMessageChunk,
     _MockCompiledGraph,
     _MockMessage,
@@ -22,8 +25,6 @@ from ._langgraph_bridge_support import (
     _model_stream,
     _node_end,
     _node_start,
-    asyncio,
-    pytest,
 )
 
 
@@ -172,17 +173,15 @@ class TestLangGraphBridgeInvoke:
                     "data": {},
                     "metadata": {},
                 },
-                {
-                    "event": "on_chain_start",
-                    "name": "research",
-                    "run_id": "bad-namespace",
-                    "parent_ids": [],
-                    "data": {},
-                    "metadata": {
+                stream_event(
+                    "chain_start",
+                    "research",
+                    "bad-namespace",
+                    metadata={
                         "langgraph_node": "research",
                         "langgraph_checkpoint_ns": [],
                     },
-                },
+                ),
                 _model_stream("still works"),
             ]
         )
@@ -209,14 +208,13 @@ class TestLangGraphBridgeInvoke:
             def astream_events(self, input: Any, **kwargs: Any) -> AsyncIterator[dict[str, Any]]:
                 async def _gen() -> AsyncIterator[dict[str, Any]]:
                     yield _node_start("research", "n1")
-                    yield {
-                        "event": "on_chat_model_start",
-                        "name": "ChatOpenAI",
-                        "run_id": "m1",
-                        "parent_ids": ["n1"],
-                        "data": {},
-                        "metadata": {"langgraph_node": "research", "checkpoint_id": "cp-1"},
-                    }
+                    yield stream_event(
+                        "chat_model_start",
+                        "ChatOpenAI",
+                        "m1",
+                        "n1",
+                        metadata={"langgraph_node": "research", "checkpoint_id": "cp-1"},
+                    )
                     yield _model_stream("partial ", run_id="m1", parent="n1", node="research")
                     await asyncio.Event().wait()
                     yield _node_end("research", "n1")  # pragma: no cover
@@ -247,44 +245,42 @@ class TestLangGraphBridgeInvoke:
         scripted = [
             _node_start("research", "n-a"),
             _node_start("write", "n-b"),
-            {
-                "event": "on_chat_model_start",
-                "name": "ChatOpenAI",
-                "run_id": "m-a",
-                "parent_ids": ["n-a"],
-                "data": {},
-                "metadata": {"langgraph_node": "research", "checkpoint_id": "cp-1"},
-            },
-            {
-                "event": "on_chat_model_start",
-                "name": "ChatOpenAI",
-                "run_id": "m-b",
-                "parent_ids": ["n-b"],
-                "data": {},
-                "metadata": {"langgraph_node": "write", "checkpoint_id": "cp-1"},
-            },
+            stream_event(
+                "chat_model_start",
+                "ChatOpenAI",
+                "m-a",
+                "n-a",
+                metadata={"langgraph_node": "research", "checkpoint_id": "cp-1"},
+            ),
+            stream_event(
+                "chat_model_start",
+                "ChatOpenAI",
+                "m-b",
+                "n-b",
+                metadata={"langgraph_node": "write", "checkpoint_id": "cp-1"},
+            ),
             _model_stream("A", run_id="m-a", parent="n-a", node="research"),
             _model_stream("B", run_id="m-b", parent="n-b", node="write"),
             # ``m-a`` and ``n-a`` end first, while ``n-b`` / ``m-b`` are
             # still on the stack — naive close would raise
             # ``RecorderInvariantError``.
-            {
-                "event": "on_chat_model_end",
-                "name": "ChatOpenAI",
-                "run_id": "m-a",
-                "parent_ids": ["n-a"],
-                "data": {"output": _MockAIMessageChunk(content="A")},
-                "metadata": {"langgraph_node": "research", "checkpoint_id": "cp-1"},
-            },
+            stream_event(
+                "chat_model_end",
+                "ChatOpenAI",
+                "m-a",
+                "n-a",
+                metadata={"langgraph_node": "research", "checkpoint_id": "cp-1"},
+                output=_MockAIMessageChunk(content="A"),
+            ),
             _node_end("research", "n-a"),
-            {
-                "event": "on_chat_model_end",
-                "name": "ChatOpenAI",
-                "run_id": "m-b",
-                "parent_ids": ["n-b"],
-                "data": {"output": _MockAIMessageChunk(content="B")},
-                "metadata": {"langgraph_node": "write", "checkpoint_id": "cp-1"},
-            },
+            stream_event(
+                "chat_model_end",
+                "ChatOpenAI",
+                "m-b",
+                "n-b",
+                metadata={"langgraph_node": "write", "checkpoint_id": "cp-1"},
+                output=_MockAIMessageChunk(content="B"),
+            ),
             _node_end("write", "n-b"),
         ]
         graph = _MockCompiledGraph(scripted)
@@ -535,14 +531,9 @@ class TestLangGraphBridgeInvoke:
         internal runnables inside a node) shouldn't open a cursor."""
         scripted = [
             # Internal RunnableSequence inside a node — name ≠ langgraph_node.
-            {
-                "event": "on_chain_start",
-                "name": "RunnableSequence",
-                "run_id": "r1",
-                "parent_ids": [],
-                "data": {},
-                "metadata": {"langgraph_node": "planner"},
-            },
+            stream_event(
+                "chain_start", "RunnableSequence", "r1", metadata={"langgraph_node": "planner"}
+            ),
             _node_start("planner", "n1"),
             _node_end("planner", "n1"),
         ]

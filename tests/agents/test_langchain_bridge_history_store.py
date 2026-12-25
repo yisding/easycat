@@ -2,16 +2,20 @@
 
 from __future__ import annotations
 
+import asyncio
+from collections.abc import AsyncIterator
+from typing import Any
+
+import pytest
+
+from easycat.agents.base import AgentTurnInput
+from easycat.agents.langchain import LangChainBridge
+from easycat.agents.runner import AgentRunner, AgentRunnerConfig
+from easycat.timeouts import AgentTimeoutError
 from tests.agents._recorder_support import make_recorder
+from tests.agents._stream_events import stream_event
 
 from ._langchain_bridge_support import (
-    AgentRunner,
-    AgentRunnerConfig,
-    AgentTimeoutError,
-    AgentTurnInput,
-    Any,
-    AsyncIterator,
-    LangChainBridge,
     _content_of_history_item,
     _CopyStoreHistoryRunnable,
     _CustomKeyHistoryRunnable,
@@ -20,8 +24,6 @@ from ._langchain_bridge_support import (
     _MockAIMessageChunk,
     _MockRunnable,
     _SingleCustomKeyHistoryRunnable,
-    asyncio,
-    pytest,
 )
 
 pytestmark = pytest.mark.usefixtures("langchain_messages")
@@ -73,13 +75,9 @@ class TestLangChainBridgeHistoryStoreSync:
     async def test_plain_runnable_has_no_store_and_is_unaffected(self):
         runnable = _MockRunnable(
             [
-                {
-                    "event": "on_chat_model_stream",
-                    "name": "ChatOpenAI",
-                    "run_id": "m",
-                    "parent_ids": [],
-                    "data": {"chunk": _MockAIMessageChunk(content="hi")},
-                }
+                stream_event(
+                    "chat_model_stream", "ChatOpenAI", "m", chunk=_MockAIMessageChunk(content="hi")
+                )
             ]
         )
         bridge = LangChainBridge(runnable)
@@ -108,13 +106,12 @@ class TestLangChainBridgeHistoryStoreSync:
             async def astream_events(
                 self, input: Any, **kwargs: Any
             ) -> AsyncIterator[dict[str, Any]]:
-                yield {
-                    "event": "on_chat_model_stream",
-                    "name": "ChatOpenAI",
-                    "run_id": "m",
-                    "parent_ids": [],
-                    "data": {"chunk": _MockAIMessageChunk(content="Hello world")},
-                }
+                yield stream_event(
+                    "chat_model_stream",
+                    "ChatOpenAI",
+                    "m",
+                    chunk=_MockAIMessageChunk(content="Hello world"),
+                )
                 # Run never ends → wrapper's save listener never fires.
                 await asyncio.Event().wait()
 

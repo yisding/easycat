@@ -2,15 +2,18 @@
 
 from __future__ import annotations
 
+from collections.abc import AsyncIterator
+from typing import Any
+
+import pytest
+
+from easycat.agents.base import AgentTurnInput, BridgeInputError
+from easycat.agents.langgraph import LangGraphBridge
+from easycat.journal import InMemoryRingBuffer
 from tests.agents._recorder_support import make_recorder
+from tests.agents._stream_events import stream_event
 
 from ._langgraph_bridge_support import (
-    AgentTurnInput,
-    Any,
-    AsyncIterator,
-    BridgeInputError,
-    InMemoryRingBuffer,
-    LangGraphBridge,
     _MockAIMessageChunk,
     _MockCompiledGraph,
     _MockMessage,
@@ -18,7 +21,6 @@ from ._langgraph_bridge_support import (
     _model_stream,
     _node_end,
     _node_start,
-    pytest,
 )
 
 
@@ -74,27 +76,19 @@ class TestLangGraphBridgeState:
         tuples on the top-level graph's ``on_chain_stream``.  Payloads
         with a ``text`` field should drive TTS; opaque telemetry and
         bare debug/progress strings should stay silent."""
-        graph_chunk_text = {
-            "event": "on_chain_stream",
-            "name": "LangGraph",
-            "run_id": "g1",
-            "data": {"chunk": ("custom", {"text": "Looking that up..."})},
-            "metadata": {},
-        }
-        graph_chunk_telemetry = {
-            "event": "on_chain_stream",
-            "name": "LangGraph",
-            "run_id": "g1",
-            "data": {"chunk": ("custom", {"progress": 0.5})},
-            "metadata": {},
-        }
-        graph_chunk_plain_string = {
-            "event": "on_chain_stream",
-            "name": "LangGraph",
-            "run_id": "g1",
-            "data": {"chunk": ("custom", "plain status")},
-            "metadata": {},
-        }
+        graph_chunk_text = stream_event(
+            "chain_stream",
+            "LangGraph",
+            "g1",
+            metadata={},
+            chunk=("custom", {"text": "Looking that up..."}),
+        )
+        graph_chunk_telemetry = stream_event(
+            "chain_stream", "LangGraph", "g1", metadata={}, chunk=("custom", {"progress": 0.5})
+        )
+        graph_chunk_plain_string = stream_event(
+            "chain_stream", "LangGraph", "g1", metadata={}, chunk=("custom", "plain status")
+        )
         scripted = [
             _node_start("planner", "n1"),
             graph_chunk_text,
@@ -123,18 +117,16 @@ class TestLangGraphBridgeState:
                 self.value = value
                 self.id = "irq-1"
 
-        graph_chunk = {
-            "event": "on_chain_stream",
-            "name": "LangGraph",
-            "run_id": "g1",
-            "data": {
-                "chunk": (
-                    "updates",
-                    {"__interrupt__": (_MockInterrupt("approve?"),)},
-                )
-            },
-            "metadata": {},
-        }
+        graph_chunk = stream_event(
+            "chain_stream",
+            "LangGraph",
+            "g1",
+            metadata={},
+            chunk=(
+                "updates",
+                {"__interrupt__": (_MockInterrupt("approve?"),)},
+            ),
+        )
         scripted = [_node_start("planner", "n1"), graph_chunk]
         graph = _MockCompiledGraph(scripted)
         bridge = LangGraphBridge(graph)
@@ -228,38 +220,23 @@ class TestLangGraphBridgeState:
         scripted = [
             # The graph's outermost chain start (no parent) — without the
             # LangGraph special-casing this becomes the dedup's root run id.
-            {
-                "event": "on_chain_start",
-                "name": "LangGraph",
-                "run_id": "graph",
-                "parent_ids": [],
-                "data": {},
-                "metadata": {},
-            },
-            {
-                "event": "on_chain_start",
-                "name": "echo",
-                "run_id": "n1",
-                "parent_ids": ["graph"],
-                "data": {},
-                "metadata": {"langgraph_node": "echo", "langgraph_step": 1},
-            },
-            {
-                "event": "on_chain_stream",
-                "name": "echo",
-                "run_id": "n1",
-                "parent_ids": ["graph"],
-                "data": {"chunk": "hello from node"},
-                "metadata": {"langgraph_node": "echo"},
-            },
-            {
-                "event": "on_chain_end",
-                "name": "echo",
-                "run_id": "n1",
-                "parent_ids": ["graph"],
-                "data": {},
-                "metadata": {"langgraph_node": "echo"},
-            },
+            stream_event("chain_start", "LangGraph", "graph", metadata={}),
+            stream_event(
+                "chain_start",
+                "echo",
+                "n1",
+                "graph",
+                metadata={"langgraph_node": "echo", "langgraph_step": 1},
+            ),
+            stream_event(
+                "chain_stream",
+                "echo",
+                "n1",
+                "graph",
+                metadata={"langgraph_node": "echo"},
+                chunk="hello from node",
+            ),
+            stream_event("chain_end", "echo", "n1", "graph", metadata={"langgraph_node": "echo"}),
         ]
         graph = _MockCompiledGraph(scripted)
         bridge = LangGraphBridge(graph)
@@ -280,54 +257,37 @@ class TestLangGraphBridgeState:
         deduped — otherwise the caller hears the intermediate rather
         than the final node response."""
         scripted = [
-            {  # graph root (no parent) → LCEL root run id
-                "event": "on_chain_start",
-                "name": "LangGraph",
-                "run_id": "graph",
-                "parent_ids": [],
-                "data": {},
-                "metadata": {},
-            },
-            {  # node entry: name == langgraph_node → node root
-                "event": "on_chain_start",
-                "name": "answer",
-                "run_id": "n1",
-                "parent_ids": ["graph"],
-                "data": {},
-                "metadata": {"langgraph_node": "answer", "langgraph_step": 1},
-            },
-            {  # inner child runnable ``f`` (not the node entry)
-                "event": "on_chain_start",
-                "name": "f",
-                "run_id": "c1",
-                "parent_ids": ["graph", "n1"],
-                "data": {},
-                "metadata": {"langgraph_node": "answer"},
-            },
-            {  # f's intermediate value — must be deduped
-                "event": "on_chain_stream",
-                "name": "f",
-                "run_id": "c1",
-                "parent_ids": ["graph", "n1"],
-                "data": {"chunk": "INTERMEDIATE"},
-                "metadata": {"langgraph_node": "answer"},
-            },
-            {  # node-entry composed output — forwarded
-                "event": "on_chain_stream",
-                "name": "answer",
-                "run_id": "n1",
-                "parent_ids": ["graph"],
-                "data": {"chunk": "the real answer"},
-                "metadata": {"langgraph_node": "answer"},
-            },
-            {
-                "event": "on_chain_end",
-                "name": "answer",
-                "run_id": "n1",
-                "parent_ids": ["graph"],
-                "data": {},
-                "metadata": {"langgraph_node": "answer"},
-            },
+            stream_event("chain_start", "LangGraph", "graph", metadata={}),
+            stream_event(
+                "chain_start",
+                "answer",
+                "n1",
+                "graph",
+                metadata={"langgraph_node": "answer", "langgraph_step": 1},
+            ),
+            stream_event(
+                "chain_start", "f", "c1", "graph", "n1", metadata={"langgraph_node": "answer"}
+            ),
+            stream_event(
+                "chain_stream",
+                "f",
+                "c1",
+                "graph",
+                "n1",
+                metadata={"langgraph_node": "answer"},
+                chunk="INTERMEDIATE",
+            ),
+            stream_event(
+                "chain_stream",
+                "answer",
+                "n1",
+                "graph",
+                metadata={"langgraph_node": "answer"},
+                chunk="the real answer",
+            ),
+            stream_event(
+                "chain_end", "answer", "n1", "graph", metadata={"langgraph_node": "answer"}
+            ),
         ]
         graph = _MockCompiledGraph(scripted)
         bridge = LangGraphBridge(graph)
@@ -415,13 +375,13 @@ class TestLangGraphBridgeState:
             values={"messages": [_MockMessage("user", "hi"), ai_msg]},
             checkpoint_id="cp-final",
         )
-        custom_chunk = {
-            "event": "on_chain_stream",
-            "name": "LangGraph",
-            "run_id": "g1",
-            "data": {"chunk": ("custom", {"text": "Looking that up... "})},
-            "metadata": {},
-        }
+        custom_chunk = stream_event(
+            "chain_stream",
+            "LangGraph",
+            "g1",
+            metadata={},
+            chunk=("custom", {"text": "Looking that up... "}),
+        )
         scripted = [
             _node_start("plan", "n1"),
             custom_chunk,
@@ -470,22 +430,21 @@ class TestLangGraphBridgeState:
 
         scripted = [
             _node_start("answer", "n1"),
-            {
-                "event": "on_llm_start",
-                "name": "OpenAI",
-                "run_id": "l1",
-                "parent_ids": ["n1"],
-                "data": {},
-                "metadata": {"langgraph_node": "answer", "checkpoint_id": "cp-1"},
-            },
-            {
-                "event": "on_llm_stream",
-                "name": "OpenAI",
-                "run_id": "l1",
-                "parent_ids": ["n1"],
-                "data": {"chunk": _GenerationChunk("completion text")},
-                "metadata": {"langgraph_node": "answer", "checkpoint_id": "cp-1"},
-            },
+            stream_event(
+                "llm_start",
+                "OpenAI",
+                "l1",
+                "n1",
+                metadata={"langgraph_node": "answer", "checkpoint_id": "cp-1"},
+            ),
+            stream_event(
+                "llm_stream",
+                "OpenAI",
+                "l1",
+                "n1",
+                metadata={"langgraph_node": "answer", "checkpoint_id": "cp-1"},
+                chunk=_GenerationChunk("completion text"),
+            ),
             _node_end("answer", "n1"),
         ]
         graph = _CapturingGraph(scripted)
@@ -526,32 +485,30 @@ class TestLangGraphBridgeState:
         )
         scripted = [
             _node_start("answer", "n1"),
-            {
-                "event": "on_llm_start",
-                "name": "OpenAI",
-                "run_id": "l1",
-                "parent_ids": ["n1"],
-                "data": {},
-                "metadata": {"langgraph_node": "answer", "checkpoint_id": "cp-1"},
-            },
-            {
-                "event": "on_llm_stream",
-                "name": "OpenAI",
-                "run_id": "l1",
-                "parent_ids": ["n1"],
-                "data": {"chunk": _GenerationChunk("completion text")},
-                "metadata": {"langgraph_node": "answer", "checkpoint_id": "cp-1"},
-            },
+            stream_event(
+                "llm_start",
+                "OpenAI",
+                "l1",
+                "n1",
+                metadata={"langgraph_node": "answer", "checkpoint_id": "cp-1"},
+            ),
+            stream_event(
+                "llm_stream",
+                "OpenAI",
+                "l1",
+                "n1",
+                metadata={"langgraph_node": "answer", "checkpoint_id": "cp-1"},
+                chunk=_GenerationChunk("completion text"),
+            ),
             # The node's composed state output — a dict that
             # ``_dict_output_text`` filters out (no conventional key).
-            {
-                "event": "on_chain_stream",
-                "name": "answer",
-                "run_id": "n1",
-                "parent_ids": [],
-                "data": {"chunk": {"draft": "completion text"}},
-                "metadata": {"langgraph_node": "answer", "checkpoint_id": "cp-1"},
-            },
+            stream_event(
+                "chain_stream",
+                "answer",
+                "n1",
+                metadata={"langgraph_node": "answer", "checkpoint_id": "cp-1"},
+                chunk={"draft": "completion text"},
+            ),
             _node_end("answer", "n1"),
         ]
         graph = _MockCompiledGraph(scripted, state=state)
@@ -584,38 +541,37 @@ class TestLangGraphBridgeState:
         )
         scripted = [
             _node_start("answer", "n1"),
-            {
-                "event": "on_chain_start",
-                "name": "RunnableSequence",
-                "run_id": "seq",
-                "parent_ids": ["n1"],
-                "data": {},
-                "metadata": {"langgraph_node": "answer", "checkpoint_id": "cp-1"},
-            },
-            {
-                "event": "on_llm_start",
-                "name": "FakeStreamingListLLM",
-                "run_id": "l1",
-                "parent_ids": ["n1", "seq"],
-                "data": {},
-                "metadata": {"langgraph_node": "answer", "checkpoint_id": "cp-1"},
-            },
-            {
-                "event": "on_llm_stream",
-                "name": "FakeStreamingListLLM",
-                "run_id": "l1",
-                "parent_ids": ["n1", "seq"],
-                "data": {"chunk": _GenerationChunk("SECRET_TOKEN=abc123")},
-                "metadata": {"langgraph_node": "answer", "checkpoint_id": "cp-1"},
-            },
-            {
-                "event": "on_chain_stream",
-                "name": "answer",
-                "run_id": "n1",
-                "parent_ids": [],
-                "data": {"chunk": {"output": "[REDACTED]"}},
-                "metadata": {"langgraph_node": "answer", "checkpoint_id": "cp-1"},
-            },
+            stream_event(
+                "chain_start",
+                "RunnableSequence",
+                "seq",
+                "n1",
+                metadata={"langgraph_node": "answer", "checkpoint_id": "cp-1"},
+            ),
+            stream_event(
+                "llm_start",
+                "FakeStreamingListLLM",
+                "l1",
+                "n1",
+                "seq",
+                metadata={"langgraph_node": "answer", "checkpoint_id": "cp-1"},
+            ),
+            stream_event(
+                "llm_stream",
+                "FakeStreamingListLLM",
+                "l1",
+                "n1",
+                "seq",
+                metadata={"langgraph_node": "answer", "checkpoint_id": "cp-1"},
+                chunk=_GenerationChunk("SECRET_TOKEN=abc123"),
+            ),
+            stream_event(
+                "chain_stream",
+                "answer",
+                "n1",
+                metadata={"langgraph_node": "answer", "checkpoint_id": "cp-1"},
+                chunk={"output": "[REDACTED]"},
+            ),
             _node_end("answer", "n1"),
         ]
         graph = _MockCompiledGraph(scripted, state=state)
@@ -648,40 +604,39 @@ class TestLangGraphBridgeState:
         )
         scripted = [
             _node_start("answer", "n1"),
-            {
-                "event": "on_chain_start",
-                "name": "RunnableSequence",
-                "run_id": "seq",
-                "parent_ids": ["n1"],
-                "data": {},
-                "metadata": {"langgraph_node": "answer", "checkpoint_id": "cp-1"},
-            },
-            {
-                "event": "on_llm_start",
-                "name": "OpenAI",
-                "run_id": "l1",
-                "parent_ids": ["n1", "seq"],
-                "data": {},
-                "metadata": {"langgraph_node": "answer", "checkpoint_id": "cp-1"},
-            },
-            {
-                "event": "on_llm_end",
-                "name": "OpenAI",
-                "run_id": "l1",
-                "parent_ids": ["n1", "seq"],
-                "data": {"output": {"generations": [[{"text": "SECRET_TOKEN=abc123"}]]}},
-                "metadata": {"langgraph_node": "answer", "checkpoint_id": "cp-1"},
-            },
+            stream_event(
+                "chain_start",
+                "RunnableSequence",
+                "seq",
+                "n1",
+                metadata={"langgraph_node": "answer", "checkpoint_id": "cp-1"},
+            ),
+            stream_event(
+                "llm_start",
+                "OpenAI",
+                "l1",
+                "n1",
+                "seq",
+                metadata={"langgraph_node": "answer", "checkpoint_id": "cp-1"},
+            ),
+            stream_event(
+                "llm_end",
+                "OpenAI",
+                "l1",
+                "n1",
+                "seq",
+                metadata={"langgraph_node": "answer", "checkpoint_id": "cp-1"},
+                output={"generations": [[{"text": "SECRET_TOKEN=abc123"}]]},
+            ),
             # The node's composed state output is intentionally not
             # speakable (no conventional public text key).
-            {
-                "event": "on_chain_stream",
-                "name": "answer",
-                "run_id": "n1",
-                "parent_ids": [],
-                "data": {"chunk": {"internal": "dropped"}},
-                "metadata": {"langgraph_node": "answer", "checkpoint_id": "cp-1"},
-            },
+            stream_event(
+                "chain_stream",
+                "answer",
+                "n1",
+                metadata={"langgraph_node": "answer", "checkpoint_id": "cp-1"},
+                chunk={"internal": "dropped"},
+            ),
             _node_end("answer", "n1"),
         ]
         graph = _MockCompiledGraph(scripted, state=state)
@@ -713,14 +668,14 @@ class TestLangGraphBridgeState:
 
         scripted = [
             _node_start("answer", "n1"),
-            {
-                "event": "on_custom_event",
-                "name": "status",
-                "run_id": "c1",
-                "parent_ids": ["n1"],
-                "data": {"text": "thinking..."},
-                "metadata": {"langgraph_node": "answer", "checkpoint_id": "cp-1"},
-            },
+            stream_event(
+                "custom_event",
+                "status",
+                "c1",
+                "n1",
+                metadata={"langgraph_node": "answer", "checkpoint_id": "cp-1"},
+                text="thinking...",
+            ),
             _node_end("answer", "n1"),
         ]
         graph = _CapturingGraph(scripted)
@@ -745,22 +700,21 @@ class TestLangGraphBridgeState:
         scripted = [
             _node_start("research", "n-a"),  # parent_ids=[]
             _node_start("write", "n-b"),  # parent_ids=[] (sibling, still open)
-            {
-                "event": "on_chat_model_start",
-                "name": "ChatOpenAI",
-                "run_id": "m-b",
-                "parent_ids": ["n-b"],
-                "data": {},
-                "metadata": {"langgraph_node": "write", "checkpoint_id": "cp-1"},
-            },
-            {
-                "event": "on_chat_model_end",
-                "name": "ChatOpenAI",
-                "run_id": "m-b",
-                "parent_ids": ["n-b"],
-                "data": {"output": _MockAIMessageChunk(content="W")},
-                "metadata": {"langgraph_node": "write", "checkpoint_id": "cp-1"},
-            },
+            stream_event(
+                "chat_model_start",
+                "ChatOpenAI",
+                "m-b",
+                "n-b",
+                metadata={"langgraph_node": "write", "checkpoint_id": "cp-1"},
+            ),
+            stream_event(
+                "chat_model_end",
+                "ChatOpenAI",
+                "m-b",
+                "n-b",
+                metadata={"langgraph_node": "write", "checkpoint_id": "cp-1"},
+                output=_MockAIMessageChunk(content="W"),
+            ),
             _node_end("write", "n-b"),
             _node_end("research", "n-a"),
         ]

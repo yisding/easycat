@@ -2,9 +2,7 @@
 
 from __future__ import annotations
 
-from ._llama_agents_bridge_support import (
-    asyncio,
-)
+import asyncio
 
 
 async def test_bounded_cancel_survivor_remains_scope_owned(monkeypatch):

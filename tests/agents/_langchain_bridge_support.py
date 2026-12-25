@@ -2,56 +2,11 @@
 
 from __future__ import annotations
 
-import asyncio
 from collections.abc import AsyncIterator
 from types import SimpleNamespace
 from typing import Any
 
-import pytest
-
-from easycat.agents.base import (
-    NULL_RECORDER,
-    AgentTurnInput,
-    BridgeInputError,
-    RecorderContext,
-    UnitKind,
-)
-from easycat.agents.langchain import LangChainBridge
-from easycat.agents.recorder import JournalAgentRecorder
-from easycat.agents.runner import AgentRunner, AgentRunnerConfig
-from easycat.cancel import CancelToken
-from easycat.journal import InMemoryRingBuffer
-from easycat.timeouts import AgentTimeoutError
-
-__all__ = [
-    "NULL_RECORDER",
-    "AgentRunner",
-    "AgentRunnerConfig",
-    "AgentTimeoutError",
-    "AgentTurnInput",
-    "Any",
-    "AsyncIterator",
-    "BridgeInputError",
-    "CancelToken",
-    "InMemoryRingBuffer",
-    "JournalAgentRecorder",
-    "LangChainBridge",
-    "RecorderContext",
-    "SimpleNamespace",
-    "UnitKind",
-    "_CopyReturningStore",
-    "_CopyStoreHistoryRunnable",
-    "_CustomKeyHistoryRunnable",
-    "_FakeHistoryRunnable",
-    "_InMemoryStore",
-    "_MockAIMessageChunk",
-    "_MockRunnable",
-    "_SingleCustomKeyHistoryRunnable",
-    "_content_of_history_item",
-    "_role_of_msg",
-    "asyncio",
-    "pytest",
-]
+from tests.agents._stream_events import stream_event
 
 
 class _MockAIMessageChunk:
@@ -133,13 +88,9 @@ class _FakeHistoryRunnable:
         sid = kwargs["config"]["configurable"]["session_id"]
         store = self.get_session_history(sid)
         store.add_message({"role": "user", "content": "q"})
-        yield {
-            "event": "on_chat_model_stream",
-            "name": "ChatOpenAI",
-            "run_id": "m",
-            "parent_ids": [],
-            "data": {"chunk": _MockAIMessageChunk(content=self._reply)},
-        }
+        yield stream_event(
+            "chat_model_stream", "ChatOpenAI", "m", chunk=_MockAIMessageChunk(content=self._reply)
+        )
         store.add_message({"role": "assistant", "content": self._reply})
 
     async def ainvoke(self, *args: Any, **kwargs: Any) -> Any: ...
@@ -186,13 +137,9 @@ class _CopyStoreHistoryRunnable:
         sid = kwargs["config"]["configurable"]["session_id"]
         store = self.get_session_history(sid)
         store.add_message({"role": "user", "content": "q"})
-        yield {
-            "event": "on_chat_model_stream",
-            "name": "ChatOpenAI",
-            "run_id": "m",
-            "parent_ids": [],
-            "data": {"chunk": _MockAIMessageChunk(content=self._reply)},
-        }
+        yield stream_event(
+            "chat_model_stream", "ChatOpenAI", "m", chunk=_MockAIMessageChunk(content=self._reply)
+        )
         store.add_message({"role": "assistant", "content": self._reply})
 
     async def ainvoke(self, *args: Any, **kwargs: Any) -> Any: ...
@@ -221,13 +168,9 @@ class _CustomKeyHistoryRunnable:
             user_id=cfg["user_id"], conversation_id=cfg["conversation_id"]
         )
         store.add_message({"role": "user", "content": "q"})
-        yield {
-            "event": "on_chat_model_stream",
-            "name": "ChatOpenAI",
-            "run_id": "m",
-            "parent_ids": [],
-            "data": {"chunk": _MockAIMessageChunk(content=self._reply)},
-        }
+        yield stream_event(
+            "chat_model_stream", "ChatOpenAI", "m", chunk=_MockAIMessageChunk(content=self._reply)
+        )
         store.add_message({"role": "assistant", "content": self._reply})
 
     async def ainvoke(self, *args: Any, **kwargs: Any) -> Any: ...
@@ -253,13 +196,9 @@ class _SingleCustomKeyHistoryRunnable:
         cfg = kwargs["config"]["configurable"]
         store = self.get_session_history(cfg["conversation_id"])
         store.add_message({"role": "user", "content": "q"})
-        yield {
-            "event": "on_chat_model_stream",
-            "name": "ChatOpenAI",
-            "run_id": "m",
-            "parent_ids": [],
-            "data": {"chunk": _MockAIMessageChunk(content=self._reply)},
-        }
+        yield stream_event(
+            "chat_model_stream", "ChatOpenAI", "m", chunk=_MockAIMessageChunk(content=self._reply)
+        )
         store.add_message({"role": "assistant", "content": self._reply})
 
     async def ainvoke(self, *args: Any, **kwargs: Any) -> Any: ...

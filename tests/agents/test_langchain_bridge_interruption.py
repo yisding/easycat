@@ -2,28 +2,30 @@
 
 from __future__ import annotations
 
+import asyncio
+from collections.abc import AsyncIterator
+from typing import Any
+
+import pytest
+
+from easycat.agents.base import AgentTurnInput
+from easycat.agents.langchain import LangChainBridge
+from easycat.agents.runner import AgentRunner, AgentRunnerConfig
 from easycat.cancel import CancelToken
+from easycat.journal import InMemoryRingBuffer
 from easycat.session._run_context import RunContext
 from easycat.session._stages.agent import AgentStage
 from easycat.session._turn_context import TurnContext
+from easycat.timeouts import AgentTimeoutError
 from tests.agents._recorder_support import make_recorder
+from tests.agents._stream_events import stream_event
 
 from ._langchain_bridge_support import (
-    AgentRunner,
-    AgentRunnerConfig,
-    AgentTimeoutError,
-    AgentTurnInput,
-    Any,
-    AsyncIterator,
-    InMemoryRingBuffer,
-    LangChainBridge,
     _content_of_history_item,
     _InMemoryStore,
     _MockAIMessageChunk,
     _MockRunnable,
     _role_of_msg,
-    asyncio,
-    pytest,
 )
 
 pytestmark = pytest.mark.usefixtures("langchain_messages")
@@ -75,20 +77,13 @@ class TestLangChainBridgePartialTurnOnCancel:
             async def astream_events(
                 self, input: Any, **kwargs: Any
             ) -> AsyncIterator[dict[str, Any]]:
-                yield {
-                    "event": "on_chat_model_start",
-                    "name": "ChatOpenAI",
-                    "run_id": "m",
-                    "parent_ids": [],
-                    "data": {},
-                }
-                yield {
-                    "event": "on_chat_model_stream",
-                    "name": "ChatOpenAI",
-                    "run_id": "m",
-                    "parent_ids": [],
-                    "data": {"chunk": _MockAIMessageChunk(content="Hello world")},
-                }
+                yield stream_event("chat_model_start", "ChatOpenAI", "m")
+                yield stream_event(
+                    "chat_model_stream",
+                    "ChatOpenAI",
+                    "m",
+                    chunk=_MockAIMessageChunk(content="Hello world"),
+                )
                 await asyncio.Event().wait()
 
             async def ainvoke(self, *args: Any, **kwargs: Any) -> Any: ...
@@ -123,13 +118,7 @@ class TestLangChainBridgePartialTurnOnCancel:
             async def astream_events(
                 self, input: Any, **kwargs: Any
             ) -> AsyncIterator[dict[str, Any]]:
-                yield {
-                    "event": "on_chat_model_start",
-                    "name": "ChatOpenAI",
-                    "run_id": "m",
-                    "parent_ids": [],
-                    "data": {},
-                }
+                yield stream_event("chat_model_start", "ChatOpenAI", "m")
                 await asyncio.Event().wait()
 
             async def ainvoke(self, *args: Any, **kwargs: Any) -> Any: ...
@@ -170,20 +159,13 @@ class TestAgentStageAclosePropagation:
             async def astream_events(
                 self, input: Any, **kwargs: Any
             ) -> AsyncIterator[dict[str, Any]]:
-                yield {
-                    "event": "on_chat_model_start",
-                    "name": "ChatOpenAI",
-                    "run_id": "m",
-                    "parent_ids": [],
-                    "data": {},
-                }
-                yield {
-                    "event": "on_chat_model_stream",
-                    "name": "ChatOpenAI",
-                    "run_id": "m",
-                    "parent_ids": [],
-                    "data": {"chunk": _MockAIMessageChunk(content="Hello world")},
-                }
+                yield stream_event("chat_model_start", "ChatOpenAI", "m")
+                yield stream_event(
+                    "chat_model_stream",
+                    "ChatOpenAI",
+                    "m",
+                    chunk=_MockAIMessageChunk(content="Hello world"),
+                )
                 await asyncio.Event().wait()
 
             async def ainvoke(self, *args: Any, **kwargs: Any) -> Any: ...
@@ -268,20 +250,18 @@ class TestLangChainBridgeCancelTokenStoreMirror:
                 # Two chunks so the loop runs a 2nd iteration where the
                 # cancel token is observed; the wrapper's end-of-run save
                 # listener never fires (the run is abandoned mid-stream).
-                yield {
-                    "event": "on_chat_model_stream",
-                    "name": "ChatOpenAI",
-                    "run_id": "m",
-                    "parent_ids": [],
-                    "data": {"chunk": _MockAIMessageChunk(content="Hello world")},
-                }
-                yield {
-                    "event": "on_chat_model_stream",
-                    "name": "ChatOpenAI",
-                    "run_id": "m",
-                    "parent_ids": [],
-                    "data": {"chunk": _MockAIMessageChunk(content=" suppressed")},
-                }
+                yield stream_event(
+                    "chat_model_stream",
+                    "ChatOpenAI",
+                    "m",
+                    chunk=_MockAIMessageChunk(content="Hello world"),
+                )
+                yield stream_event(
+                    "chat_model_stream",
+                    "ChatOpenAI",
+                    "m",
+                    chunk=_MockAIMessageChunk(content=" suppressed"),
+                )
 
             async def ainvoke(self, *args: Any, **kwargs: Any) -> Any: ...
 

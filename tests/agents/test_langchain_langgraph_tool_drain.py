@@ -12,6 +12,7 @@ from easycat.agents.langchain import LangChainBridge
 from easycat.agents.langgraph import LangGraphBridge
 from easycat.cancel import CancelToken
 from easycat.testing import RecordingAgentRecorder
+from tests.agents._stream_events import stream_event
 
 from ._langchain_bridge_support import _content_of_history_item, _MockAIMessageChunk
 from ._langgraph_bridge_support import (
@@ -64,38 +65,22 @@ class _ControlledGraph(_MockCompiledGraph):
 def _events(delivered_text: str) -> _CloseAwareEvents:
     return _CloseAwareEvents(
         [
-            {
-                "event": "on_chat_model_stream",
-                "name": "ChatModel",
-                "run_id": "model-1",
-                "parent_ids": [],
-                "data": {"chunk": _MockAIMessageChunk(content=delivered_text)},
-                "metadata": {},
-            },
-            {
-                "event": "on_tool_start",
-                "name": "lookup",
-                "run_id": "tool-1",
-                "parent_ids": [],
-                "data": {"input": {"id": "1"}},
-                "metadata": {},
-            },
-            {
-                "event": "on_tool_end",
-                "name": "lookup",
-                "run_id": "tool-1",
-                "parent_ids": [],
-                "data": {"output": "ok"},
-                "metadata": {},
-            },
-            {
-                "event": "on_chat_model_stream",
-                "name": "ChatModel",
-                "run_id": "model-1",
-                "parent_ids": [],
-                "data": {"chunk": _MockAIMessageChunk(content="must not be delivered")},
-                "metadata": {},
-            },
+            stream_event(
+                "chat_model_stream",
+                "ChatModel",
+                "model-1",
+                metadata={},
+                chunk=_MockAIMessageChunk(content=delivered_text),
+            ),
+            stream_event("tool_start", "lookup", "tool-1", metadata={}, input={"id": "1"}),
+            stream_event("tool_end", "lookup", "tool-1", metadata={}, output="ok"),
+            stream_event(
+                "chat_model_stream",
+                "ChatModel",
+                "model-1",
+                metadata={},
+                chunk=_MockAIMessageChunk(content="must not be delivered"),
+            ),
         ]
     )
 
