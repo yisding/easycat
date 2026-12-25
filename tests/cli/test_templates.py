@@ -1374,7 +1374,7 @@ def test_rendered_app_kwargs_resolve_to_real_providers(
     }
 
     # The template's own preset, not a hard-coded ``mic``: this is what proves
-    # ``EasyConfig.browser(...)`` builds with the ``webrtc`` extra absent (the
+    # ``EasyConfig.browser(...)`` builds with the ``browser`` extra absent (the
     # config object opens no transport) and that ``EasyConfig.phone(...)``
     # accepts the telnyx server's rendered kwargs.
     assert hasattr(EasyConfig, preset), (

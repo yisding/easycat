@@ -23,24 +23,24 @@ def test_require_module_missing_top_level_raises_with_hint() -> None:
     with pytest.raises(ImportError) as exc_info:
         require_module(
             "easycat_definitely_missing_pkg",
-            extra="webrtc",
+            extra="browser",
             purpose="WebRTC transport",
         )
     msg = str(exc_info.value)
     assert "WebRTC transport requires" in msg
-    _assert_extra_hint(msg, "webrtc")
+    _assert_extra_hint(msg, "browser")
 
 
 def test_require_module_missing_dotted_parent_raises_with_hint() -> None:
     with pytest.raises(ImportError) as exc_info:
         require_module(
             "easycat_definitely_missing_pkg.web",
-            extra="webrtc",
+            extra="browser",
             purpose="WebRTC signaling",
         )
     msg = str(exc_info.value)
     assert "WebRTC signaling requires" in msg
-    _assert_extra_hint(msg, "webrtc")
+    _assert_extra_hint(msg, "browser")
     assert exc_info.value.code == "EASYCAT_E202"  # type: ignore[attr-defined]
 
 
@@ -55,11 +55,11 @@ def test_require_module_dotted_name_with_broken_parent_dependency(
     monkeypatch.syspath_prepend(str(tmp_path))
 
     with pytest.raises(ImportError) as exc_info:
-        require_module("easycat_fake_parent_pkg.web", extra="webrtc", purpose="WebRTC")
+        require_module("easycat_fake_parent_pkg.web", extra="browser", purpose="WebRTC")
     msg = str(exc_info.value)
     assert "could not import easycat_fake_parent_pkg.web" in msg
     assert "easycat_fake_native_dep" in msg
-    _assert_extra_hint(msg, "webrtc")
+    _assert_extra_hint(msg, "browser")
     assert exc_info.value.code == "EASYCAT_E202"  # type: ignore[attr-defined]
 
 
@@ -86,12 +86,12 @@ def test_require_module_transitive_import_error_wrapped_with_hint(monkeypatch) -
     )
 
     with pytest.raises(ImportError) as exc_info:
-        require_module(mod_name, extra="webrtc", purpose="WebRTC transport")
+        require_module(mod_name, extra="browser", purpose="WebRTC transport")
 
     msg = str(exc_info.value)
     assert "WebRTC transport could not import" in msg
     assert "dependency failed to load" in msg
-    _assert_extra_hint(msg, "webrtc")
+    _assert_extra_hint(msg, "browser")
     assert isinstance(exc_info.value.__cause__, ModuleNotFoundError)
 
 
@@ -112,10 +112,10 @@ def test_require_module_os_error_wrapped(monkeypatch) -> None:
     )
 
     with pytest.raises(ImportError) as exc_info:
-        require_module(mod_name, extra="webrtc")
+        require_module(mod_name, extra="browser")
     msg = str(exc_info.value)
     assert "could not load" in msg
-    _assert_extra_hint(msg, "webrtc")
+    _assert_extra_hint(msg, "browser")
 
     # Avoid leaking the fake module into sys.modules for other tests.
     sys.modules.pop(mod_name, None)
@@ -156,13 +156,13 @@ def test_require_module_missing_extra_carries_e202(monkeypatch) -> None:
     monkeypatch.setattr("easycat._internal.extras.importlib.util.find_spec", lambda _name: None)
 
     with pytest.raises(ImportError) as exc_info:
-        require_module("easycat_missing_aiortc_probe", extra="webrtc", purpose="WebRTC transport")
+        require_module("easycat_missing_aiortc_probe", extra="browser", purpose="WebRTC transport")
 
     assert type(exc_info.value) is ImportError
     assert exc_info.value.code == "EASYCAT_E202"
-    assert exc_info.value.context["extra"] == "webrtc"
+    assert exc_info.value.context["extra"] == "browser"
     assert "EASYCAT_E202" in " ".join(getattr(exc_info.value, "__notes__", ()))
-    _assert_extra_hint(str(exc_info.value), "webrtc")
+    _assert_extra_hint(str(exc_info.value), "browser")
 
 
 def test_require_module_without_an_extra_is_not_coded(monkeypatch) -> None:

@@ -15,8 +15,8 @@ to the browser over a client-created data channel named ``"events"`` using
 the JSON wire format in :mod:`easycat.transports._browser_events`; the
 maintained reader-facing description lives in ``docs/browser-playground.md``.
 
-Requires the ``webrtc`` extra: ``uv add 'easycat[webrtc]'``. From the
-EasyCat repo, use ``uv sync --extra webrtc --group dev``.
+Requires the ``browser`` extra: ``uv add 'easycat[browser]'``. From the
+EasyCat repo, use ``uv sync --extra browser --group dev``.
 """
 
 from __future__ import annotations
@@ -317,7 +317,7 @@ class WebRTCTransport(AudioQueueMixin):
                 "signaling to a non-loopback host"
             ) from None
 
-        self._web = require_module("aiohttp.web", extra="webrtc", purpose="WebRTC signaling")
+        self._web = require_module("aiohttp.web", extra="browser", purpose="WebRTC signaling")
         web = self._web
 
         self._reset_audio_queue()
@@ -961,7 +961,7 @@ class WebRTCTransport(AudioQueueMixin):
             return self._unavailable_response(request)
         if not handlers.authorized(request):
             return handlers.unauthorized_response(request)
-        aiortc = require_module("aiortc", extra="webrtc", purpose="WebRTC transport")
+        aiortc = require_module("aiortc", extra="browser", purpose="WebRTC transport")
         RTCPeerConnection = aiortc.RTCPeerConnection
         RTCSessionDescription = aiortc.RTCSessionDescription
         RTCConfiguration = aiortc.RTCConfiguration
@@ -1299,7 +1299,7 @@ class WebRTCTransport(AudioQueueMixin):
             logger.info("WebRTC audio track stream ended")
         except Exception as exc:  # noqa: BLE001 intentional boundary or best-effort cleanup
             # aiortc raises MediaStreamError when the track ends.
-            aiortc = require_module("aiortc", extra="webrtc", purpose="WebRTC transport")
+            aiortc = require_module("aiortc", extra="browser", purpose="WebRTC transport")
             if isinstance(exc, aiortc.MediaStreamError):
                 logger.info("WebRTC audio track stream ended")
             else:

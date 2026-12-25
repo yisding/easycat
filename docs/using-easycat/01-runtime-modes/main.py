@@ -1,7 +1,7 @@
 """Chapter 1 — Run one VoiceApp in four runtime modes.
 
 Dependencies:
-    uv sync --extra quickstart --extra webrtc --extra telephony --group dev
+    uv sync --extra quickstart --extra browser --extra twilio --group dev
     OPENAI_API_KEY (not needed for inspect)
     TWILIO_STREAM_URL and TWILIO_AUTH_TOKEN (twilio mode only)
 
@@ -45,7 +45,7 @@ def build_app() -> VoiceApp:
     except ImportError as exc:
         raise SystemExit(
             "This chapter needs the quickstart dependencies. Run "
-            "`uv sync --extra quickstart --extra webrtc --extra telephony --group dev`."
+            "`uv sync --extra quickstart --extra browser --extra twilio --group dev`."
         ) from exc
 
     require_env("OPENAI_API_KEY")

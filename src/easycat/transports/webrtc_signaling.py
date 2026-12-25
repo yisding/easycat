@@ -6,7 +6,7 @@ and the multi-session :class:`~easycat.server.browser.WebRTCRoutes`. The
 ``/offer`` negotiation stays with each owner, because it differs between them.
 
 aiohttp is never imported here: the owner passes its ``web`` module in, so the
-``webrtc`` extra stays optional. The transport imports this module lazily, so
+``browser`` extra stays optional. The transport imports this module lazily, so
 importing the transport pulls in no server package.
 """
 

@@ -409,7 +409,7 @@ def test_an_audio_session_needs_an_agent_and_a_text_session_does_not() -> None:
     ("where", "extra", "module"),
     [
         (MIC, "local", "sounddevice"),
-        (BROWSER, "webrtc", "aiortc"),
+        (BROWSER, "browser", "aiortc"),
         (WebTransportTransportConfig(), "webtransport", "aioquic"),
     ],
     ids=["mic", "browser", "webtransport"],

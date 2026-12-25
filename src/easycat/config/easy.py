@@ -364,7 +364,7 @@ class EasyConfig(_AgentSessionConfig):
         Enables echo cancellation by default because browser clients
         loop transport audio back through the mic.
 
-        Next: browser needs a server process + the ``easycat[webrtc]``
+        Next: browser needs a server process + the ``easycat[browser]``
         extra — see ``examples/webrtc_server.py``.  Swapping ``stt=``/
         ``tts=`` accepts shortcut strings, config dataclasses, or provider
         instances; string/config providers need that provider's API key
@@ -389,7 +389,7 @@ class EasyConfig(_AgentSessionConfig):
         cancel stays on its tri-state default (off for PSTN, which has no
         loopback).
 
-        Next: phone needs a server process + the ``easycat[telephony]``
+        Next: phone needs a server process + the ``easycat[twilio]``
         (Twilio) or ``easycat[telnyx]`` extra — see ``examples/twilio_app.py``.
         Swapping ``stt=``/``tts=`` accepts shortcut strings, config dataclasses,
         or provider instances; string/config providers need that provider's API

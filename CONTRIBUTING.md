@@ -73,7 +73,7 @@ phone examples, skip until you install their extras. Install the ones CI uses
 before `just test-socket` when you change those areas:
 
 ```bash
-uv sync --group dev --extra webrtc --extra telephony --extra telnyx --extra telephony-fastapi
+uv sync --group dev --extra browser --extra twilio --extra telnyx
 ```
 
 If local tests emit dependency warnings right after a lockfile or Dependabot

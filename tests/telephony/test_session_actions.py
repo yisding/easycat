@@ -102,8 +102,8 @@ async def test_twilio_session_action_missing_sdk_install_hint() -> None:
             await executor.execute(_FakeSession(), EndCallAction())
 
     message = str(exc_info.value)
-    assert "uv add 'easycat[telephony]'" in message
-    assert "From the EasyCat repo, use: uv sync --extra telephony --group dev" in message
+    assert "uv add 'easycat[twilio]'" in message
+    assert "From the EasyCat repo, use: uv sync --extra twilio --group dev" in message
 
 
 def test_twilio_webhook_signature_validation_groups_duplicate_form_values() -> None:

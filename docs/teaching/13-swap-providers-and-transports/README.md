@@ -41,8 +41,8 @@ follows from everything a transport brings along besides the sound.
 
 - [Chapter 12](../12-evals-and-latency/), for reading latency numbers.
 - `uv sync --extra quickstart --extra deepgram --extra elevenlabs --group dev`. Leave out the last
-  two extras if you only want the OpenAI mix. Add `--extra webrtc` for the browser or
-  `--extra telephony` for the phone.
+  two extras if you only want the OpenAI mix. Add `--extra browser` for the browser or
+  `--extra twilio` for the phone.
 - `OPENAI_API_KEY`, and for the second mix `DEEPGRAM_API_KEY` and `ELEVENLABS_API_KEY`. Check them
   with `uv run easycat doctor`, or `uv run easycat doctor --env-file .env` if they live in `.env`;
   in that case also add `--env-file .env` after `uv run` in the commands below. A script can read

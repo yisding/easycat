@@ -10,7 +10,7 @@ Setup: export OPENAI_API_KEY=...; export TWILIO_STREAM_URL=wss://your-host:8766
        export TWILIO_AUTH_TOKEN=...  # signs/validates the POST /twiml webhook
        # Behind a TLS proxy: export TRUST_PROXY_HEADERS=1
        # Or pin the signed URL: export TWILIO_PUBLIC_TWIML_URL=https://your-host/twiml
-       uv sync --extra openai --extra telephony --extra openai-agents --group dev
+       uv sync --extra openai --extra twilio --extra openai-agents --group dev
        uv run easycat doctor
        uv run easycat doctor --env-file .env  # if keys live in .env
        uv run easycat doctor --env-file .env --json  # for parseable checks
@@ -34,8 +34,8 @@ try:
 except ImportError as exc:
     raise SystemExit(
         "openai-agents is required. For an app, run: "
-        "uv add 'easycat[openai,telephony,openai-agents]'. In this repo, run: "
-        "uv sync --extra openai --extra telephony --extra openai-agents --group dev"
+        "uv add 'easycat[openai,twilio,openai-agents]'. In this repo, run: "
+        "uv sync --extra openai --extra twilio --extra openai-agents --group dev"
     ) from exc
 
 from easycat import EasyConfig, TelephonyConfig, VoiceApp, require_env

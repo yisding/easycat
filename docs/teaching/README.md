@@ -111,7 +111,7 @@ transcripts and audio.
 - From chapter 2 on, use `uv sync --extra quickstart --group dev`. It brings microphone and speaker
   access, the OpenAI providers and Agents SDK, the VAD runtime and echo cancellation. Chapters 3 to 10
   add `--extra deepgram`, and chapter 10 also `--extra rnnoise`. Chapter 13's optional
-  provider and transport mixes add `--extra elevenlabs`, `--extra webrtc` or `--extra telephony`.
+  provider and transport mixes add `--extra elevenlabs`, `--extra browser` or `--extra twilio`.
   `uv sync` removes extras you leave out, so name all the ones you still want.
 - API keys, set as environment variables:
   - `OPENAI_API_KEY`: speech to text, agent and voice.

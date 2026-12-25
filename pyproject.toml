@@ -89,29 +89,27 @@ openai = ["openai>=2.53.0"]
 deepgram = []
 elevenlabs = []
 cartesia = []
-telephony = [
+# Each phone extra covers both ways to take calls: ``VoiceApp.run("twilio")``,
+# which needs only aiohttp, and a FastAPI app of your own, which is what
+# ``easycat init`` generates. phonenumberslite puts dialed numbers in E.164 form.
+twilio = [
     # 3.13.3 fixes the request parsing and resource-exhaustion advisories
     # published for every aiohttp release through 3.13.2.
     "aiohttp>=3.13.3",
+    "fastapi>=0.141.1",
     "phonenumberslite>=9.0.36",
+    # FastAPI reads Twilio's form-encoded webhooks with it.
+    "python-multipart>=0.0.29",
     "twilio>=9.0.0",
+    "uvicorn>=0.52.1",
 ]
-# Self-contained Telnyx Call Control support (media transport + webhooks +
-# REST client). Shares no SDK with ``telephony``: aiohttp carries the REST
-# surface and Ed25519 webhook verification comes from ``cryptography`` (also
-# an indirect dep of the webrtc extra). phonenumberslite covers E.164
-# normalization for outbound dialing.
+# Telnyx needs no SDK: aiohttp calls its REST API, and cryptography checks the
+# Ed25519 signature on its webhooks.
 telnyx = [
     "aiohttp>=3.13.3",
-    "phonenumberslite>=9.0.36",
     "cryptography>=42",
-]
-# The bundled lower-level reference app and twilio-phone scaffold use FastAPI
-# and uvicorn; the reusable telephony library itself does not. FastAPI form
-# handling also requires python-multipart for Twilio webhook endpoints.
-telephony-fastapi = [
     "fastapi>=0.141.1",
-    "python-multipart>=0.0.29",
+    "phonenumberslite>=9.0.36",
     "uvicorn>=0.52.1",
 ]
 aec = ["livekit>=1.1.14"]
@@ -131,7 +129,7 @@ smart-turn = ["numpy>=1.24.0", "onnxruntime>=1.28.0"]
 debugger = [
     "aiohttp>=3.13.3",
 ]
-webrtc = ["aiortc>=1.15.0", "aiohttp>=3.13.3"]
+browser = ["aiortc>=1.15.0", "aiohttp>=3.13.3"]
 webtransport = ["aioquic>=1.3.0,<2"]
 quickstart = [
     "sounddevice>=0.4.6",

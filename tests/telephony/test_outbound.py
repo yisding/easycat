@@ -388,9 +388,9 @@ class TestOutboundCallManager:
             with pytest.raises(ImportError) as exc_info:
                 OutboundCallManager(bus, from_number="+1555")
         message = str(exc_info.value)
-        assert "uv add 'easycat[telephony]'" in message
-        assert "From the EasyCat repo, use: uv sync --extra telephony --group dev" in message
-        assert "pip install easycat[telephony]" not in message
+        assert "uv add 'easycat[twilio]'" in message
+        assert "From the EasyCat repo, use: uv sync --extra twilio --group dev" in message
+        assert "pip install easycat[twilio]" not in message
 
     @patch("easycat.telephony.outbound.OutboundCallManager.__init__", return_value=None)
     def test_init_stores_config(self, mock_init: MagicMock) -> None:

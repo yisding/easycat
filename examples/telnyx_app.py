@@ -11,7 +11,7 @@ Setup:
   export TELNYX_VOICE_FROM="+15551234567"  # optional, enables POST /calls
   export TELNYX_WEBHOOK_URL="https://your-public-host/status"  # optional, enables POST /calls
   export TELNYX_CALL_API_TOKEN="dev-only-token"
-  uv sync --extra openai --extra telnyx --extra telephony-fastapi --extra openai-agents --group dev
+  uv sync --extra openai --extra telnyx --extra openai-agents --group dev
   uv run easycat doctor
   uv run easycat doctor --env-file .env  # if keys live in .env
   uv run easycat doctor --env-file .env --json  # for parseable checks

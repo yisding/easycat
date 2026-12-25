@@ -26,8 +26,8 @@ tools:
 
 ```bash
 uv sync --group dev --extra openai
-uv sync --group dev --extra webrtc
-uv sync --group dev --extra telephony
+uv sync --group dev --extra browser
+uv sync --group dev --extra twilio
 ```
 
 Run `uv run easycat doctor` before credentialed examples. If keys are in a

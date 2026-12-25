@@ -253,7 +253,7 @@ def test_missing_webrtc_extra_is_coded_where_a_browser_call_starts(
         OutboundAudioSource().create_track()
 
     assert raised.value.code == "EASYCAT_E202"  # type: ignore[attr-defined]
-    assert raised.value.context["extra"] == "webrtc"  # type: ignore[attr-defined]
+    assert raised.value.context["extra"] == "browser"  # type: ignore[attr-defined]
 
 
 def test_related_codes_link_credential_and_extra_failures() -> None:

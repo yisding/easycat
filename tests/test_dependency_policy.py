@@ -81,13 +81,14 @@ def test_all_extra_is_union_of_non_conflicting_extras() -> None:
     assert set(extras["all"]) == union
 
 
-def test_telephony_library_extra_excludes_reference_server_dependencies() -> None:
+def test_each_phone_extra_can_run_its_generated_fastapi_server() -> None:
     extras = _pyproject()["project"]["optional-dependencies"]
-    telephony = {Requirement(dep).name for dep in extras["telephony"]}
-    fastapi_server = {Requirement(dep).name for dep in extras["telephony-fastapi"]}
+    twilio = {Requirement(dep).name for dep in extras["twilio"]}
+    telnyx = {Requirement(dep).name for dep in extras["telnyx"]}
 
-    assert telephony == {"aiohttp", "phonenumberslite", "twilio"}
-    assert fastapi_server == {"fastapi", "python-multipart", "uvicorn"}
+    server = {"aiohttp", "fastapi", "phonenumberslite", "uvicorn"}
+    assert twilio == server | {"python-multipart", "twilio"}
+    assert telnyx == server | {"cryptography"}
 
 
 def test_declared_dependency_floors() -> None:
@@ -103,7 +104,7 @@ def test_declared_dependency_floors() -> None:
     assert _requirement(extras["langchain-v0"], "langchain-core") == (
         "langchain-core>=0.3.85,<1.0.0"
     )
-    assert _requirement(extras["telephony"], "aiohttp") == "aiohttp>=3.13.3"
+    assert _requirement(extras["twilio"], "aiohttp") == "aiohttp>=3.13.3"
 
 
 def test_langchain_major_lines_are_complete_and_mutually_exclusive() -> None:

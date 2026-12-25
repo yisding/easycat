@@ -7,7 +7,7 @@ agent, then pick a mode at run time — no session wiring required:
     app.run("local")       # local microphone / speakers
     app.run("websocket")   # per-client WebSocket sessions
 
-Setup: export OPENAI_API_KEY=...; uv sync --extra quickstart --extra webrtc --group dev
+Setup: export OPENAI_API_KEY=...; uv sync --extra quickstart --extra browser --group dev
        uv run easycat doctor
        uv run easycat doctor --env-file .env  # if keys live in .env
        uv run easycat doctor --env-file .env --json  # for parseable checks
@@ -23,8 +23,8 @@ try:
 except ImportError as exc:
     raise SystemExit(
         "openai-agents and aiortc are required. For an app, run: "
-        "uv add 'easycat[quickstart,webrtc]'. In this repo, run: "
-        "uv sync --extra quickstart --extra webrtc --group dev"
+        "uv add 'easycat[quickstart,browser]'. In this repo, run: "
+        "uv sync --extra quickstart --extra browser --group dev"
     ) from exc
 
 from easycat import VoiceApp, require_env

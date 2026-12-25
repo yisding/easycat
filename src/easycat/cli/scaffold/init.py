@@ -183,7 +183,7 @@ _TEMPLATE_SPECS: dict[str, _TemplateSpec] = {
             "TRUST_PROXY_HEADERS",
         ),
         description="Phone-call voice agent with a Twilio WebSocket server.",
-        base_extras=("openai-agents", "telephony", "telephony-fastapi"),
+        base_extras=("openai-agents", "twilio"),
         run_command=(
             "uv run --env-file .env uvicorn server:create_app --factory --host 0.0.0.0 --port 8000"
         ),
@@ -211,7 +211,7 @@ _TEMPLATE_SPECS: dict[str, _TemplateSpec] = {
             "TELNYX_FORCE_SHUTDOWN_TIMEOUT_S",
         ),
         description="Phone-call voice agent with a Telnyx Call Control server.",
-        base_extras=("openai-agents", "telnyx", "telephony-fastapi"),
+        base_extras=("openai-agents", "telnyx"),
         run_command=(
             "uv run --env-file .env uvicorn server:create_app --factory --host 0.0.0.0 --port 8000"
         ),
@@ -227,7 +227,7 @@ _TEMPLATE_SPECS: dict[str, _TemplateSpec] = {
         required_env=("OPENAI_API_KEY",),
         optional_env=("TURN_SERVER_URL", "TURN_USERNAME", "TURN_CREDENTIAL"),
         description="Browser voice agent using WebRTC audio.",
-        base_extras=("openai-agents", "webrtc"),
+        base_extras=("openai-agents", "browser"),
         check_files=("agent.py", "tools.py"),
         expected_transport="webrtc",
         supports_audio_config=True,

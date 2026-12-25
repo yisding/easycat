@@ -1,6 +1,6 @@
 """The FastAPI phone examples must refuse callers that do not authenticate.
 
-These need the ``telephony``, ``telnyx`` and ``telephony-fastapi`` extras, so the
+These need the ``twilio`` and ``telnyx`` extras, so the
 CI integration job installs them and runs this file with ``--fail-on-skip``.
 """
 

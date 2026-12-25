@@ -15,7 +15,7 @@ LINK_RE = re.compile(r"!?\[(?:\\.|[^\]\\])+\]\((?P<target>[^)\n]+)\)")
 INLINE_CODE_RE = re.compile(r"`[^`\n]*`")
 UV_EXTRA_RE = re.compile(r"--extra\s+(?P<extra>[A-Za-z0-9_.-]+)")
 EASYCAT_EXTRA_RE = re.compile(r"easycat\[(?P<extras>[^\]]+)\]")
-# EasyCat's own ``require_module(..., extra="webrtc")`` calls build an install hint
+# EasyCat's own ``require_module(..., extra="browser")`` calls build an install hint
 # from this name. The provider guides use the same argument for their readers' extras.
 EXTRA_ARGUMENT_RE = re.compile(r"\bextra=\"(?P<extra>[^\"]+)\"")
 LINE_ANCHOR_RE = re.compile(r"^L(?P<start>\d+)(?:-L(?P<end>\d+))?$")

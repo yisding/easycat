@@ -19,8 +19,8 @@ differences before your users find them.
 ## Prerequisites
 
 - Python 3.11+ and the app from [chapter 0](../00-first-voice-app/).
-- `uv sync --extra quickstart --extra webrtc --extra telephony --group dev` from the
-  repository root. `webrtc` adds browser mode and `telephony` adds Twilio.
+- `uv sync --extra quickstart --extra browser --extra twilio --group dev` from the
+  repository root. `browser` adds browser mode and `twilio` adds Twilio.
 - `OPENAI_API_KEY`. Check it with `uv run easycat doctor`, or
   `uv run easycat doctor --env-file .env` if it lives in `.env`; in that case also
   add `--env-file .env` after `uv run` in the commands below.

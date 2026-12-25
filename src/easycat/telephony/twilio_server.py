@@ -200,7 +200,7 @@ async def serve_twilio_voice_app(
     # aiohttp is the only thing that makes twilio mode need the telephony extra;
     # websockets and TwilioConnectionTransport import at base. Gate it here so a
     # missing extra surfaces as a clear, actionable error.
-    web = require_module("aiohttp.web", extra="telephony", purpose="VoiceApp twilio mode")
+    web = require_module("aiohttp.web", extra="twilio", purpose="VoiceApp twilio mode")
 
     if not config.twilio_auth_token and not config.unsafe_allow_unsigned_webhooks:
         raise ValueError(

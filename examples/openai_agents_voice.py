@@ -25,7 +25,7 @@ app.run("local")
 # Next, try (change one token, or type `easycat.` to browse the surface):
 #   VoiceApp(agent=..., stt="deepgram/nova-2")  swap STT (key + --extra deepgram)
 #   tools=[...] on your Agent      tools live on YOUR Agent, not on EasyCat
-#   app.run("browser")             serve in a browser (needs --extra webrtc)
+#   app.run("browser")             serve in a browser (needs --extra browser)
 #   debug="full"                   record a journal under .easycat/journals/
 #   uv run easycat inspect .easycat/journals/<session_id>.sqlite
 # Full ground-up ladder: docs/teaching/00-hello-audio/

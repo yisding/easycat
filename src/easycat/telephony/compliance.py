@@ -22,7 +22,7 @@ from typing import Any, Protocol, runtime_checkable
 
 from easycat._internal.privacy import redacted_phone_number_label
 
-try:  # Optional; provided by the ``telephony`` extra (phonenumberslite).
+try:  # Optional; provided by the ``twilio`` extra (phonenumberslite).
     import phonenumbers
 except ModuleNotFoundError:  # pragma: no cover - exercised via the fallback path
     _phonenumbers: Any = None
@@ -100,7 +100,7 @@ def _normalize_dnc_number(phone: str, *, region: str | None = None) -> str:
     """Normalize a phone number to a canonical DNC-matching key.
 
     When the optional ``phonenumbers`` library (Google libphonenumber, pulled in
-    by the ``telephony`` extra via ``phonenumberslite``) is installed, the
+    by the ``twilio`` extra via ``phonenumberslite``) is installed, the
     number is parsed and rendered as **E.164**, so the same physical number
     matches regardless of formatting or country.  ``region`` (an ISO 3166-1
     alpha-2 code such as ``"US"``) is used to interpret numbers supplied without
@@ -182,7 +182,7 @@ def _legacy_nanp_dnc_key(key: str) -> str | None:
 
     The digit-only fallback (no ``phonenumbers``), and older releases for bare
     national numbers, stored NANP numbers as 10 digits.  Persistent stores
-    also match that form so upgrading or installing the ``telephony`` extra
+    also match that form so upgrading or installing the ``twilio`` extra
     does not silently drop existing do-not-call entries.
     """
     if len(key) == 12 and key.startswith("+1") and key[2:].isdigit():

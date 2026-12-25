@@ -245,7 +245,7 @@ class TestDNCNormalization:
     ) -> None:
         # The digit-only fallback collapses every NANP spelling to one key, so a
         # default-constructed store matches across formats without the
-        # ``telephony`` extra. Installing the extra (which pulls in
+        # ``twilio`` extra. Installing the extra (which pulls in
         # phonenumberslite) must not weaken that: a caller who said "do not
         # call me" from caller-id "+1…" must still be blocked when the agent
         # later dials the bare national form.

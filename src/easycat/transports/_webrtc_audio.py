@@ -179,7 +179,7 @@ class OutboundAudioSource:
     def create_track(self) -> Any:
         """Return an aiortc ``MediaStreamTrack`` wrapping this source."""
         transport_src = self
-        aiortc: Any = require_module("aiortc", extra="webrtc", purpose="WebRTC transport")
+        aiortc: Any = require_module("aiortc", extra="browser", purpose="WebRTC transport")
 
         class _Track(aiortc.MediaStreamTrack):
             kind = "audio"
@@ -234,7 +234,7 @@ class OutboundAudioSource:
 
     def _load_audio_frame_type(self) -> None:
         if self._AudioFrame is None:
-            av = require_module("av", extra="webrtc", purpose="WebRTC audio frames")
+            av = require_module("av", extra="browser", purpose="WebRTC audio frames")
             self._AudioFrame = av.AudioFrame
 
     async def _pace(self) -> None:

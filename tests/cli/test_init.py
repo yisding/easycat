@@ -366,7 +366,7 @@ def test_init_webrtc_browser_template(
     assert 'AGENT_NAME = "BrowserBot"' in agent_py
     assert "Help people test browser audio." in agent_py
     pyproject = (project / "pyproject.toml").read_text()
-    assert "openai-agents,webrtc" in pyproject
+    assert "openai-agents,browser" in pyproject
     readme = (project / "README.md").read_text()
     assert "http://localhost:8080" in readme
 
@@ -423,7 +423,7 @@ def test_init_twilio_phone_template(
     assert "TwilioConnectionTransport" in server_py
     assert "twiml_connect_stream" in server_py
     pyproject = (project / "pyproject.toml").read_text()
-    assert "openai-agents,telephony,telephony-fastapi" in pyproject
+    assert "openai-agents,twilio" in pyproject
     env_example = (project / ".env.example").read_text()
     assert "TWILIO_STREAM_URL" in env_example
 
@@ -476,7 +476,7 @@ def test_init_telnyx_phone_template(
     assert "TelnyxConnectionTransport" in server_py
     assert 'provider="telnyx"' in server_py
     pyproject = (project / "pyproject.toml").read_text()
-    assert "openai-agents,telnyx,telephony-fastapi" in pyproject
+    assert "openai-agents,telnyx" in pyproject
     env_example = (project / ".env.example").read_text()
     assert "TELNYX_STREAM_URL" in env_example
 

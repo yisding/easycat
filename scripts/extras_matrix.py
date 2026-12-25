@@ -42,7 +42,7 @@ BACKEND_TESTS: dict[str, str] = {
     "openai-agents": f"{_BRIDGE_TESTS}::TestRealOpenAIAgentsBridgeContract",
     "pydantic-ai": f"{_BRIDGE_TESTS}::TestRealPydanticAIBridgeContract",
     "pydantic-ai-v2": f"{_BRIDGE_TESTS}::TestRealPydanticAIBridgeContract",
-    "webrtc": "tests/transports/test_webrtc_outbound_audio.py",
+    "browser": "tests/transports/test_webrtc_outbound_audio.py",
     "webtransport": "tests/transports/test_webtransport_server_protocol.py",
 }
 

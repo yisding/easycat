@@ -9,7 +9,7 @@ user transcript → first bot audio).
 ## Quickstart
 
 ```bash
-uv sync --extra quickstart --extra webrtc --group dev
+uv sync --extra quickstart --extra browser --group dev
 test -e .env || cp .env.example .env
 uv run easycat doctor --env-file .env
 uv run easycat doctor --env-file .env --json

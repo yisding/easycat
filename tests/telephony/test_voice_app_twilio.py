@@ -312,7 +312,7 @@ def test_missing_telephony_extra_raises_import_error(
     config = TwilioVoiceServerConfig(stream_url="wss://example/media")
     with pytest.raises(ImportError) as exc:
         asyncio.run(serve_twilio_voice_app(lambda t: EasyConfig.phone(transport=t), config))
-    assert "easycat[telephony]" in str(exc.value)
+    assert "easycat[twilio]" in str(exc.value)
 
 
 def test_run_twilio_surfaces_missing_extra(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -321,14 +321,14 @@ def test_run_twilio_surfaces_missing_extra(monkeypatch: pytest.MonkeyPatch) -> N
     def _fake_require_module(module_name: str, **kwargs: Any) -> Any:
         if module_name == "aiohttp.web":
             raise ImportError(
-                "VoiceApp twilio mode requires the aiohttp.web package. easycat[telephony]"
+                "VoiceApp twilio mode requires the aiohttp.web package. easycat[twilio]"
             )
         raise AssertionError(f"unexpected require_module({module_name!r})")
 
     monkeypatch.setattr(server_module, "require_module", _fake_require_module)
     with pytest.raises(ImportError) as exc:
         VoiceApp(agent="a").run("twilio", stream_url="wss://example/media")
-    assert "easycat[telephony]" in str(exc.value)
+    assert "easycat[twilio]" in str(exc.value)
 
 
 # ── stream_url required ───────────────────────────────────────────────

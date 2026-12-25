@@ -492,8 +492,8 @@ async def emit_telnyx_call_event(
 class OutboundCallManager:
     """Orchestrates placing outbound calls via the Twilio REST API.
 
-    Requires the ``twilio`` Python package (``uv add 'easycat[telephony]'``;
-    from the EasyCat repo, use ``uv sync --extra telephony --group dev``).
+    Requires the ``twilio`` Python package (``uv add 'easycat[twilio]'``;
+    from the EasyCat repo, use ``uv sync --extra twilio --group dev``).
 
     Optional pre-call gates (plugged in after construction by
     ``_create_outbound_helpers`` or the caller directly):

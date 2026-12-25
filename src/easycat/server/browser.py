@@ -652,7 +652,7 @@ async def serve_webrtc_config_sessions(
         auth=bind_auth,
         unsafe_allow_no_auth=unsafe_allow_no_auth,
     )
-    web = require_module("aiohttp.web", extra="webrtc", purpose="WebRTC signaling")
+    web = require_module("aiohttp.web", extra="browser", purpose="WebRTC signaling")
     manager: SessionManager[int] = SessionManager()
     gate: CapacityGate[int] = CapacityGate(settings.max_sessions)
     active_sessions: dict[int, Any] = {}

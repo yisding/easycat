@@ -28,8 +28,8 @@ process. `examples/twilio_app.py` has both; read it before you try `--transport 
 Dependencies:
     uv sync --extra quickstart --group dev
     For deepgram-eleven: --extra deepgram --extra elevenlabs
-    For WebRTC: --extra webrtc
-    For Twilio: --extra telephony
+    For WebRTC: --extra browser
+    For Twilio: --extra twilio
     OPENAI_API_KEY (always)
     DEEPGRAM_API_KEY, ELEVENLABS_API_KEY (for the deepgram-eleven mix)
     TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN (for the twilio transport)
@@ -90,14 +90,14 @@ def transport_config(name: str):
     if name == "local":
         return LocalTransportConfig()
     if name == "webrtc":
-        # Needs `uv sync --extra webrtc --group dev`. The transport starts a small web
+        # Needs `uv sync --extra browser --group dev`. The transport starts a small web
         # server on 127.0.0.1:8080. It serves the demo page, and the page and this
         # process use it to agree on how to exchange audio.
         from easycat import WebRTCTransportConfig
 
         return WebRTCTransportConfig()
     if name == "twilio":
-        # Needs `uv sync --extra telephony --group dev`. Twilio opens a WebSocket to this
+        # Needs `uv sync --extra twilio --group dev`. Twilio opens a WebSocket to this
         # process for each call. `examples/twilio_app.py` shows the webhook that tells
         # Twilio where to connect.
         from easycat.transports.twilio import TwilioTransportConfig

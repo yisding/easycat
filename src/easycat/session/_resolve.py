@@ -535,7 +535,7 @@ def _missing_agent(agent: Any) -> Iterator[Problem]:
 
 _TRANSPORT_EXTRAS: dict[type, tuple[str, str]] = {
     LocalTransportConfig: ("local", "sounddevice"),
-    WebRTCTransportConfig: ("webrtc", "aiortc"),
+    WebRTCTransportConfig: ("browser", "aiortc"),
     WebTransportTransportConfig: ("webtransport", "aioquic"),
 }
 _VAD_EXTRAS = {

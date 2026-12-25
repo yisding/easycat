@@ -137,7 +137,7 @@ jobs:
           just-version: "1.59.0"
       - run: >-
           uv sync --locked --group dev
-          --extra webrtc --extra telephony --extra telnyx --extra telephony-fastapi
+          --extra browser --extra twilio --extra telnyx
       - run: just test-socket
       - run: just test-contracts
       - name: Test who the FastAPI phone examples let in
@@ -168,7 +168,7 @@ jobs:
       - name: Resolve the oldest allowed version of every direct dependency
         run: >-
           uv sync --resolution lowest-direct --upgrade --group dev
-          --extra langchain --extra telephony
+          --extra langchain --extra twilio
       - run: just test-fast
       # The lock also has to satisfy the extras that are not selected, and some of
       # them raise these versions. Install the declared floors themselves.

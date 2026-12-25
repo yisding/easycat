@@ -214,7 +214,7 @@ def test_serve_names_the_extra_that_a_place_needs(
 
     assert result.exit_code == 4, result.output
     assert "EASYCAT_E202" in result.output
-    assert "uv add 'easycat[webrtc]'" in result.output
+    assert "uv add 'easycat[browser]'" in result.output
 
 
 def test_serve_leaves_an_import_error_without_a_code_alone(
