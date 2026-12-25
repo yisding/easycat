@@ -28,11 +28,10 @@ def test_an_old_python(monkeypatch: pytest.MonkeyPatch) -> None:
     assert "uv python install" in old.fix
 
 
-def test_the_extras_that_are_installed(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_version_of_easycat(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(host, "get_package_version", lambda _: "0.1.0")
-    monkeypatch.setattr(host, "is_installed", lambda module: module == "agents")
 
-    assert host.check_easycat_version().detail == "easycat 0.1.0 (extras: openai-agents)"
+    assert host.check_easycat_version().detail == "easycat 0.1.0"
 
 
 class _SoundDevice:

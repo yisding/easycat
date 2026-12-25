@@ -24,7 +24,6 @@ _EXIT_CODES: dict[str, int] = {
     "EASYCAT_E105": 2,
     "EASYCAT_E202": 4,
     "EASYCAT_E203": 3,
-    "EASYCAT_E205": 4,
     "EASYCAT_E210": 3,
     "EASYCAT_E404": 5,
     "EASYCAT_E501": 2,

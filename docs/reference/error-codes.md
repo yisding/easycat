@@ -19,10 +19,10 @@ A word in brackets stands for the value that your error message shows.
 
 ### EASYCAT_E101
 
-**Target <target> already exists and would be clobbered by scaffolding.**
+**<target> already exists.**
 
-- **Cause:** `easycat init` refuses to write into an existing non-empty directory, regular file, or symlink to avoid clobbering work in progress.
-- **Fix:** Choose a new name, or remove the target first (`rm -rf <target>`). For non-empty directories only, `--force` will write into the existing directory without removing its files.
+- **Cause:** `easycat init` makes a new folder. It does not write over a file, into a folder that has files, or through a link.
+- **Fix:** Choose another name, or delete what is there. `--force` writes into a folder that has files, and replaces those with the same names as its own.
 - **Example:** `easycat init my-agent --force`
 - **Related:** [EASYCAT_E102](#easycat_e102)
 
@@ -100,15 +100,6 @@ A word in brackets stands for the value that your error message shows.
 - **Fix:** Check internet connectivity and DNS, then re-run. If the host still cannot be reached, check the provider's status page.
 - **Example:** `easycat doctor --provider openai`
 - **Related:** [EASYCAT_E203](#easycat_e203)
-
-### EASYCAT_E205
-
-**onnxruntime is not importable (smart-turn extra requested).**
-
-- **Cause:** Smart Turn endpoint detection needs `onnxruntime`, which ships in the `smart-turn` extra but is not currently installed in this environment.
-- **Fix:** Install Smart Turn support: `uv add 'easycat[smart-turn]'`. From the EasyCat repo, use `uv sync --inexact --extra smart-turn`.
-- **Example:** `uv add 'easycat[smart-turn]'  # or: uv sync --inexact --extra smart-turn`
-- **Related:** [EASYCAT_E202](#easycat_e202)
 
 ### EASYCAT_E206
 

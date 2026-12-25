@@ -82,19 +82,11 @@ def test_every_entry_is_complete_and_related_codes_exist() -> None:
         assert [other for other in entry.related if other not in REGISTRY] == [], code
 
 
-@pytest.mark.parametrize(
-    ("code", "commands"),
-    [
-        ("E202", ["uv add 'easycat[openai-agents]'", "uv sync --inexact --extra openai-agents"]),
-        ("E205", ["uv add 'easycat[smart-turn]'", "uv sync --inexact --extra smart-turn"]),
-    ],
-)
-def test_a_missing_package_has_a_command_for_a_project_and_for_a_checkout(
-    code: str, commands: list[str]
-) -> None:
-    fix = REGISTRY[f"EASYCAT_{code}"].fix.format(extra="openai-agents")
+def test_a_missing_package_has_a_command_for_a_project_and_for_a_checkout() -> None:
+    fix = REGISTRY["EASYCAT_E202"].fix.format(extra="openai-agents")
 
-    assert [command for command in commands if command not in fix] == []
+    assert "uv add 'easycat[openai-agents]'" in fix
+    assert "uv sync --inexact --extra openai-agents" in fix
 
 
 def test_the_fix_for_an_old_python_works_in_a_checkout() -> None:

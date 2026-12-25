@@ -204,16 +204,14 @@ def suggest_codes(query: str, n: int = 3) -> list[str]:
 
 EASYCAT_E101 = register(
     "EASYCAT_E101",
-    "Target {target!r} already exists and would be clobbered by scaffolding.",
+    "{target!r} already exists.",
     cause=(
-        "`easycat init` refuses to write into an existing non-empty "
-        "directory, regular file, or symlink to avoid clobbering work "
-        "in progress."
+        "`easycat init` makes a new folder. It does not write over a file, into a folder that "
+        "has files, or through a link."
     ),
     fix=(
-        "Choose a new name, or remove the target first (`rm -rf "
-        "<target>`). For non-empty directories only, `--force` will "
-        "write into the existing directory without removing its files."
+        "Choose another name, or delete what is there. `--force` writes into a folder that has "
+        "files, and replaces those with the same names as its own."
     ),
     example="easycat init my-agent --force",
     related=["EASYCAT_E102"],
@@ -341,22 +339,6 @@ EASYCAT_E204 = register(
     ),
     example="easycat doctor --provider openai",
     related=["EASYCAT_E203"],
-)
-
-EASYCAT_E205 = register(
-    "EASYCAT_E205",
-    "onnxruntime is not importable (smart-turn extra requested).",
-    cause=(
-        "Smart Turn endpoint detection needs `onnxruntime`, which "
-        "ships in the `smart-turn` extra but is not currently "
-        "installed in this environment."
-    ),
-    fix=(
-        "Install Smart Turn support: `uv add 'easycat[smart-turn]'`. "
-        "From the EasyCat repo, use `uv sync --inexact --extra smart-turn`."
-    ),
-    example="uv add 'easycat[smart-turn]'  # or: uv sync --inexact --extra smart-turn",
-    related=["EASYCAT_E202"],
 )
 
 EASYCAT_E206 = register(
@@ -607,7 +589,6 @@ __all__ = [
     "EASYCAT_E202",
     "EASYCAT_E203",
     "EASYCAT_E204",
-    "EASYCAT_E205",
     "EASYCAT_E206",
     "EASYCAT_E207",
     "EASYCAT_E208",
