@@ -5,6 +5,8 @@ from __future__ import annotations
 import asyncio
 import zipfile
 
+import pytest
+
 from easycat.audio.queue import DropPolicy
 from easycat.cancel import CancelToken
 from easycat.events import (
@@ -314,7 +316,8 @@ async def test_pause_commit_journals_segment_commit_and_final():
         await session._stt_committer.cancel(session._turn)
 
 
-async def test_force_stop_cancels_runtime_scoped_stt_pause_commit() -> None:
+@pytest.mark.parametrize("force", [False, True])
+async def test_stop_cancels_a_delayed_stt_commit_and_records_it(force: bool) -> None:
     journal = InMemoryRingBuffer(capacity=64)
     session = Session(
         _full_config(
@@ -336,39 +339,7 @@ async def test_force_stop_cancels_runtime_scoped_stt_pause_commit() -> None:
     assert task is not None
     assert session._runtime_scope.tasks("stt_pause_commit") == (task,)
 
-    await session.stop(force=True)
-
-    records = [
-        record for record in journal.read() if record.data.get("task_name") == "stt_pause_commit"
-    ]
-    assert task.cancelled()
-    assert session._stt_committer._pause_commit_task is None
-    assert session._runtime_scope.empty
-    assert [record.name for record in records] == ["task_scheduled", "task_cancelled"]
-
-
-async def test_stop_cancels_runtime_scoped_stt_pause_commit() -> None:
-    journal = InMemoryRingBuffer(capacity=64)
-    session = Session(
-        _full_config(
-            journal=journal,
-            turn_taking=TurnTakingConfig(
-                end_of_turn_silence_ms=1000,
-                stt_segment_silence_ms=1000,
-            ),
-        )
-    )
-    session._is_running = True
-    session._turn = TurnContext("turn-runtime-scope", CancelToken())
-    session._turn.stt_has_uncommitted_audio = True
-    session._stt_committer.mark_active()
-    session._turn_manager._transition(TurnManagerState.USER_PAUSED, reason="test", observe=False)
-
-    session._stt_committer.schedule(VADStopSpeaking())
-    task = session._stt_committer._pause_commit_task
-    assert task is not None
-
-    await session.stop()
+    await session.stop(force=force)
 
     records = [
         record for record in journal.read() if record.data.get("task_name") == "stt_pause_commit"

@@ -541,45 +541,33 @@ async def test_punctuated_stt_final_shortens_fixed_endpoint_timeout() -> None:
     assert reasons[-1] == "punctuated_silence_timeout"
 
 
-async def test_unpunctuated_stt_final_keeps_full_endpoint_timeout() -> None:
-    bus = EventBus()
-    tm = TurnManager(
-        bus,
-        config=TurnTakingConfig(
-            end_of_turn_silence_ms=100,
-            punctuated_end_of_turn_silence_ms=20,
-        ),
-    )
-
-    await tm.on_vad_event(VADStartSpeaking())
-    await tm.on_vad_event(VADStopSpeaking())
-    tm.on_stt_final("still thinking", pause=tm.capture_pause())
-    await asyncio.sleep(0.04)
-    assert tm.state == TurnManagerState.USER_PAUSED
-
-    await asyncio.sleep(0.09)
-    assert tm.state == TurnManagerState.PROCESSING
-
-
 @pytest.mark.parametrize(
-    "text",
+    ("text", "ends_the_sentence"),
     [
-        "Wait...",
-        "Wait…",
-        'Wait..."',
-        "Wait..",
-        'Wait.."',
-        "Wait....",
-        "um..",
-        "Wait….",
-        "待って．．",
-        "終わり。。",
+        *((text, True) for text in ("Done.", 'Done."', "Done!", "ok!!", "終わり。", "終わり．")),
+        # Two full stops or more trail off.
+        *(
+            (text, False)
+            for text in (
+                "Wait...",
+                "Wait…",
+                'Wait..."',
+                "Wait..",
+                'Wait.."',
+                "Wait....",
+                "um..",
+                "Wait….",
+                "待って．．",
+                "終わり。。",
+            )
+        ),
     ],
 )
-async def test_ellipsis_does_not_shorten_endpoint_timeout(text: str) -> None:
-    bus = EventBus()
+async def test_only_the_end_of_a_sentence_shortens_the_timeout(
+    text: str, ends_the_sentence: bool
+) -> None:
     tm = TurnManager(
-        bus,
+        EventBus(),
         config=TurnTakingConfig(
             end_of_turn_silence_ms=100,
             punctuated_end_of_turn_silence_ms=20,
@@ -590,35 +578,14 @@ async def test_ellipsis_does_not_shorten_endpoint_timeout(text: str) -> None:
     await tm.on_vad_event(VADStopSpeaking())
     tm.on_stt_final(text, pause=tm.capture_pause())
 
-    assert not tm._punctuated_transcript_event.is_set()
+    assert tm._punctuated_transcript_event.is_set() is ends_the_sentence
     await tm.shutdown()
 
 
-@pytest.mark.parametrize("text", ["Done.", 'Done."', "Done!", "ok!!", "終わり。", "終わり．"])
-async def test_single_terminal_stop_still_shortens_endpoint_timeout(text: str) -> None:
-    """Only *runs* of full stops trail off; one stop (or doubled bangs) ends a turn."""
-    bus = EventBus()
+@pytest.mark.parametrize("text", ["still thinking", "I was thinking.."])
+async def test_a_final_that_trails_off_waits_the_full_timeout(text: str) -> None:
     tm = TurnManager(
-        bus,
-        config=TurnTakingConfig(
-            end_of_turn_silence_ms=100,
-            punctuated_end_of_turn_silence_ms=20,
-        ),
-    )
-
-    await tm.on_vad_event(VADStartSpeaking())
-    await tm.on_vad_event(VADStopSpeaking())
-    tm.on_stt_final(text, pause=tm.capture_pause())
-
-    assert tm._punctuated_transcript_event.is_set()
-    await tm.shutdown()
-
-
-async def test_double_dot_final_keeps_full_endpoint_timeout() -> None:
-    """A two-dot trailing-off final must wait out the full fallback grace."""
-    bus = EventBus()
-    tm = TurnManager(
-        bus,
+        EventBus(),
         config=TurnTakingConfig(
             end_of_turn_silence_ms=100,
             punctuated_end_of_turn_silence_ms=20,
@@ -629,7 +596,7 @@ async def test_double_dot_final_keeps_full_endpoint_timeout() -> None:
 
     await tm.on_vad_event(VADStartSpeaking())
     await tm.on_vad_event(VADStopSpeaking())
-    tm.on_stt_final("I was thinking..", pause=tm.capture_pause())
+    tm.on_stt_final(text, pause=tm.capture_pause())
 
     await asyncio.sleep(0.04)
     assert tm.state == TurnManagerState.USER_PAUSED
@@ -1335,57 +1302,25 @@ async def test_barge_in_via_push_to_talk_during_processing():
 # ── Reset / cleanup tests ───────────────────────────────────────────
 
 
-async def test_reset_returns_to_idle():
-    """reset() should return to IDLE and clear buffers."""
-    bus = EventBus()
-    tm = TurnManager(bus)
-
+@pytest.mark.parametrize("preserve_token", [False, True])
+async def test_reset_returns_to_idle_and_cancels_the_token_unless_told_not_to(
+    preserve_token: bool,
+) -> None:
+    tm = TurnManager(EventBus())
     await tm.on_vad_event(VADStartSpeaking())
     tm.on_audio_frame(_chunk())
     assert tm.state == TurnManagerState.USER_SPEAKING
     assert len(tm.turn_audio) > 0
-
-    # Capture the active token so we can assert reset() cancels it (matching
-    # the barge-in teardown path) rather than abandoning it uncancelled.
     active_token = tm.cancel_token
     assert active_token is not None
     assert not active_token.is_cancelled
 
-    tm.reset()
+    tm.reset(preserve_token=preserve_token)
 
     assert tm.state == TurnManagerState.IDLE
     assert len(tm.turn_audio) == 0
     assert tm.cancel_token is None
-    # The prior token must be cancelled so any in-flight work bound to it stops.
-    assert active_token.is_cancelled
-
-
-async def test_reset_preserve_token_leaves_token_uncancelled():
-    """reset(preserve_token=True) returns to IDLE but does NOT cancel the token.
-
-    Contrasts ``test_reset_returns_to_idle`` (default ``reset()`` cancels the
-    active token).  The gated keep-alive path needs the manager back at IDLE
-    with buffers cleared while the current turn's token stays live.
-    """
-    bus = EventBus()
-    tm = TurnManager(bus)
-
-    await tm.on_vad_event(VADStartSpeaking())
-    tm.on_audio_frame(_chunk())
-    assert tm.state == TurnManagerState.USER_SPEAKING
-    assert len(tm.turn_audio) > 0
-
-    active_token = tm.cancel_token
-    assert active_token is not None
-    assert not active_token.is_cancelled
-
-    tm.reset(preserve_token=True)
-
-    assert tm.state == TurnManagerState.IDLE
-    assert len(tm.turn_audio) == 0
-    # Reference dropped either way, but the token itself is left uncancelled.
-    assert tm.cancel_token is None
-    assert not active_token.is_cancelled
+    assert active_token.is_cancelled is not preserve_token
 
 
 async def test_shutdown_cleans_up():

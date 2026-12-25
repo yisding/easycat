@@ -899,8 +899,20 @@ async def test_finalize_speaking_turn_does_not_touch_turn_started_during_playout
     assert turn_manager.state.value == "bot_speaking"
 
 
-async def test_finalize_speaking_turn_rejects_same_object_republication() -> None:
-    """An epoch bump must stale the finalizer even when the pointer is unchanged."""
+@pytest.mark.parametrize(
+    "publish_again",
+    [
+        lambda ctx, turn: ctx["set_current_turn"](turn),
+        lambda ctx, _turn: ctx["turn_manager"]._transition(
+            TurnManagerState.BOT_SPEAKING, reason="test", observe=False
+        ),
+    ],
+    ids=["the-same-turn", "the-same-state"],
+)
+async def test_finalize_speaking_turn_stops_when_the_turn_is_published_again(
+    publish_again: Callable[[dict[str, Any], TurnContext], None],
+) -> None:
+    """Even if it looks the same: whoever published it owns the end of the turn now."""
     drain_entered = asyncio.Event()
     release_drain = asyncio.Event()
 
@@ -917,33 +929,7 @@ async def test_finalize_speaking_turn_rejects_same_object_republication() -> Non
 
     finalizer = asyncio.create_task(scheduler.finalize_speaking_turn(turn))
     await drain_entered.wait()
-    ctx["set_current_turn"](turn)
-    release_drain.set()
-
-    assert await finalizer is False
-    assert ctx["current_turn"]() is turn
-    assert turn_manager.state.value == "bot_speaking"
-
-
-async def test_finalize_speaking_turn_rejects_same_state_activity_republication() -> None:
-    """A BOT_SPEAKING re-publication must fence the prior finalizer lease."""
-    drain_entered = asyncio.Event()
-    release_drain = asyncio.Event()
-
-    async def _drain() -> bool:
-        drain_entered.set()
-        await release_drain.wait()
-        return False
-
-    scheduler, ctx = _build_scheduler(tts=_RecordingTTS(), drain_session_actions=_drain)
-    turn = TurnContext("activity-reissued", CancelToken())
-    ctx["set_current_turn"](turn)
-    turn_manager = ctx["turn_manager"]
-    await turn_manager.bot_started_speaking()
-
-    finalizer = asyncio.create_task(scheduler.finalize_speaking_turn(turn))
-    await drain_entered.wait()
-    turn_manager._transition(TurnManagerState.BOT_SPEAKING, reason="test", observe=False)
+    publish_again(ctx, turn)
     release_drain.set()
 
     assert await finalizer is False

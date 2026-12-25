@@ -589,7 +589,9 @@ async def test_cutting_off_a_gated_replay_forgets_its_chunks():
     assert output._replay_chunks_pending == 0
 
 
-async def test_gated_replay_overflow_reconciles_pending_count_after_drain():
+@pytest.mark.parametrize("live_chunks", [0, 1])
+async def test_a_replay_that_overflows_the_queue_still_ends(live_chunks: int) -> None:
+    """Also when the last chunk in the queue is one that is not from the replay."""
     queue = BoundedAudioQueue(max_size=3, name="test_outbound")
     transport = _FakeTransport()
     audio, state = make_audio(transport=transport, outbound_queue=queue)
@@ -597,16 +599,20 @@ async def test_gated_replay_overflow_reconciles_pending_count_after_drain():
     events = [TTSAudio(chunk=_make_chunk(byte_value=i + 1)) for i in range(5)]
 
     await audio.output.gated_replay(events)
+    live = [_make_chunk(byte_value=99)] * live_chunks
+    for chunk in live:
+        await queue.put(chunk)
 
     assert state["tm"].state == TurnManagerState.BOT_SPEAKING
     assert queue.qsize() == 3
-    assert queue.drops == 2
+    assert queue.drops == 2 + live_chunks
     assert audio.output._replay_chunks_pending == 5
 
     await audio.output._drain_outbound_audio()
     await audio.output._runtime_scope.drain("gated_replay_playout")
 
     assert len(transport.sent) == 3
+    assert transport.sent[3 - live_chunks :] == live
     assert queue.empty()
     assert audio.output._replay_chunks_pending == 0
     assert state["tm"].state == TurnManagerState.IDLE
@@ -716,31 +722,6 @@ async def test_gated_replay_reconciles_when_cancelled_before_enqueue():
     assert audio.output._replay_enqueue_depth == 0
     assert audio.output._replay_chunks_pending == 0
     release.set()
-
-
-async def test_gated_replay_overflow_reconciles_when_non_replay_chunk_drains_last():
-    queue = BoundedAudioQueue(max_size=3, name="test_outbound")
-    transport = _FakeTransport()
-    audio, state = make_audio(transport=transport, outbound_queue=queue)
-    state["running"] = False
-    events = [TTSAudio(chunk=_make_chunk(byte_value=i + 1)) for i in range(5)]
-
-    await audio.output.gated_replay(events)
-    live_chunk = _make_chunk(byte_value=99)
-    await queue.put(live_chunk)
-
-    assert state["tm"].state == TurnManagerState.BOT_SPEAKING
-    assert queue.qsize() == 3
-    assert queue.drops == 3
-    assert audio.output._replay_chunks_pending == 5
-
-    await audio.output._drain_outbound_audio()
-    await audio.output._runtime_scope.drain("gated_replay_playout")
-
-    assert transport.sent[-1] is live_chunk
-    assert queue.empty()
-    assert audio.output._replay_chunks_pending == 0
-    assert state["tm"].state == TurnManagerState.IDLE
 
 
 async def test_on_audio_delivered_emits_audio_out():

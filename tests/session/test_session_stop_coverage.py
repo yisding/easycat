@@ -68,11 +68,8 @@ STOP_COVERAGE = {
         "test_force_stop_cancels_application_prompt": "force cancels a running prompt",
     },
     "test_session_journal_accounting.py": {
-        "test_stop_cancels_runtime_scoped_stt_pause_commit": (
-            "graceful drains a delayed STT commit and records it"
-        ),
-        "test_force_stop_cancels_runtime_scoped_stt_pause_commit": (
-            "force cancels a delayed STT commit and records it"
+        "test_stop_cancels_a_delayed_stt_commit_and_records_it": (
+            "both modes cancel a delayed STT commit and record it"
         ),
         "test_stop_keeps_sqlite_journal_and_bundle_readable": (
             "the journal and bundle export still work after a clean stop"
