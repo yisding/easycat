@@ -7,9 +7,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import ClassVar
 
-from easycat._internal.auth import EASYCAT_SERVE_TOKEN_ENV
 from easycat._internal.env import is_truthy
-from easycat._internal.net import normalize_auth_token
 from easycat.audio.convert import validate_pcm16_format
 from easycat.audio.format import PCM16_MONO_16K, AudioFormat
 from easycat.transports.limits import DEFAULT_INBOUND_AUDIO_MAX_BYTES
@@ -141,22 +139,3 @@ def webrtc_ice_servers_from_env() -> list[ICEServer]:
 def ice_credentials_exposed_by_env() -> bool:
     """Whether the environment allows the browser page to read the TURN credentials."""
     return is_truthy(os.getenv("WEBRTC_EXPOSE_ICE_CREDENTIALS"))
-
-
-def webrtc_transport_config_from_env(
-    *,
-    host_env: str = "SIGNALING_HOST",
-    port_env: str = "SIGNALING_PORT",
-    max_sessions_env: str = "WEBRTC_MAX_SESSIONS",
-    static_dir: str | None = WebRTCTransportConfig._USE_BUNDLED,
-) -> WebRTCTransportConfig:
-    """Build browser WebRTC transport config from deployment environment."""
-    return WebRTCTransportConfig(
-        host=os.getenv(host_env, "127.0.0.1"),
-        port=int(os.getenv(port_env, "8080")),
-        ice_servers=webrtc_ice_servers_from_env(),
-        static_dir=static_dir,
-        auth_token=normalize_auth_token(os.getenv(EASYCAT_SERVE_TOKEN_ENV)),
-        max_sessions=int(os.getenv(max_sessions_env, "64")),
-        expose_ice_credentials=ice_credentials_exposed_by_env(),
-    )

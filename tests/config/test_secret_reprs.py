@@ -42,7 +42,7 @@ from easycat.telephony.twilio_app import TwilioAppSettings
 from easycat.timeouts import TimeoutConfig
 from easycat.transports.local import LocalTransportConfig
 from easycat.transports.webrtc_config import ICEServer, WebRTCTransportConfig
-from easycat.transports.websocket import WebSocketSessionServerConfig, WebSocketTransportConfig
+from easycat.transports.websocket import WebSocketTransportConfig
 from easycat.transports.webtransport import WebTransportTransportConfig
 from easycat.tts.factory import _CATALOG as _TTS_CATALOG
 from easycat.tts.openai import OpenAITTSConfig
@@ -64,6 +64,7 @@ _SECRET_FIELD_INVENTORY = frozenset(
         "telephony/config.py:OutboundCallConfig.telnyx_api_key",
         "telephony/config.py:OutboundCallConfig.twilio_auth_token",
         "config/easy.py:_AgentSessionConfig.remote_agent_api_key",
+        "config/servers.py:WebSocketSessionServerConfig.auth_token",
         "session/_resolve.py:Resolved.remote_agent_api_key",
         "_internal/auth.py:BearerTokenAuth.token",
         "stt/cartesia.py:CartesiaSTTConfig.api_key",
@@ -81,7 +82,6 @@ _SECRET_FIELD_INVENTORY = frozenset(
         "telephony/twilio_app.py:TwilioAppSettings.call_api_token",
         "transports/webrtc_config.py:ICEServer.credential",
         "transports/webrtc_config.py:WebRTCTransportConfig.auth_token",
-        "transports/websocket.py:WebSocketSessionServerConfig.auth_token",
         "transports/webtransport_config.py:WebTransportTransportConfig.auth_token",
         "tts/cartesia.py:CartesiaTTSConfig.api_key",
         "tts/deepgram.py:DeepgramTTSConfig.api_key",
@@ -304,11 +304,6 @@ def test_registered_provider_config_repr_omits_api_key(
             WebRTCTransportConfig,
             ("auth_token",),
             lambda: WebRTCTransportConfig(auth_token=_SENTINEL),
-        ),
-        (
-            WebSocketSessionServerConfig,
-            ("auth_token",),
-            lambda: WebSocketSessionServerConfig(auth_token=_SENTINEL),
         ),
         (
             OutboundCallConfig,

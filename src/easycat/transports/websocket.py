@@ -16,7 +16,6 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import os
 from dataclasses import dataclass, field
 from typing import Any, ClassVar, cast
 
@@ -24,14 +23,9 @@ import websockets
 from websockets.asyncio.server import ServerConnection
 from websockets.frames import CloseCode
 
-from easycat._internal.auth import EASYCAT_SERVE_TOKEN_ENV
 from easycat._internal.epoch import Epoch, Lease
 from easycat._internal.event_tasks import RuntimeTaskScope
 from easycat._internal.task_scope import BackgroundTaskScope, RuntimeScope
-from easycat._internal.teardown_budgets import (
-    SERVER_DRAIN_TIMEOUT_S,
-    SERVER_FORCE_SHUTDOWN_TIMEOUT_S,
-)
 from easycat.audio.convert import PCM16StreamResampler
 from easycat.audio.format import PCM16_MONO_16K, AudioChunk, AudioFormat
 from easycat.transports.base import (
@@ -76,37 +70,6 @@ class WebSocketTransportConfig:
     audio_format: AudioFormat = field(default_factory=lambda: PCM16_MONO_16K)
     max_pending_chunks: int = 200
     max_pending_bytes: int = DEFAULT_INBOUND_AUDIO_MAX_BYTES
-
-
-@dataclass(frozen=True)
-class WebSocketSessionServerConfig:
-    """Settings for :func:`easycat.server.serve_websocket_sessions`."""
-
-    host: str = "127.0.0.1"
-    port: int = 8765
-    auth_token: str | None = field(default=None, repr=False)
-    max_sessions: int = 10
-    drain_timeout_s: float = SERVER_DRAIN_TIMEOUT_S
-    force_shutdown_timeout_s: float = SERVER_FORCE_SHUTDOWN_TIMEOUT_S
-
-
-def websocket_session_server_config_from_env(
-    prefix: str = "EASYCAT_WS",
-) -> WebSocketSessionServerConfig:
-    """Load WebSocket session-server settings from environment variables."""
-    return WebSocketSessionServerConfig(
-        host=os.getenv(f"{prefix}_HOST", "127.0.0.1"),
-        port=int(os.getenv(f"{prefix}_PORT", "8765")),
-        auth_token=os.getenv(EASYCAT_SERVE_TOKEN_ENV),
-        max_sessions=int(os.getenv(f"{prefix}_MAX_SESSIONS", "10")),
-        drain_timeout_s=float(os.getenv(f"{prefix}_DRAIN_TIMEOUT_S", str(SERVER_DRAIN_TIMEOUT_S))),
-        force_shutdown_timeout_s=float(
-            os.getenv(
-                f"{prefix}_FORCE_SHUTDOWN_TIMEOUT_S",
-                str(SERVER_FORCE_SHUTDOWN_TIMEOUT_S),
-            )
-        ),
-    )
 
 
 class _WebSocketProtocolMixin(AudioQueueMixin):

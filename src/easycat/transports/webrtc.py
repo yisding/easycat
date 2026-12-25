@@ -57,7 +57,6 @@ from easycat.transports.webrtc_config import (
     ICEServer,
     WebRTCTransportConfig,
     webrtc_ice_servers_from_env,
-    webrtc_transport_config_from_env,
 )
 from easycat.transports.webrtc_signaling import WebRTCSignalingHandlers
 
@@ -66,7 +65,6 @@ __all__ = [
     "WebRTCTransport",
     "WebRTCTransportConfig",
     "webrtc_ice_servers_from_env",
-    "webrtc_transport_config_from_env",
 ]
 
 logger = logging.getLogger(__name__)
