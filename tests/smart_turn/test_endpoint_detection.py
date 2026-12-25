@@ -4,8 +4,6 @@ from __future__ import annotations
 
 import asyncio
 
-import pytest
-
 from easycat.audio.format import PCM16_MONO_16K, AudioChunk
 from easycat.events import EventBus, TurnEnded, VADStartSpeaking, VADStopSpeaking
 from easycat.session.turn_manager import TurnManager, TurnManagerState, TurnTakingConfig
@@ -54,7 +52,6 @@ class FailingSmartTurn:
 # ── Basic behavior ──────────────────────────────────────────────────
 
 
-@pytest.mark.asyncio
 async def test_smart_turn_complete_ends_turn_immediately():
     """When detector says complete, turn ends without waiting full timeout."""
     bus = EventBus()
@@ -81,7 +78,6 @@ async def test_smart_turn_complete_ends_turn_immediately():
     assert detector.call_count == 1
 
 
-@pytest.mark.asyncio
 async def test_smart_turn_incomplete_falls_back_to_timeout():
     """When detector says incomplete, falls back to silence timeout."""
     bus = EventBus()
@@ -112,7 +108,6 @@ async def test_smart_turn_incomplete_falls_back_to_timeout():
     assert len(events) == 1
 
 
-@pytest.mark.asyncio
 async def test_no_detector_uses_normal_timeout():
     """Without a detector, behavior is unchanged."""
     bus = EventBus()
@@ -133,7 +128,6 @@ async def test_no_detector_uses_normal_timeout():
 # ── Edge cases ──────────────────────────────────────────────────────
 
 
-@pytest.mark.asyncio
 async def test_detector_error_falls_back_to_timeout():
     """If detector raises, fall back to normal timeout."""
     bus = EventBus()
@@ -157,7 +151,6 @@ async def test_detector_error_falls_back_to_timeout():
     assert len(events) == 1
 
 
-@pytest.mark.asyncio
 async def test_speech_resumes_cancels_detector():
     """If speech resumes during detection, the timer is cancelled."""
     bus = EventBus()
@@ -188,7 +181,6 @@ async def test_speech_resumes_cancels_detector():
     assert len(events) == 0
 
 
-@pytest.mark.asyncio
 async def test_detector_receives_turn_audio():
     """Detector should receive the accumulated turn audio chunks."""
     bus = EventBus()
@@ -211,7 +203,6 @@ async def test_detector_receives_turn_audio():
     assert len(detector.last_chunks) >= 5
 
 
-@pytest.mark.asyncio
 async def test_empty_audio_skips_detector():
     """If no audio accumulated, skip detector and use timeout."""
     bus = EventBus()

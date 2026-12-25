@@ -244,11 +244,7 @@ class TestInlineSpanClosingRunAtTextEnd:
 
 
 def test_unclosed_fence_stops_the_code_scan(monkeypatch: pytest.MonkeyPatch) -> None:
-    """An unpaired fence opener ends the scan, so a streaming block rechecks cheaply.
-
-    Nothing after it can change the answer, yet every inline span in the code
-    after it used to be matched on each recheck of the growing block.
-    """
+    """A streamed code block is checked again and again, so the check stops at its start."""
     from easycat.text import open_markdown
 
     real = open_markdown._scan_code

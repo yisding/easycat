@@ -281,7 +281,6 @@ def _make_deepgram_stt(
 # ── Basic streaming ──────────────────────────────────────────────
 
 
-@pytest.mark.asyncio
 async def test_deepgram_receives_partial_and_final():
     messages = [
         _deepgram_result("hel", is_final=False),
@@ -299,7 +298,6 @@ async def test_deepgram_receives_partial_and_final():
     assert events[1].text == "hello world"
 
 
-@pytest.mark.asyncio
 async def test_deepgram_sends_audio_bytes():
     stt, ws = _make_deepgram_stt([])
 
@@ -316,7 +314,6 @@ async def test_deepgram_sends_audio_bytes():
     assert len(audio_sent) == len(chunks)
 
 
-@pytest.mark.asyncio
 async def test_deepgram_resamples_mismatched_rate_instead_of_raising():
     # Deepgram is configured for 16 kHz but receives 48 kHz audio. It should
     # resample down to its configured rate rather than raising a ValueError,
@@ -343,7 +340,6 @@ async def test_deepgram_resamples_mismatched_rate_instead_of_raising():
     assert sum(map(len, audio_sent)) == len(pcm_48k) // 3
 
 
-@pytest.mark.asyncio
 async def test_deepgram_flux_sends_close_stream():
     stt, ws = _make_deepgram_stt([], model="flux-general-en")
 
@@ -358,7 +354,6 @@ async def test_deepgram_flux_sends_close_stream():
 # ── Confidence and metadata ──────────────────────────────────────
 
 
-@pytest.mark.asyncio
 async def test_deepgram_includes_confidence():
     messages = [_deepgram_result("test", is_final=True, confidence=0.98)]
     stt, _ = _make_deepgram_stt(messages)
@@ -369,7 +364,6 @@ async def test_deepgram_includes_confidence():
     assert events[0].confidence == 0.98
 
 
-@pytest.mark.asyncio
 async def test_deepgram_includes_language():
     messages = [_deepgram_result("test", is_final=True)]
     ws = MockWebSocket(messages)
@@ -388,7 +382,6 @@ async def test_deepgram_includes_language():
     assert events[0].language == "fr"
 
 
-@pytest.mark.asyncio
 async def test_deepgram_includes_word_timestamps():
     words = [
         {"word": "hello", "start": 0.0, "end": 0.3},
@@ -409,7 +402,6 @@ async def test_deepgram_includes_word_timestamps():
 # ── Ignores non-transcript messages ─────────────────────────────
 
 
-@pytest.mark.asyncio
 async def test_deepgram_ignores_non_results_messages():
     messages = [
         json.dumps({"type": "Metadata", "request_id": "abc"}),
@@ -424,7 +416,6 @@ async def test_deepgram_ignores_non_results_messages():
     assert events[0].text == "hello"
 
 
-@pytest.mark.asyncio
 async def test_deepgram_ignores_binary_and_malformed_json_messages():
     messages = [
         b"\x00\x01",
@@ -440,7 +431,6 @@ async def test_deepgram_ignores_binary_and_malformed_json_messages():
     assert events[0].text == "hello"
 
 
-@pytest.mark.asyncio
 async def test_deepgram_ignores_empty_transcript():
     messages = [_deepgram_result("", is_final=False)]
     stt, _ = _make_deepgram_stt(messages)
@@ -487,7 +477,7 @@ def test_deepgram_build_url_advertises_mono_wire_payload():
     assert "channels=1" in stt._build_url()
 
 
-def test_deepgram_flux_build_url_uses_v2_without_legacy_params():
+def test_deepgram_flux_build_url_uses_v2_without_the_v1_settings():
     config = DeepgramSTTConfig(
         api_key="k",
         model="flux-general-en",
@@ -507,7 +497,6 @@ def test_deepgram_flux_build_url_uses_v2_without_legacy_params():
 # ── Multiple streams ─────────────────────────────────────────────
 
 
-@pytest.mark.asyncio
 async def test_flux_close_does_not_reconnect_or_stall(monkeypatch):
     """The server closes the socket after ``CloseStream``, and that is not a lost connection.
 
@@ -551,7 +540,6 @@ async def test_flux_close_does_not_reconnect_or_stall(monkeypatch):
     assert errors == [], f"no provider error is warranted here: {errors}"
 
 
-@pytest.mark.asyncio
 async def test_flux_close_records_an_abnormal_server_death():
     class _AbnormalClose(ServerClosingMockWebSocket):
         async def __anext__(self) -> str | bytes:
@@ -586,7 +574,6 @@ async def test_flux_close_records_an_abnormal_server_death():
     assert socket.reconnect_exhaustion_reason == ("peer closed abnormally during end-of-stream")
 
 
-@pytest.mark.asyncio
 async def test_deepgram_warmup_timeout_retries_on_first_stream():
     connect_count = 0
     first_connect_started = asyncio.Event()
@@ -629,7 +616,6 @@ async def test_deepgram_warmup_timeout_retries_on_first_stream():
     await stt.aclose()
 
 
-@pytest.mark.asyncio
 async def test_deepgram_persistent_socket_sends_idle_keepalive():
     ws = PersistentMockWebSocket()
 
@@ -662,7 +648,6 @@ async def test_deepgram_persistent_socket_sends_idle_keepalive():
     await root.close()
 
 
-@pytest.mark.asyncio
 async def test_deepgram_prewarmed_keepalive_moves_to_session_scope() -> None:
     ws = PersistentMockWebSocket()
 
@@ -700,7 +685,6 @@ async def test_deepgram_prewarmed_keepalive_moves_to_session_scope() -> None:
     await root.close()
 
 
-@pytest.mark.asyncio
 async def test_deepgram_keepalive_cleanup_preserves_caller_cancellation() -> None:
     stt = DeepgramSTT(DeepgramSTTConfig(api_key="k"))
     child_cancelled = asyncio.Event()
@@ -733,7 +717,6 @@ async def test_deepgram_keepalive_cleanup_preserves_caller_cancellation() -> Non
     assert scope.tasks("deepgram_keepalive") == ()
 
 
-@pytest.mark.asyncio
 async def test_deepgram_persistent_end_waits_for_finalize_marker():
     ws = PersistentMockWebSocket(respond_to_finalize=False)
 
@@ -767,7 +750,6 @@ async def test_deepgram_persistent_end_waits_for_finalize_marker():
     await stt.aclose()
 
 
-@pytest.mark.asyncio
 async def test_deepgram_persistent_end_accepts_bare_finalize_ack():
     # A bare ``{"from_finalize": true}`` ack (no Results body) must release
     # the end-of-turn waiter promptly — but it confirms audio without its
@@ -808,7 +790,6 @@ async def test_deepgram_persistent_end_accepts_bare_finalize_ack():
     await stt.aclose()
 
 
-@pytest.mark.asyncio
 async def test_deepgram_bare_finalize_ack_delivers_drained_final_to_ending_turn():
     # Bare ack, with the real Finalize-triggered Results frame already
     # buffered in the close window: the containment drain must deliver it to
@@ -844,7 +825,6 @@ async def test_deepgram_bare_finalize_ack_delivers_drained_final_to_ending_turn(
     await stt.aclose()
 
 
-@pytest.mark.asyncio
 async def test_deepgram_bare_finalize_ack_does_not_bleed_final_into_next_turn():
     # Bare ack, with the real Finalize-triggered Results frame arriving only
     # after the turn ended: the discarded socket can no longer route it into
@@ -892,7 +872,6 @@ async def test_deepgram_bare_finalize_ack_does_not_bleed_final_into_next_turn():
     await stt.aclose()
 
 
-@pytest.mark.asyncio
 async def test_deepgram_end_reuses_outstanding_finalize_request():
     ws = PersistentMockWebSocket(respond_to_finalize=False)
 
@@ -923,7 +902,6 @@ async def test_deepgram_end_reuses_outstanding_finalize_request():
     await stt.aclose()
 
 
-@pytest.mark.asyncio
 async def test_deepgram_end_serializes_finalize_for_audio_after_pending_request():
     ws = PersistentMockWebSocket(respond_to_finalize=False)
 
@@ -959,7 +937,6 @@ async def test_deepgram_end_serializes_finalize_for_audio_after_pending_request(
     await stt.aclose()
 
 
-@pytest.mark.asyncio
 async def test_deepgram_reconnect_discards_stale_finalize_before_next_turn_audio():
     """A Finalize from a dropped socket cannot suppress the replacement's one."""
     first_socket = DropAfterFinalizeWebSocket()
@@ -1007,7 +984,6 @@ async def test_deepgram_reconnect_discards_stale_finalize_before_next_turn_audio
     await stt.aclose()
 
 
-@pytest.mark.asyncio
 async def test_deepgram_reconnect_releases_end_wait_for_dropped_finalize():
     """A reconnect resolves an ending turn's waiter for the dead socket."""
     first_socket = DropAfterFinalizeWebSocket()
@@ -1045,7 +1021,6 @@ async def test_deepgram_reconnect_releases_end_wait_for_dropped_finalize():
     await stt.aclose()
 
 
-@pytest.mark.asyncio
 async def test_deepgram_finalize_send_failure_promotes_partial(monkeypatch):
     ws = PersistentMockWebSocket(respond_to_finalize=False)
 
@@ -1075,7 +1050,6 @@ async def test_deepgram_finalize_send_failure_promotes_partial(monkeypatch):
     assert ws.close_code == 1000
 
 
-@pytest.mark.asyncio
 async def test_deepgram_finalize_timeout_promotes_partial_and_reconnects():
     sockets = [PersistentMockWebSocket(respond_to_finalize=False), PersistentMockWebSocket()]
     connect_count = 0
@@ -1116,7 +1090,6 @@ async def test_deepgram_finalize_timeout_promotes_partial_and_reconnects():
     await stt.aclose()
 
 
-@pytest.mark.asyncio
 async def test_deepgram_finalize_timeout_drains_late_final_without_duplicate():
     # A Finalize-triggered Results frame that misses the timeout but is
     # already buffered when the socket closes is parsed during the discard
@@ -1162,7 +1135,6 @@ async def test_deepgram_finalize_timeout_drains_late_final_without_duplicate():
     await stt.aclose()
 
 
-@pytest.mark.asyncio
 async def test_deepgram_flux_parses_turn_info_updates_and_end_of_turn():
     messages = [
         _deepgram_turn_info("hello", event="Update"),
@@ -1191,7 +1163,6 @@ async def test_deepgram_flux_parses_turn_info_updates_and_end_of_turn():
 # ── Segment commit (Finalize) ────────────────────────────────────
 
 
-@pytest.mark.asyncio
 async def test_deepgram_commit_segment_sends_finalize_frame():
     ws = PersistentMockWebSocket()
 
@@ -1212,13 +1183,11 @@ async def test_deepgram_commit_segment_sends_finalize_frame():
     await stt.close()
 
 
-@pytest.mark.asyncio
 async def test_deepgram_commit_segment_before_start_returns_false():
     stt, _ = _make_deepgram_stt([])
     assert await stt.commit_segment() is False
 
 
-@pytest.mark.asyncio
 async def test_deepgram_flux_commit_segment_returns_false():
     stt, ws = _make_deepgram_stt([], model="flux-general-en")
     await stt.start_stream()
@@ -1234,7 +1203,6 @@ async def test_deepgram_flux_commit_segment_returns_false():
 # ── Errors ───────────────────────────────────────────────────────
 
 
-@pytest.mark.asyncio
 async def test_deepgram_error_message_posted_to_event_bus():
     bus = EventBus()
     errors: list[Error] = []

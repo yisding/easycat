@@ -231,7 +231,6 @@ def _make_transcription_session_updated() -> str:
 # ── Session setup ───────────────────────────────────────────────
 
 
-@pytest.mark.asyncio
 async def test_openai_realtime_sends_session_update_on_start():
     factory = _MockWSFactory(
         [
@@ -256,7 +255,6 @@ async def test_openai_realtime_sends_session_update_on_start():
     assert session["audio"]["input"]["transcription"]["model"] == "gpt-realtime-whisper"
 
 
-@pytest.mark.asyncio
 async def test_openai_realtime_sends_language_in_session_update():
     factory = _MockWSFactory(
         [
@@ -272,7 +270,6 @@ async def test_openai_realtime_sends_language_in_session_update():
     assert session_msg["session"]["audio"]["input"]["transcription"]["language"] == "es"
 
 
-@pytest.mark.asyncio
 async def test_openai_realtime_sends_delay_in_session_update():
     factory = _MockWSFactory([_make_transcription_completed("fast")])
     config = OpenAIRealtimeSTTConfig(api_key="sk-test", delay="low", ws_connect=factory)
@@ -284,7 +281,6 @@ async def test_openai_realtime_sends_delay_in_session_update():
     assert session_msg["session"]["audio"]["input"]["transcription"]["delay"] == "low"
 
 
-@pytest.mark.asyncio
 async def test_openai_realtime_auth_headers():
     factory = _MockWSFactory([_make_transcription_completed("hi")])
     config = OpenAIRealtimeSTTConfig(api_key="sk-secret-123", ws_connect=factory)
@@ -297,7 +293,6 @@ async def test_openai_realtime_auth_headers():
     assert "OpenAI-Beta" not in factory.call_headers
 
 
-@pytest.mark.asyncio
 async def test_openai_realtime_model_is_set_via_session_update():
     """The transcription model is set in the transcription session update."""
     factory = _MockWSFactory([_make_transcription_completed("hi")])
@@ -318,7 +313,6 @@ async def test_openai_realtime_model_is_set_via_session_update():
     )
 
 
-@pytest.mark.asyncio
 async def test_openai_realtime_keeps_an_existing_query_string():
     factory = _MockWSFactory([_make_transcription_completed("hi")])
     config = OpenAIRealtimeSTTConfig(
@@ -338,7 +332,6 @@ async def test_openai_realtime_keeps_an_existing_query_string():
 # ── Audio sending ───────────────────────────────────────────────
 
 
-@pytest.mark.asyncio
 async def test_openai_realtime_sends_audio_as_base64():
     factory = _MockWSFactory([_make_transcription_completed("test")])
     config = OpenAIRealtimeSTTConfig(api_key="sk-test", ws_connect=factory)
@@ -362,7 +355,6 @@ async def test_openai_realtime_sends_audio_as_base64():
         assert len(decoded) > 0
 
 
-@pytest.mark.asyncio
 async def test_openai_realtime_sends_commit_on_end():
     factory = _MockWSFactory([_make_transcription_completed("done")])
     config = OpenAIRealtimeSTTConfig(api_key="sk-test", ws_connect=factory)
@@ -380,7 +372,6 @@ async def test_openai_realtime_sends_commit_on_end():
     assert len(commit_msgs) == 1
 
 
-@pytest.mark.asyncio
 async def test_openai_realtime_close_failure_blocks_restart_until_cleanup_retry(
     monkeypatch,
 ):
@@ -417,7 +408,6 @@ async def test_openai_realtime_close_failure_blocks_restart_until_cleanup_retry(
     await stt.end_stream()
 
 
-@pytest.mark.asyncio
 async def test_openai_realtime_skips_commit_on_short_tail():
     """OpenAI closes the connection for a commit of less than 100 ms of audio.
 
@@ -451,7 +441,6 @@ async def test_openai_realtime_skips_commit_on_short_tail():
     await stt.aclose()
 
 
-@pytest.mark.asyncio
 async def test_openai_realtime_short_tail_then_more_audio_commits():
     """A short commit attempt followed by more audio must eventually
     cross the 100 ms floor and send a commit, since the server still
@@ -482,7 +471,6 @@ async def test_openai_realtime_short_tail_then_more_audio_commits():
     await stt.end_stream()
 
 
-@pytest.mark.asyncio
 async def test_openai_realtime_reports_pending_commit_bytes():
     """The provider exposes a public ``pending_commit_bytes()`` so the
     session journal can record uncommitted audio without reaching into the
@@ -504,7 +492,6 @@ async def test_openai_realtime_reports_pending_commit_bytes():
     await stt.aclose()
 
 
-@pytest.mark.asyncio
 async def test_openai_realtime_emits_error_event_on_server_error_message():
     """When the server sends an ``error`` message, the provider must
     emit a journal-visible ``Error`` event on the bus with the server's
@@ -555,7 +542,6 @@ async def test_openai_realtime_emits_error_event_on_server_error_message():
     assert any("code=buffer_too_small" in n for n in notes)
 
 
-@pytest.mark.asyncio
 async def test_openai_realtime_commit_segment_keeps_stream_open_for_later_audio():
     socket = _PersistentMockWSConnection()
     factory = _PersistentMockWSFactory([socket])
@@ -595,7 +581,6 @@ async def test_openai_realtime_commit_segment_keeps_stream_open_for_later_audio(
 # ── Transcription events ───────────────────────────────────────
 
 
-@pytest.mark.asyncio
 async def test_openai_realtime_emits_partial_then_final():
     factory = _MockWSFactory(
         [
@@ -628,7 +613,6 @@ def test_openai_realtime_config_rejects_invalid_final_timeout(timeout: object) -
         OpenAIRealtimeSTTConfig(api_key="sk-test", final_transcript_timeout_s=timeout)
 
 
-@pytest.mark.asyncio
 async def test_openai_realtime_reconnect_promotes_partial_and_releases_final_waiter() -> None:
     stt = OpenAIRealtimeSTT(OpenAIRealtimeSTTConfig(api_key="sk-test"))
     stt._ws = _RecordingWS()  # type: ignore[assignment]
@@ -655,7 +639,6 @@ async def test_openai_realtime_reconnect_promotes_partial_and_releases_final_wai
     assert not stt._commit_pending
 
 
-@pytest.mark.asyncio
 async def test_openai_realtime_promotes_partial_on_final_timeout() -> None:
     """If ``.completed`` stalls past the timeout, the accumulated
     partial is promoted to ``STTFinal`` so the session can drive the
@@ -684,7 +667,6 @@ async def test_openai_realtime_promotes_partial_on_final_timeout() -> None:
     assert stt._partial_text == ""
 
 
-@pytest.mark.asyncio
 async def test_openai_realtime_allows_late_completed_when_timeout_had_no_partial() -> None:
     """If no partial was available to promote on timeout, the delayed
     ``.completed`` transcript is still the only final and must be emitted."""
@@ -717,7 +699,6 @@ async def test_openai_realtime_allows_late_completed_when_timeout_had_no_partial
     assert [f.text for f in finals] == ["delayed only final transcript"]
 
 
-@pytest.mark.asyncio
 async def test_openai_realtime_drops_late_completed_after_timeout() -> None:
     """Once the timeout has promoted the partial to FINAL, a late
     ``.completed`` for the same commit is swallowed rather than
@@ -742,7 +723,6 @@ async def test_openai_realtime_drops_late_completed_after_timeout() -> None:
     assert stt._partial_text == "", "partial text should be cleared alongside the drop"
 
 
-@pytest.mark.asyncio
 async def test_openai_realtime_next_commit_reemits_after_drop() -> None:
     """After a drop, the following ``.completed`` for a new commit
     flows through normally.  Guards against the flag accidentally
@@ -777,7 +757,6 @@ async def test_openai_realtime_next_commit_reemits_after_drop() -> None:
     assert [f.text for f in finals] == ["fresh transcript"]
 
 
-@pytest.mark.asyncio
 async def test_openai_realtime_final_from_partials_when_no_transcript():
     """If completed has no transcript, fall back to accumulated partial text."""
     factory = _MockWSFactory(
@@ -805,7 +784,6 @@ async def test_openai_realtime_final_from_partials_when_no_transcript():
 # ── Shared WebSocket lifecycle (WebSocketSTTBase reuse) ──────────
 
 
-@pytest.mark.asyncio
 async def test_openai_realtime_close_drains_receive_loop_with_shared_timeout() -> None:
     """The realtime ``end`` path uses the shared base close semantics:
     close-before-drain wakes the receive loop, which drains within the
@@ -823,7 +801,6 @@ async def test_openai_realtime_close_drains_receive_loop_with_shared_timeout() -
     assert factory.connection.close_code == 1000
 
 
-@pytest.mark.asyncio
 async def test_openai_realtime_close_cancels_stuck_receive_loop() -> None:
     """If the receive loop will not exit, the shared close path cancels it
     after ``_close_timeout`` instead of hanging the end-of-turn forever."""
@@ -854,7 +831,6 @@ async def test_openai_realtime_close_cancels_stuck_receive_loop() -> None:
     assert stt._receive_task is None
 
 
-@pytest.mark.asyncio
 async def test_openai_realtime_receive_loop_end_fails_pending_handshake() -> None:
     """A socket that drops before ``session.updated`` fails the start at once."""
     stt = OpenAIRealtimeSTT(OpenAIRealtimeSTTConfig(api_key="sk-test"))
@@ -868,7 +844,6 @@ async def test_openai_realtime_receive_loop_end_fails_pending_handshake() -> Non
         stt._session_ready.result()
 
 
-@pytest.mark.asyncio
 async def test_openai_realtime_receive_loop_end_leaves_resolved_future() -> None:
     """The hook must not clobber an already-resolved handshake future."""
     stt = OpenAIRealtimeSTT(OpenAIRealtimeSTTConfig(api_key="sk-test"))
@@ -885,7 +860,6 @@ async def test_openai_realtime_receive_loop_end_leaves_resolved_future() -> None
 # ── Warmup ──────────────────────────────────────────────────────
 
 
-@pytest.mark.asyncio
 async def test_a_refused_key_is_the_error_even_when_the_socket_closes_first() -> None:
     stt = OpenAIRealtimeSTT(
         OpenAIRealtimeSTTConfig(api_key="sk-test", ws_connect=_MockWSFactory([]))
@@ -902,7 +876,6 @@ async def test_a_refused_key_is_the_error_even_when_the_socket_closes_first() ->
     await stt.aclose()
 
 
-@pytest.mark.asyncio
 async def test_warmup_drains_failed_handshake_close_before_attach() -> None:
     factory = _MockWSFactory([])
     stt = OpenAIRealtimeSTT(
@@ -963,7 +936,6 @@ async def _run_persistent_turn(
     return collected
 
 
-@pytest.mark.asyncio
 async def test_openai_realtime_serializes_overlapping_commits():
     socket = _PersistentMockWSConnection(respond_to_commit=False)
     factory = _PersistentMockWSFactory([socket])
@@ -1006,7 +978,6 @@ async def test_openai_realtime_serializes_overlapping_commits():
     await stt.aclose()
 
 
-@pytest.mark.asyncio
 async def test_openai_realtime_persistent_end_clears_short_tail():
     socket = _PersistentMockWSConnection()
     factory = _PersistentMockWSFactory([socket])
@@ -1026,7 +997,6 @@ async def test_openai_realtime_persistent_end_clears_short_tail():
     await stt.aclose()
 
 
-@pytest.mark.asyncio
 async def test_openai_realtime_final_timeout_discards_socket_before_next_turn():
     first_socket = _PersistentMockWSConnection(respond_to_commit=False)
     second_socket = _PersistentMockWSConnection()
@@ -1073,7 +1043,6 @@ async def _collect_events(stt: OpenAIRealtimeSTT) -> list[STTEvent]:
 # ── No events on empty audio ───────────────────────────────────
 
 
-@pytest.mark.asyncio
 async def test_openai_realtime_no_events_on_empty_audio():
     factory = _MockWSFactory([])
     config = OpenAIRealtimeSTTConfig(api_key="sk-test", ws_connect=factory)
@@ -1081,9 +1050,6 @@ async def test_openai_realtime_no_events_on_empty_audio():
 
     events = await collect_stt_events(stt, [])
     assert len(events) == 0
-
-
-# ── Factory integration ─────────────────────────────────────────
 
 
 # ── Live integration ─────────────────────────────────────────────

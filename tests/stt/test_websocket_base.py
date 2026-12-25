@@ -94,7 +94,6 @@ class _CleanConnection:
         return None
 
 
-@pytest.mark.asyncio
 async def test_failed_partial_connect_closes_published_socket_before_retry(monkeypatch):
     class _FakeWrapper:
         died_abnormally = False
@@ -153,7 +152,6 @@ async def test_failed_partial_connect_closes_published_socket_before_retry(monke
     assert second.close_calls >= 1
 
 
-@pytest.mark.asyncio
 async def test_failed_start_retains_socket_when_close_fails_then_retries(monkeypatch):
     class _FakeWrapper:
         died_abnormally = False
@@ -219,7 +217,6 @@ async def test_failed_start_retains_socket_when_close_fails_then_retries(monkeyp
     await probe.end_stream()
 
 
-@pytest.mark.asyncio
 async def test_failed_end_retains_exact_socket_and_retries_without_refinalizing(
     monkeypatch,
 ):
@@ -288,7 +285,6 @@ async def test_failed_end_retains_exact_socket_and_retries_without_refinalizing(
     await probe.end_stream()
 
 
-@pytest.mark.asyncio
 async def test_failed_start_error_observer_can_close_after_resource_cleanup() -> None:
     startup_error = RuntimeError("provider startup failed")
     observer_completed = asyncio.Event()
@@ -334,7 +330,6 @@ async def test_failed_start_error_observer_can_close_after_resource_cleanup() ->
     assert probe._lifecycle_lock.locked() is False
 
 
-@pytest.mark.asyncio
 async def test_failed_end_error_observer_can_close_and_retry_exact_cleanup() -> None:
     end_error = RuntimeError("socket close failed")
     observer_completed = asyncio.Event()
@@ -387,7 +382,6 @@ async def test_failed_end_error_observer_can_close_and_retry_exact_cleanup() -> 
     assert probe._lifecycle_lock.locked() is False
 
 
-@pytest.mark.asyncio
 async def test_streaming_audio_downmixes_stereo_pcm16_once() -> None:
     class _AudioProbe(_Probe):
         def __init__(self) -> None:
@@ -415,7 +409,6 @@ async def test_streaming_audio_downmixes_stereo_pcm16_once() -> None:
     await probe.end_stream()
 
 
-@pytest.mark.asyncio
 async def test_streaming_audio_carries_split_multichannel_frames_before_downmix() -> None:
     class _AudioProbe(_Probe):
         def __init__(self) -> None:
@@ -450,7 +443,6 @@ async def test_streaming_audio_carries_split_multichannel_frames_before_downmix(
     await probe.end_stream()
 
 
-@pytest.mark.asyncio
 async def test_streaming_audio_discards_frame_carry_at_stream_boundary() -> None:
     class _AudioProbe(_Probe):
         def __init__(self) -> None:
@@ -474,7 +466,6 @@ async def test_streaming_audio_discards_frame_carry_at_stream_boundary() -> None
     await probe.end_stream()
 
 
-@pytest.mark.asyncio
 async def test_streaming_audio_rejects_non_pcm16_sample_width() -> None:
     probe = _Probe()
     await probe.start_stream()
@@ -489,7 +480,6 @@ async def test_streaming_audio_rejects_non_pcm16_sample_width() -> None:
     await probe.end_stream()
 
 
-@pytest.mark.asyncio
 async def test_receive_loop_emits_error_on_abnormal_death():
     """A terminal WS death surfaces an Error before the sentinel, not silence."""
     from easycat.events import Error, ErrorStage
@@ -511,7 +501,6 @@ async def test_receive_loop_emits_error_on_abnormal_death():
     assert probe._event_queue.get_nowait() is None
 
 
-@pytest.mark.asyncio
 async def test_connect_websocket_emits_e304_when_real_drop_reconnects():
     """The production wrapper boundary reports a transient drop before recovery."""
     from easycat.events import Error, ErrorStage, ReconnectAttempt, ReconnectSuccess
@@ -565,7 +554,6 @@ async def test_connect_websocket_emits_e304_when_real_drop_reconnects():
     await root.close()
 
 
-@pytest.mark.asyncio
 async def test_connect_websocket_emits_e304_then_e305_when_retries_exhausted(monkeypatch):
     """A real drop is recoverable E304 until reconnect attempts are exhausted."""
     from easycat.events import Error
@@ -609,7 +597,6 @@ async def test_connect_websocket_emits_e304_then_e305_when_retries_exhausted(mon
     await ws.close()
 
 
-@pytest.mark.asyncio
 async def test_receive_loop_no_error_on_clean_end():
     """A graceful end-of-stream must not emit a spurious Error."""
     probe = _Probe()
@@ -624,7 +611,6 @@ async def test_receive_loop_no_error_on_clean_end():
     assert probe._event_queue.get_nowait() is None
 
 
-@pytest.mark.asyncio
 async def test_receive_loop_reports_bad_frame_and_continues_to_later_messages():
     """A provider schema error is visible without truncating the stream."""
 
@@ -667,7 +653,6 @@ async def test_receive_loop_reports_bad_frame_and_continues_to_later_messages():
     assert probe._event_queue.get_nowait() is None
 
 
-@pytest.mark.asyncio
 async def test_emit_provider_error_tracks_task_until_complete():
     """The fire-and-forget emit task is strongly referenced until it finishes."""
     probe = _Probe()
@@ -685,14 +670,12 @@ async def test_emit_provider_error_tracks_task_until_complete():
     assert not probe._event_tasks.tasks()
 
 
-@pytest.mark.asyncio
 async def test_emit_provider_error_noop_without_bus():
     probe = _Probe()
     probe._emit_provider_error(RuntimeError("boom"))
     assert not probe._event_tasks.tasks()
 
 
-@pytest.mark.asyncio
 async def test_close_drains_pending_emit_tasks_after_websocket_cleanup():
     """Public teardown awaits in-flight emits after releasing lifecycle ownership."""
 

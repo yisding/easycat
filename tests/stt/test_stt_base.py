@@ -92,7 +92,6 @@ class JsonWebSocketSTT(WebSocketSTTBase):
             self._emit_event(STTEvent(type=STTEventType.FINAL, text=text))
 
 
-@pytest.mark.asyncio
 async def test_base_start_stop_lifecycle():
     stt = EchoSTT()
     await stt.start_stream()
@@ -101,7 +100,6 @@ async def test_base_start_stop_lifecycle():
     assert stt._running is False
 
 
-@pytest.mark.asyncio
 async def test_cancelled_start_rolls_back_running_state_and_allows_retry() -> None:
     class BlockingStartupSTT(STTBase):
         def __init__(self) -> None:
@@ -130,7 +128,6 @@ async def test_cancelled_start_rolls_back_running_state_and_allows_retry() -> No
     await stt.end_stream()
 
 
-@pytest.mark.asyncio
 async def test_cancelled_partial_start_closes_resources_before_retry() -> None:
     class ResourceStartupSTT(STTBase):
         def __init__(self) -> None:
@@ -163,7 +160,6 @@ async def test_cancelled_partial_start_closes_resources_before_retry() -> None:
     assert stt.resources == [{"closed": True}, {"closed": True}]
 
 
-@pytest.mark.asyncio
 async def test_failed_start_cleanup_preserves_caller_cancellation_after_cleanup() -> None:
     primary = RuntimeError("startup failed")
 
@@ -198,7 +194,6 @@ async def test_failed_start_cleanup_preserves_caller_cancellation_after_cleanup(
     assert stt._running is False
 
 
-@pytest.mark.asyncio
 async def test_failed_start_cleanup_is_retained_and_retried_before_reuse() -> None:
     startup_error = RuntimeError("startup failed")
     cleanup_errors = [RuntimeError("cleanup one"), RuntimeError("cleanup two")]
@@ -243,7 +238,6 @@ async def test_failed_start_cleanup_is_retained_and_retried_before_reuse() -> No
     await stt.end_stream()
 
 
-@pytest.mark.asyncio
 async def test_failed_end_cleanup_finishes_under_repeated_cancellation() -> None:
     class SlowEndCleanupSTT(STTBase):
         def __init__(self) -> None:
@@ -279,7 +273,6 @@ async def test_failed_end_cleanup_finishes_under_repeated_cancellation() -> None
     assert stt._end_cleanup.pending is False
 
 
-@pytest.mark.asyncio
 async def test_end_stream_ignores_preexisting_cancel_count_for_owned_send_cancel() -> None:
     class BlockingSendSTT(STTBase):
         def __init__(self) -> None:
@@ -321,7 +314,6 @@ async def test_end_stream_ignores_preexisting_cancel_count_for_owned_send_cancel
     assert stt._end_cleanup.pending is False
 
 
-@pytest.mark.asyncio
 async def test_failed_end_close_waits_for_retained_cancellation_resistant_send() -> None:
     class RetainedSendSTT(STTBase):
         def __init__(self) -> None:
@@ -390,7 +382,6 @@ async def test_failed_end_close_waits_for_retained_cancellation_resistant_send()
     assert stt._end_cleanup.pending is False
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize("new_caller_cancellation", [False, True])
 async def test_reap_retained_send_distinguishes_new_cancel_from_preexisting_count(
     new_caller_cancellation: bool,
@@ -444,7 +435,6 @@ async def test_reap_retained_send_distinguishes_new_cancel_from_preexisting_coun
     assert stt._active_audio_send_task is None
 
 
-@pytest.mark.asyncio
 async def test_base_send_audio_before_start_raises():
     stt = EchoSTT()
     chunk = AudioChunk(data=b"\x00\x00", format=PCM16_MONO_16K)
@@ -452,7 +442,6 @@ async def test_base_send_audio_before_start_raises():
         await stt.send_audio(chunk)
 
 
-@pytest.mark.asyncio
 async def test_base_validates_pcm_encoding():
     stt = EchoSTT()
     await stt.start_stream()
@@ -465,7 +454,6 @@ async def test_base_validates_pcm_encoding():
     await stt.end_stream()
 
 
-@pytest.mark.asyncio
 async def test_base_end_stream_idempotent():
     stt = EchoSTT()
     await stt.start_stream()
@@ -474,7 +462,6 @@ async def test_base_end_stream_idempotent():
     await stt.end_stream()
 
 
-@pytest.mark.asyncio
 async def test_base_close_ends_an_active_stream():
     stt = EchoSTT()
     await stt.start_stream()
@@ -486,7 +473,6 @@ async def test_base_close_ends_an_active_stream():
     assert [event.text async for event in stt.events()] == ["test transcript"]
 
 
-@pytest.mark.asyncio
 async def test_send_audio_accepts_lifecycle_cutoff_with_preexisting_cancel_count() -> None:
     class BlockingSendSTT(STTBase):
         def __init__(self) -> None:
@@ -525,7 +511,6 @@ async def test_send_audio_accepts_lifecycle_cutoff_with_preexisting_cancel_count
     assert stt._active_audio_send_task is None
 
 
-@pytest.mark.asyncio
 async def test_send_audio_propagates_new_caller_cancel_and_reaps_owned_send() -> None:
     class BlockingSendSTT(STTBase):
         def __init__(self) -> None:
@@ -568,7 +553,6 @@ async def test_send_audio_propagates_new_caller_cancel_and_reaps_owned_send() ->
     await stt.end_stream()
 
 
-@pytest.mark.asyncio
 async def test_interruptible_audio_send_attaches_to_the_session_runtime_tree() -> None:
     class BlockingSendSTT(STTBase):
         def __init__(self) -> None:
@@ -604,7 +588,6 @@ async def test_interruptible_audio_send_attaches_to_the_session_runtime_tree() -
     await root.close()
 
 
-@pytest.mark.asyncio
 async def test_standalone_close_releases_an_idle_stt_runtime_scope() -> None:
     stt = STTBase(allow_end_during_audio_send=True)
     await stt.start_stream()
@@ -618,7 +601,6 @@ async def test_standalone_close_releases_an_idle_stt_runtime_scope() -> None:
     assert stt._runtime_scope is None
 
 
-@pytest.mark.asyncio
 async def test_websocket_end_stream_preempts_stalled_ordered_send() -> None:
     class PausingWebSocketSTT(WebSocketSTTBase):
         _provider_error_name = "test"
@@ -678,7 +660,6 @@ async def test_websocket_end_stream_preempts_stalled_ordered_send() -> None:
     await stt.end_stream()
 
 
-@pytest.mark.asyncio
 async def test_timed_out_end_does_not_finalize_or_restart_over_live_send() -> None:
     class CancellationResistantSTT(STTBase):
         def __init__(self) -> None:
@@ -720,7 +701,6 @@ async def test_timed_out_end_does_not_finalize_or_restart_over_live_send() -> No
     await stt.end_stream()
 
 
-@pytest.mark.asyncio
 async def test_segment_commit_waits_for_in_flight_ordered_send() -> None:
     class OrderedSTT(STTBase):
         def __init__(self) -> None:
@@ -755,7 +735,6 @@ async def test_segment_commit_waits_for_in_flight_ordered_send() -> None:
     await stt.end_stream()
 
 
-@pytest.mark.asyncio
 async def test_base_emits_events():
     stt = EchoSTT(transcript="hello world")
     pcm = generate_pcm_sine(duration_ms=200)
@@ -767,14 +746,12 @@ async def test_base_emits_events():
     assert events[0].text == "hello world"
 
 
-@pytest.mark.asyncio
 async def test_base_no_events_on_empty_audio():
     stt = EchoSTT()
     events = await collect_stt_events(stt, [])
     assert len(events) == 0
 
 
-@pytest.mark.asyncio
 async def test_base_receives_all_audio():
     stt = EchoSTT()
     pcm = generate_pcm_sine(duration_ms=500)
@@ -789,7 +766,6 @@ async def test_base_receives_all_audio():
     assert total == pcm
 
 
-@pytest.mark.asyncio
 async def test_base_fresh_queue_per_stream():
     stt = EchoSTT(transcript="first")
     pcm = generate_pcm_sine(duration_ms=100)
@@ -805,7 +781,6 @@ async def test_base_fresh_queue_per_stream():
     assert events2[0].text == "second"
 
 
-@pytest.mark.asyncio
 async def test_websocket_base_ignores_binary_and_invalid_json_messages():
     ws = MockWebSocket([b"\x00\x01", "{not json", "[]", '{"text": "hello"}'])
     stt = JsonWebSocketSTT(ws)
@@ -815,6 +790,3 @@ async def test_websocket_base_ignores_binary_and_invalid_json_messages():
     assert [event.text for event in events] == ["hello"]
     assert ws.closed is True
     assert ws.sent
-
-
-# ── STTProvider protocol conformance ─────────────────────────────

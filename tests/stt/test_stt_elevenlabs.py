@@ -80,7 +80,6 @@ def _make_el_stt_realtime(
     return ElevenLabsSTT(config), ws, connect_meta
 
 
-@pytest.mark.asyncio
 async def test_elevenlabs_realtime_partial_and_final():
     messages = [
         _el_transcript("hel", is_final=False),
@@ -97,7 +96,6 @@ async def test_elevenlabs_realtime_partial_and_final():
     assert (events[1].confidence, events[1].language) == (0.9, "deu")
 
 
-@pytest.mark.asyncio
 async def test_elevenlabs_realtime_connects_with_query_params():
     stt, _ws, connect_meta = _make_el_stt_realtime([])
 
@@ -114,7 +112,6 @@ async def test_elevenlabs_realtime_connects_with_query_params():
     assert "commit_strategy=vad" in url
 
 
-@pytest.mark.asyncio
 async def test_elevenlabs_realtime_vad_tuning_in_query_params():
     ws = MockWebSocket([])
     connect_meta: dict[str, str] = {}
@@ -144,7 +141,6 @@ async def test_elevenlabs_realtime_vad_tuning_in_query_params():
     assert "min_silence_duration_ms=80" in url
 
 
-@pytest.mark.asyncio
 async def test_elevenlabs_realtime_manual_strategy_omits_vad_params():
     ws = MockWebSocket([])
     connect_meta: dict[str, str] = {}
@@ -168,7 +164,6 @@ async def test_elevenlabs_realtime_manual_strategy_omits_vad_params():
     assert "vad_threshold" not in url
 
 
-@pytest.mark.asyncio
 async def test_elevenlabs_realtime_sends_audio_as_base64():
     stt, ws, _ = _make_el_stt_realtime([])
 
@@ -189,7 +184,6 @@ async def test_elevenlabs_realtime_sends_audio_as_base64():
     assert audio_msgs[0]["sample_rate"] == 16000
 
 
-@pytest.mark.asyncio
 async def test_elevenlabs_realtime_sends_stop():
     stt, ws, _ = _make_el_stt_realtime([])
 
@@ -207,7 +201,6 @@ async def test_elevenlabs_realtime_sends_stop():
     assert len(stop_msgs) == 1
 
 
-@pytest.mark.asyncio
 async def test_elevenlabs_realtime_close_failure_blocks_restart_until_cleanup_retry(
     monkeypatch,
 ):
@@ -242,7 +235,6 @@ async def test_elevenlabs_realtime_close_failure_blocks_restart_until_cleanup_re
     await stt.end_stream()
 
 
-@pytest.mark.asyncio
 async def test_elevenlabs_realtime_commit_segment_keeps_stream_open_for_later_audio():
     messages = [
         _el_transcript("hello", is_final=True),
@@ -355,7 +347,6 @@ def test_elevenlabs_config_rejects_invalid_final_timeout(timeout: object) -> Non
         ElevenLabsSTTConfig(api_key="k", final_transcript_timeout_s=timeout)
 
 
-@pytest.mark.asyncio
 async def test_elevenlabs_empty_committed_transcript_acknowledges_without_final():
     """A silence-only commit releases its waiter without emitting empty text."""
     stt = ElevenLabsSTT(ElevenLabsSTTConfig(api_key="k"))
@@ -381,12 +372,10 @@ async def test_elevenlabs_empty_committed_transcript_acknowledges_without_final(
     assert stt._event_queue.empty()
 
 
-@pytest.mark.asyncio
 async def test_elevenlabs_realtime_vad_commit_clears_pending_no_redundant_commit():
     # In VAD mode (the realtime default) the server emits committed_transcript
-    # on its own. Once it does, _audio_pending_commit must be cleared so a
-    # later end_stream does not issue a redundant manual commit and block for
-    # the full final-transcript timeout waiting on a final that already came.
+    # on its own. end_stream must then not commit once more and wait for a final
+    # that came already.
     ws = MockWebSocket([])
 
     async def mock_connect(url, **kwargs):
@@ -409,8 +398,7 @@ async def test_elevenlabs_realtime_vad_commit_clears_pending_no_redundant_commit
     stt._handle_json_message(json.loads(_el_transcript("hello world", is_final=True)))
     assert stt._audio_pending_commit is False
 
-    # Bounded so a regression (redundant commit waiting on a final) fails
-    # loudly instead of hanging the suite for the full timeout.
+    # A second commit would wait here for a final that never comes.
     await asyncio.wait_for(stt.end_stream(), timeout=1.0)
 
     commit_frames = [
@@ -421,7 +409,6 @@ async def test_elevenlabs_realtime_vad_commit_clears_pending_no_redundant_commit
     assert commit_frames == []
 
 
-@pytest.mark.asyncio
 async def test_elevenlabs_realtime_vad_commit_without_partial_clears_pending():
     # ElevenLabs can emit a server-driven final without first sending a
     # partial_transcript. The final itself must acknowledge the current audio
@@ -457,7 +444,6 @@ async def test_elevenlabs_realtime_vad_commit_without_partial_clears_pending():
     assert commit_frames == []
 
 
-@pytest.mark.asyncio
 async def test_elevenlabs_realtime_vad_commit_without_partial_keeps_newer_audio_pending():
     # If newer audio was streamed before an older no-partial VAD final is
     # processed, the final must not acknowledge that trailing audio.
@@ -571,7 +557,6 @@ async def test_an_older_final_does_not_end_the_wait_for_the_last_one():
         assert await stream.finals() == ["segment one", "segment two"]
 
 
-@pytest.mark.asyncio
 async def test_elevenlabs_realtime_vad_commit_keeps_pending_for_trailing_audio():
     # A VAD commit covers only what the server transcribed (up to the last
     # partial). Audio streamed after that must keep pending set so end_stream
@@ -593,7 +578,6 @@ async def test_elevenlabs_realtime_vad_commit_keeps_pending_for_trailing_audio()
     assert stt._audio_pending_commit is True
 
 
-@pytest.mark.asyncio
 async def test_elevenlabs_realtime_partial_after_vad_commit_rearms_pending():
     # VAD auto-commit clears pending; if speech resumes (a new partial) the
     # pending flag must re-arm so the resumed audio is committed at end-of-turn.
@@ -610,7 +594,6 @@ async def test_elevenlabs_realtime_partial_after_vad_commit_rearms_pending():
     assert stt._audio_pending_commit is True
 
 
-@pytest.mark.asyncio
 async def test_elevenlabs_realtime_with_confidence():
     messages = [_el_transcript("test", is_final=True, confidence=0.92)]
     stt, _, _ = _make_el_stt_realtime(messages)
@@ -621,7 +604,6 @@ async def test_elevenlabs_realtime_with_confidence():
     assert events[0].confidence == 0.92
 
 
-@pytest.mark.asyncio
 async def test_elevenlabs_realtime_with_word_timestamps():
     words = [
         {"text": "hello", "start": 0.0, "end": 0.3},
@@ -637,7 +619,6 @@ async def test_elevenlabs_realtime_with_word_timestamps():
     assert len(events[0].word_timestamps) == 2
 
 
-@pytest.mark.asyncio
 async def test_elevenlabs_realtime_ignores_non_transcript():
     messages = [
         json.dumps({"message_type": "session_started"}),

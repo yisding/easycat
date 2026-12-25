@@ -1,11 +1,4 @@
-"""Tests for the shared WebSocket TTS base (``_WSTTSBase``).
-
-Cartesia/Deepgram/ElevenLabs share their error-emission, fire-and-forget task
-tracking, and WebSocket teardown via this base. The per-provider tests already
-assert each provider's ``err.provider`` string end-to-end; these tests pin the
-shared mechanism directly so a regression in the base is caught even if a
-provider-level test drifts.
-"""
+"""What the text-to-speech providers with a WebSocket share: errors, tasks and closing."""
 
 from __future__ import annotations
 
@@ -42,7 +35,6 @@ class _RecordingBus:
         self.events.append(event)
 
 
-@pytest.mark.asyncio
 async def test_emit_provider_error_tracks_task_until_complete():
     """The fire-and-forget emit task is strongly referenced until it finishes."""
     bus = _RecordingBus()
@@ -66,14 +58,12 @@ async def test_emit_provider_error_tracks_task_until_complete():
     assert not probe._event_tasks.tasks()
 
 
-@pytest.mark.asyncio
 async def test_emit_provider_error_noop_without_bus():
     probe = _Probe(WebSocketTTSConfig(event_bus=None))
     probe._emit_provider_error(RuntimeError("boom"))
     assert not probe._event_tasks.tasks()
 
 
-@pytest.mark.asyncio
 async def test_emit_provider_error_skips_none_context():
     """``None`` context values are dropped instead of attached as notes."""
     bus = _RecordingBus()
@@ -87,7 +77,6 @@ async def test_emit_provider_error_skips_none_context():
     assert not any("code=" in n and "status_code" not in n for n in notes)
 
 
-@pytest.mark.asyncio
 async def test_close_ws_retains_failed_socket_for_idempotent_retry():
     """``_close_ws`` forgets the exact socket only after close succeeds."""
 
@@ -117,7 +106,6 @@ async def test_close_ws_retains_failed_socket_for_idempotent_retry():
     assert fake.closed == 2
 
 
-@pytest.mark.asyncio
 async def test_close_drains_emit_tasks_even_when_socket_close_fails():
     bus = _RecordingBus()
     probe = _Probe(WebSocketTTSConfig(event_bus=bus))
@@ -133,7 +121,6 @@ async def test_close_drains_emit_tasks_even_when_socket_close_fails():
     assert len(bus.events) == 1
 
 
-@pytest.mark.asyncio
 async def test_drain_emit_tasks_awaits_pending():
     """Teardown awaits in-flight emit tasks so none dangle past close."""
     bus = _RecordingBus()

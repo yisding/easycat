@@ -1,11 +1,4 @@
-"""Tests for the shared :class:`ProviderErrorEmitter` mixin.
-
-The STT WebSocket base, the TTS WebSocket base, and the OpenAI HTTP TTS
-provider all delegate their fire-and-forget ``Error``-emit path to this one
-mixin. The per-base/per-provider tests assert each end-to-end; these tests pin
-the shared mechanism directly so a regression in the single copy is caught even
-if a downstream test drifts.
-"""
+"""How every provider puts its errors on the event bus."""
 
 from __future__ import annotations
 
@@ -51,7 +44,6 @@ class _ConfigProbe(ProviderErrorEmitter):
         self._init_emit_tasks()
 
 
-@pytest.mark.asyncio
 async def test_emit_uses_config_bus_and_tts_stage():
     bus = _RecordingBus()
     probe = _ConfigProbe(_Config(event_bus=bus))
@@ -71,7 +63,6 @@ async def test_emit_uses_config_bus_and_tts_stage():
     assert not probe._event_tasks.tasks()  # done-callback discards the task
 
 
-@pytest.mark.asyncio
 async def test_the_bus_of_the_session_counts_when_the_config_names_none():
     bus = _RecordingBus()
     config = _Config()
@@ -85,7 +76,6 @@ async def test_the_bus_of_the_session_counts_when_the_config_names_none():
     assert config.event_bus is None  # Another session can use the same config.
 
 
-@pytest.mark.asyncio
 async def test_the_bus_of_the_config_wins():
     own, sessions = _RecordingBus(), _RecordingBus()
     probe = _ConfigProbe(_Config(event_bus=own))
@@ -98,7 +88,6 @@ async def test_the_bus_of_the_config_wins():
     assert sessions.events == []
 
 
-@pytest.mark.asyncio
 async def test_emit_is_noop_without_bus():
     probe = _ConfigProbe(_Config(event_bus=None))
     probe._emit_provider_error(RuntimeError("boom"))
@@ -118,7 +107,6 @@ def test_emit_with_bus_outside_running_loop_does_not_leak_a_coroutine(
     assert not [warning for warning in recwarn if issubclass(warning.category, RuntimeWarning)]
 
 
-@pytest.mark.asyncio
 async def test_none_context_values_are_skipped():
     bus = _RecordingBus()
     probe = _ConfigProbe(_Config(event_bus=bus))
@@ -131,7 +119,6 @@ async def test_none_context_values_are_skipped():
     assert not any(n.startswith("code=") for n in notes)
 
 
-@pytest.mark.asyncio
 async def test_drain_awaits_pending_tasks():
     bus = _RecordingBus()
     probe = _ConfigProbe(_Config(event_bus=bus))
@@ -145,7 +132,6 @@ async def test_drain_awaits_pending_tasks():
     assert len(bus.events) == 1
 
 
-@pytest.mark.asyncio
 async def test_standalone_drain_closes_and_releases_the_emitter_root():
     bus = _RecordingBus()
     probe = _ConfigProbe(_Config(event_bus=bus))
@@ -160,7 +146,6 @@ async def test_standalone_drain_closes_and_releases_the_emitter_root():
     assert probe._event_tasks.scope is None
 
 
-@pytest.mark.asyncio
 async def test_attached_emitter_uses_parent_tree_and_stays_reusable_after_drain():
     root = RuntimeScope.create_root(
         name="session",
@@ -187,7 +172,6 @@ async def test_attached_emitter_uses_parent_tree_and_stays_reusable_after_drain(
     await root.close()
 
 
-@pytest.mark.asyncio
 async def test_emit_is_a_quiet_noop_after_attached_scope_closes(
     recwarn: pytest.WarningsRecorder,
 ) -> None:
@@ -210,7 +194,6 @@ async def test_emit_is_a_quiet_noop_after_attached_scope_closes(
     assert not [warning for warning in recwarn if issubclass(warning.category, RuntimeWarning)]
 
 
-@pytest.mark.asyncio
 async def test_drain_preserves_log_and_drop_policy_for_emitter_failure():
     class _FailingBus:
         async def emit(self, _event: Any) -> None:
@@ -224,7 +207,6 @@ async def test_drain_preserves_log_and_drop_policy_for_emitter_failure():
     assert not probe._event_tasks.tasks()
 
 
-@pytest.mark.asyncio
 async def test_drain_does_not_await_the_current_error_handler_task():
     probe = _ConfigProbe(_Config())
     current = asyncio.current_task()

@@ -84,7 +84,6 @@ def _make_mock_client(
 # ── Basic transcription ──────────────────────────────────────────
 
 
-@pytest.mark.asyncio
 async def test_openai_stt_transcribes_audio():
     mock_client = _make_mock_client()
     config = OpenAISTTConfig(api_key="test-key", http_client=mock_client)
@@ -105,7 +104,6 @@ async def test_openai_stt_transcribes_audio():
     assert "audio/transcriptions" in call_kwargs.args[1]
 
 
-@pytest.mark.asyncio
 async def test_openai_stt_rejects_oversized_audio_chunk_before_buffering():
     config = OpenAISTTConfig(
         api_key="test-key",
@@ -122,7 +120,6 @@ async def test_openai_stt_rejects_oversized_audio_chunk_before_buffering():
     assert len(stt._buffer) == 0
 
 
-@pytest.mark.asyncio
 async def test_openai_stt_finalizes_utterance_when_buffer_cap_hit():
     """Who talks longer than the buffer allows gets a transcript of it, and is heard further."""
     mock_client = _make_mock_client()
@@ -146,7 +143,6 @@ async def test_openai_stt_finalizes_utterance_when_buffer_cap_hit():
     assert len(stt._buffer) == 6
 
 
-@pytest.mark.asyncio
 async def test_openai_stt_end_stream_waits_for_cap_flush_before_closing_queue():
     """Otherwise the transcript of a full buffer would arrive in the next turn."""
 
@@ -213,7 +209,6 @@ async def test_openai_stt_end_stream_waits_for_cap_flush_before_closing_queue():
     assert stt._event_queue is not first_queue
 
 
-@pytest.mark.asyncio
 async def test_openai_stt_start_stream_preserves_queue_while_already_running():
     config = OpenAISTTConfig(api_key="test-key", http_client=_make_mock_client())
     stt = OpenAISTT(config)
@@ -230,7 +225,6 @@ async def test_openai_stt_start_stream_preserves_queue_while_already_running():
     await stt.end_stream()
 
 
-@pytest.mark.asyncio
 async def test_openai_stt_finalizes_utterance_when_duration_cap_hit():
     mock_client = _make_mock_client()
     config = OpenAISTTConfig(
@@ -252,7 +246,6 @@ async def test_openai_stt_finalizes_utterance_when_duration_cap_hit():
     assert len(stt._buffer) == 320
 
 
-@pytest.mark.asyncio
 async def test_openai_stt_no_event_on_empty_audio():
     mock_client = _make_mock_client()
     config = OpenAISTTConfig(api_key="test-key", http_client=mock_client)
@@ -263,7 +256,6 @@ async def test_openai_stt_no_event_on_empty_audio():
     mock_client.stream.assert_not_called()
 
 
-@pytest.mark.asyncio
 async def test_openai_stt_sends_wav_file():
     mock_client = _make_mock_client(
         [
@@ -291,7 +283,6 @@ async def test_openai_stt_sends_wav_file():
 # ── Configuration ────────────────────────────────────────────────
 
 
-@pytest.mark.asyncio
 async def test_openai_stt_sends_model_in_request():
     mock_client = _make_mock_client(
         [
@@ -310,7 +301,6 @@ async def test_openai_stt_sends_model_in_request():
     assert data["model"] == "whisper-1"
 
 
-@pytest.mark.asyncio
 async def test_openai_stt_sends_optional_params():
     mock_client = _make_mock_client(
         [
@@ -335,7 +325,6 @@ async def test_openai_stt_sends_optional_params():
     assert data["prompt"] == "This is a meeting transcript"
 
 
-@pytest.mark.asyncio
 async def test_openai_stt_custom_base_url():
     mock_client = _make_mock_client(
         [
@@ -360,7 +349,6 @@ async def test_openai_stt_custom_base_url():
 # ── Authorization ────────────────────────────────────────────────
 
 
-@pytest.mark.asyncio
 async def test_openai_stt_sends_auth_header():
     mock_client = _make_mock_client(
         [
@@ -381,7 +369,6 @@ async def test_openai_stt_sends_auth_header():
 # ── Error handling ───────────────────────────────────────────────
 
 
-@pytest.mark.asyncio
 async def test_openai_stt_raises_on_api_error():
     from easycat.events import Error, ErrorStage, EventBus
 
@@ -427,7 +414,6 @@ async def test_openai_stt_raises_on_api_error():
     assert "http_status=500" in getattr(errors[0].exception, "__notes__", ())
 
 
-@pytest.mark.asyncio
 async def test_openai_stt_reuses_one_client_across_retries(monkeypatch):
     """A new client would connect again just when the provider is slow already."""
     constructed: list[AsyncMock] = []
@@ -465,7 +451,6 @@ async def test_openai_stt_reuses_one_client_across_retries(monkeypatch):
     assert client.aclose.await_count == 1, "the owned client is closed exactly once"
 
 
-@pytest.mark.asyncio
 async def test_openai_stt_reports_client_construction_failure(monkeypatch):
     from easycat.events import Error, ErrorStage, EventBus
 
@@ -494,7 +479,6 @@ async def test_openai_stt_reports_client_construction_failure(monkeypatch):
     assert errors[0].stage is ErrorStage.STT
 
 
-@pytest.mark.asyncio
 async def test_openai_stt_never_closes_an_injected_client(monkeypatch):
     """A caller-supplied client outlives the transcription call."""
     mock_client = _make_mock_client()
@@ -506,7 +490,6 @@ async def test_openai_stt_never_closes_an_injected_client(monkeypatch):
     mock_client.aclose.assert_not_awaited()
 
 
-@pytest.mark.asyncio
 async def test_openai_stt_max_retries_zero_still_sends_one_request():
     """max_retries=0 means a single attempt, not zero requests."""
     mock_client = _make_mock_client(
@@ -526,7 +509,6 @@ async def test_openai_stt_max_retries_zero_still_sends_one_request():
     mock_client.stream.assert_called_once()
 
 
-@pytest.mark.asyncio
 async def test_openai_stt_max_retries_zero_raises_underlying_error():
     """A failing single attempt raises the real HTTP error, not a causeless one."""
     error_response = _MockStreamingResponse(lines=["data: error"], status_code=500)
@@ -585,7 +567,6 @@ def test_openai_stt_config_accepts_arbitrarily_large_integer_audio_limit() -> No
     assert config.max_audio_chunk_bytes == 10**309
 
 
-@pytest.mark.asyncio
 async def test_openai_stt_stream_event_limit_aborts_without_emitting_buffered_partials():
     mock_client = _make_mock_client(
         [
@@ -619,7 +600,6 @@ async def test_openai_stt_stream_event_limit_aborts_without_emitting_buffered_pa
     assert events == [None]
 
 
-@pytest.mark.asyncio
 async def test_openai_stt_transcript_limit_aborts_oversized_delta():
     mock_client = _make_mock_client(
         [
@@ -644,7 +624,6 @@ async def test_openai_stt_transcript_limit_aborts_oversized_delta():
         await stt.end_stream()
 
 
-@pytest.mark.asyncio
 async def test_openai_stt_line_byte_limit_aborts_unbounded_no_newline_body():
     """The limit counts what has arrived of a line, and does not wait for its end."""
     chunk = b"x" * 1024
@@ -687,7 +666,6 @@ async def test_openai_stt_line_byte_limit_aborts_unbounded_no_newline_body():
     assert consumed <= 4096 + len(chunk)
 
 
-@pytest.mark.asyncio
 async def test_openai_stt_total_byte_limit_aborts_oversized_stream():
     """A stream of many small newline-terminated lines trips the total-bytes cap."""
     # Each line is small (well under the per-line cap) but together they
@@ -756,7 +734,6 @@ def test_openai_stt_config_rejects_nonfinite_stream_response_caps(
         OpenAISTTConfig(api_key="test-key", **{limit_name: value})
 
 
-@pytest.mark.asyncio
 async def test_openai_stt_nan_stream_event_cap_does_not_disable_limit():
     # More events than the default cap (1_000), so any finite bound would fire.
     mock_client = _make_mock_client(
@@ -783,7 +760,6 @@ async def test_openai_stt_nan_stream_event_cap_does_not_disable_limit():
 # ── Mid-stream format change ─────────────────────────────────────
 
 
-@pytest.mark.asyncio
 async def test_openai_stt_rejects_mid_stream_format_change():
     mock_client = _make_mock_client()
     config = OpenAISTTConfig(api_key="test-key", http_client=mock_client)
@@ -801,7 +777,6 @@ async def test_openai_stt_rejects_mid_stream_format_change():
 # ── Multiple streams ─────────────────────────────────────────────
 
 
-@pytest.mark.asyncio
 async def test_openai_stt_reusable_across_streams():
     mock_client = _make_mock_client(
         [

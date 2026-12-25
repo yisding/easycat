@@ -1157,7 +1157,6 @@ class TestMultiContextWSManager:
         assert ctx.error is None
 
 
-@pytest.mark.asyncio
 async def test_open_context_after_aclose_raises():
     ws = FakeMultiContextWS()
     mgr = MultiContextWSManager(_make_adapter(ws))
