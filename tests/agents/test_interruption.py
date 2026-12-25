@@ -32,10 +32,6 @@ def _openai_bridge():
     return bridge
 
 
-def _pydantic_ai_history(bridge):
-    return bridge._history_for_key(bridge._last_history_key)
-
-
 def _pydantic_ai_agent_bridge():
     pydantic_ai = pytest.importorskip("pydantic_ai")
     agent = MagicMock(spec=pydantic_ai.Agent)
