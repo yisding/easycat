@@ -35,7 +35,9 @@ except ImportError as exc:
         "uv sync --extra quickstart --extra langchain-v0 --group dev"
     ) from exc
 
-from easycat import EasyConfig, SessionActions, run
+from easycat import SessionActions
+from easycat.config import EasyConfig
+from easycat.helpers import run
 
 actions = SessionActions()
 

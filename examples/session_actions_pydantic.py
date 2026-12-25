@@ -23,8 +23,10 @@ except ImportError as exc:
         "uv sync --extra quickstart --extra pydantic-ai --group dev"
     ) from exc
 
-from easycat import EasyConfig, SessionActions, run
+from easycat import SessionActions
 from easycat.agents.pydantic_ai import PydanticAIBridge
+from easycat.config import EasyConfig
+from easycat.helpers import run
 
 
 @dataclass

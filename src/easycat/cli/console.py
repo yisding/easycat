@@ -156,7 +156,7 @@ async def _chat_loop(session: Session, *, prompt: str = "you: ") -> int:
 
 async def _run_text_mode(mode: ConsoleMode, record_dir: Path) -> None:
     """Keyless echo loop or live text loop, journaled either way."""
-    from easycat import create_text_session
+    from easycat.config import create_text_session
 
     if mode == "keyless-text":
         from easycat.session._silent import NoopAgent
@@ -180,7 +180,7 @@ async def _run_text_mode(mode: ConsoleMode, record_dir: Path) -> None:
 
 async def _run_voice_demo(record_dir: Path) -> None:
     """One scripted no-key turn through the full audio pipeline."""
-    from easycat import create_session
+    from easycat.config import create_session
     from easycat.events import AgentFinal, STTFinal
     from easycat.testing.scripted import scripted_turn_config
 
@@ -213,9 +213,9 @@ async def _run_voice_demo(record_dir: Path) -> None:
 
 async def _run_live_voice(record_dir: Path) -> None:
     """Live OpenAI voice session over the local microphone, until Ctrl-C."""
-    from easycat import EasyConfig, create_session
     from easycat._internal.signals import install_shutdown_signal_handlers
     from easycat.agents import RemoteResponsesAPIBridge
+    from easycat.config import EasyConfig, create_session
     from easycat.helpers import attach_runtime_feedback
 
     agent = RemoteResponsesAPIBridge(

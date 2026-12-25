@@ -79,7 +79,7 @@ A "speaking" light that you switch on at `BotStartedSpeaking` therefore has to g
 its values, a turn id and a timestamp:
 
 ```python
-from easycat import AgentFinal, Error, Interruption, STTFinal
+from easycat.events import AgentFinal, Error, Interruption, STTFinal
 
 session.on(STTFinal, lambda event: show("you", event.text))
 session.on(AgentFinal, lambda event: show("bot", event.text))

@@ -11,7 +11,8 @@ from pathlib import Path
 
 import pytest
 
-from easycat import EasyConfig, RunBundle
+from easycat import RunBundle
+from easycat.config import EasyConfig
 from tests.teaching import _script_runner as script_runner
 
 REPO_ROOT = Path(__file__).resolve().parents[2]

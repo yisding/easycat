@@ -29,7 +29,7 @@ pytestmark = [pytest.mark.asyncio, pytest.mark.integration_socket]
 
 
 async def _make_scripted_server(monkeypatch, ws_server_factory, *, transcripts):
-    from easycat import create_session
+    from easycat.config import create_session
     from easycat.transports.websocket import WebSocketConnectionTransport
     from tests.integration.harness import (
         RecordingTTS,
@@ -246,7 +246,7 @@ async def test_twilio_outbound_track_and_wrong_stream_sid_are_ignored(
 ) -> None:
     """TwilioConnectionTransport must drop outbound_track frames and
     mismatched streamSids without affecting STT input."""
-    from easycat import create_session
+    from easycat.config import create_session
     from easycat.transports.twilio import TwilioConnectionTransport
     from tests.e2e._clients import TwilioVoiceClient
     from tests.integration.harness import (
@@ -331,7 +331,7 @@ async def test_stt_provider_failure_is_structured_in_journal(
 ) -> None:
     """When STT raises, the error is recorded with ErrorInfo, session
     doesn't wedge, and subsequent turns work."""
-    from easycat import create_session
+    from easycat.config import create_session
     from easycat.transports.websocket import WebSocketConnectionTransport
     from tests.e2e._clients import WSVoiceClient
     from tests.integration.harness import (

@@ -9,11 +9,11 @@ from typing import Any
 
 import pytest
 
-from easycat import AgentFinal, EasyConfig, Error, create_session, create_text_session
 from easycat.agents import AgentRunner, AgentRunnerConfig
 from easycat.agents.runner import _DefaultTimeout
-from easycat.config import TextSessionConfig
+from easycat.config import EasyConfig, TextSessionConfig, create_session, create_text_session
 from easycat.errors import EasyConfigError
+from easycat.events import AgentFinal, Error
 from easycat.session import Session
 from easycat.session._types import SessionParts
 from easycat.testing.scripted import scripted_turn_config

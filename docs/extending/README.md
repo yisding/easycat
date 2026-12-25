@@ -21,7 +21,8 @@ yourself and pass it to `EasyConfig` (or `Session.from_providers`) — this
 works today for every stage:
 
 ```python
-from easycat import EasyConfig, run
+from easycat.config import EasyConfig
+from easycat.helpers import run
 
 from my_provider_pkg import MySTT, MyTTS, MyVAD
 

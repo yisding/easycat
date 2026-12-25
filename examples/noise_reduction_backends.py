@@ -22,12 +22,13 @@ except ImportError as exc:
         "uv sync --extra quickstart --extra rnnoise --group dev"
     ) from exc
 
-from easycat import EasyConfig, run
 from easycat.audio.noise_reduction import (
     NoiseReducerBackend,
     NoiseReducerConfig,
     create_noise_reducer,
 )
+from easycat.config import EasyConfig
+from easycat.helpers import run
 
 
 def main(backend: NoiseReducerBackend) -> None:

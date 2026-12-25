@@ -128,7 +128,7 @@ def test_observable_gauge_uses_callback_contract(monkeypatch: pytest.MonkeyPatch
 
 @pytest.mark.asyncio
 async def test_text_turn_emits_session_and_agent_spans(monkeypatch: pytest.MonkeyPatch) -> None:
-    from easycat import create_text_session
+    from easycat.config import create_text_session
 
     class Agent:
         async def run(self, text: str) -> str:
@@ -151,7 +151,7 @@ async def test_text_turn_emits_session_and_agent_spans(monkeypatch: pytest.Monke
 
 @pytest.mark.asyncio
 async def test_text_turn_emits_turn_metrics(monkeypatch: pytest.MonkeyPatch) -> None:
-    from easycat import create_text_session
+    from easycat.config import create_text_session
 
     class Agent:
         async def run(self, text: str) -> str:
@@ -638,7 +638,7 @@ async def test_audio_router_source_has_transport_receive_wiring() -> None:
 
 @pytest.mark.asyncio
 async def test_turn_commit_span_emits_on_text_turn(monkeypatch: pytest.MonkeyPatch) -> None:
-    from easycat import create_text_session
+    from easycat.config import create_text_session
 
     class Agent:
         async def run(self, text: str) -> str:
@@ -656,8 +656,8 @@ async def test_turn_commit_span_emits_on_text_turn(monkeypatch: pytest.MonkeyPat
 @pytest.mark.asyncio
 async def test_agent_tool_span_emits_on_tool_call(monkeypatch: pytest.MonkeyPatch) -> None:
     """A turn that emits a tool_started event should open agent.tool span."""
-    from easycat import create_text_session
     from easycat.agents.base import AgentBridgeEvent
+    from easycat.config import create_text_session
     from tests._bridge_helpers import _TestBridgeBase
 
     class _ToolBridge(_TestBridgeBase):
@@ -682,7 +682,7 @@ async def test_agent_tool_span_emits_on_tool_call(monkeypatch: pytest.MonkeyPatc
 async def test_session_errors_counter_increments_on_dispatch_failure(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from easycat import create_text_session
+    from easycat.config import create_text_session
 
     class _BrokenAgent:
         async def run(self, text: str) -> str:

@@ -88,7 +88,7 @@ For a transport that hosts its own WebSocket server, subclass
 ## Injecting it
 
 ```python
-from easycat import EasyConfig, create_session
+from easycat.config import EasyConfig, create_session
 
 session = create_session(EasyConfig(transport=MemoryTransport(), agent=my_agent))
 ```

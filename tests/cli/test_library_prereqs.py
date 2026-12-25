@@ -23,7 +23,7 @@ from unittest.mock import patch
 import pytest
 
 import easycat
-from easycat import EasyConfig
+from easycat.config import EasyConfig
 from easycat.errors import EasyCatError
 from easycat.stt.deepgram import DeepgramSTTConfig
 from easycat.stt.factory import parse_stt_string
@@ -38,7 +38,7 @@ from easycat.tts.openai import OpenAITTSConfig
 def test_run_is_exposed_publicly() -> None:
     assert callable(easycat.run)
     # Library consumers should be able to import it as a top-level name.
-    from easycat import run as _
+    from easycat.helpers import run as _
 
     assert _ is easycat.run
 

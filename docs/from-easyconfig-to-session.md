@@ -38,7 +38,8 @@ teardown path:
 ```python
 from agents import Agent
 
-from easycat import EasyConfig, STTFinal, create_session
+from easycat.config import EasyConfig, create_session
+from easycat.events import STTFinal
 from easycat.helpers import run_session
 
 agent = Agent(name="Support", instructions="Help customers with account issues.")
@@ -82,7 +83,7 @@ handler on the session's `EventBus` and returns a subscription you can
 `unsubscribe()`. A tuple of event types works too. The events you will reach for first:
 
 ```python
-from easycat import AgentFinal, Interruption, STTFinal, TurnEnded, TurnStarted
+from easycat.events import AgentFinal, Interruption, STTFinal, TurnEnded, TurnStarted
 
 session.on(STTFinal, lambda e: print("user:", e.text))
 session.on(AgentFinal, lambda e: print("bot:", e.text))
@@ -100,7 +101,7 @@ tests, evals, text UIs — create a text session. It runs the same agent
 bridge stack, and `session.send_text(...)` returns the agent's reply:
 
 ```python
-from easycat import create_text_session
+from easycat.config import create_text_session
 
 session = create_text_session(agent=agent, debug="full")
 async with session:
@@ -116,7 +117,9 @@ typed actions on a shared `SessionActions` queue, which the session
 drains after the current turn completes:
 
 ```python
-from easycat import EasyConfig, SessionActions, run
+from easycat import SessionActions
+from easycat.config import EasyConfig
+from easycat.helpers import run
 
 actions = SessionActions()
 # Inside a tool: actions.end_call(reason="user said goodbye")

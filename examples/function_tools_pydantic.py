@@ -24,7 +24,8 @@ except ImportError as exc:
         "uv sync --extra quickstart --extra pydantic-ai --group dev"
     ) from exc
 
-from easycat import EasyConfig, run
+from easycat.config import EasyConfig
+from easycat.helpers import run
 
 voice_agent = Agent(
     "openai:gpt-5.2",

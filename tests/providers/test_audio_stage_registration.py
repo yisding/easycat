@@ -7,13 +7,7 @@ from dataclasses import dataclass
 
 import pytest
 
-from easycat import (
-    AudioChunk,
-    Event,
-    available_vad_providers,
-    create_vad,
-    register_vad_provider,
-)
+from easycat import AudioChunk
 from easycat._provider_registry import (
     provider_env_vars,
     provider_extras,
@@ -38,9 +32,11 @@ from easycat.audio.noise_reduction import (
     register_noise_reducer_provider,
 )
 from easycat.config import EasyConfig, create_session
+from easycat.events import Event
 from easycat.session._silent import NoopAgent
 from easycat.stt.openai_realtime import OpenAIRealtimeSTTConfig
 from easycat.tts.openai import OpenAITTSConfig
+from easycat.vad import available_vad_providers, create_vad, register_vad_provider
 from easycat.vad.factory import _CATALOG as VAD_CATALOG
 from easycat.vad.factory import parse_vad_string
 

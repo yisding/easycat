@@ -88,10 +88,10 @@ async def test_shallow_workflow_downgrade_on_mid_turn_interruption() -> None:
 async def test_deep_workflow_records_framework_units() -> None:
     """Deep-mode workflow must record user-defined ExecutionCursors via
     ``recorder.unit(...)``."""
-    from easycat import create_text_session
     from easycat.agents.workflow import (
         GenericWorkflowBridge,
     )
+    from easycat.config import create_text_session
 
     class DeepWF:
         async def on_user_turn(

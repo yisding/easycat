@@ -6,7 +6,7 @@ import asyncio
 
 import pytest
 
-from easycat import create_session
+from easycat.config import create_session
 from easycat.events import (
     Error,
     TurnEnded,

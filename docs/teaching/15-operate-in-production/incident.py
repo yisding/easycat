@@ -18,7 +18,9 @@ import os
 import time
 from pathlib import Path
 
-from easycat import EasyConfig, Session, SessionManager, create_session, export_debug_bundle
+from easycat import Session, SessionManager
+from easycat.bundles import export_debug_bundle
+from easycat.config import EasyConfig, create_session
 from easycat.events import STTEvent, STTEventType, VADStartSpeaking, VADStopSpeaking
 from easycat.testing.scripted import ScriptedSTT, ScriptedTransport, ScriptedTTS, ScriptedVAD
 

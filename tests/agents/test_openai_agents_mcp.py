@@ -33,7 +33,6 @@ from openai.types.responses import (
     ResponseTextDeltaEvent,
 )
 
-from easycat import create_session, create_text_session
 from easycat.agents._openai_agents_mcp import (
     MCPConnections,
     MCPServerSpec,
@@ -42,6 +41,7 @@ from easycat.agents._openai_agents_mcp import (
 from easycat.agents.base import AgentTurnInput, BridgeConfigurationError
 from easycat.agents.openai_agents import OpenAIAgentsBridge
 from easycat.cancel import CancelToken
+from easycat.config import create_session, create_text_session
 from easycat.journal import InMemoryRingBuffer
 from easycat.testing.scripted import scripted_turn_config
 from tests.agents._recorder_support import make_recorder

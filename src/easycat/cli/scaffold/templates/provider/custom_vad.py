@@ -12,13 +12,9 @@ from array import array
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
 
-from easycat import (
-    AudioChunk,
-    Event,
-    VADStartSpeaking,
-    VADStopSpeaking,
-    register_vad_provider,
-)
+from easycat import AudioChunk
+from easycat.events import Event, VADStartSpeaking, VADStopSpeaking
+from easycat.vad import register_vad_provider
 
 
 @dataclass

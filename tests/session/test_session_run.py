@@ -13,7 +13,7 @@ import time
 
 import pytest
 
-from easycat import create_text_session
+from easycat.config import create_text_session
 from easycat.server.session_manager import SessionManager
 from easycat.session import _session as session_module
 from easycat.session.actions import EndCallAction, SessionActions

@@ -8,8 +8,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from easycat import EventBusBindable
 from easycat.events import EventBus
+from easycat.providers import EventBusBindable
 from easycat.session._session import Session
 from easycat.session._types import SessionParts
 from tests.config._helpers import _IdentitySinkTransport

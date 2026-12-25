@@ -18,7 +18,8 @@ set EASYCAT_WS_ALLOW_QUERY_TOKEN=1 and pass ?token=<token> in its URL.
 
 import os
 
-from easycat import EasyConfig, require_env
+from easycat import require_env
+from easycat.config import EasyConfig
 from easycat.server import run_websocket_config_server
 
 

@@ -23,7 +23,9 @@ _LAZY: dict[str, tuple[str, str]] = {
     "OpenAITTS": ("easycat.tts.openai", "OpenAITTS"),
     "OpenAITTSConfig": ("easycat.tts.openai", "OpenAITTSConfig"),
     "TTSBase": ("easycat.tts.base", "TTSBase"),
+    "available_tts_providers": ("easycat.tts.factory", "available_tts_providers"),
     "create_tts": ("easycat.tts.factory", "create_tts"),
+    "register_tts_provider": ("easycat.tts.factory", "register_tts_provider"),
 }
 
 
@@ -32,7 +34,11 @@ if TYPE_CHECKING:
     from easycat.tts.cartesia import CartesiaTTS, CartesiaTTSConfig
     from easycat.tts.deepgram import DeepgramTTS, DeepgramTTSConfig
     from easycat.tts.elevenlabs import ElevenLabsTTS, ElevenLabsTTSConfig
-    from easycat.tts.factory import create_tts
+    from easycat.tts.factory import (
+        available_tts_providers,
+        create_tts,
+        register_tts_provider,
+    )
     from easycat.tts.openai import OpenAITTS, OpenAITTSConfig
 
 

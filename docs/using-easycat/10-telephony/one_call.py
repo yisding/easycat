@@ -21,14 +21,9 @@ from dataclasses import dataclass, field
 
 import websockets
 
-from easycat import (
-    AudioIn,
-    EasyConfig,
-    SessionActions,
-    VADStartSpeaking,
-    VADStopSpeaking,
-    create_session,
-)
+from easycat import SessionActions
+from easycat.config import EasyConfig, create_session
+from easycat.events import AudioIn, VADStartSpeaking, VADStopSpeaking
 from easycat.session.turn_manager import TurnTakingConfig
 from easycat.telephony import TwilioSessionActionConfig, TwilioSessionActionExecutor
 from easycat.testing.scripted import ScriptedSTT, ScriptedTTS, ScriptedVAD

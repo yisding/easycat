@@ -27,7 +27,9 @@ from __future__ import annotations
 from collections.abc import AsyncIterator
 from typing import Any
 
-from easycat import AudioChunk, AudioFormat, EasyConfig, require_env, run
+from easycat import AudioChunk, AudioFormat, require_env
+from easycat.config import EasyConfig
+from easycat.helpers import run
 from easycat.transports import LocalTransport
 
 

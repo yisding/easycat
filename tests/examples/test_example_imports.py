@@ -4,7 +4,8 @@ import ast
 
 import pytest
 
-from easycat import EasyConfig, WebSocketTransportConfig, create_session
+from easycat.config import EasyConfig, create_session
+from easycat.transports import WebSocketTransportConfig
 from tests.examples._examples_helpers import (
     REPO_ROOT,
     _DummyAgent,

@@ -60,7 +60,7 @@ def _load_slim_example(
 ) -> None:
     """Import a slim example that starts an EasyCat app at module scope.
 
-    Stubs both ``easycat.run`` and ``VoiceApp.run`` so importing doesn't block,
+    Stubs both ``easycat.helpers.run`` and ``VoiceApp.run`` so importing doesn't block,
     sets any env vars the example consumes at module scope (via
     ``require_env`` or EasyConfig string shortcuts), and evicts any cached
     copy so the fresh import sees the monkeypatched ``run``.
@@ -68,10 +68,10 @@ def _load_slim_example(
     if framework:
         pytest.importorskip(framework)
 
-    import easycat
+    from easycat import VoiceApp, helpers
 
-    monkeypatch.setattr(easycat, "run", lambda config: None)
-    monkeypatch.setattr(easycat.VoiceApp, "run", lambda self, *args, **kwargs: None)
+    monkeypatch.setattr(helpers, "run", lambda config: None)
+    monkeypatch.setattr(VoiceApp, "run", lambda self, *args, **kwargs: None)
     monkeypatch.setenv("OPENAI_API_KEY", "test-key")
     for key, value in (env or {}).items():
         monkeypatch.setenv(key, value)

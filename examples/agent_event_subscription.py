@@ -24,14 +24,13 @@ except ImportError as exc:
         "uv add 'easycat[quickstart]'. In this repo, run: uv sync --extra quickstart --group dev"
     ) from exc
 
-from easycat import (
+from easycat.config import EasyConfig, create_session
+from easycat.events import (
     AgentDelta,
     AgentFinal,
-    EasyConfig,
     ToolCallDelta,
     ToolCallResult,
     ToolCallStarted,
-    create_session,
 )
 from easycat.helpers import run_session
 

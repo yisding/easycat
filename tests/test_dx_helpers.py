@@ -9,9 +9,10 @@ import os
 
 import pytest
 
-from easycat import EasyConfig, require_env, run
+from easycat import require_env
 from easycat._internal.logging import _EASYCAT_LOG_LEVELS, _resolve_easycat_log_level
-from easycat.helpers import _feedback_enabled
+from easycat.config import EasyConfig
+from easycat.helpers import _feedback_enabled, run
 from easycat.session._resolve import wired_summary
 from easycat.stt.openai_realtime import OpenAIRealtimeSTTConfig
 from easycat.transports.local import LocalTransportConfig

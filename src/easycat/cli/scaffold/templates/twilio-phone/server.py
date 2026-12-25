@@ -8,15 +8,8 @@ from contextlib import asynccontextmanager
 from urllib.parse import parse_qsl
 
 import websockets
-from easycat import (
-    EasyConfig,
-    Session,
-    SessionManager,
-    TelephonyConfig,
-    TwilioConnectionTransport,
-    create_session,
-    require_env,
-)
+from easycat import Session, SessionManager, TelephonyConfig, require_env
+from easycat.config import EasyConfig, create_session
 from easycat.server import RuntimeSupervisor, WebSocketSessionRuntime
 from easycat.telephony import (
     reconstruct_public_url,
@@ -24,6 +17,7 @@ from easycat.telephony import (
     validate_twilio_webhook_signature,
 )
 from easycat.transports import (
+    TwilioConnectionTransport,
     TwilioStreamTokenStore,
     TwilioTransportConfig,
     twilio_websocket_signature_process_request,

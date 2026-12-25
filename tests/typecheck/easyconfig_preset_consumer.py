@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-from easycat import EasyConfig
+from easycat.config import EasyConfig
 
 
 class ThirdPartyAgent:

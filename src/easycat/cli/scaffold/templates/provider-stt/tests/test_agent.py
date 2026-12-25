@@ -16,7 +16,7 @@ import asyncio
 import re
 
 import pytest
-from easycat import available_stt_providers, create_stt
+from easycat.stt import available_stt_providers, create_stt
 from easycat.testing import (
     assert_latency,
     assert_no_error,

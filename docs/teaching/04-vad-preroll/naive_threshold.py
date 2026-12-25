@@ -24,10 +24,10 @@ import time
 import types
 from pathlib import Path
 
-from easycat import LocalTransportConfig
 from easycat.audio import PCM16_MONO_24K
 from easycat.bundles import export_debug_bundle
 from easycat.journal import InMemoryRingBuffer, JournalRecordKind
+from easycat.transports import LocalTransportConfig
 from easycat.transports.local import LocalTransport
 
 RUNS_DIR = Path(__file__).parent / "runs"

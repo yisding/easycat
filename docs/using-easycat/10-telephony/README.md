@@ -143,7 +143,8 @@ explained below.
 `VoiceApp` runs both listeners for you, HTTP on port 8000 and the media WebSocket on 8766:
 
 ```python
-from easycat import EasyConfig, VoiceApp
+from easycat import VoiceApp
+from easycat.config import EasyConfig
 
 
 def config_for(transport):

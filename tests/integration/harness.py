@@ -7,9 +7,9 @@ import json
 from collections.abc import AsyncIterator, Callable, Iterable, Sequence
 from typing import Any
 
-from easycat import EasyConfig, create_session
 from easycat.audio.echo_cancellation import PassthroughAEC
 from easycat.audio.format import PCM16_MONO_16K, AudioChunk
+from easycat.config import EasyConfig, create_session
 from easycat.events import AgentFinal, STTEvent, STTEventType, TTSEvent, TTSEventType
 from easycat.session.turn_manager import TurnTakingConfig
 from easycat.stt.openai import OpenAISTTConfig

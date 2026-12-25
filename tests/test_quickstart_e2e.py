@@ -16,13 +16,8 @@ from pathlib import Path
 
 import pytest
 
-from easycat import (
-    AgentFinal,
-    EasyConfig,
-    STTFinal,
-    TTSAudio,
-    create_session,
-)
+from easycat.config import EasyConfig, create_session
+from easycat.events import AgentFinal, STTFinal, TTSAudio
 
 from .integration.harness import (
     EventCollector,
@@ -105,12 +100,6 @@ async def test_quickstart_public_api_imports_resolve() -> None:
     Catches drift between ``easycat.__init__`` lazy registrations and
     the symbols documented in README.md.
     """
-    from easycat import (  # noqa: F401
-        EasyConfig,
-        Session,
-        create_session,
-        create_text_session,
-    )
     from easycat.agents import (  # noqa: F401
         AgentRunner,
         AgentRunnerConfig,

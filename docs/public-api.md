@@ -53,7 +53,8 @@ When provider or runtime choices need to be explicit, graduate to the config
 layer:
 
 ```python
-from easycat import EasyConfig, run
+from easycat.config import EasyConfig
+from easycat.helpers import run
 
 
 run(EasyConfig.mic(agent=agent, stt="deepgram/flux", debug="full"))
@@ -62,7 +63,8 @@ run(EasyConfig.mic(agent=agent, stt="deepgram/flux", debug="full"))
 The same convenience lifecycle is available without nesting an event loop:
 
 ```python
-from easycat import EasyConfig, arun
+from easycat.config import EasyConfig
+from easycat.helpers import arun
 
 
 async def main(agent) -> None:
@@ -76,7 +78,8 @@ For long-running apps that need event subscriptions, debugger setup, or other
 pre-start hooks, build and run the session directly:
 
 ```python
-from easycat import EasyConfig, STTFinal, create_session
+from easycat.config import EasyConfig, create_session
+from easycat.events import STTFinal
 from easycat.helpers import run_session
 
 

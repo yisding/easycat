@@ -13,8 +13,8 @@ from __future__ import annotations
 import json
 from collections.abc import Callable
 
-from easycat import EasyConfig
 from easycat.audio import PCM16_MONO_16K
+from easycat.config import EasyConfig
 from easycat.stt.openai_realtime import OpenAIRealtimeSTTConfig
 from easycat.transports.local import LocalTransportConfig
 from easycat.transports.twilio import TwilioTransportConfig

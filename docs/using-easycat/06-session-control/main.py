@@ -29,27 +29,22 @@ import contextlib
 import time
 from typing import Literal, cast
 
-from easycat import (
+from easycat import AudioChunk, Session, SessionActions, require_env
+from easycat.config import EasyConfig, create_session, create_text_session
+from easycat.events import (
     AgentDelta,
     AgentFinal,
     AgentRequestStarted,
-    AudioChunk,
     AudioOut,
     BotStartedSpeaking,
     BotStoppedSpeaking,
-    EasyConfig,
     Error,
     Interruption,
-    Session,
-    SessionActions,
     STTFinal,
     TurnEnded,
     TurnStarted,
     VADStartSpeaking,
     VADStopSpeaking,
-    create_session,
-    create_text_session,
-    require_env,
 )
 from easycat.helpers import run_session
 from easycat.session.turn_manager import TurnTakingConfig

@@ -16,7 +16,6 @@ import asyncio
 import re
 
 import pytest
-from easycat import available_tts_providers, create_tts
 from easycat.testing import (
     assert_latency,
     assert_no_error,
@@ -24,6 +23,7 @@ from easycat.testing import (
     run_scripted_audio_turn,
     run_text_turns,
 )
+from easycat.tts import available_tts_providers, create_tts
 
 from custom_tts import ToneTTS, register
 

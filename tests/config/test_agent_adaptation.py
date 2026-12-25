@@ -2,12 +2,8 @@ from __future__ import annotations
 
 import pytest
 
-from easycat import (
-    EasyConfig,
-    create_session,
-)
 from easycat.agents.runner import AgentRunner
-from easycat.config import TextSessionConfig
+from easycat.config import EasyConfig, TextSessionConfig, create_session
 from easycat.session._build import _agent
 from easycat.session._silent import NoopAgent
 from easycat.session.turn_manager import TurnTakingConfig

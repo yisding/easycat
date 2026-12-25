@@ -21,19 +21,12 @@ import argparse
 import asyncio
 from collections.abc import Sequence
 
-from easycat import (
-    EasyConfig,
-    PauseProcessor,
-    Session,
-    SessionActions,
-    ToolCallResult,
-    ToolCallStarted,
-    VoiceApp,
-    default_pronunciation_processors,
-    require_env,
-)
+from easycat import Session, SessionActions, VoiceApp, require_env
 from easycat.agents import OpenAIAgentsBridge
+from easycat.config import EasyConfig
+from easycat.events import ToolCallResult, ToolCallStarted
 from easycat.helpers import run_session
+from easycat.text import PauseProcessor, default_pronunciation_processors
 from easycat.text.processors import LLMOutputProcessor
 from easycat.tts.input import TTSInput
 

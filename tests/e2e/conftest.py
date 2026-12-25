@@ -234,7 +234,7 @@ def build_live_session(
     _require_live()
     from agents import Agent  # type: ignore[import-untyped]
 
-    from easycat import EasyConfig, create_session
+    from easycat.config import EasyConfig, create_session
 
     api_key = os.environ["OPENAI_API_KEY"]
     agent = Agent(name="e2e_assistant", instructions=instructions, model=model)

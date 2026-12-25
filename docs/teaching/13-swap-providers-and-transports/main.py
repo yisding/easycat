@@ -48,14 +48,10 @@ import shlex
 import time
 from pathlib import Path
 
-from easycat import (
-    EasyConfig,
-    LocalTransportConfig,
-    attach_runtime_feedback,
-    create_session,
-    export_debug_bundle,
-    wait_for_shutdown_signal,
-)
+from easycat.bundles import export_debug_bundle
+from easycat.config import EasyConfig, create_session
+from easycat.helpers import attach_runtime_feedback, wait_for_shutdown_signal
+from easycat.transports import LocalTransportConfig
 
 RUNS_DIR = Path(__file__).parent / "runs"
 
@@ -93,7 +89,7 @@ def transport_config(name: str):
         # Needs `uv sync --extra browser --group dev`. The transport starts a small web
         # server on 127.0.0.1:8080. It serves the demo page, and the page and this
         # process use it to agree on how to exchange audio.
-        from easycat import WebRTCTransportConfig
+        from easycat.transports import WebRTCTransportConfig
 
         return WebRTCTransportConfig()
     if name == "twilio":
@@ -115,7 +111,8 @@ def telephony_config(name: str):
     if not account_sid or not auth_token:
         raise SystemExit("Twilio actions need TWILIO_ACCOUNT_SID + TWILIO_AUTH_TOKEN.")
 
-    from easycat import TelephonyConfig, TwilioSessionActionConfig
+    from easycat import TelephonyConfig
+    from easycat.telephony import TwilioSessionActionConfig
 
     return TelephonyConfig(
         twilio_actions=TwilioSessionActionConfig(

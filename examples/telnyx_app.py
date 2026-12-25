@@ -32,16 +32,9 @@ from contextlib import asynccontextmanager
 import websockets
 from websockets.asyncio.server import ServerConnection
 
-from easycat import (
-    EasyConfig,
-    EventBus,
-    Session,
-    SessionManager,
-    TelephonyConfig,
-    TelnyxConnectionTransport,
-    create_session,
-    require_env,
-)
+from easycat import Session, SessionManager, TelephonyConfig, require_env
+from easycat.config import EasyConfig, create_session
+from easycat.events import EventBus
 from easycat.server import RuntimeSupervisor, WebSocketSessionRuntime
 from easycat.telephony import (
     bearer_token_matches,
@@ -62,7 +55,7 @@ from easycat.telephony.telnyx_webhooks import (
     TELNYX_WEBHOOK_SIGNATURE_HEADER,
     TELNYX_WEBHOOK_TIMESTAMP_HEADER,
 )
-from easycat.transports import TelnyxTransportConfig
+from easycat.transports import TelnyxConnectionTransport, TelnyxTransportConfig
 from easycat.transports.limits import MAX_WEBSOCKET_MESSAGE_BYTES
 
 

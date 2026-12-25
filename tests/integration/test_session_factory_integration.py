@@ -2,8 +2,8 @@ from __future__ import annotations
 
 import pytest
 
-from easycat import TelephonyConfig, create_session
-from easycat.config import OutboundCallConfig
+from easycat import TelephonyConfig
+from easycat.config import OutboundCallConfig, create_session
 from easycat.events import AgentFinal, BotStartedSpeaking, TTSAudio
 from easycat.telephony.call_state import OutboundCallStateMachine
 from easycat.telephony.number_health import CallDispositionTracker, NumberHealthMonitor

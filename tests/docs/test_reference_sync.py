@@ -7,10 +7,10 @@ import re
 from pathlib import Path
 
 import easycat
-from easycat import EasyConfig
 from easycat.cli import _app
 from easycat.cli.debug.bundles import bundles_app
 from easycat.cli.diagnose._codes import META_ENTRIES
+from easycat.config import EasyConfig
 from easycat.events import Event
 
 REPO_ROOT = Path(__file__).resolve().parents[2]

@@ -231,7 +231,7 @@ measured this chapter with the turn gap, you would conclude that it does nothing
 ## How the code does it
 
 The detector from chapter 4 was either idle or speaking. Now it has a third state,
-<!-- auto:linkhash src=main.py symbol=MiniTurnDetector -->[`pending`](./main.py#L68-L182), for "there is a
+<!-- auto:linkhash src=main.py symbol=MiniTurnDetector -->[`pending`](./main.py#L69-L183), for "there is a
 pause and I am not convinced". This is the heart of it, shortened:
 
 ```python
@@ -399,24 +399,23 @@ This chapter starts from chapter 6, so the tools from chapter 7 are gone again.
  import asyncio
  import collections
  import os
-@@ -31,7 +32,7 @@
+@@ -31,6 +32,7 @@
 
  from openai import AsyncOpenAI
 
--from easycat import LocalTransportConfig
-+from easycat import LocalTransportConfig, SmartTurnConfig
++from easycat import SmartTurnConfig
  from easycat.audio import PCM16_MONO_24K, AudioChunk
  from easycat.bundles import export_debug_bundle
  from easycat.events import (
-@@ -44,6 +45,7 @@
+@@ -43,6 +45,7 @@
  from easycat.journal import InMemoryRingBuffer, JournalRecordKind
  from easycat.providers import close_if_supported
  from easycat.session import split_at_sentence_boundaries
 +from easycat.smart_turn import create_smart_turn
  from easycat.stt.factory import create_stt
  from easycat.text.markdown import strip_markdown
- from easycat.transports.local import LocalTransport
-@@ -52,45 +54,132 @@
+ from easycat.transports import LocalTransportConfig
+@@ -52,45 +55,132 @@
  from easycat.vad import VADConfig
  from easycat.vad.factory import create_vad
 
@@ -564,7 +563,7 @@ This chapter starts from chapter 6, so the tools from chapter 7 are gone again.
 
 
  async def stream_sentences_to_tts(
-@@ -323,10 +412,27 @@
+@@ -323,10 +413,27 @@
      print(f"\nWrote bundle → {path}")
 
 
@@ -592,7 +591,7 @@ This chapter starts from chapter 6, so the tools from chapter 7 are gone again.
      journal = InMemoryRingBuffer(capacity=10_000)
      transport = LocalTransport(LocalTransportConfig(audio_format=PCM16_MONO_24K))
 
-@@ -334,14 +440,20 @@
+@@ -334,14 +441,20 @@
          return create_stt("deepgram", sample_rate=24000, event_bus=EventBus())
 
      print("Wear headphones. Nothing here cancels echo yet, so on speakers the bot hears itself.")
@@ -615,7 +614,7 @@ This chapter starts from chapter 6, so the tools from chapter 7 are gone again.
 
              client = AsyncOpenAI()
              resources.push_async_callback(close_if_supported, client)
-@@ -351,13 +463,13 @@
+@@ -351,13 +464,13 @@
              tts = create_tts("openai")
              resources.push_async_callback(close_if_supported, tts)
 

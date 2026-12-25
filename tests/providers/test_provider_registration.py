@@ -19,7 +19,7 @@ from dataclasses import dataclass
 
 import pytest
 
-from easycat import register_stt_provider, register_tts_provider
+from easycat.stt import register_stt_provider
 from easycat.stt.factory import _CATALOG as STT_CATALOG
 from easycat.stt.factory import (
     available_stt_providers,
@@ -27,6 +27,7 @@ from easycat.stt.factory import (
     is_stt_config,
     parse_stt_string,
 )
+from easycat.tts import register_tts_provider
 from easycat.tts.factory import _CATALOG as TTS_CATALOG
 from easycat.tts.factory import (
     available_tts_providers,

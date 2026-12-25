@@ -6,6 +6,7 @@ takes and returns. ``convert`` and ``g711`` change its rate and encoding,
 ``echo_cancellation`` and ``noise_reduction`` clean the microphone signal.
 """
 
+from easycat.audio.echo_cancellation import EchoCancellationConfig, create_echo_canceller
 from easycat.audio.format import (
     PCM16_MONO_8K,
     PCM16_MONO_16K,
@@ -14,6 +15,7 @@ from easycat.audio.format import (
     AudioChunk,
     AudioFormat,
 )
+from easycat.audio.noise_reduction import NoiseReducerConfig, create_noise_reducer
 
 __all__ = [
     "PCM16_MONO_8K",
@@ -22,4 +24,8 @@ __all__ = [
     "PCM16_MONO_48K",
     "AudioChunk",
     "AudioFormat",
+    "EchoCancellationConfig",
+    "NoiseReducerConfig",
+    "create_echo_canceller",
+    "create_noise_reducer",
 ]

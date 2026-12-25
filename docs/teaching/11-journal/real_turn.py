@@ -21,8 +21,10 @@ from pathlib import Path
 # The start-up log line goes to stderr. Here only the journal should speak.
 os.environ.setdefault("EASYCAT_LOG_LEVEL", "warning")
 
-from easycat import PCM16_MONO_16K, AudioChunk, BotStoppedSpeaking, EasyConfig, create_session
-from easycat.events import STTEvent, STTEventType, TTSEvent, TTSEventType
+from easycat import AudioChunk
+from easycat.audio import PCM16_MONO_16K
+from easycat.config import EasyConfig, create_session
+from easycat.events import BotStoppedSpeaking, STTEvent, STTEventType, TTSEvent, TTSEventType
 from easycat.testing.scripted import ScriptedTransport, ScriptedTTS, ScriptedVAD
 
 FRAME_MS = 20

@@ -33,8 +33,8 @@ from array import array
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
 
-from easycat import Event, VADStartSpeaking, VADStopSpeaking
 from easycat.audio import AudioChunk
+from easycat.events import Event, VADStartSpeaking, VADStopSpeaking
 
 
 @dataclass
@@ -83,7 +83,8 @@ manager tolerates chatty VADs, but debouncing avoids spurious turn churn.
 ## Injecting it directly
 
 ```python
-from easycat import EasyConfig, run
+from easycat.config import EasyConfig
+from easycat.helpers import run
 
 run(EasyConfig.mic(vad=EnergyVAD(), agent=my_agent))
 ```
@@ -101,7 +102,7 @@ instances as well as STT, TTS, and transports.
 Reusable packages can make a config selectable by shortcut from `EasyConfig`:
 
 ```python
-from easycat import register_vad_provider
+from easycat.vad import register_vad_provider
 
 
 def register() -> None:
@@ -134,8 +135,8 @@ also accepts `extra`, `probe_module`, `capabilities`, optional `env_var`,
 ## Verifying conformance
 
 ```python
-from easycat import VADStartSpeaking
 from easycat.audio import PCM16_MONO_16K, AudioChunk
+from easycat.events import VADStartSpeaking
 from easycat.testing import VADProviderContractSuite
 
 

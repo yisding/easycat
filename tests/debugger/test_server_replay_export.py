@@ -4,7 +4,7 @@ import pytest
 
 pytest.importorskip("aiohttp")
 
-from easycat import create_text_session
+from easycat.config import create_text_session
 from easycat.debugger._sources import _session_source
 from easycat.debugger.server import _bundle_source, _make_app
 from easycat.journal import InMemoryRingBuffer

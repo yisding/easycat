@@ -32,7 +32,8 @@ try:
 except ImportError:
     Agent = None  # type: ignore[assignment]
 
-from easycat import EasyConfig, run
+from easycat.config import EasyConfig
+from easycat.helpers import run
 from easycat.vad import VADBackend, VADConfig, create_vad
 
 BACKENDS: tuple[VADBackend, ...] = ("auto", "silero", "funasr", "ten")

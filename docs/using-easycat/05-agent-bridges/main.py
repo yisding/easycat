@@ -25,19 +25,10 @@ from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from typing import Literal, cast
 
-from easycat import (
-    AgentFinal,
-    AgentRequestStarted,
-    BotStoppedSpeaking,
-    EasyConfig,
-    TTSAudio,
-    VoiceApp,
-    auto_adapt_agent,
-    create_session,
-    require_env,
-)
-from easycat.agents import AgentRunner, GenericWorkflowBridge
-from easycat.events import Event
+from easycat import VoiceApp, require_env
+from easycat.agents import AgentRunner, GenericWorkflowBridge, auto_adapt_agent
+from easycat.config import EasyConfig, create_session
+from easycat.events import AgentFinal, AgentRequestStarted, BotStoppedSpeaking, Event, TTSAudio
 from easycat.testing.scripted import scripted_turn_config
 
 Mode = Literal["latency", "matrix", "run"]

@@ -8,7 +8,7 @@ providers.
 
 ```bash
 OPENAI_API_KEY=x DEEPGRAM_API_KEY=x uv run python - <<'PY'
-from easycat import EasyConfig
+from easycat.config import EasyConfig
 
 EasyConfig.mic(agent=None, stt="deepgram/nova-99")
 print("accepted a model that does not exist")

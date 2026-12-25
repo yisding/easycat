@@ -29,16 +29,9 @@ import time
 from dataclasses import replace
 from typing import Any, Literal, cast
 
-from easycat import (
-    EasyConfig,
-    EventBus,
-    TurnEnded,
-    TurnTakingConfig,
-    VADStartSpeaking,
-    VADStopSpeaking,
-    VoiceApp,
-    require_env,
-)
+from easycat import TurnTakingConfig, VoiceApp, require_env
+from easycat.config import EasyConfig
+from easycat.events import EventBus, TurnEnded, VADStartSpeaking, VADStopSpeaking
 from easycat.session.turn_manager import TurnManager
 from easycat.smart_turn import SmartTurnResult
 from easycat.testing.scripted import silent_pcm16_chunk

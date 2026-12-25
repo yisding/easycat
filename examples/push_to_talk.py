@@ -21,12 +21,8 @@ Setup:
 
 from __future__ import annotations
 
-from easycat import (
-    EasyConfig,
-    TurnMode,
-    TurnTakingConfig,
-    create_session,
-)
+from easycat import TurnMode, TurnTakingConfig
+from easycat.config import EasyConfig, create_session
 from easycat.session.push_to_talk import run_stdin_push_to_talk_session
 
 

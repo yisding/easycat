@@ -13,12 +13,9 @@ from collections.abc import Callable
 import pytest
 import websockets
 
-from easycat import (
-    WebSocketConnectionTransport,
-    WebSocketTransportConfig,
-    create_session,
-)
 from easycat.audio.format import PCM16_MONO_16K
+from easycat.config import create_session
+from easycat.transports import WebSocketConnectionTransport, WebSocketTransportConfig
 
 from .harness import (
     RecordingTTS,

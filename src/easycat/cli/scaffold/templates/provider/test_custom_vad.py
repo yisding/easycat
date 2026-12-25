@@ -9,15 +9,11 @@ from __future__ import annotations
 
 import asyncio
 
-from easycat import (
-    PCM16_MONO_16K,
-    AudioChunk,
-    VADStartSpeaking,
-    VADStopSpeaking,
-    available_vad_providers,
-    create_vad,
-)
+from easycat import AudioChunk
+from easycat.audio import PCM16_MONO_16K
+from easycat.events import VADStartSpeaking, VADStopSpeaking
 from easycat.testing import VADProviderContractSuite
+from easycat.vad import available_vad_providers, create_vad
 
 from custom_vad import EnergyVAD, EnergyVADConfig, register
 

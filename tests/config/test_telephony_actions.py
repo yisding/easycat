@@ -2,11 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from easycat import (
-    EasyConfig,
-    create_session,
-)
-from easycat.config import TelephonyConfig
+from easycat.config import EasyConfig, TelephonyConfig, create_session
 from easycat.events import DTMFAggregated
 from easycat.telephony.dtmf import emit_twilio_dtmf
 from easycat.telephony.session_actions import (

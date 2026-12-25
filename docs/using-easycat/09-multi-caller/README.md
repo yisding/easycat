@@ -42,7 +42,7 @@ talking into one conversation. So you give the server a function that builds a n
 caller:
 
 ```python
-from easycat import EasyConfig
+from easycat.config import EasyConfig
 from easycat.server import run_websocket_config_server
 
 

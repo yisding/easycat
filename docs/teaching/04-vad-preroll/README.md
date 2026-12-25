@@ -429,7 +429,7 @@ tuned.
      uv run easycat doctor
      uv run easycat doctor --env-file .env         # if keys live in .env
      uv run easycat doctor --env-file .env --json  # for parseable checks
-@@ -20,7 +22,9 @@
+@@ -20,206 +22,93 @@
 
  from __future__ import annotations
 
@@ -439,10 +439,9 @@ tuned.
  import os
  import time
  import types
-@@ -28,198 +32,83 @@
+ from contextlib import AsyncExitStack
  from pathlib import Path
 
- from easycat import LocalTransportConfig
 -from easycat.audio import PCM16_MONO_24K
 +from easycat.audio import PCM16_MONO_24K, AudioChunk
  from easycat.bundles import export_debug_bundle
@@ -452,6 +451,7 @@ tuned.
  from easycat.providers import close_if_supported
  from easycat.recipes import speak
  from easycat.stt.factory import create_stt
+ from easycat.transports import LocalTransportConfig
  from easycat.transports.local import LocalTransport
 -
 -SILENCE_TIMEOUT_S = 0.5  # no new text for this long means "you have finished"

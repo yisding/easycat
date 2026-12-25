@@ -35,7 +35,8 @@ except ImportError as exc:
         "uv sync --extra openai --extra telnyx --extra openai-agents --group dev"
     ) from exc
 
-from easycat import EasyConfig, TelephonyConfig, VoiceApp, require_env
+from easycat import TelephonyConfig, VoiceApp, require_env
+from easycat.config import EasyConfig
 from easycat.transports import TelnyxConnectionTransport
 
 

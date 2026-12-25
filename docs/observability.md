@@ -97,7 +97,8 @@ event and always join the tail task during teardown:
 ```python
 import asyncio
 
-from easycat import EasyConfig, JournalRecordKind, create_session
+from easycat.config import EasyConfig, create_session
+from easycat.journal import JournalRecordKind
 
 
 async def tail(session, stop_tailing: asyncio.Event) -> None:

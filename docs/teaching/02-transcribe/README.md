@@ -388,6 +388,8 @@ hard "they have finished" is to decide.
 -import collections
 -import logging
 -from collections.abc import AsyncIterator
+-
+-from easycat.audio import AudioChunk
 +import math
 +import os
 +import time
@@ -397,15 +399,14 @@ hard "they have finished" is to decide.
 +from pathlib import Path
 +
 +import numpy as np
-
- from easycat import LocalTransportConfig
--from easycat.audio import AudioChunk
++
 +from easycat.audio import PCM16_MONO_24K
 +from easycat.bundles import export_debug_bundle
 +from easycat.events import EventBus, STTEventType
 +from easycat.journal import InMemoryRingBuffer, JournalRecordKind
 +from easycat.providers import STTProvider, close_if_supported
 +from easycat.stt.factory import create_stt
+ from easycat.transports import LocalTransportConfig
  from easycat.transports.local import LocalTransport
 
 -

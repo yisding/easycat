@@ -23,7 +23,7 @@ from dataclasses import dataclass, field
 
 import websockets
 
-from easycat import EasyConfig
+from easycat.config import EasyConfig
 from easycat.server import serve_websocket_config_sessions
 from easycat.session.turn_manager import TurnTakingConfig
 from easycat.testing.scripted import ScriptedSTT, ScriptedTTS, ScriptedVAD

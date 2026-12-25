@@ -73,9 +73,7 @@ def create_telephony_helpers(
         result.helpers.append(result.voicemail_detector)
 
     if config.enable_outbound_call_manager and config.outbound:
-        _build_outbound_helpers(
-            event_bus, config.outbound, result, dnc_list=config.dnc_list
-        )
+        _build_outbound_helpers(event_bus, config.outbound, result, dnc_list=config.dnc_list)
 
     return result
 

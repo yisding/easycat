@@ -18,7 +18,7 @@ import json
 import os
 from dataclasses import dataclass, replace
 
-from easycat import EasyConfig, create_session
+from easycat.config import EasyConfig, create_session
 from easycat.events import BotStoppedSpeaking, STTEvent, STTEventType
 from easycat.session.turn_manager import TurnTakingConfig
 from easycat.testing.scripted import ScriptedSTT, ScriptedTransport, ScriptedTTS, ScriptedVAD

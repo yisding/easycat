@@ -1,7 +1,8 @@
 """Try the custom VAD provider in a live mic session."""
 
 from agents import Agent
-from easycat import EasyConfig, run
+from easycat.config import EasyConfig
+from easycat.helpers import run
 
 from custom_vad import register
 

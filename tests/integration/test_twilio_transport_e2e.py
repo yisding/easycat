@@ -18,7 +18,7 @@ from collections.abc import Callable
 import pytest
 import websockets
 
-from easycat import create_session
+from easycat.config import create_session
 from easycat.events import (
     DTMF,
     AgentFinal,

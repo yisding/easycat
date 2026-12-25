@@ -19,7 +19,8 @@ The smallest complete agent — Session wraps it in `AgentRunner`, which adds
 timeout, cancellation, and conversation history:
 
 ```python
-from easycat import EasyConfig, run
+from easycat.config import EasyConfig
+from easycat.helpers import run
 
 
 class EchoAgent:

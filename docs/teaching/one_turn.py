@@ -17,19 +17,21 @@ import asyncio
 import math
 import time
 
-from easycat import (
-    PCM16_MONO_16K,
-    AudioChunk,
+from easycat import AudioChunk
+from easycat.audio import PCM16_MONO_16K
+from easycat.config import EasyConfig, create_session
+from easycat.events import (
     AudioIn,
     BotStartedSpeaking,
     BotStoppedSpeaking,
-    EasyConfig,
     Event,
+    STTEvent,
+    STTEventType,
+    TTSEvent,
+    TTSEventType,
     VADStartSpeaking,
     VADStopSpeaking,
-    create_session,
 )
-from easycat.events import STTEvent, STTEventType, TTSEvent, TTSEventType
 
 FRAME_MS = 20  # length of one audio frame
 MS_PER_WORD = 80  # fake speaking rate; people take about 350 ms per word

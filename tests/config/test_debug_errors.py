@@ -4,9 +4,7 @@ import logging
 
 import pytest
 
-from easycat import (
-    EasyConfig,
-)
+from easycat.config import EasyConfig
 from easycat.errors import EasyCatError
 from easycat.stt.deepgram import DeepgramSTTConfig
 from easycat.stt.openai_realtime import OpenAIRealtimeSTTConfig

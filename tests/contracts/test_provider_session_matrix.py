@@ -39,8 +39,8 @@ from typing import Any
 
 import pytest
 
-from easycat import create_session
 from easycat._internal.provider_catalog import ProviderCatalog, inject_event_bus
+from easycat.config import create_session
 from easycat.events import (
     AgentFinal,
     BotStoppedSpeaking,
@@ -141,7 +141,7 @@ class _UpperAgent:
 
 
 def _make_config(stt_cfg: Any, tts_cfg: Any, transport: Any) -> Any:
-    from easycat import EasyConfig
+    from easycat.config import EasyConfig
 
     return EasyConfig(
         stt=stt_cfg,

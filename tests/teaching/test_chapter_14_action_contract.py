@@ -8,7 +8,7 @@ from typing import Any
 
 import pytest
 
-from easycat import EasyConfig
+from easycat.config import EasyConfig
 from easycat.session.actions import CustomAction, SessionActionResult, SessionActions
 
 ROOT = Path(__file__).resolve().parents[2]

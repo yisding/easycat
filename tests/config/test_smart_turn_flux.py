@@ -5,11 +5,7 @@ import math
 
 import pytest
 
-from easycat import (
-    EasyConfig,
-    create_session,
-)
-from easycat.config import TelephonyConfig
+from easycat.config import EasyConfig, TelephonyConfig, create_session
 from easycat.errors import EasyCatError, EasyConfigError
 from easycat.session.turn_manager import TurnMode, TurnTakingConfig
 from easycat.smart_turn import SmartTurnConfig

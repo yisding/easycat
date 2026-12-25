@@ -7,15 +7,8 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 import websockets
-from easycat import (
-    EasyConfig,
-    Session,
-    SessionManager,
-    TelephonyConfig,
-    TelnyxConnectionTransport,
-    create_session,
-    require_env,
-)
+from easycat import Session, SessionManager, TelephonyConfig, require_env
+from easycat.config import EasyConfig, create_session
 from easycat.server import RuntimeSupervisor, WebSocketSessionRuntime
 from easycat.telephony import (
     build_answer_payload,
@@ -29,7 +22,7 @@ from easycat.telephony.telnyx_webhooks import (
     TELNYX_WEBHOOK_SIGNATURE_HEADER,
     TELNYX_WEBHOOK_TIMESTAMP_HEADER,
 )
-from easycat.transports import TelnyxTransportConfig
+from easycat.transports import TelnyxConnectionTransport, TelnyxTransportConfig
 from easycat.transports.limits import MAX_WEBSOCKET_MESSAGE_BYTES
 from fastapi import FastAPI, HTTPException, Request, Response
 from websockets.asyncio.server import ServerConnection

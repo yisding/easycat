@@ -6,7 +6,8 @@ import asyncio
 
 import pytest
 
-from easycat import Session, create_session
+from easycat import Session
+from easycat.config import create_session
 from easycat.events import AgentFinal, PlaybackMarkAck
 from easycat.session._types import SessionParts
 from easycat.session.turn_manager import TurnTakingConfig

@@ -32,7 +32,7 @@ from pathlib import Path
 
 from openai import AsyncOpenAI
 
-from easycat import LocalTransportConfig, SmartTurnConfig
+from easycat import SmartTurnConfig
 from easycat.audio import PCM16_MONO_24K, AudioChunk
 from easycat.bundles import export_debug_bundle
 from easycat.events import (
@@ -48,6 +48,7 @@ from easycat.session import split_at_sentence_boundaries
 from easycat.smart_turn import create_smart_turn
 from easycat.stt.factory import create_stt
 from easycat.text.markdown import strip_markdown
+from easycat.transports import LocalTransportConfig
 from easycat.transports.local import LocalTransport
 from easycat.tts.factory import create_tts
 from easycat.tts.input import TTSInput

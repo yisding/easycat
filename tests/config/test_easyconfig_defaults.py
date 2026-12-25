@@ -5,14 +5,9 @@ import os
 
 import pytest
 
-from easycat import (
-    PCM16_MONO_8K,
-    PCM16_MONO_16K,
-    PCM16_MONO_24K,
-    EasyConfig,
-)
+from easycat.audio import PCM16_MONO_8K, PCM16_MONO_16K, PCM16_MONO_24K
 from easycat.audio.echo_cancellation import EchoCancellationConfig
-from easycat.config import EasyConfigError, TelephonyConfig
+from easycat.config import EasyConfig, EasyConfigError, TelephonyConfig
 from easycat.session.turn_manager import TurnMode, TurnTakingConfig
 from easycat.stt.elevenlabs import ElevenLabsSTTConfig
 from easycat.stt.openai_realtime import OpenAIRealtimeSTTConfig

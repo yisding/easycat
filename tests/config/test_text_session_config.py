@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from easycat import create_text_session
+from easycat.config import create_text_session
 from tests.config._helpers import (
     _DummyAgent,
 )

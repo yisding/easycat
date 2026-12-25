@@ -23,9 +23,11 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator
 
-from easycat import EasyConfig, require_env, run
+from easycat import require_env
 from easycat.audio import AudioChunk
+from easycat.config import EasyConfig
 from easycat.events import STTEvent
+from easycat.helpers import run
 from easycat.providers import STTProvider
 from easycat.stt.openai_realtime import OpenAIRealtimeSTT, OpenAIRealtimeSTTConfig
 

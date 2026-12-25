@@ -1,5 +1,3 @@
-# ruff: noqa: E501
-
 """Twilio Media Streams example with per-call EasyCat sessions.
 
 Setup:
@@ -28,16 +26,9 @@ from contextlib import asynccontextmanager
 import websockets
 from websockets.asyncio.server import ServerConnection
 
-from easycat import (
-    EasyConfig,
-    EventBus,
-    Session,
-    SessionManager,
-    TelephonyConfig,
-    TwilioConnectionTransport,
-    create_session,
-    require_env,
-)
+from easycat import Session, SessionManager, TelephonyConfig, require_env
+from easycat.config import EasyConfig, create_session
+from easycat.events import EventBus
 from easycat.server import RuntimeSupervisor, WebSocketSessionRuntime
 from easycat.telephony import (
     TwilioCallSessionIndex,
@@ -51,6 +42,7 @@ from easycat.telephony import (
     twilio_webhook_idempotency_key,
 )
 from easycat.transports import (
+    TwilioConnectionTransport,
     TwilioStreamTokenStore,
     TwilioTransportConfig,
     twilio_websocket_signature_process_request,

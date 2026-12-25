@@ -403,7 +403,7 @@ After that, [chapter 8](../08-smart-turn/) shortens the wait before the transcri
 
  Dependencies:
      uv sync --extra quickstart --extra deepgram --group dev
-@@ -36,15 +37,18 @@
+@@ -35,16 +36,19 @@
  from easycat.events import (
      EventBus,
      STTEventType,
@@ -417,6 +417,7 @@ After that, [chapter 8](../08-smart-turn/) shortens the wait before the transcri
 +from easycat.session import split_at_sentence_boundaries
  from easycat.stt.factory import create_stt
 +from easycat.text.markdown import strip_markdown
+ from easycat.transports import LocalTransportConfig
  from easycat.transports.local import LocalTransport
  from easycat.tts.factory import create_tts
 +from easycat.tts.input import TTSInput

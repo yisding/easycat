@@ -26,10 +26,7 @@ except ImportError as exc:
         "uv sync --extra quickstart --extra debugger --group dev"
     ) from exc
 
-from easycat import (
-    EasyConfig,
-    create_session,
-)
+from easycat.config import EasyConfig, create_session
 from easycat.debugger import serve_session
 from easycat.helpers import run_session
 

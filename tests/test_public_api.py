@@ -399,12 +399,9 @@ def test_server_package_owns_standalone_transport_orchestration() -> None:
 
 
 def test_curated_public_api_lazy_imports() -> None:
-    from easycat import (
-        EasyConfig,
-        MarkdownStripProcessor,
-        arun,
-        create_session,
-    )
+    from easycat.config import EasyConfig, create_session
+    from easycat.helpers import arun
+    from easycat.text import MarkdownStripProcessor
 
     assert EasyConfig.__name__ == "EasyConfig"
     assert MarkdownStripProcessor.__name__ == "MarkdownStripProcessor"
@@ -415,14 +412,11 @@ def test_curated_public_api_lazy_imports() -> None:
 def test_documented_factory_surface_is_importable() -> None:
     # The recipes.py docstring and public API docs advertise these as the canonical
     # top-level factory functions, so they must resolve from ``easycat``.
-    from easycat import (
-        create_noise_reducer,
-        create_session,
-        create_stt,
-        create_tts,
-        create_vad,
-        register_vad_provider,
-    )
+    from easycat.audio import create_noise_reducer
+    from easycat.config import create_session
+    from easycat.stt import create_stt
+    from easycat.tts import create_tts
+    from easycat.vad import create_vad, register_vad_provider
 
     assert create_session.__name__ == "create_session"
     assert create_stt.__name__ == "create_stt"

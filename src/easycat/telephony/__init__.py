@@ -23,6 +23,11 @@ import importlib
 from typing import TYPE_CHECKING
 
 _LAZY_ATTR: dict[str, str] = {
+    # Settings, and who is calling
+    "CallIdentity": "easycat.telephony.call_identity",
+    "OutboundCallConfig": "easycat.telephony.config",
+    "TelephonyConfig": "easycat.telephony.config",
+    "VoicemailDetectionConfig": "easycat.telephony.config",
     # DTMF
     "DTMFAggregator": "easycat.telephony.dtmf",
     "DTMFAggregatorConfig": "easycat.telephony.dtmf",
@@ -120,6 +125,7 @@ if TYPE_CHECKING:
         render_dtmf_mulaw,
         render_dtmf_pcm16,
     )
+    from easycat.telephony.call_identity import CallIdentity
     from easycat.telephony.compliance import (
         AIDisclosureConfig,
         AsyncDNCStore,
@@ -129,6 +135,11 @@ if TYPE_CHECKING:
         SQLiteDNCList,
         check_calling_hours,
         lookup_timezone,
+    )
+    from easycat.telephony.config import (
+        OutboundCallConfig,
+        TelephonyConfig,
+        VoicemailDetectionConfig,
     )
     from easycat.telephony.dtmf import (
         DTMFAggregator,

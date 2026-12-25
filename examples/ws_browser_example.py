@@ -32,12 +32,9 @@ import threading
 from http.server import HTTPServer, SimpleHTTPRequestHandler
 from pathlib import Path
 
-from easycat import (
-    EasyConfig,
-    WebSocketTransportConfig,
-    create_session,
-)
+from easycat.config import EasyConfig, create_session
 from easycat.helpers import run_session
+from easycat.transports import WebSocketTransportConfig
 
 HTTP_PORT = 8080
 WS_PORT = 8765

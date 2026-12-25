@@ -10,8 +10,8 @@ from pathlib import Path
 
 import pytest
 
-from easycat import EasyConfig
 from easycat.audio.format import PCM16_MONO_24K, AudioChunk
+from easycat.config import EasyConfig
 from easycat.events import STTEvent, STTEventType
 from easycat.journal import InMemoryRingBuffer
 from easycat.testing.turns import load_bundle

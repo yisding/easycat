@@ -19,8 +19,8 @@ from typing import Any, Self
 
 import pytest
 
-from easycat import EasyConfig, create_session
 from easycat.audio.format import PCM16_MONO_16K, AudioChunk
+from easycat.config import EasyConfig, create_session
 from easycat.events import (
     AgentFinal,
     AudioOut,

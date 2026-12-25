@@ -7,8 +7,10 @@ from array import array
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
 
-from easycat import PCM16_MONO_24K, AudioChunk, register_tts_provider
+from easycat import AudioChunk
+from easycat.audio import PCM16_MONO_24K
 from easycat.events import TTSEvent, TTSEventType
+from easycat.tts import register_tts_provider
 from easycat.tts.input import TTSInput
 
 

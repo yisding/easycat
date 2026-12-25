@@ -14,12 +14,8 @@ from collections.abc import Callable
 import pytest
 import websockets
 
-from easycat import (
-    WebSocketConnectionTransport,
-    WebSocketTransportConfig,
-    create_session,
-)
 from easycat.audio.format import PCM16_MONO_16K, AudioFormat
+from easycat.config import create_session
 from easycat.events import (
     AgentFinal,
     BotStartedSpeaking,
@@ -28,6 +24,7 @@ from easycat.events import (
     STTFinal,
     TurnStarted,
 )
+from easycat.transports import WebSocketConnectionTransport, WebSocketTransportConfig
 from easycat.transports.websocket import WebSocketTransport
 
 from .harness import (
@@ -1001,7 +998,7 @@ async def test_barge_in_calls_transport_clear_audio(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """cancel_turn(barge_in=True) should call transport.clear_audio()."""
-    from easycat import create_session
+    from easycat.config import create_session
     from easycat.session.turn_manager import TurnTakingConfig
 
     from .harness import QueueTransport

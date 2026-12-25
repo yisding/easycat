@@ -18,8 +18,8 @@ from types import SimpleNamespace
 
 import main as chapter
 
-from easycat import create_session
 from easycat.agents import GenericWorkflowBridge
+from easycat.config import create_session
 from easycat.session.actions import SessionActions
 from easycat.testing.scripted import ScriptedTransport, ScriptedTTS, scripted_turn_config
 

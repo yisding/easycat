@@ -1,7 +1,7 @@
 """Static downstream contract for typed Session event subscriptions."""
 
-from easycat import AgentFinal, Session, STTFinal
-from easycat.events import EventSubscription
+from easycat import Session
+from easycat.events import AgentFinal, EventSubscription, STTFinal
 
 
 def register_transcript_handlers(session: Session) -> EventSubscription:

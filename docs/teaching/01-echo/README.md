@@ -326,8 +326,8 @@ the speaker, and text starts coming back while you are still talking.
 -DURATION_S = 3
 -CHANNELS = 1
 -DTYPE = np.int16
-+from easycat import LocalTransportConfig
 +from easycat.audio import AudioChunk
++from easycat.transports import LocalTransportConfig
 +from easycat.transports.local import LocalTransport
  
  

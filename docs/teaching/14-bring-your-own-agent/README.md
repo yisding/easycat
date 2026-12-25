@@ -479,7 +479,7 @@ Compared with chapter 13's `main.py`:
      uv run easycat doctor
      uv run easycat doctor --env-file .env         # if keys live in .env
      uv run easycat doctor --env-file .env --json  # for parseable checks
-@@ -41,22 +22,33 @@
+@@ -41,18 +22,28 @@
 
  from __future__ import annotations
 
@@ -490,24 +490,19 @@ Compared with chapter 13's `main.py`:
  import time
 +from collections.abc import AsyncIterator
  from pathlib import Path
-+from typing import TYPE_CHECKING
-
- from easycat import (
-     EasyConfig,
-     LocalTransportConfig,
-+    MarkdownStripProcessor,
-     attach_runtime_feedback,
-     create_session,
-+    default_pronunciation_processors,
-     export_debug_bundle,
-     wait_for_shutdown_signal,
- )
 -
-+from easycat.agents.base import AgentRecorder
-+from easycat.cancel import CancelToken
-+from easycat.session.actions import EndCallAction, SessionActions
-+from easycat.text.processors import LLMOutputProcessor
++from typing import TYPE_CHECKING
 +
++from easycat.agents.base import AgentRecorder
+ from easycat.bundles import export_debug_bundle
++from easycat.cancel import CancelToken
+ from easycat.config import EasyConfig, create_session
+ from easycat.helpers import attach_runtime_feedback, wait_for_shutdown_signal
++from easycat.session.actions import EndCallAction, SessionActions
++from easycat.text import MarkdownStripProcessor, default_pronunciation_processors
++from easycat.text.processors import LLMOutputProcessor
+ from easycat.transports import LocalTransportConfig
+
 +if TYPE_CHECKING:
 +    from openai import AsyncOpenAI
 +
@@ -515,7 +510,7 @@ Compared with chapter 13's `main.py`:
  RUNS_DIR = Path(__file__).parent / "runs"
 
 
-@@ -76,108 +68,174 @@
+@@ -72,109 +63,174 @@
      )
 
 
@@ -550,7 +545,7 @@ Compared with chapter 13's `main.py`:
 -        # Needs `uv sync --extra browser --group dev`. The transport starts a small web
 -        # server on 127.0.0.1:8080. It serves the demo page, and the page and this
 -        # process use it to agree on how to exchange audio.
--        from easycat import WebRTCTransportConfig
+-        from easycat.transports import WebRTCTransportConfig
 -
 -        return WebRTCTransportConfig()
 -    if name == "twilio":
@@ -572,7 +567,8 @@ Compared with chapter 13's `main.py`:
 -    if not account_sid or not auth_token:
 -        raise SystemExit("Twilio actions need TWILIO_ACCOUNT_SID + TWILIO_AUTH_TOKEN.")
 -
--    from easycat import TelephonyConfig, TwilioSessionActionConfig
+-    from easycat import TelephonyConfig
+-    from easycat.telephony import TwilioSessionActionConfig
 -
 -    return TelephonyConfig(
 -        twilio_actions=TwilioSessionActionConfig(

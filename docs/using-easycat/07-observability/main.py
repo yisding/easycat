@@ -28,15 +28,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, cast
 
-from easycat import (
-    PCM16_MONO_16K,
-    AudioChunk,
-    BotStoppedSpeaking,
-    Error,
-    RunBundle,
-    create_session,
-    create_text_session,
-)
+from easycat import AudioChunk, RunBundle
+from easycat.audio import PCM16_MONO_16K
+from easycat.config import create_session, create_text_session
+from easycat.events import BotStoppedSpeaking, Error
 from easycat.session.turn_manager import TurnTakingConfig
 from easycat.testing.scripted import (
     ScriptedTransport,

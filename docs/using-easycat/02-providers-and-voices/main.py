@@ -29,15 +29,12 @@ import argparse
 from dataclasses import dataclass
 from typing import Literal, cast
 
-from easycat import (
-    EasyConfig,
-    STTPartial,
-    VoiceApp,
-    available_stt_providers,
-    available_tts_providers,
-    require_env,
-)
+from easycat import VoiceApp, require_env
+from easycat.config import EasyConfig
+from easycat.events import STTPartial
 from easycat.helpers import run_session
+from easycat.stt import available_stt_providers
+from easycat.tts import available_tts_providers
 from easycat.tts.elevenlabs import ElevenLabsTTSConfig
 from easycat.tts.openai import OpenAITTSConfig
 

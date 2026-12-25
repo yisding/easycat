@@ -18,7 +18,8 @@ def _write_invalid_consumers(tmp_path: Path) -> dict[Path, set[int]]:
     consumers = {
         tmp_path / "invalid_session_events.py": (
             """\
-from easycat import AgentFinal, STTFinal, Session
+from easycat import Session
+from easycat.events import AgentFinal, STTFinal
 
 def wrong_event(event: AgentFinal) -> None:
     pass
@@ -27,11 +28,12 @@ def register(session: Session) -> None:
     session.on(STTFinal, wrong_event)
     session.on(STTFinal, lambda event: print(event.does_not_exist))
 """,
-            {7, 8},
+            {8, 9},
         ),
         tmp_path / "invalid_voice_app.py": (
             """\
-from easycat import EasyConfig, VoiceApp
+from easycat import VoiceApp
+from easycat.config import EasyConfig
 
 config = EasyConfig.mic()
 VoiceApp(agnet=object())
@@ -48,11 +50,11 @@ app.session("browser")
 async def wrong_async_mode_option() -> None:
     await app.serve("websocket", announce=False)
 """,
-            {4, 5, 6, 8, 9, 10, 11, 12, 13, 16},
+            {5, 6, 7, 9, 10, 11, 12, 13, 14, 17},
         ),
         tmp_path / "invalid_easyconfig_presets.py": (
             """\
-from easycat import EasyConfig
+from easycat.config import EasyConfig
 
 EasyConfig.mic(agnet=object())
 EasyConfig.browser(debug="verbose")

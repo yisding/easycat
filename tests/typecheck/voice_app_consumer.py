@@ -3,7 +3,8 @@
 from collections.abc import Callable
 from typing import Any, Literal
 
-from easycat import EasyConfig, VoiceApp
+from easycat import VoiceApp
+from easycat.config import EasyConfig
 from easycat.session import Session
 
 Mode = Literal["local", "browser", "websocket", "twilio", "telnyx"]

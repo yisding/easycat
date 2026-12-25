@@ -110,7 +110,7 @@ async def test_fifty_turns_single_session_scripted(
         async def run(self, text: str, **kw):  # type: ignore[no-untyped-def]
             return f"echo: {text}"
 
-    from easycat import create_session
+    from easycat.config import create_session
     from easycat.transports.websocket import WebSocketConnectionTransport
 
     async def builder(ws):  # type: ignore[no-untyped-def]
@@ -216,7 +216,7 @@ async def test_concurrent_sessions_journal_isolation(
         async def run(self, text: str, **kw):  # type: ignore[no-untyped-def]
             return f"echo: {text}"
 
-    from easycat import create_session
+    from easycat.config import create_session
     from easycat.transports.websocket import WebSocketConnectionTransport
 
     sessions: list = []

@@ -16,7 +16,8 @@ from __future__ import annotations
 import asyncio
 from collections import Counter
 
-from easycat import EasyConfig, TurnTakingConfig, create_session
+from easycat import TurnTakingConfig
+from easycat.config import EasyConfig, create_session
 from easycat.testing.scripted import scripted_turn_providers
 
 

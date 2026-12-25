@@ -6,8 +6,9 @@ import asyncio
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
 
-from easycat import AudioChunk, register_stt_provider
+from easycat import AudioChunk
 from easycat.events import STTEvent, STTEventType
+from easycat.stt import register_stt_provider
 
 
 @dataclass(slots=True)

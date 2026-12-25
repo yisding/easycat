@@ -563,7 +563,7 @@ Compared with chapter 14's `main.py`:
 
  Dependencies:
      uv sync --extra quickstart --group dev
-@@ -26,29 +20,19 @@
+@@ -26,24 +20,15 @@
  import os
  import shlex
  import time
@@ -571,22 +571,17 @@ Compared with chapter 14's `main.py`:
  from pathlib import Path
 -from typing import TYPE_CHECKING
 
- from easycat import (
-     EasyConfig,
-+    JournalRecordKind,
-     LocalTransportConfig,
--    MarkdownStripProcessor,
-+    SessionManager,
-     attach_runtime_feedback,
-     create_session,
--    default_pronunciation_processors,
-     export_debug_bundle,
-     wait_for_shutdown_signal,
- )
 -from easycat.agents.base import AgentRecorder
++from easycat import SessionManager
+ from easycat.bundles import export_debug_bundle
 -from easycat.cancel import CancelToken
+ from easycat.config import EasyConfig, create_session
+ from easycat.helpers import attach_runtime_feedback, wait_for_shutdown_signal
 -from easycat.session.actions import EndCallAction, SessionActions
+-from easycat.text import MarkdownStripProcessor, default_pronunciation_processors
 -from easycat.text.processors import LLMOutputProcessor
++from easycat.journal import JournalRecordKind
+ from easycat.transports import LocalTransportConfig
 
 -if TYPE_CHECKING:
 -    from openai import AsyncOpenAI
@@ -595,7 +590,7 @@ Compared with chapter 14's `main.py`:
  RUNS_DIR = Path(__file__).parent / "runs"
 
 
-@@ -68,170 +52,83 @@
+@@ -63,170 +48,83 @@
      )
 
 

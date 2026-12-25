@@ -103,7 +103,7 @@ def test_import_does_not_call_basicconfig() -> None:
     code = (
         "import logging\n"
         "import easycat\n"
-        "from easycat import EasyConfig\n"
+        "from easycat.config import EasyConfig\n"
         "assert logging.root.handlers == [], logging.root.handlers\n"
         "print('OK')\n"
     )

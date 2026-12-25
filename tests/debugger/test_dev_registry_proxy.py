@@ -262,7 +262,7 @@ def test_dev_registry_ui_arms_registration_even_under_pytest(monkeypatch: pytest
 
 def test_create_session_registers_after_dev_registry_ui_arms(monkeypatch: pytest.MonkeyPatch):
     """Server-mode sessions built downstream through create_session populate the selector."""
-    from easycat import EasyConfig, create_session
+    from easycat.config import EasyConfig, create_session
     from easycat.debugger import dev as dev_mod
     from easycat.debugger.session_registry import list_sessions
     from easycat.testing.scripted import (

@@ -28,8 +28,14 @@ from easycat.journal import (
     SqliteJournal,
     sweep_crashed_journals,
 )
-from easycat.server import BearerTokenAuth, CapacityGate, enforce_bind_guard
-from easycat.server import metrics as server_metrics
+from easycat.server import (
+    BearerTokenAuth,
+    CapacityGate,
+    enforce_bind_guard,
+)
+from easycat.server import (
+    metrics as server_metrics,
+)
 from easycat.server.health import OperationalEndpoints
 from easycat.transports import WebSocketSessionServerConfig
 

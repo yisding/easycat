@@ -29,7 +29,8 @@ Use `run_websocket_config_server()` for a simple synchronous entry point, or
 `serve_websocket_config_sessions()` inside your own asyncio supervisor:
 
 ```python
-from easycat import EasyConfig, require_env
+from easycat import require_env
+from easycat.config import EasyConfig
 from easycat.server import run_websocket_config_server
 
 require_env("OPENAI_API_KEY")
@@ -88,7 +89,7 @@ transport.
 ```python
 from dataclasses import dataclass
 
-from easycat import EasyConfig
+from easycat.config import EasyConfig
 from easycat.server import run_websocket_config_server
 from easycat.transports import WebSocketConnectionTransport
 
@@ -145,7 +146,8 @@ Use `run_webrtc_config_server()` for browser microphone deployments that need
 many simultaneous tabs/users in one process:
 
 ```python
-from easycat import EasyConfig, require_env
+from easycat import require_env
+from easycat.config import EasyConfig
 from easycat.server import run_webrtc_config_server
 from easycat.transports import webrtc_transport_config_from_env
 

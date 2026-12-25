@@ -17,7 +17,7 @@ import asyncio
 import json
 import os
 
-from easycat import EasyConfig, create_session
+from easycat.config import EasyConfig, create_session
 from easycat.events import (
     BotStartedSpeaking,
     Interruption,

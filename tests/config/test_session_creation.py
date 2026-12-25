@@ -8,16 +8,16 @@ from dataclasses import replace
 
 import pytest
 
-from easycat import (
-    CallInitiated,
+from easycat import Session, TurnMode
+from easycat.config import (
     EasyConfig,
-    EventBus,
-    Session,
-    TurnMode,
+    EasyConfigError,
+    OutboundCallConfig,
+    TelephonyConfig,
     create_session,
 )
-from easycat.config import EasyConfigError, OutboundCallConfig, TelephonyConfig
 from easycat.errors import EasyCatError
+from easycat.events import CallInitiated, EventBus
 from easycat.journal.artifacts import ArtifactWriteReceipt
 from easycat.session import _build
 from easycat.session._stages.capture import put_artifact_async

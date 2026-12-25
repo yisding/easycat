@@ -6,11 +6,11 @@ from collections.abc import AsyncIterator
 
 import pytest
 
-from easycat import create_session
 from easycat.agents.base import AgentBridgeEvent
 from easycat.agents.runner import AgentRunner, AgentRunnerConfig
 from easycat.audio.format import PCM16_MONO_16K, AudioChunk
 from easycat.cancel import CancelToken
+from easycat.config import create_session
 from easycat.events import (
     AgentDelta,
     AgentFinal,

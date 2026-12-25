@@ -8,9 +8,8 @@ from unittest.mock import Mock
 
 import pytest
 
-from easycat import EasyConfig, create_session, create_text_session
 from easycat.audio.noise_reduction import PassthroughNoiseReducer
-from easycat.config import TextSessionConfig
+from easycat.config import EasyConfig, TextSessionConfig, create_session, create_text_session
 from easycat.journal.artifacts import InMemoryArtifactStore
 from easycat.session import _build
 from easycat.session._resolve import Description, Resolved, resolve

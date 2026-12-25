@@ -16,13 +16,11 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from easycat import (
-    Session,
-    TwilioConnectionTransport,
-)
+from easycat import Session
 from easycat.events import CallAnswered, CallEnded, EventBus, ScreeningResponse
 from easycat.session._silent import NoopAgent
 from easycat.session._types import SessionParts
+from easycat.transports import TwilioConnectionTransport
 from easycat.transports.local import LocalTransport, LocalTransportConfig
 from easycat.transports.twilio import TwilioTransport, TwilioTransportConfig
 from tests.session._session_core_helpers import FakeTransport, _full_config

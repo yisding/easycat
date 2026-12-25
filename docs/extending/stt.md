@@ -69,7 +69,8 @@ class FixedSTT:
 ## Injecting it
 
 ```python
-from easycat import EasyConfig, run
+from easycat.config import EasyConfig
+from easycat.helpers import run
 
 run(EasyConfig.mic(stt=FixedSTT(), agent=my_agent))
 ```
@@ -82,7 +83,7 @@ If an injected provider emits provider-scoped errors or lifecycle events,
 implement the public synchronous attachment hook:
 
 ```python
-from easycat import EventBus
+from easycat.events import EventBus
 
 
 def set_event_bus(self, event_bus: EventBus) -> None:
@@ -132,7 +133,7 @@ selectable everywhere built-ins are — `stt="yours/model"` string shortcuts,
 redaction — register it with the catalog instead.
 
 ```python
-from easycat import register_stt_provider
+from easycat.stt import register_stt_provider
 
 register_stt_provider(
     "yours",
@@ -247,7 +248,7 @@ yours = "easycat_yours:register"
 
 ```python
 # easycat_yours/__init__.py
-from easycat import register_stt_provider
+from easycat.stt import register_stt_provider
 
 from ._provider import YourSTT, YourSTTConfig
 

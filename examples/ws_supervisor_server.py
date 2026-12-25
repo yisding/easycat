@@ -40,21 +40,17 @@ from pathlib import Path
 import websockets
 from websockets.asyncio.server import ServerConnection
 
-from easycat import (
-    EasyConfig,
-    SessionAudioBroadcaster,
-    SessionManager,
-    WebSocketConnectionTransport,
-    create_session,
-    require_env,
-)
+from easycat import SessionManager, require_env
+from easycat.config import EasyConfig, create_session
 from easycat.helpers import create_shutdown_event
+from easycat.server import SessionAudioBroadcaster
 from easycat.server.session_manager import log_session_stop_failures as log_stop_failures
 from easycat.server.supervisor import (
     SUPERVISOR_TOKEN_ENV,
     serve_supervisor_websocket,
     supervisor_auth_token_from_env,
 )
+from easycat.transports import WebSocketConnectionTransport
 from easycat.transports.limits import MAX_WEBSOCKET_MESSAGE_BYTES
 
 logger = logging.getLogger(__name__)

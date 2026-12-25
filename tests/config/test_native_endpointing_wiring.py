@@ -15,8 +15,8 @@ import sys
 
 import pytest
 
-from easycat import EasyConfig, create_session
 from easycat._internal.provider_catalog import ProviderSpec
+from easycat.config import EasyConfig, create_session
 from easycat.session._silent import NoopVAD
 from easycat.stt.cartesia import CartesiaSTTConfig
 from easycat.stt.elevenlabs import ElevenLabsSTTConfig

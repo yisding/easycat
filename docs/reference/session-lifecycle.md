@@ -13,7 +13,8 @@ pre-start work first — subscribe events, attach the debugger, register
 telephony helpers — then run it:
 
 ```python
-from easycat import EasyConfig, STTFinal, create_session
+from easycat.config import EasyConfig, create_session
+from easycat.events import STTFinal
 from easycat.helpers import run_session
 
 session = create_session(EasyConfig(agent=my_agent, debug="full"))

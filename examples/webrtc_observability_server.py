@@ -40,7 +40,7 @@ except ImportError as exc:
         "uv sync --extra openai --extra openai-agents --extra browser --extra debugger --group dev"
     ) from exc
 
-from easycat import EasyConfig, create_session
+from easycat.config import EasyConfig, create_session
 from easycat.debugger import serve_session
 from easycat.helpers import run_session
 from easycat.transports import webrtc_transport_config_from_env

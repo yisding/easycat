@@ -15,7 +15,7 @@ from unittest.mock import patch
 
 import main as chapter
 
-from easycat import EasyConfig
+from easycat.config import EasyConfig
 
 PLACEHOLDER_KEYS = {
     "OPENAI_API_KEY": "placeholder",

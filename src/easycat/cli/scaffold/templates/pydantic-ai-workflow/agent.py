@@ -1,6 +1,7 @@
 """Voice workflow with two PydanticAI specialists — local mic to speaker."""
 
-from easycat import EasyConfig, run
+from easycat.config import EasyConfig
+from easycat.helpers import run
 from pydantic_ai import Agent
 from pydantic_ai.models import Model
 

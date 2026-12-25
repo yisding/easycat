@@ -7,11 +7,11 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 
 import pytest
 
-from easycat import create_text_session
 from easycat.agents.base import AgentBridgeEvent, AgentRecorder, AgentTurnInput
 from easycat.agents.runner import AgentRunner
 from easycat.audio.format import AudioChunk
 from easycat.cancel import CancelToken
+from easycat.config import create_text_session
 from easycat.events import (
     AgentDelta,
     AgentFinal,

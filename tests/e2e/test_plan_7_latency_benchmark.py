@@ -359,7 +359,7 @@ def _build_session_with_flags(
     from openai.types.shared import Reasoning
 
     import easycat.config as config_module
-    from easycat import EasyConfig
+    from easycat.config import EasyConfig
     from easycat.smart_turn import SmartTurnConfig
     from easycat.stt.elevenlabs import ElevenLabsSTTConfig
     from easycat.stt.openai_realtime import OpenAIRealtimeSTTConfig

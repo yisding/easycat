@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from easycat import available_stt_providers, create_stt
+from easycat.stt import available_stt_providers, create_stt
 from easycat.testing import STTProviderContractSuite
 
 from custom_stt import ScriptedSTT, ScriptedSTTConfig, register

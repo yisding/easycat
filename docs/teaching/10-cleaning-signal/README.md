@@ -482,16 +482,16 @@ Compared with chapter 9's `estimate.py`:
  import asyncio
  import collections
  import os
-@@ -33,6 +36,8 @@
+@@ -32,6 +35,8 @@
+ from openai import AsyncOpenAI
 
- from easycat import CancelToken, LocalTransportConfig
  from easycat.audio import PCM16_MONO_24K, AudioChunk
 +from easycat.audio.echo_cancellation import EchoCancellationConfig, create_echo_canceller
 +from easycat.audio.noise_reduction import NoiseReducerConfig, create_noise_reducer
  from easycat.bundles import export_debug_bundle
+ from easycat.cancel import CancelToken
  from easycat.events import (
-     EventBus,
-@@ -60,7 +65,7 @@
+@@ -61,7 +66,7 @@
  END_SILENCE_MS = 500  # quiet the VAD needs before it says "stopped"
  PREROLL_FRAMES = 23  # 23 x 20 ms = 460 ms of audio kept from *before* VAD fires
  RUNS_DIR = Path(__file__).parent / "runs"
@@ -500,7 +500,7 @@ Compared with chapter 9's `estimate.py`:
 
  MAX_QUEUED_MS = 2_000  # stop sending while this much audio is waiting to play
  PLAYOUT_POLL_S = 0.02
-@@ -124,22 +129,60 @@
+@@ -125,22 +130,60 @@
          return " ".join(part for part in heard if part)
 
 
@@ -562,7 +562,7 @@ Compared with chapter 9's `estimate.py`:
 
      async def frames(self, audio_iter):
          async for chunk in audio_iter:
-@@ -147,11 +190,13 @@
+@@ -148,11 +191,13 @@
              for ev in vad_events:
                  if isinstance(ev, VADStartSpeaking):
                      self._speaking = True
@@ -576,7 +576,7 @@ Compared with chapter 9's `estimate.py`:
                      # VAD speaks up only after the wait, so the user's last
                      # sound was that long ago.
                      yield "speech_ended", time.monotonic() - self._silence_wait_ms / 1000
-@@ -161,9 +206,9 @@
+@@ -162,9 +207,9 @@
                  self._preroll.append(chunk)
 
 
@@ -588,7 +588,7 @@ Compared with chapter 9's `estimate.py`:
          await queue.put((tag, chunk))
 
 
-@@ -424,13 +469,30 @@
+@@ -425,13 +470,30 @@
      print(f"\nWrote bundle → {path}")
 
 
@@ -622,7 +622,7 @@ Compared with chapter 9's `estimate.py`:
 
      def stt_factory():
          return create_stt("deepgram", sample_rate=24000, event_bus=EventBus())
-@@ -440,31 +502,48 @@
+@@ -441,31 +503,48 @@
              resources.push_async_callback(transport.disconnect)
              await transport.connect()
 

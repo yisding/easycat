@@ -484,7 +484,7 @@ history gets the heard text:
  from pathlib import Path
 
  from openai import AsyncOpenAI
-@@ -64,11 +60,68 @@
+@@ -65,11 +61,68 @@
  END_SILENCE_MS = 500  # quiet the VAD needs before it says "stopped"
  PREROLL_FRAMES = 23  # 23 x 20 ms = 460 ms of audio kept from *before* VAD fires
  RUNS_DIR = Path(__file__).parent / "runs"
@@ -554,7 +554,7 @@ history gets the heard text:
 
 
  # ── Listening ─────────────────────────────────────────────────────
-@@ -130,22 +183,21 @@
+@@ -131,22 +184,21 @@
  # ── Speaking ──────────────────────────────────────────────────────
 
 
@@ -580,7 +580,7 @@ history gets the heard text:
          buffer += delta
          ready, buffer = split_at_sentence_boundaries(buffer)
          if ready.strip():
-@@ -157,7 +209,6 @@
+@@ -158,7 +210,6 @@
          if spoken:
              await sentence_queue.put(spoken)
      await sentence_queue.put(None)
@@ -588,7 +588,7 @@ history gets the heard text:
 
 
  async def wait_for_room(transport, cancel: CancelToken) -> None:
-@@ -172,20 +223,22 @@
+@@ -173,20 +224,22 @@
          queued_ms = transport.pending_playout_ms()
 
 
@@ -615,7 +615,7 @@ history gets the heard text:
          journal.append(
              kind=JournalRecordKind.EVENT,
              name="stage.tts.execute",
-@@ -193,6 +246,7 @@
+@@ -194,6 +247,7 @@
              data={
                  "stage": "tts",
                  "text": text,
@@ -623,7 +623,7 @@ history gets the heard text:
                  "cancelled": cancel.is_cancelled,
              },
          )
-@@ -219,23 +273,26 @@
+@@ -220,23 +274,26 @@
 
      task: asyncio.Task
      token: CancelToken
@@ -657,7 +657,7 @@ history gets the heard text:
 
 
  async def observe_bot_task(bot_task: asyncio.Task, journal) -> None:
-@@ -254,7 +311,7 @@
+@@ -255,7 +312,7 @@
  # ── Interrupting ──────────────────────────────────────────────────
 
 
@@ -666,7 +666,7 @@ history gets the heard text:
      """Stop a running reply when the user speaks. Returns ``(reply, consumed)``."""
      if reply is None:
          return None, False
-@@ -272,6 +329,9 @@
+@@ -273,6 +330,9 @@
          data={"stage": "vad", "t_ms": started_at * 1000},
      )
      reply.token.cancel()
@@ -676,7 +676,7 @@ history gets the heard text:
      await transport.clear_audio()
      clear_returned_at = time.monotonic()
 
-@@ -289,6 +349,21 @@
+@@ -290,6 +350,21 @@
              "t_ms": bot_returned_at * 1000,
          },
      )
@@ -698,7 +698,7 @@ history gets the heard text:
      # Not consumed: this speech_started also opens the user's next turn.
      return None, False
 
-@@ -318,7 +393,7 @@
+@@ -319,7 +394,7 @@
          while True:
              tag, chunk = await mic_queue.get()
 
@@ -707,7 +707,7 @@ history gets the heard text:
              if consumed:
                  continue
 
-@@ -374,7 +449,7 @@
+@@ -375,7 +450,7 @@
              tts = create_tts("openai")
              resources.push_async_callback(close_if_supported, tts)
 

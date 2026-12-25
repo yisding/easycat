@@ -19,7 +19,8 @@ import os
 import time
 from itertools import pairwise
 
-from easycat import EasyConfig, SessionManager, create_session
+from easycat import SessionManager
+from easycat.config import EasyConfig, create_session
 from easycat.events import STTEvent, STTEventType
 from easycat.testing.scripted import (
     ScriptedAgent,

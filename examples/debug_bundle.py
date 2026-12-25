@@ -22,8 +22,9 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from easycat import EasyConfig, run
 from easycat.bundles import RunBundle
+from easycat.config import EasyConfig
+from easycat.helpers import run
 
 BUNDLE_DIR = Path("runs")
 

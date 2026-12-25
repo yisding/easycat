@@ -19,13 +19,13 @@ from collections.abc import AsyncIterator
 
 import pytest
 
-from easycat import create_text_session
 from easycat.audio.format import PCM16_MONO_16K, AudioChunk
 from easycat.audio.noise_reduction import PassthroughNoiseReducer
 from easycat.bundles.bundle import (
     DebugCaptureDisabledError,
     RunBundle,
 )
+from easycat.config import create_text_session
 from easycat.events import (
     Event,
     STTEvent,

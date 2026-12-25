@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from easycat import available_tts_providers, create_tts
 from easycat.testing import TTSProviderContractSuite
+from easycat.tts import available_tts_providers, create_tts
 
 from custom_tts import ToneTTS, ToneTTSConfig, register
 

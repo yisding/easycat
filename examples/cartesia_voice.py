@@ -18,7 +18,9 @@ except ImportError as exc:
         "uv sync --extra quickstart --extra cartesia --group dev"
     ) from exc
 
-from easycat import EasyConfig, require_env, run
+from easycat import require_env
+from easycat.config import EasyConfig
+from easycat.helpers import run
 
 require_env("OPENAI_API_KEY")
 

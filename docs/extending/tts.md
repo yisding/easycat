@@ -33,7 +33,8 @@ deterministic stand-in and as the smallest complete shape:
 ```python
 from collections.abc import AsyncIterator
 
-from easycat import PCM16_MONO_24K, AudioChunk
+from easycat import AudioChunk
+from easycat.audio import PCM16_MONO_24K
 from easycat.events import TTSEvent, TTSEventType
 from easycat.tts.input import TTSInput
 
@@ -64,7 +65,8 @@ class SilenceTTS:
 ## Injecting it
 
 ```python
-from easycat import EasyConfig, run
+from easycat.config import EasyConfig
+from easycat.helpers import run
 
 run(EasyConfig.mic(tts=SilenceTTS(), agent=my_agent))
 ```
@@ -77,7 +79,7 @@ An injected TTS provider that reports provider-scoped errors or lifecycle
 events implements the public synchronous hook:
 
 ```python
-from easycat import EventBus
+from easycat.events import EventBus
 
 
 def set_event_bus(self, event_bus: EventBus) -> None:
@@ -121,7 +123,7 @@ selectable everywhere built-ins are — `tts="yours/model"` string shortcuts,
 redaction — register it with the catalog instead.
 
 ```python
-from easycat import register_tts_provider
+from easycat.tts import register_tts_provider
 
 register_tts_provider(
     "yours",
@@ -195,7 +197,7 @@ yours = "easycat_yours:register"
 
 ```python
 # easycat_yours/__init__.py
-from easycat import register_tts_provider
+from easycat.tts import register_tts_provider
 
 from ._provider import YourTTS, YourTTSConfig
 

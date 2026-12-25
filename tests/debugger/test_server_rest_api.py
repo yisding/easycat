@@ -4,8 +4,8 @@ import pytest
 
 pytest.importorskip("aiohttp")
 
-from easycat import create_text_session
 from easycat.bundles.bundle import RunBundle
+from easycat.config import create_text_session
 from easycat.debugger import _audio
 from easycat.debugger._audio import _coerce_frames_to_format
 from easycat.debugger._audio_routes import _collect_audio_frames, _collect_concat_pcm

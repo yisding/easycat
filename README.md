@@ -33,7 +33,8 @@ journaling, or a caller-owned session:
 ```python
 from agents import Agent
 
-from easycat import EasyConfig, run
+from easycat.config import EasyConfig
+from easycat.helpers import run
 
 run(
     EasyConfig.mic(
