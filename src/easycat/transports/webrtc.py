@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+from dataclasses import dataclass, field
 from typing import Any, NoReturn
 
 from easycat._internal.auth import (
@@ -77,7 +78,21 @@ async def _wait_for_ice_gathering(pc: Any, completed: asyncio.Event) -> None:
         pass
 
 
-# ── WebRTC Transport ─────────────────────────────────────────────
+@dataclass
+class _Candidate:
+    """The peer of an offer that is being negotiated. It then replaces the current peer."""
+
+    pc: Any
+    outbound: OutboundAudioSource
+    outbound_track: Any
+    ice_gathered: asyncio.Event = field(default_factory=asyncio.Event)
+    #: What the caller says. aiortc reports it during ``setRemoteDescription``; it is read
+    #: only once this is the current peer.
+    inbound_track: Any | None = None
+    #: Set when this becomes the current peer. What it reports before that changes nothing.
+    lease: Lease[Any | None] | None = None
+    #: The connection was lost, and the session knows it.
+    drop_recorded: bool = False
 
 
 class WebRTCTransport(AudioQueueMixin):
@@ -171,7 +186,7 @@ class WebRTCTransport(AudioQueueMixin):
 
     @staticmethod
     def _is_current_peer(peer: Lease[Any | None] | None) -> bool:
-        return peer is None or peer.guard()
+        return peer is not None and peer.guard()
 
     def _enqueue_sentinel_for_peer(self, peer: Lease[Any | None] | None) -> None:
         if self._is_current_peer(peer):
@@ -812,10 +827,6 @@ class WebRTCTransport(AudioQueueMixin):
         if not signaling.authorized(request):
             return signaling.unauthorized_response(request)
         aiortc = require_module("aiortc", extra="browser", purpose="WebRTC transport")
-        RTCPeerConnection = aiortc.RTCPeerConnection
-        RTCSessionDescription = aiortc.RTCSessionDescription
-        RTCConfiguration = aiortc.RTCConfiguration
-        RTCIceServer = aiortc.RTCIceServer
 
         try:
             params = await request.json()
@@ -836,157 +847,121 @@ class WebRTCTransport(AudioQueueMixin):
                 status=400,
             )
 
-        # Negotiate the replacement peer without publishing it first. Do not
-        # retire the existing peer until the incoming SDP has been accepted;
-        # otherwise a malformed replacement offer can strand receive_audio()
-        # after the old peer's shutdown sentinel is intentionally stale.
-        published_peer: Lease[Any | None] | None = None
-
-        # Build ICE configuration from the shared serializer.
-        ice_servers = [
-            RTCIceServer(**entry)
-            for entry in signaling.ice_servers_as_dicts(include_credentials=True)
-        ]
-        rtc_config = RTCConfiguration(iceServers=ice_servers)
-
+        rtc_config = aiortc.RTCConfiguration(
+            iceServers=[
+                aiortc.RTCIceServer(**entry)
+                for entry in signaling.ice_servers_as_dicts(include_credentials=True)
+            ]
+        )
+        # The current peer stays until this offer is accepted. A malformed one would
+        # otherwise strand receive_audio(), because the sentinel of the old peer is stale.
         pc = None
-        # aiortc reports the caller's track during ``setRemoteDescription``, before this
-        # peer is the current one. Keep the track, and start to read it after the swap.
-        captured_track: Any | None = None
         try:
-            pc = RTCPeerConnection(rtc_config)
-            ice_gathering_complete = asyncio.Event()
-
-            @pc.on("icegatheringstatechange")
-            def on_ice_gathering_state_change() -> None:
-                if pc.iceGatheringState == "complete":
-                    ice_gathering_complete.set()
-
-            # Prepare an outbound track for the new connection, but keep the
-            # existing peer's source active until negotiation succeeds.
-            outbound = OutboundAudioSource()
-            emit_scope = self._emit_scope
-            if emit_scope is not None:
-                outbound._bind_event_scope(emit_scope)
-            outbound_track = outbound.create_track()
-            pc.addTrack(outbound_track)
-
-            # Listen for the remote audio track. The event fires during
-            # ``setRemoteDescription`` (before commit), so just capture the
-            # track; ``_consume_audio`` is started after the swap below.
-            @pc.on("track")
-            def on_track(track: Any) -> None:
-                nonlocal captured_track
-                if track.kind == "audio":
-                    logger.info("WebRTC remote audio track received")
-                    captured_track = track
-
-            # The browser playground creates an "events" data channel before
-            # offering; capture it so session events (transcripts,
-            # interruptions, latency) can be pushed to the page. The channel
-            # opens only after the connection is established — well past the
-            # peer publication below — so guard against stale peers here.
-            @pc.on("datachannel")
-            def on_datachannel(channel: Any) -> None:
-                if published_peer is None or not self._is_current_peer(published_peer):
-                    return
-                if channel.label == _EVENTS_CHANNEL_LABEL:
-                    logger.info("WebRTC events data channel received")
-                    self._events_channel = channel
-
-            abnormal_disconnect_recorded = False
-
-            @pc.on("connectionstatechange")
-            async def on_connectionstatechange() -> None:
-                nonlocal abnormal_disconnect_recorded
-                if published_peer is None or not self._is_current_peer(published_peer):
-                    return
-                state = pc.connectionState
-                logger.info("WebRTC connection state: %s", state)
-                if state == "connected":
-                    # A later drop after a genuine recovery is a new incident.
-                    abnormal_disconnect_recorded = False
-                    self._client_connected.set()
-                elif state in ("disconnected", "failed", "closed"):
-                    # ``disconnected``/``failed`` are abnormal peer drops (ICE
-                    # loss, connectivity failure); ``closed`` is the terminal
-                    # state of an application-initiated teardown and is clean.
-                    if state in ("disconnected", "failed") and not abnormal_disconnect_recorded:
-                        self._record_transport_disconnect(f"webrtc peer {state}")
-                        abnormal_disconnect_recorded = True
-                    self._client_connected.clear()
-                    self._peer_closed.set()
-                    # Null the outbound track so send_audio() reports the
-                    # drop (via bool False) instead of silently queueing into
-                    # a source that nothing is draining any more.
-                    self._outbound_track = None
-                    self._enqueue_sentinel_for_peer(published_peer)
-
-            # Set remote offer and create answer.
-            offer = RTCSessionDescription(sdp=sdp, type=sdp_type)
-            await pc.setRemoteDescription(offer)
-
-            answer = await pc.createAnswer()
-            await pc.setLocalDescription(answer)
-
-            # Wait for ICE gathering to complete before responding, so that
-            # the SDP answer includes candidates (important behind NAT).
-            await _wait_for_ice_gathering(pc, ice_gathering_complete)
+            pc = aiortc.RTCPeerConnection(rtc_config)
+            candidate = self._prepare_candidate(pc)
+            await pc.setRemoteDescription(aiortc.RTCSessionDescription(sdp=sdp, type=sdp_type))
+            await pc.setLocalDescription(await pc.createAnswer())
+            # The answer carries every ICE candidate, which a caller behind a NAT needs.
+            await _wait_for_ice_gathering(pc, candidate.ice_gathered)
         except asyncio.CancelledError as cancellation:
             await self._raise_cancelled_offer_after_peer_close(pc, cancellation)
-        except Exception as exc:
-            logger.warning("WebRTC offer handling failed: %s", exc)
-            self._emit_degraded(
-                _DEGRADED_NEGOTIATION_FAILED,
-                f"SDP negotiation failed: {type(exc).__name__}: {exc}",
-                fatal=False,
-            )
-            if pc is not None:
-                try:
-                    cleanup_error = await self._close_unpublished_peer(pc)
-                except asyncio.CancelledError:
-                    if self._pending_peer_cleanup is pc:
-                        self._publish_failed_peer_replacement(
-                            RuntimeError("WebRTC failed-offer peer cleanup was interrupted")
-                        )
-                    raise
-                if cleanup_error is not None:
-                    self._publish_failed_peer_replacement(
-                        RuntimeError("WebRTC failed-offer peer cleanup failed")
-                    )
-                    raise exc from cleanup_error
-            # Exception details stay in the log and degraded event; the
-            # external client only learns that negotiation failed.
-            return signaling.json_response(
-                request, {"error": "SDP negotiation failed"}, status=400
-            )
+        except Exception as error:  # noqa: BLE001 whatever failed, the caller gets an answer
+            return await self._refuse_failed_offer(request, pc, error)
+        return await self._commit_negotiated_offer(request, candidate)
 
-        assert pc is not None
-        response, published_peer = await self._commit_negotiated_offer(
-            request,
-            pc=pc,
-            outbound=outbound,
-            outbound_track=outbound_track,
-            captured_track=captured_track,
+    def _prepare_candidate(self, pc: Any) -> _Candidate:
+        """Give *pc* a track for the bot's voice, and listen to what it reports."""
+        outbound = OutboundAudioSource()
+        if self._emit_scope is not None:
+            outbound._bind_event_scope(self._emit_scope)
+        candidate = _Candidate(pc, outbound, outbound.create_track())
+        pc.addTrack(candidate.outbound_track)
+
+        @pc.on("icegatheringstatechange")
+        def on_ice_gathering_state_change() -> None:
+            if pc.iceGatheringState == "complete":
+                candidate.ice_gathered.set()
+
+        @pc.on("track")
+        def on_track(track: Any) -> None:
+            if track.kind == "audio":
+                logger.info("WebRTC remote audio track received")
+                candidate.inbound_track = track
+
+        # The page of the browser mode makes the "events" channel before it sends its offer.
+        # The channel opens only after the connection is established.
+        @pc.on("datachannel")
+        def on_datachannel(channel: Any) -> None:
+            if channel.label == _EVENTS_CHANNEL_LABEL and self._is_current_peer(candidate.lease):
+                logger.info("WebRTC events data channel received")
+                self._events_channel = channel
+
+        @pc.on("connectionstatechange")
+        async def on_connectionstatechange() -> None:
+            if self._is_current_peer(candidate.lease):
+                self._follow_connection_state(candidate)
+
+        return candidate
+
+    def _follow_connection_state(self, candidate: _Candidate) -> None:
+        state = candidate.pc.connectionState
+        logger.info("WebRTC connection state: %s", state)
+        if state == "connected":
+            # A later drop after a genuine recovery is a new incident.
+            candidate.drop_recorded = False
+            self._client_connected.set()
+        elif state in ("disconnected", "failed", "closed"):
+            # ``disconnected``/``failed`` are abnormal peer drops (ICE loss, connectivity
+            # failure); ``closed`` is the clean end of a teardown that the application began.
+            if state != "closed" and not candidate.drop_recorded:
+                self._record_transport_disconnect(f"webrtc peer {state}")
+                candidate.drop_recorded = True
+            self._client_connected.clear()
+            self._peer_closed.set()
+            # Null the outbound track so send_audio() reports the drop (via bool False)
+            # instead of silently queueing into a source that nothing is draining any more.
+            self._outbound_track = None
+            self._enqueue_sentinel_for_peer(candidate.lease)
+
+    async def _refuse_failed_offer(self, request: Any, pc: Any | None, error: Exception) -> Any:
+        """Close the peer of an offer that could not be negotiated, and say so."""
+        logger.warning("WebRTC offer handling failed: %s", error)
+        self._emit_degraded(
+            _DEGRADED_NEGOTIATION_FAILED,
+            f"SDP negotiation failed: {type(error).__name__}: {error}",
+            fatal=False,
         )
-        return response
+        try:
+            cleanup_error = await self._close_unpublished_peer(pc)
+        except asyncio.CancelledError:
+            if self._pending_peer_cleanup is pc:
+                self._publish_failed_peer_replacement(
+                    RuntimeError("WebRTC failed-offer peer cleanup was interrupted")
+                )
+            raise
+        if cleanup_error is not None:
+            self._publish_failed_peer_replacement(
+                RuntimeError("WebRTC failed-offer peer cleanup failed")
+            )
+            raise error from cleanup_error
+        # Exception details stay in the log and degraded event; the
+        # external client only learns that negotiation failed.
+        return self._signaling.json_response(
+            request, {"error": "SDP negotiation failed"}, status=400
+        )
 
     async def _commit_negotiated_offer(
         self,
         request: Any,
-        *,
-        pc: Any,
-        outbound: OutboundAudioSource,
-        outbound_track: Any,
-        captured_track: Any | None,
-    ) -> tuple[Any, Lease[Any | None] | None]:
+        candidate: _Candidate,
+    ) -> Any:
         """Atomically install a negotiated candidate or discard it on shutdown."""
+        pc = candidate.pc
         # A third-party SDP await can consume Task.cancel() and return normally.
         # Re-check the state disconnect published before retiring the current peer
         # or committing this candidate.
         if not self._connected:
-            response = await self._discard_unpublished_offer_during_shutdown(request, pc)
-            return response, None
+            return await self._discard_unpublished_offer_during_shutdown(request, pc)
 
         # Close any existing peer connection only after the replacement SDP is
         # proven valid. Invalidate its lease before the first cleanup await so
@@ -1013,8 +988,7 @@ class WebRTCTransport(AudioQueueMixin):
         # close can return normally after disconnect has published terminal
         # state, so check once more before atomically installing this candidate.
         if not self._connected:
-            response = await self._discard_unpublished_offer_during_shutdown(request, pc)
-            return response, None
+            return await self._discard_unpublished_offer_during_shutdown(request, pc)
 
         # Clear stale audio from the previous peer so it doesn't leak into
         # the new session's receive_audio() iterator. Do not replace the queue:
@@ -1028,36 +1002,32 @@ class WebRTCTransport(AudioQueueMixin):
         self._peer_closed.clear()
         self._pc = pc
         self._peer_epoch.bump(pc)
-        published_peer = self._peer_epoch.capture()
-        self._outbound = outbound
-        self._outbound_track = outbound_track
+        candidate.lease = self._peer_epoch.capture()
+        self._outbound = candidate.outbound
+        self._outbound_track = candidate.outbound_track
         # Drop the previous peer's events channel; the replacement peer's
         # channel arrives via the lease-guarded ``datachannel`` callback.
         self._events_channel = None
 
-        # Now that the new peer lease is current, start the inbound reader for
-        # the track captured during ``setRemoteDescription`` and register its
-        # ``ended`` handler. ``_consume_audio`` is lease-guarded internally,
-        # so starting it post-commit is safe.
-        if captured_track is not None:
+        inbound_track = candidate.inbound_track
+        if inbound_track is not None:
 
-            @captured_track.on("ended")
+            @inbound_track.on("ended")
             async def on_ended() -> None:
-                if not self._is_current_peer(published_peer):
+                if not self._is_current_peer(candidate.lease):
                     return
                 logger.info("WebRTC remote audio track ended")
-                self._enqueue_sentinel_for_peer(published_peer)
+                self._enqueue_sentinel_for_peer(candidate.lease)
 
             consume_task = self._receive_tasks.create_task(
-                self._consume_audio(captured_track, peer=published_peer),
+                self._consume_audio(inbound_track, peer=candidate.lease),
                 task_name="webrtc-audio-receive",
             )
             assert consume_task is not None
             self._consume_task = consume_task
 
         answer = pc.localDescription
-        response = self._signaling.json_response(request, {"sdp": answer.sdp, "type": answer.type})
-        return response, published_peer
+        return self._signaling.json_response(request, {"sdp": answer.sdp, "type": answer.type})
 
     # ── Audio track consumer ──────────────────────────────────────
 
@@ -1065,7 +1035,7 @@ class WebRTCTransport(AudioQueueMixin):
         self,
         track: Any,
         *,
-        peer: Lease[Any | None] | None = None,
+        peer: Lease[Any | None],
     ) -> None:
         """Read audio frames from the remote track and enqueue as AudioChunk.
 

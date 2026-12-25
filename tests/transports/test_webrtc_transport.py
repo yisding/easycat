@@ -396,7 +396,7 @@ class TestSignalingServerOfOneTransport:
                 self._delivered = True
                 return _PaddedDecodedFrame()
 
-        await transport._consume_audio(_OneFrameTrack())
+        await transport._consume_audio(_OneFrameTrack(), peer=transport._peer_epoch.capture())
 
         chunks = [chunk async for chunk in transport.receive_audio()]
         assert len(chunks) == 1
@@ -682,7 +682,7 @@ class TestConsumeAudioSentinel:
                 raise StopAsyncIteration
 
         # Run _consume_audio — it should enqueue a sentinel via the finally block.
-        await transport._consume_audio(_FakeTrack())
+        await transport._consume_audio(_FakeTrack(), peer=transport._peer_epoch.capture())
 
         # receive_audio() should now terminate promptly.
         chunks: list[AudioChunk] = []
@@ -707,7 +707,7 @@ class TestConsumeAudioSentinel:
             async def recv(self):
                 raise StopAsyncIteration
 
-        await transport._consume_audio(_FakeTrack())
+        await transport._consume_audio(_FakeTrack(), peer=transport._peer_epoch.capture())
 
         # receive_audio() must still terminate (sentinel was force-enqueued).
         chunks: list[AudioChunk] = []
@@ -762,7 +762,7 @@ class TestWebRTCDegradedEvents:
             async def recv(self):
                 raise RuntimeError("decode boom")
 
-        await transport._consume_audio(_BadTrack())
+        await transport._consume_audio(_BadTrack(), peer=transport._peer_epoch.capture())
 
         for _ in range(5):
             await asyncio.sleep(0)

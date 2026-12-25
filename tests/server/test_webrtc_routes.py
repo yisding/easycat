@@ -10,6 +10,7 @@ import asyncio
 import importlib.util
 import json
 from collections.abc import AsyncIterator
+from pathlib import Path
 
 import pytest
 
@@ -104,11 +105,11 @@ async def test_config_handler_runs_without_a_transport_instance() -> None:
 
 
 @pytest.mark.integration_socket
-async def test_stats_handler_sanitizes_without_a_transport_instance(tmp_path: object) -> None:
+async def test_stats_handler_sanitizes_without_a_transport_instance(tmp_path: Path) -> None:
     from aiohttp.test_utils import TestClient, TestServer
 
-    stats_path = f"{tmp_path}/webrtc-stats.jsonl"
-    routes = _make_routes(WebRTCTransportConfig(static_dir=None, stats_path=stats_path))
+    stats_path = tmp_path / "webrtc-stats.jsonl"
+    routes = _make_routes(WebRTCTransportConfig(static_dir=None, stats_path=str(stats_path)))
     app = await _aiohttp_app_with_routes(routes)
     async with TestClient(TestServer(app)) as client:
         # Same-origin loopback validation request authorizes the unauthenticated
@@ -130,9 +131,7 @@ async def test_stats_handler_sanitizes_without_a_transport_instance(tmp_path: ob
             headers={"Origin": f"http://{host}:{port}"},
         )
         assert resp.status == 200
-    from pathlib import Path
-
-    line = Path(stats_path).read_text(encoding="utf-8").strip()
+    line = await asyncio.to_thread(stats_path.read_text, encoding="utf-8")
     payload = json.loads(line)
     assert payload["label"] == "first_received_audio"
     assert payload["candidate_pair"] == {
