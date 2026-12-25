@@ -9,12 +9,12 @@ from easycat.agents.base import AgentBridgeEvent, AgentRecorder, AgentTurnInput
 from easycat.audio.format import PCM16_MONO_16K, AudioChunk
 from easycat.cancel import CancelToken
 from easycat.events import TTSEvent, TTSEventType
-from easycat.session.turn_manager import TurnManagerConfig
+from easycat.session.turn_manager import TurnTakingConfig
 from easycat.tts.input import TTSInput
 from tests._bridge_helpers import _TestBridgeBase
 from tests._fakes import FakeSTT, FakeTransport, FakeTTS, FakeVAD
 
-_FAST_TURN = TurnManagerConfig(end_of_turn_silence_ms=1)
+_FAST_TURN = TurnTakingConfig(end_of_turn_silence_ms=1)
 __all__ = ["FakeSTT", "FakeTTS", "FakeTransport", "FakeVAD"]
 
 

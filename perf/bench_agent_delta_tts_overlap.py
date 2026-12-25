@@ -26,7 +26,7 @@ from easycat.session._session import Session
 from easycat.session._streaming import _AgentStreamConsumer
 from easycat.session._turn_context import TurnContext
 from easycat.session._types import SessionParts
-from easycat.session.turn_manager import TurnManagerConfig
+from easycat.session.turn_manager import TurnTakingConfig
 from easycat.tts.input import TTSInput
 
 
@@ -125,7 +125,7 @@ async def _measure_once(*, handler_ms: float, overlap: bool) -> float:
             agent=AgentRunner(_Agent()),
             tts=tts,
             noise_reducer=_NoiseReducer(),
-            turn_manager_config=TurnManagerConfig(end_of_turn_silence_ms=1),
+            turn_taking=TurnTakingConfig(end_of_turn_silence_ms=1),
         )
     )
 

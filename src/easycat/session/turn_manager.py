@@ -106,8 +106,8 @@ def _normalize_turn_mode(mode: object) -> TurnMode:
 
 
 @dataclass
-class TurnManagerConfig:
-    """Configuration for TurnManager."""
+class TurnTakingConfig:
+    """When a turn ends, and when the caller may interrupt the bot."""
 
     # Grace period after VAD reports speech stopped before the turn ends.
     # Keep this comfortably above ``VADConfig.min_speech_duration_ms``: on the
@@ -133,7 +133,7 @@ class TurnManagerConfig:
     # ``STTCommitter``, and ``session/_stt_committer.py``, which reads it).
     # Setting it on a bare ``TurnManager`` (constructed without a Session)
     # therefore has no effect.  It lives here so the single
-    # ``TurnManagerConfig`` object stays the one place callers tune turn/STT
+    # ``TurnTakingConfig`` object stays the one place callers tune turn/STT
     # segmentation timing.
     stt_segment_silence_ms: int = 0
     # Pre-roll buffer duration in milliseconds. The default covers the
@@ -220,11 +220,11 @@ class TurnManager:
     def __init__(
         self,
         event_bus: EventBus,
-        config: TurnManagerConfig | None = None,
+        config: TurnTakingConfig | None = None,
         cancel_turn_callback: Any | None = None,
     ) -> None:
         self._event_bus = event_bus
-        self._config = config or TurnManagerConfig()
+        self._config = config or TurnTakingConfig()
         self._config.validate()
 
         # Callback for barge-in: expected to perform the audible cutoff and

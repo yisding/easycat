@@ -37,7 +37,7 @@ from easycat import (
     create_session,
     create_text_session,
 )
-from easycat.session.turn_manager import TurnManagerConfig
+from easycat.session.turn_manager import TurnTakingConfig
 from easycat.testing.scripted import (
     ScriptedTransport,
     ScriptedTTS,
@@ -168,7 +168,7 @@ async def record_call(path: Path, call: Call) -> None:
     config.transport = PhoneLine()
     config.vad = ScriptedVAD(start_chunk=1, stop_chunk=50)
     config.tts = Voice([tone()] * 50)
-    config.turn_taking = TurnManagerConfig()  # the normal wait: 500 ms of silence
+    config.turn_taking = TurnTakingConfig()  # the normal wait: 500 ms of silence
 
     session = create_session(config)
     over = asyncio.Event()

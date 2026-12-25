@@ -15,7 +15,7 @@ from easycat.events import (
     ErrorStage,
     Interruption,
 )
-from easycat.session.turn_manager import TurnManagerConfig
+from easycat.session.turn_manager import TurnTakingConfig
 
 from .harness import (
     EventCollector,
@@ -32,7 +32,7 @@ from .harness import (
 
 pytestmark = pytest.mark.integration_local
 
-FAST_TURN = TurnManagerConfig(end_of_turn_silence_ms=1)
+FAST_TURN = TurnTakingConfig(end_of_turn_silence_ms=1)
 
 
 # ── Test agents ──────────────────────────────────────────────────────

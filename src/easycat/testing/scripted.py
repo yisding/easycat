@@ -246,7 +246,7 @@ def scripted_turn_config(
     The audio is synthetic: this exercises pipeline wiring, not speech quality.
     """
     from easycat.config import EasyConfig
-    from easycat.session.turn_manager import TurnManagerConfig
+    from easycat.session.turn_manager import TurnTakingConfig
 
     providers = scripted_turn_providers(transcript=transcript, reply=reply)
     return EasyConfig.mic(
@@ -255,7 +255,7 @@ def scripted_turn_config(
         stt=providers.stt,
         agent=agent if agent is not None else providers.agent,
         tts=providers.tts,
-        turn_taking=TurnManagerConfig(end_of_turn_silence_ms=1),
+        turn_taking=TurnTakingConfig(end_of_turn_silence_ms=1),
         debug=debug,
         record_to=record_to,
     )

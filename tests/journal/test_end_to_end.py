@@ -15,7 +15,7 @@ import pytest
 from easycat.events import BotStoppedSpeaking
 from easycat.session._session import Session
 from easycat.session._types import SessionParts
-from easycat.session.turn_manager import TurnManagerConfig
+from easycat.session.turn_manager import TurnTakingConfig
 from easycat.testing.scripted import scripted_turn_providers
 
 
@@ -29,7 +29,7 @@ async def test_full_turn_completes_successfully():
         stt=providers.stt,
         agent=providers.agent,
         tts=providers.tts,
-        turn_manager_config=TurnManagerConfig(end_of_turn_silence_ms=1),
+        turn_taking=TurnTakingConfig(end_of_turn_silence_ms=1),
         session_id="e2e-test",
     )
     session = Session(config)

@@ -30,7 +30,7 @@ from easycat.events import (
     TurnEnded,
     TurnStarted,
 )
-from easycat.session.turn_manager import TurnManagerConfig, TurnMode
+from easycat.session.turn_manager import TurnMode, TurnTakingConfig
 from tests._bridge_helpers import _TestBridgeBase
 
 from .harness import (
@@ -47,7 +47,7 @@ from .harness import (
 
 pytestmark = pytest.mark.integration_local
 
-FAST_TURN = TurnManagerConfig(end_of_turn_silence_ms=1)
+FAST_TURN = TurnTakingConfig(end_of_turn_silence_ms=1)
 
 
 # ── Test agents ──────────────────────────────────────────────────────
@@ -438,7 +438,7 @@ async def test_speech_resume_during_pause_cancels_silence_timer(
     patch_provider_factories(monkeypatch, stt=stt, tts=tts, vad=vad)
 
     # Use a longer silence timeout to test that it gets cancelled
-    slow_turn = TurnManagerConfig(end_of_turn_silence_ms=5000)
+    slow_turn = TurnTakingConfig(end_of_turn_silence_ms=5000)
     config = make_test_config(transport=transport, agent=UpperAgent(), turn_taking=slow_turn)
     session = create_session(config)
     collector = EventCollector(session.event_bus)
@@ -452,7 +452,7 @@ async def test_speech_resume_during_pause_cancels_silence_timer(
         # The turn should not end from the first stop (timer cancelled by resume)
         # but should end after the second stop
         # Override the turn config for final stop to be fast
-        session._turn_manager._config = TurnManagerConfig(end_of_turn_silence_ms=1)
+        session._turn_manager._config = TurnTakingConfig(end_of_turn_silence_ms=1)
 
         agent_final = await collector.wait_for(AgentFinal, timeout=3.0)
         assert agent_final.text == "HELLO WORLD"
@@ -762,7 +762,7 @@ async def test_push_to_talk_mode(monkeypatch: pytest.MonkeyPatch) -> None:
     vad = ScriptedVAD(["start", "stop", "start", "stop"])
     patch_provider_factories(monkeypatch, stt=stt, tts=tts, vad=vad)
 
-    ptt_config = TurnManagerConfig(end_of_turn_silence_ms=1, mode=TurnMode.PUSH_TO_TALK)
+    ptt_config = TurnTakingConfig(end_of_turn_silence_ms=1, mode=TurnMode.PUSH_TO_TALK)
     config = make_test_config(transport=transport, agent=UpperAgent(), turn_taking=ptt_config)
     session = create_session(config)
     collector = EventCollector(session.event_bus)
@@ -802,7 +802,7 @@ async def test_push_to_talk_barge_in(
     vad = ScriptedVAD([])  # No VAD events in PTT mode
     patch_provider_factories(monkeypatch, stt=stt, tts=tts, vad=vad)
 
-    ptt_config = TurnManagerConfig(end_of_turn_silence_ms=1, mode=TurnMode.PUSH_TO_TALK)
+    ptt_config = TurnTakingConfig(end_of_turn_silence_ms=1, mode=TurnMode.PUSH_TO_TALK)
     config = make_test_config(
         transport=transport,
         agent=EchoAgent(),

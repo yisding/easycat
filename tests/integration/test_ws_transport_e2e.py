@@ -103,13 +103,13 @@ async def test_ws_full_turn_e2e(monkeypatch: pytest.MonkeyPatch) -> None:
 
     async def handler(ws) -> None:
         transport = WebSocketConnectionTransport(ws, make_ws_config())
-        from easycat.session.turn_manager import TurnManagerConfig
+        from easycat.session.turn_manager import TurnTakingConfig
 
         session = create_session(
             make_test_config(
                 transport=transport,
                 agent=UpperAgent(),
-                turn_taking=TurnManagerConfig(end_of_turn_silence_ms=FAST_TURN_MS),
+                turn_taking=TurnTakingConfig(end_of_turn_silence_ms=FAST_TURN_MS),
             )
         )
         collector = EventCollector(session.event_bus)
@@ -176,13 +176,13 @@ async def test_ws_client_disconnect_session_shutdown(
 
     async def handler(ws) -> None:
         transport = WebSocketConnectionTransport(ws, make_ws_config())
-        from easycat.session.turn_manager import TurnManagerConfig
+        from easycat.session.turn_manager import TurnTakingConfig
 
         session = create_session(
             make_test_config(
                 transport=transport,
                 agent=UpperAgent(),
-                turn_taking=TurnManagerConfig(end_of_turn_silence_ms=FAST_TURN_MS),
+                turn_taking=TurnTakingConfig(end_of_turn_silence_ms=FAST_TURN_MS),
             )
         )
         session_holder.append(session)
@@ -270,13 +270,13 @@ async def test_ws_server_transport_full_turn(monkeypatch: pytest.MonkeyPatch) ->
     config = WebSocketTransportConfig(host="127.0.0.1", port=port)
     transport = WebSocketTransport(config)
 
-    from easycat.session.turn_manager import TurnManagerConfig
+    from easycat.session.turn_manager import TurnTakingConfig
 
     session = create_session(
         make_test_config(
             transport=transport,
             agent=UpperAgent(),
-            turn_taking=TurnManagerConfig(end_of_turn_silence_ms=FAST_TURN_MS),
+            turn_taking=TurnTakingConfig(end_of_turn_silence_ms=FAST_TURN_MS),
         )
     )
     collector = EventCollector(session.event_bus)
@@ -318,13 +318,13 @@ async def test_ws_server_transport_rejects_second_client(
     config = WebSocketTransportConfig(host="127.0.0.1", port=port)
     transport = WebSocketTransport(config)
 
-    from easycat.session.turn_manager import TurnManagerConfig
+    from easycat.session.turn_manager import TurnTakingConfig
 
     session = create_session(
         make_test_config(
             transport=transport,
             agent=UpperAgent(),
-            turn_taking=TurnManagerConfig(end_of_turn_silence_ms=FAST_TURN_MS),
+            turn_taking=TurnTakingConfig(end_of_turn_silence_ms=FAST_TURN_MS),
         )
     )
     await session.start()
@@ -356,13 +356,13 @@ async def test_ws_server_transport_client_reconnection(
     config = WebSocketTransportConfig(host="127.0.0.1", port=port)
     transport = WebSocketTransport(config)
 
-    from easycat.session.turn_manager import TurnManagerConfig
+    from easycat.session.turn_manager import TurnTakingConfig
 
     session = create_session(
         make_test_config(
             transport=transport,
             agent=UpperAgent(),
-            turn_taking=TurnManagerConfig(end_of_turn_silence_ms=FAST_TURN_MS),
+            turn_taking=TurnTakingConfig(end_of_turn_silence_ms=FAST_TURN_MS),
         )
     )
     collector = EventCollector(session.event_bus)
@@ -411,13 +411,13 @@ async def test_ws_multi_turn_single_connection(
         transport = WebSocketConnectionTransport(
             ws, WebSocketTransportConfig(audio_format=PCM16_MONO_16K)
         )
-        from easycat.session.turn_manager import TurnManagerConfig
+        from easycat.session.turn_manager import TurnTakingConfig
 
         session = create_session(
             make_test_config(
                 transport=transport,
                 agent=agent,
-                turn_taking=TurnManagerConfig(end_of_turn_silence_ms=FAST_TURN_MS),
+                turn_taking=TurnTakingConfig(end_of_turn_silence_ms=FAST_TURN_MS),
             )
         )
         collector = EventCollector(session.event_bus)
@@ -489,13 +489,13 @@ async def test_ws_audio_format_message_sent_once(
 
     async def handler(ws) -> None:
         transport = WebSocketConnectionTransport(ws, make_ws_config())
-        from easycat.session.turn_manager import TurnManagerConfig
+        from easycat.session.turn_manager import TurnTakingConfig
 
         session = create_session(
             make_test_config(
                 transport=transport,
                 agent=UpperAgent(),
-                turn_taking=TurnManagerConfig(end_of_turn_silence_ms=FAST_TURN_MS),
+                turn_taking=TurnTakingConfig(end_of_turn_silence_ms=FAST_TURN_MS),
             )
         )
         collector = EventCollector(session.event_bus)
@@ -736,13 +736,13 @@ async def test_ws_text_only_no_audio_no_crash(
         transport = WebSocketConnectionTransport(
             ws, WebSocketTransportConfig(audio_format=PCM16_MONO_16K)
         )
-        from easycat.session.turn_manager import TurnManagerConfig
+        from easycat.session.turn_manager import TurnTakingConfig
 
         session = create_session(
             make_test_config(
                 transport=transport,
                 agent=UpperAgent(),
-                turn_taking=TurnManagerConfig(end_of_turn_silence_ms=FAST_TURN_MS),
+                turn_taking=TurnTakingConfig(end_of_turn_silence_ms=FAST_TURN_MS),
             )
         )
         session_holder.append(session)
@@ -790,13 +790,13 @@ async def test_ws_disconnect_during_tts_no_hang(
         transport = WebSocketConnectionTransport(
             ws, WebSocketTransportConfig(audio_format=PCM16_MONO_16K)
         )
-        from easycat.session.turn_manager import TurnManagerConfig
+        from easycat.session.turn_manager import TurnTakingConfig
 
         session = create_session(
             make_test_config(
                 transport=transport,
                 agent=UpperAgent(),
-                turn_taking=TurnManagerConfig(end_of_turn_silence_ms=FAST_TURN_MS),
+                turn_taking=TurnTakingConfig(end_of_turn_silence_ms=FAST_TURN_MS),
             )
         )
         session_holder.append(session)
@@ -853,13 +853,13 @@ async def test_ws_burst_audio_no_crash(
                 max_pending_chunks=10,  # Small queue to trigger backpressure
             ),
         )
-        from easycat.session.turn_manager import TurnManagerConfig
+        from easycat.session.turn_manager import TurnTakingConfig
 
         session = create_session(
             make_test_config(
                 transport=transport,
                 agent=UpperAgent(),
-                turn_taking=TurnManagerConfig(end_of_turn_silence_ms=FAST_TURN_MS),
+                turn_taking=TurnTakingConfig(end_of_turn_silence_ms=FAST_TURN_MS),
             )
         )
         session_holder.append(session)
@@ -941,13 +941,13 @@ async def test_ws_barge_in_through_websocket(
 
     async def handler(ws) -> None:
         transport = WebSocketConnectionTransport(ws, make_ws_config())
-        from easycat.session.turn_manager import TurnManagerConfig
+        from easycat.session.turn_manager import TurnTakingConfig
 
         session = create_session(
             make_test_config(
                 transport=transport,
                 agent=EchoAgent(),
-                turn_taking=TurnManagerConfig(end_of_turn_silence_ms=FAST_TURN_MS),
+                turn_taking=TurnTakingConfig(end_of_turn_silence_ms=FAST_TURN_MS),
             )
         )
         collector = EventCollector(session.event_bus)
@@ -1002,7 +1002,7 @@ async def test_barge_in_calls_transport_clear_audio(
 ) -> None:
     """cancel_turn(barge_in=True) should call transport.clear_audio()."""
     from easycat import create_session
-    from easycat.session.turn_manager import TurnManagerConfig
+    from easycat.session.turn_manager import TurnTakingConfig
 
     from .harness import QueueTransport
 
@@ -1016,7 +1016,7 @@ async def test_barge_in_calls_transport_clear_audio(
         make_test_config(
             transport=transport,
             agent=UpperAgent(),
-            turn_taking=TurnManagerConfig(end_of_turn_silence_ms=FAST_TURN_MS),
+            turn_taking=TurnTakingConfig(end_of_turn_silence_ms=FAST_TURN_MS),
         )
     )
     collector = EventCollector(session.event_bus)

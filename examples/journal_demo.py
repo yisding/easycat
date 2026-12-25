@@ -16,7 +16,7 @@ from __future__ import annotations
 import asyncio
 from collections import Counter
 
-from easycat import EasyConfig, TurnManagerConfig, create_session
+from easycat import EasyConfig, TurnTakingConfig, create_session
 from easycat.testing.scripted import scripted_turn_providers
 
 
@@ -31,7 +31,7 @@ async def main() -> None:
         stt=providers.stt,
         agent=providers.agent,
         tts=providers.tts,
-        turn_taking=TurnManagerConfig(end_of_turn_silence_ms=1),
+        turn_taking=TurnTakingConfig(end_of_turn_silence_ms=1),
         debug="light",
     )
     async with create_session(config) as session:

@@ -9,7 +9,7 @@ import pytest
 from easycat import Session, create_session
 from easycat.events import AgentFinal, PlaybackMarkAck
 from easycat.session._types import SessionParts
-from easycat.session.turn_manager import TurnManagerConfig
+from easycat.session.turn_manager import TurnTakingConfig
 
 from .harness import (
     EventCollector,
@@ -25,7 +25,7 @@ from .harness import (
 
 pytestmark = pytest.mark.integration_local
 
-FAST_TURN = TurnManagerConfig(end_of_turn_silence_ms=1)
+FAST_TURN = TurnTakingConfig(end_of_turn_silence_ms=1)
 
 
 # ── Test agents ──────────────────────────────────────────────────────
@@ -99,7 +99,7 @@ async def test_replay_gated_audio_enqueues_chunks() -> None:
             noise_reducer=IdentityNoiseReducer(),
             transport=transport,
             agent=UpperAgent(),
-            turn_manager_config=FAST_TURN,
+            turn_taking=FAST_TURN,
             audio_gate=audio_gate,
         )
     )

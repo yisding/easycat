@@ -16,7 +16,7 @@ import pytest
 
 from easycat.config import EasyConfig, TelephonyConfig
 from easycat.errors import EasyCatError
-from easycat.session.turn_manager import TurnManagerConfig, TurnMode
+from easycat.session.turn_manager import TurnMode, TurnTakingConfig
 from easycat.stt.deepgram import DeepgramSTTConfig
 from easycat.stt.openai_realtime import OpenAIRealtimeSTTConfig
 from easycat.transports.local import LocalTransportConfig
@@ -268,7 +268,7 @@ def _late_smart_turn_sensitivity() -> EasyConfig:
         lambda: _config(stt="deepgram/flux-general-en", smart_turn=True),
         lambda: _config(
             stt="deepgram/flux-general-en",
-            turn_taking=TurnManagerConfig(mode=TurnMode.PUSH_TO_TALK),
+            turn_taking=TurnTakingConfig(mode=TurnMode.PUSH_TO_TALK),
         ),
         lambda: _config(
             stt="deepgram/flux-general-en",

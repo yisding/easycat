@@ -137,7 +137,7 @@ Every keyword `EasyConfig(...)` accepts as a real (stored) field:
 - `transport` — where audio comes from and goes to: local microphone
   (default), WebSocket, WebRTC, WebTransport, Twilio, or a live `Transport`
   instance.
-- `turn_taking` — `TurnManagerConfig` controlling the turn FSM: VAD vs
+- `turn_taking` — `TurnTakingConfig` controlling the turn FSM: VAD vs
   push-to-talk mode, silence timeouts, and pre-roll buffering.
 - `timeouts` — `TimeoutConfig` with per-stage deadlines (STT, agent, TTS).
   `agent_timeout` (default 30 seconds) covers the whole agent run, tool calls

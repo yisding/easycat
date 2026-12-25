@@ -27,7 +27,7 @@ from easycat.journal import InMemoryRingBuffer
 from easycat.journal.artifacts import InMemoryArtifactStore
 from easycat.session._session import Session
 from easycat.session._types import SessionParts
-from easycat.session.turn_manager import TurnManagerConfig
+from easycat.session.turn_manager import TurnTakingConfig
 
 
 def _chunk(data: bytes = b"\x01\x02\x03\x04") -> AudioChunk:
@@ -113,7 +113,7 @@ def _build_session(
             agent=agent if agent is not None else _EchoAgent(),
             journal=journal,
             artifact_store=artifact_store,
-            turn_manager_config=TurnManagerConfig(end_of_turn_silence_ms=1),
+            turn_taking=TurnTakingConfig(end_of_turn_silence_ms=1),
             enable_vad=False,
         )
     )

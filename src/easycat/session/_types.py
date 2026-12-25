@@ -20,7 +20,7 @@ from easycat.providers import (
     VADProvider,
 )
 from easycat.session.actions import SessionActionExecutor, SessionActions
-from easycat.session.turn_manager import TurnManager, TurnManagerConfig, TurnManagerState
+from easycat.session.turn_manager import TurnManager, TurnManagerState, TurnTakingConfig
 from easycat.telephony.call_identity import CallIdentity
 from easycat.text.processors import LLMOutputProcessor
 from easycat.timeouts import TimeoutConfig
@@ -118,7 +118,7 @@ class SessionParts:
     agent: Agent | None = None
     event_bus: EventBus | None = None
     turn_manager: TurnManager | None = None
-    turn_manager_config: TurnManagerConfig | None = None
+    turn_taking: TurnTakingConfig | None = None
     timeout_config: TimeoutConfig | None = None
     journal: ExecutionJournal | None = None
     artifact_store: ArtifactStore | None = None

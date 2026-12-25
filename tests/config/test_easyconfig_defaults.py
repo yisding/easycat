@@ -13,7 +13,7 @@ from easycat import (
 )
 from easycat.audio.echo_cancellation import EchoCancellationConfig
 from easycat.config import EasyConfigError, TelephonyConfig
-from easycat.session.turn_manager import TurnManagerConfig, TurnMode
+from easycat.session.turn_manager import TurnMode, TurnTakingConfig
 from easycat.stt.elevenlabs import ElevenLabsSTTConfig
 from easycat.stt.openai_realtime import OpenAIRealtimeSTTConfig
 from easycat.transports.local import LocalTransportConfig
@@ -414,7 +414,7 @@ def test_easycat_warns_when_vad_confirmation_exceeds_preroll_margin(
         openai_api_key="test-key",
         debug="off",
         vad=VADConfig(min_speech_duration_ms=400),
-        turn_taking=TurnManagerConfig(pre_roll_ms=450),
+        turn_taking=TurnTakingConfig(pre_roll_ms=450),
     )
 
     assert "pre_roll_ms=450 is shorter than vad.min_speech_duration_ms=400" in caplog.text
@@ -430,7 +430,7 @@ def test_easycat_does_not_warn_about_vad_preroll_in_push_to_talk_mode(
         openai_api_key="test-key",
         debug="off",
         vad=VADConfig(min_speech_duration_ms=400),
-        turn_taking=TurnManagerConfig(pre_roll_ms=0, mode=TurnMode.PUSH_TO_TALK),
+        turn_taking=TurnTakingConfig(pre_roll_ms=0, mode=TurnMode.PUSH_TO_TALK),
     )
 
     assert "pre_roll_ms" not in caplog.text
@@ -447,7 +447,7 @@ def test_easycat_warns_about_vad_preroll_when_native_stt_ends_turns(
         tts=OpenAITTSConfig(api_key="test-key"),
         debug="off",
         vad=VADConfig(min_speech_duration_ms=400),
-        turn_taking=TurnManagerConfig(pre_roll_ms=0),
+        turn_taking=TurnTakingConfig(pre_roll_ms=0),
     )
 
     assert "pre_roll_ms=0 is shorter than vad.min_speech_duration_ms=400" in caplog.text
@@ -463,7 +463,7 @@ def test_easycat_warns_when_voicemail_enables_vad_with_native_stt(
         tts=OpenAITTSConfig(api_key="test-key"),
         debug="off",
         vad=VADConfig(min_speech_duration_ms=400),
-        turn_taking=TurnManagerConfig(pre_roll_ms=0),
+        turn_taking=TurnTakingConfig(pre_roll_ms=0),
         telephony=TelephonyConfig(enable_voicemail_detector=True),
     )
 

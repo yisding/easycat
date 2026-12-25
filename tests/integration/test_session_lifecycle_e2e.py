@@ -82,7 +82,7 @@ async def test_is_running_becomes_false_after_disconnect(
     vad = ScriptedVAD(["start", "stop"])
     patch_provider_factories(monkeypatch, stt=stt, tts=tts, vad=vad)
 
-    from easycat.session.turn_manager import TurnManagerConfig
+    from easycat.session.turn_manager import TurnTakingConfig
 
     port = _unused_port()
     result_future: asyncio.Future[bool] = asyncio.get_running_loop().create_future()
@@ -95,7 +95,7 @@ async def test_is_running_becomes_false_after_disconnect(
             make_test_config(
                 transport=transport,
                 agent=UpperAgent(),
-                turn_taking=TurnManagerConfig(end_of_turn_silence_ms=1),
+                turn_taking=TurnTakingConfig(end_of_turn_silence_ms=1),
             )
         )
         await session.start()
@@ -137,7 +137,7 @@ async def test_poll_is_running_then_stop(
     vad = ScriptedVAD(["start", "stop"])
     patch_provider_factories(monkeypatch, stt=stt, tts=tts, vad=vad)
 
-    from easycat.session.turn_manager import TurnManagerConfig
+    from easycat.session.turn_manager import TurnTakingConfig
 
     port = _unused_port()
     session_stopped = asyncio.Event()
@@ -150,7 +150,7 @@ async def test_poll_is_running_then_stop(
             make_test_config(
                 transport=transport,
                 agent=UpperAgent(),
-                turn_taking=TurnManagerConfig(end_of_turn_silence_ms=1),
+                turn_taking=TurnTakingConfig(end_of_turn_silence_ms=1),
             )
         )
         await session.start()
@@ -186,7 +186,7 @@ async def test_stop_completes_after_slow_agent_disconnect(
     vad = ScriptedVAD(["start", "stop"])
     patch_provider_factories(monkeypatch, stt=stt, tts=tts, vad=vad)
 
-    from easycat.session.turn_manager import TurnManagerConfig
+    from easycat.session.turn_manager import TurnTakingConfig
 
     port = _unused_port()
     stop_result: asyncio.Future[str] = asyncio.get_running_loop().create_future()
@@ -201,7 +201,7 @@ async def test_stop_completes_after_slow_agent_disconnect(
             make_test_config(
                 transport=transport,
                 agent=SlowAgent(started=agent_started),
-                turn_taking=TurnManagerConfig(end_of_turn_silence_ms=1),
+                turn_taking=TurnTakingConfig(end_of_turn_silence_ms=1),
             )
         )
         await session.start()
@@ -251,13 +251,13 @@ async def test_session_double_stop_is_safe(
         transport = WebSocketConnectionTransport(
             ws, WebSocketTransportConfig(audio_format=PCM16_MONO_16K)
         )
-        from easycat.session.turn_manager import TurnManagerConfig
+        from easycat.session.turn_manager import TurnTakingConfig
 
         session = create_session(
             make_test_config(
                 transport=transport,
                 agent=UpperAgent(),
-                turn_taking=TurnManagerConfig(end_of_turn_silence_ms=FAST_TURN_MS),
+                turn_taking=TurnTakingConfig(end_of_turn_silence_ms=FAST_TURN_MS),
             )
         )
         await session.start()
@@ -304,13 +304,13 @@ async def test_session_stop_then_shutdown_is_safe(
         transport = WebSocketConnectionTransport(
             ws, WebSocketTransportConfig(audio_format=PCM16_MONO_16K)
         )
-        from easycat.session.turn_manager import TurnManagerConfig
+        from easycat.session.turn_manager import TurnTakingConfig
 
         session = create_session(
             make_test_config(
                 transport=transport,
                 agent=UpperAgent(),
-                turn_taking=TurnManagerConfig(end_of_turn_silence_ms=FAST_TURN_MS),
+                turn_taking=TurnTakingConfig(end_of_turn_silence_ms=FAST_TURN_MS),
             )
         )
         await session.start()
@@ -357,13 +357,13 @@ async def test_session_shutdown_without_stop(
         transport = WebSocketConnectionTransport(
             ws, WebSocketTransportConfig(audio_format=PCM16_MONO_16K)
         )
-        from easycat.session.turn_manager import TurnManagerConfig
+        from easycat.session.turn_manager import TurnTakingConfig
 
         session = create_session(
             make_test_config(
                 transport=transport,
                 agent=SlowAgent(delay=0.3, started=agent_started),
-                turn_taking=TurnManagerConfig(end_of_turn_silence_ms=FAST_TURN_MS),
+                turn_taking=TurnTakingConfig(end_of_turn_silence_ms=FAST_TURN_MS),
             )
         )
         await session.start()

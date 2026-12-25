@@ -345,8 +345,8 @@ stops listening:
 
 | Toy | EasyCat | Where |
 |---|---|---|
-| one 500 ms wait | 50 ms in the VAD, then 500 ms, or 200 ms after a final ending in `.`, `!` or `?` | `VADConfig`, `TurnManagerConfig` |
-| 460 ms of pre-roll | 450 ms (`pre_roll_ms`) | `TurnManagerConfig` |
+| one 500 ms wait | 50 ms in the VAD, then 500 ms, or 200 ms after a final ending in `.`, `!` or `?` | `VADConfig`, `TurnTakingConfig` |
+| 460 ms of pre-roll | 450 ms (`pre_roll_ms`) | `TurnTakingConfig` |
 | a new STT connection for every turn | one Deepgram connection kept open for the whole call | `stt/deepgram.py` |
 | the bot is deaf while it speaks | the VAD runs all the time | `session/_audio_router.py` |
 

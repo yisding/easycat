@@ -111,7 +111,7 @@ config = EasyConfig.mic(
     agent=agent,
     smart_turn=True,
     smart_turn_sensitivity=0.7,
-    turn_taking=TurnManagerConfig(end_of_turn_silence_ms=400),
+    turn_taking=TurnTakingConfig(end_of_turn_silence_ms=400),
 )
 VoiceApp(config=config).run("local")
 ```
@@ -141,7 +141,7 @@ logs a warning when it is not:
 EasyConfig.mic(
     agent=agent,
     vad=VADConfig(min_speech_duration_ms=400),
-    turn_taking=TurnManagerConfig(pre_roll_ms=600),
+    turn_taking=TurnTakingConfig(pre_roll_ms=600),
 )
 ```
 

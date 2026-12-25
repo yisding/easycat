@@ -28,7 +28,7 @@ from easycat.session._resolve import (
 )
 from easycat.session._silent import NoopSTT, NoopTTS, NoopVAD
 from easycat.session.debug import DebugConfig
-from easycat.session.turn_manager import TurnManagerConfig, TurnMode
+from easycat.session.turn_manager import TurnMode, TurnTakingConfig
 from easycat.smart_turn import SmartTurnConfig
 from easycat.stt.deepgram import DeepgramSTTConfig
 from easycat.stt.openai_realtime import OpenAIRealtimeSTTConfig
@@ -152,7 +152,7 @@ def test_resolving_changes_neither_its_input_nor_the_process(where: Any) -> None
         noise_reduction=NoiseReducerConfig(),
         smart_turn=SmartTurnConfig(enabled=True, threshold=0.7),
         # Validating turn-taking settings turns this into a TurnMode.
-        turn_taking=TurnManagerConfig(mode="push_to_talk"),
+        turn_taking=TurnTakingConfig(mode="push_to_talk"),
         telephony=TelephonyConfig(outbound=OutboundCallConfig(from_number="+15551234567")),
         mcp_servers=["https://tools.example"],
         debug="full",
@@ -285,7 +285,7 @@ def test_smart_turn_is_on_by_default_only_for_a_microphone(
         ({}, True),
         ({"stt": "openai-realtime"}, False),
         ({"smart_turn": True}, False),
-        ({"turn_taking": TurnManagerConfig(mode=TurnMode.PUSH_TO_TALK)}, False),
+        ({"turn_taking": TurnTakingConfig(mode=TurnMode.PUSH_TO_TALK)}, False),
         ({"telephony": TelephonyConfig(enable_voicemail_detector=True)}, False),
         ({"telephony": TelephonyConfig()}, True),
     ],
@@ -311,7 +311,7 @@ def test_smart_turn_must_be_a_switch_or_settings() -> None:
 
 def test_the_smart_turn_threshold_reaches_turn_taking_unless_that_sets_one() -> None:
     judge = SmartTurnConfig(enabled=True, threshold=0.7)
-    own = TurnManagerConfig(endpoint_threshold=0.4)
+    own = TurnTakingConfig(endpoint_threshold=0.4)
 
     follows = resolve(_bot(smart_turn=judge), SOCKET, KEYS)
     differs = resolve(_bot(smart_turn=judge, turn_taking=own), SOCKET, KEYS)
@@ -329,7 +329,7 @@ def test_a_later_change_does_not_reach_the_resolved_settings() -> None:
     retry = RetryStrategyConfig(max_retries=4)
     outbound = OutboundCallConfig(from_number="+15551234567", retry_strategy=retry)
     turn_taking, timeouts, servers = (
-        TurnManagerConfig(),
+        TurnTakingConfig(),
         TimeoutConfig(),
         ["https://tools.example"],
     )
@@ -352,7 +352,7 @@ def test_a_later_change_does_not_reach_the_resolved_settings() -> None:
 
     assert resolved.telephony.outbound.retry_strategy.max_retries == 4
     assert resolved.telephony.outbound.from_number == "+15551234567"
-    assert resolved.turn_taking.pre_roll_ms == TurnManagerConfig().pre_roll_ms
+    assert resolved.turn_taking.pre_roll_ms == TurnTakingConfig().pre_roll_ms
     assert resolved.timeouts.agent_timeout == TimeoutConfig().agent_timeout
     assert resolved.mcp_servers == ("https://tools.example",)
 
@@ -484,14 +484,14 @@ def test_a_public_server_without_a_token_is_a_problem(where: Any, is_unsafe: boo
 
 
 def test_a_pre_roll_shorter_than_the_speech_onset_is_a_warning() -> None:
-    short = TurnManagerConfig(pre_roll_ms=200)
+    short = TurnTakingConfig(pre_roll_ms=200)
     vad = VADConfig(min_speech_duration_ms=250)
 
     warning = _found(resolve(_bot(vad=vad, turn_taking=short), SOCKET, KEYS), "settings")
     assert warning["turn_taking"].is_warning is True
     assert "at least 400" in str(warning["turn_taking"])
 
-    button = TurnManagerConfig(pre_roll_ms=200, mode=TurnMode.PUSH_TO_TALK)
+    button = TurnTakingConfig(pre_roll_ms=200, mode=TurnMode.PUSH_TO_TALK)
     assert _found(resolve(_bot(vad=vad, turn_taking=button), SOCKET, KEYS), "settings") == {}
 
 
@@ -521,7 +521,7 @@ def test_raise_first_skips_warnings_and_other_kinds() -> None:
     with pytest.raises(EasyCatError, match="OPENAI_API_KEY"):
         keyless.raise_first("missing-agent", "missing-key")
 
-    short = _bot(turn_taking=TurnManagerConfig(pre_roll_ms=1))
+    short = _bot(turn_taking=TurnTakingConfig(pre_roll_ms=1))
     resolve(short, SOCKET, KEYS).raise_first("settings")
 
 

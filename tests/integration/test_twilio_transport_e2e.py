@@ -96,13 +96,13 @@ async def test_twilio_full_turn_e2e(
 
     async def handler(ws) -> None:
         transport = TwilioConnectionTransport(ws)
-        from easycat.session.turn_manager import TurnManagerConfig
+        from easycat.session.turn_manager import TurnTakingConfig
 
         session = create_session(
             make_test_config(
                 transport=transport,
                 agent=UpperAgent(),
-                turn_taking=TurnManagerConfig(end_of_turn_silence_ms=FAST_TURN_MS),
+                turn_taking=TurnTakingConfig(end_of_turn_silence_ms=FAST_TURN_MS),
             )
         )
         collector = EventCollector(session.event_bus)
@@ -357,13 +357,13 @@ async def test_twilio_dtmf_during_session(
 
     async def handler(ws) -> None:
         transport = TwilioConnectionTransport(ws)
-        from easycat.session.turn_manager import TurnManagerConfig
+        from easycat.session.turn_manager import TurnTakingConfig
 
         session = create_session(
             make_test_config(
                 transport=transport,
                 agent=UpperAgent(),
-                turn_taking=TurnManagerConfig(end_of_turn_silence_ms=FAST_TURN_MS),
+                turn_taking=TurnTakingConfig(end_of_turn_silence_ms=FAST_TURN_MS),
             )
         )
 
@@ -438,13 +438,13 @@ async def test_twilio_barge_in_sends_clear(
 
     async def handler(ws) -> None:
         transport = TwilioConnectionTransport(ws)
-        from easycat.session.turn_manager import TurnManagerConfig
+        from easycat.session.turn_manager import TurnTakingConfig
 
         session = create_session(
             make_test_config(
                 transport=transport,
                 agent=UpperAgent(),
-                turn_taking=TurnManagerConfig(end_of_turn_silence_ms=FAST_TURN_MS),
+                turn_taking=TurnTakingConfig(end_of_turn_silence_ms=FAST_TURN_MS),
             )
         )
         session.event_bus.subscribe(BotStartedSpeaking, lambda _e: bot_speaking.set())

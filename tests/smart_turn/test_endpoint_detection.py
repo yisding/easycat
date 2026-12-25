@@ -8,7 +8,7 @@ import pytest
 
 from easycat.audio.format import PCM16_MONO_16K, AudioChunk
 from easycat.events import EventBus, TurnEnded, VADStartSpeaking, VADStopSpeaking
-from easycat.session.turn_manager import TurnManager, TurnManagerConfig, TurnManagerState
+from easycat.session.turn_manager import TurnManager, TurnManagerState, TurnTakingConfig
 from easycat.smart_turn import SmartTurnResult
 from tests.session.test_playout_tail import _Call
 
@@ -59,7 +59,7 @@ async def test_smart_turn_complete_ends_turn_immediately():
     """When detector says complete, turn ends without waiting full timeout."""
     bus = EventBus()
     detector = FakeSmartTurn(prediction=1, probability=0.9)
-    config = TurnManagerConfig(
+    config = TurnTakingConfig(
         end_of_turn_silence_ms=5000,
         endpoint_detector=detector,
     )
@@ -86,7 +86,7 @@ async def test_smart_turn_incomplete_falls_back_to_timeout():
     """When detector says incomplete, falls back to silence timeout."""
     bus = EventBus()
     detector = FakeSmartTurn(prediction=0, probability=0.3)
-    config = TurnManagerConfig(
+    config = TurnTakingConfig(
         end_of_turn_silence_ms=100,
         endpoint_detector=detector,
     )
@@ -116,7 +116,7 @@ async def test_smart_turn_incomplete_falls_back_to_timeout():
 async def test_no_detector_uses_normal_timeout():
     """Without a detector, behavior is unchanged."""
     bus = EventBus()
-    config = TurnManagerConfig(end_of_turn_silence_ms=50)
+    config = TurnTakingConfig(end_of_turn_silence_ms=50)
     tm = TurnManager(bus, config=config)
 
     events: list[TurnEnded] = []
@@ -138,7 +138,7 @@ async def test_detector_error_falls_back_to_timeout():
     """If detector raises, fall back to normal timeout."""
     bus = EventBus()
     detector = FailingSmartTurn()
-    config = TurnManagerConfig(
+    config = TurnTakingConfig(
         end_of_turn_silence_ms=50,
         endpoint_detector=detector,
     )
@@ -162,7 +162,7 @@ async def test_speech_resumes_cancels_detector():
     """If speech resumes during detection, the timer is cancelled."""
     bus = EventBus()
     detector = FakeSmartTurn(prediction=1, probability=0.9, delay=0.3)
-    config = TurnManagerConfig(
+    config = TurnTakingConfig(
         end_of_turn_silence_ms=5000,
         endpoint_detector=detector,
     )
@@ -193,7 +193,7 @@ async def test_detector_receives_turn_audio():
     """Detector should receive the accumulated turn audio chunks."""
     bus = EventBus()
     detector = FakeSmartTurn(prediction=1, probability=0.9)
-    config = TurnManagerConfig(
+    config = TurnTakingConfig(
         end_of_turn_silence_ms=5000,
         endpoint_detector=detector,
     )
@@ -216,7 +216,7 @@ async def test_empty_audio_skips_detector():
     """If no audio accumulated, skip detector and use timeout."""
     bus = EventBus()
     detector = FakeSmartTurn(prediction=1, probability=0.9)
-    config = TurnManagerConfig(
+    config = TurnTakingConfig(
         end_of_turn_silence_ms=50,
         endpoint_detector=detector,
     )
@@ -242,9 +242,9 @@ async def test_empty_audio_skips_detector():
 
 async def test_session_journals_each_decision_under_its_turn():
     detector = FakeSmartTurn(prediction=1, probability=0.9)
-    config = TurnManagerConfig(end_of_turn_silence_ms=5000, endpoint_detector=detector)
+    config = TurnTakingConfig(end_of_turn_silence_ms=5000, endpoint_detector=detector)
 
-    async with _Call(turn_manager_config=config) as call:
+    async with _Call(turn_taking=config) as call:
         call.far_end.caller_speaks()
         await call.reply_sent()
 

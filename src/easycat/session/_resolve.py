@@ -39,7 +39,7 @@ from easycat.providers import default_echo_cancellation_enabled, is_active_provi
 from easycat.session._types import CallerIdExposure, _validate_caller_id_exposure
 from easycat.session.actions import SessionActionExecutor, SessionActions
 from easycat.session.debug import DebugConfig
-from easycat.session.turn_manager import TurnManagerConfig, TurnMode
+from easycat.session.turn_manager import TurnMode, TurnTakingConfig
 from easycat.smart_turn import SmartTurnConfig
 from easycat.stt.factory import _CATALOG as STT_PROVIDERS
 from easycat.telephony.config import TelephonyConfig
@@ -95,7 +95,7 @@ class Description:
     noise_reduction: Any = None
     echo_cancellation: Any = None
     greeting: str | None = None
-    turn_taking: TurnManagerConfig = field(default_factory=TurnManagerConfig)
+    turn_taking: TurnTakingConfig = field(default_factory=TurnTakingConfig)
     smart_turn: SmartTurnConfig | bool | None = None
     timeouts: TimeoutConfig = field(default_factory=TimeoutConfig)
     strip_markdown: bool = False
@@ -179,7 +179,7 @@ class Resolved:
     noise_reduction: Any = None
     echo_cancellation: Any = None
     smart_turn: SmartTurnConfig = field(default_factory=lambda: SmartTurnConfig(enabled=False))
-    turn_taking: TurnManagerConfig = field(default_factory=TurnManagerConfig)
+    turn_taking: TurnTakingConfig = field(default_factory=TurnTakingConfig)
     #: The STT provider ends the caller's turns, and the VAD only notices barge-in.
     stt_ends_turns: bool = False
 
@@ -380,8 +380,8 @@ def _smart_turn(given: Any, where: Any, stt: Any) -> SmartTurnConfig:
 
 
 def _turn_taking(
-    given: TurnManagerConfig, smart_turn: SmartTurnConfig, problems: list[Problem]
-) -> TurnManagerConfig:
+    given: TurnTakingConfig, smart_turn: SmartTurnConfig, problems: list[Problem]
+) -> TurnTakingConfig:
     """Use the smart-turn threshold, unless ``turn_taking`` sets its own."""
     turn_taking = copy.copy(given)
     turn_taking.validate()
@@ -404,7 +404,7 @@ def _turn_taking(
 
 def _stt_ends_turns(
     stt: Any,
-    turn_taking: TurnManagerConfig,
+    turn_taking: TurnTakingConfig,
     smart_turn: SmartTurnConfig,
     telephony: TelephonyConfig | None,
 ) -> bool:

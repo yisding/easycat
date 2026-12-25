@@ -11,12 +11,12 @@ from easycat import EasyConfig, create_session
 from easycat.audio.echo_cancellation import PassthroughAEC
 from easycat.audio.format import PCM16_MONO_16K, AudioChunk
 from easycat.events import AgentFinal, STTEvent, STTEventType, TTSEvent, TTSEventType
-from easycat.session.turn_manager import TurnManagerConfig
+from easycat.session.turn_manager import TurnTakingConfig
 from easycat.stt.openai import OpenAISTTConfig
 from easycat.tts.input import TTSInput, coerce_tts_input
 from easycat.tts.openai import OpenAITTSConfig
 
-FAST_TURN_CONFIG = TurnManagerConfig(end_of_turn_silence_ms=1)
+FAST_TURN_CONFIG = TurnTakingConfig(end_of_turn_silence_ms=1)
 
 
 def make_chunk(n_bytes: int = 640) -> AudioChunk:
@@ -409,7 +409,7 @@ def make_test_config(
     transport: Any,
     agent: Any,
     telephony: Any | None = None,
-    turn_taking: TurnManagerConfig | None = None,
+    turn_taking: TurnTakingConfig | None = None,
 ) -> EasyConfig:
     return EasyConfig(
         stt=OpenAISTTConfig(api_key="test-key"),

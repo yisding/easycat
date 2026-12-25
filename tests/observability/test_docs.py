@@ -11,7 +11,7 @@ import pytest
 from easycat.agents import AgentRunnerConfig
 from easycat.bundles.turn_timeline import turn_waterfall
 from easycat.session._types import SessionParts
-from easycat.session.turn_manager import TurnManagerConfig
+from easycat.session.turn_manager import TurnTakingConfig
 from easycat.smart_turn import SmartTurnConfig
 from easycat.transports.local import LocalTransportConfig
 from easycat.vad import VADConfig
@@ -28,7 +28,7 @@ CONFIG_CLASSES = {
         LocalTransportConfig,
         SessionParts,
         SmartTurnConfig,
-        TurnManagerConfig,
+        TurnTakingConfig,
         VADConfig,
     )
 }
@@ -69,9 +69,9 @@ def test_latency_docs_cover_core_latency_defaults() -> None:
 
     required = {
         ("LocalTransportConfig", "output_preroll_frames"),
-        ("TurnManagerConfig", "end_of_turn_silence_ms"),
-        ("TurnManagerConfig", "pre_roll_ms"),
-        ("TurnManagerConfig", "stt_segment_silence_ms"),
+        ("TurnTakingConfig", "end_of_turn_silence_ms"),
+        ("TurnTakingConfig", "pre_roll_ms"),
+        ("TurnTakingConfig", "stt_segment_silence_ms"),
         ("VADConfig", "min_silence_duration_ms"),
         ("VADConfig", "min_speech_duration_ms"),
         ("SmartTurnConfig", "timeout_s"),

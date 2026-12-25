@@ -244,7 +244,7 @@ flowchart TD
 
 - `stt_segment_silence_ms` controls when
   [`STTCommitter`](../../src/easycat/session/_stt_committer.py) asks STT to
-  finalize a segment. It is stored on `TurnManagerConfig` for a single tuning
+  finalize a segment. It is stored on `TurnTakingConfig` for a single tuning
   surface but consumed by the session collaborator.
 - `end_of_turn_silence_ms` controls the conversational fallback endpoint.
 - A terminally punctuated STT final can shorten the fixed timer only for the

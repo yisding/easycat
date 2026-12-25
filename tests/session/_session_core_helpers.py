@@ -16,11 +16,11 @@ from easycat.events import (
 )
 from easycat.journal.records import JournalRecordKind
 from easycat.session._types import SessionParts
-from easycat.session.turn_manager import TurnManagerConfig
+from easycat.session.turn_manager import TurnTakingConfig
 from easycat.tts.input import TTSInput
 from tests._fakes import FakeSTT, FakeTransport, FakeTTS, FakeVAD
 
-_FAST_TURN = TurnManagerConfig(end_of_turn_silence_ms=1)
+_FAST_TURN = TurnTakingConfig(end_of_turn_silence_ms=1)
 
 
 def _make_chunk(n_bytes: int = 320) -> AudioChunk:

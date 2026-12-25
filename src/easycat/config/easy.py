@@ -36,7 +36,7 @@ from easycat.session._build import build
 from easycat.session._resolve import Description, Resolved, resolve
 from easycat.session.actions import SessionActionExecutor, SessionActions
 from easycat.session.debug import DebugConfig
-from easycat.session.turn_manager import TurnManagerConfig
+from easycat.session.turn_manager import TurnTakingConfig
 from easycat.smart_turn import SmartTurnConfig
 from easycat.telephony.config import TelephonyConfig
 from easycat.text.processors import LLMOutputProcessor
@@ -116,7 +116,7 @@ class _EasyConfigPresetKwargs(_AgentSessionKwargs, total=False):
     smart_turn: SmartTurnConfig | bool | None
     smart_turn_sensitivity: float | None
     transport: TransportConfig
-    turn_taking: TurnManagerConfig
+    turn_taking: TurnTakingConfig
     telephony: TelephonyConfig | None
     strip_markdown: bool
     auto_align_tts_output_to_transport: bool
@@ -238,7 +238,7 @@ class EasyConfig(_AgentSessionConfig):
     smart_turn: SmartTurnConfig | bool | None = None
     smart_turn_sensitivity: float | None = None
     transport: TransportConfig = field(default_factory=LocalTransportConfig)
-    turn_taking: TurnManagerConfig = field(default_factory=TurnManagerConfig)
+    turn_taking: TurnTakingConfig = field(default_factory=TurnTakingConfig)
     telephony: TelephonyConfig | None = None
     strip_markdown: bool = False
     auto_align_tts_output_to_transport: bool = True

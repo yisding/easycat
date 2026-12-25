@@ -30,7 +30,7 @@ from easycat.session import _stt_committer as stt_committer_module
 from easycat.session._journal_sink import SessionJournalSink
 from easycat.session._stt_committer import STTCommitter
 from easycat.session._turn_context import TurnContext
-from easycat.session.turn_manager import TurnManager, TurnManagerConfig, TurnManagerState
+from easycat.session.turn_manager import TurnManager, TurnManagerState, TurnTakingConfig
 from easycat.timeouts import STTTimeoutError, TimeoutConfig
 from tests.session._wiring_helpers import make_wiring
 
@@ -106,7 +106,7 @@ def _make_committer(
     capture_identity: Callable[[], Lease[TurnContext | None]] | None = None,
     on_speech_detection_reset=lambda: None,
     stt_track_label=lambda: None,
-    turn_config: TurnManagerConfig | None = None,
+    turn_config: TurnTakingConfig | None = None,
 ) -> tuple[STTCommitter, _RecordingSTT, _EmissionLog, TurnContext, TurnManager]:
     stt = stt or _RecordingSTT()
     journal = journal if journal is not None else InMemoryRingBuffer(capacity=64)
@@ -119,7 +119,7 @@ def _make_committer(
         emitted.append(event)
 
     no_turn = TurnContext("no-turn", CancelToken())
-    tm = TurnManager(bus, config=turn_config or TurnManagerConfig())
+    tm = TurnManager(bus, config=turn_config or TurnTakingConfig())
     sink = SessionJournalSink(
         event_bus=bus,
         journal=journal,
@@ -389,7 +389,7 @@ async def test_await_pending_returns_false_on_timeout_and_emits_error() -> None:
         await bus.emit(event)
 
     no_turn = TurnContext("no-turn", CancelToken())
-    tm = TurnManager(bus, config=TurnManagerConfig())
+    tm = TurnManager(bus, config=TurnTakingConfig())
     committer = STTCommitter(
         wiring=make_wiring(stt=lambda: _RecordingSTT(), emit=_emit),
         journal_sink=sink,
@@ -463,7 +463,7 @@ async def test_await_pending_timeout_error_names_real_provider() -> None:
         await bus.emit(event)
 
     no_turn = TurnContext("no-turn", CancelToken())
-    tm = TurnManager(bus, config=TurnManagerConfig())
+    tm = TurnManager(bus, config=TurnTakingConfig())
     committer = STTCommitter(
         wiring=make_wiring(stt=lambda: _NamedSTT(), emit=_emit),
         journal_sink=sink,
@@ -1069,7 +1069,7 @@ async def test_delayed_final_cannot_shorten_a_later_pause() -> None:
     stt = _DeferredFinalSTT()
     committer, _stt, emitted, _no_turn, tm = _make_committer(
         stt=stt,
-        turn_config=TurnManagerConfig(
+        turn_config=TurnTakingConfig(
             end_of_turn_silence_ms=1_000,
             punctuated_end_of_turn_silence_ms=100,
         ),

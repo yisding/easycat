@@ -252,7 +252,7 @@ audio, the turn manager raises an interruption (barge-in): pending TTS
 is cancelled cooperatively via CancelToken and the journal records what
 the user actually heard.
 
-Tune it with `EasyConfig(turn_taking=TurnManagerConfig(...))` and the direct
+Tune it with `EasyConfig(turn_taking=TurnTakingConfig(...))` and the direct
 `smart_turn` / `smart_turn_sensitivity` fields.
 
 Docs route: docs/architecture.md; hands-on chapters:

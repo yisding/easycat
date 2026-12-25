@@ -101,7 +101,7 @@ async def test_streaming_strip_markdown_tts_receives_clean_text():
         agent=MarkdownStreamingAgent(),
         tts=tts,
         noise_reducer=FakeNoiseReducer(),
-        turn_manager_config=_FAST_TURN,
+        turn_taking=_FAST_TURN,
         strip_markdown=True,
     )
     session = Session(config)
@@ -159,7 +159,7 @@ async def test_streaming_strip_markdown_writes_journal_record():
             tts=FakeTTS(),
             noise_reducer=FakeNoiseReducer(),
             enable_noise_reduction=False,
-            turn_manager_config=_FAST_TURN,
+            turn_taking=_FAST_TURN,
             strip_markdown=True,
             journal=journal,
         )
@@ -223,7 +223,7 @@ async def test_streaming_strip_markdown_normalizes_short_code_spans_for_tts():
         agent=CodeStreamingAgent(),
         tts=tts,
         noise_reducer=FakeNoiseReducer(),
-        turn_manager_config=_FAST_TURN,
+        turn_taking=_FAST_TURN,
         strip_markdown=True,
     )
     session = Session(config)
@@ -276,7 +276,7 @@ async def test_streaming_strip_markdown_preserves_chunk_boundary_spaces():
         agent=BoundarySpaceAgent(),
         tts=tts,
         noise_reducer=FakeNoiseReducer(),
-        turn_manager_config=_FAST_TURN,
+        turn_taking=_FAST_TURN,
         strip_markdown=True,
     )
     session = Session(config)
@@ -321,7 +321,7 @@ async def test_streaming_strip_markdown_cross_sentence_bold():
         agent=CrossSentenceBoldAgent(),
         tts=tts,
         noise_reducer=FakeNoiseReducer(),
-        turn_manager_config=_FAST_TURN,
+        turn_taking=_FAST_TURN,
         strip_markdown=True,
     )
     session = Session(config)
@@ -378,7 +378,7 @@ async def test_streaming_strip_markdown_unclosed_bold_multiple_sentences():
         agent=UnclosedBoldAgent(),
         tts=tts,
         noise_reducer=FakeNoiseReducer(),
-        turn_manager_config=_FAST_TURN,
+        turn_taking=_FAST_TURN,
         strip_markdown=True,
     )
     session = Session(config)
@@ -429,7 +429,7 @@ async def test_streaming_strip_markdown_unclosed_italic_multiple_sentences():
         agent=UnclosedItalicAgent(),
         tts=tts,
         noise_reducer=FakeNoiseReducer(),
-        turn_manager_config=_FAST_TURN,
+        turn_taking=_FAST_TURN,
         strip_markdown=True,
     )
     session = Session(config)
@@ -483,7 +483,7 @@ async def test_streaming_strip_markdown_unclosed_link_multiple_sentences():
         agent=UnclosedLinkAgent(),
         tts=tts,
         noise_reducer=FakeNoiseReducer(),
-        turn_manager_config=_FAST_TURN,
+        turn_taking=_FAST_TURN,
         strip_markdown=True,
     )
     session = Session(config)
@@ -534,7 +534,7 @@ async def test_streaming_strip_markdown_flushes_tail_without_sentence_boundary()
             agent=TailOnlyMarkdownAgent(),
             tts=tts,
             noise_reducer=FakeNoiseReducer(),
-            turn_manager_config=_FAST_TURN,
+            turn_taking=_FAST_TURN,
             strip_markdown=True,
         )
     )
@@ -589,7 +589,7 @@ async def test_streaming_strip_markdown_failed_turn_does_not_rewrite_prior_histo
             agent=runner,
             tts=FakeTTS(),
             noise_reducer=FakeNoiseReducer(),
-            turn_manager_config=_FAST_TURN,
+            turn_taking=_FAST_TURN,
             strip_markdown=True,
         )
     )
@@ -636,7 +636,7 @@ async def _stream_markdown_deltas(deltas: list[str]) -> list[str]:
             agent=DeltaAgent(),
             tts=tts,
             noise_reducer=FakeNoiseReducer(),
-            turn_manager_config=_FAST_TURN,
+            turn_taking=_FAST_TURN,
             strip_markdown=True,
         )
     )

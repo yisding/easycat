@@ -33,7 +33,7 @@ from easycat import (
     EasyConfig,
     EventBus,
     TurnEnded,
-    TurnManagerConfig,
+    TurnTakingConfig,
     VADStartSpeaking,
     VADStopSpeaking,
     VoiceApp,
@@ -53,13 +53,13 @@ def parse_command() -> Profile | Literal["timeline"]:
     return cast('Profile | Literal["timeline"]', parser.parse_args().profile)
 
 
-def profile_config(profile: Profile) -> tuple[dict[str, Any], TurnManagerConfig]:
+def profile_config(profile: Profile) -> tuple[dict[str, Any], TurnTakingConfig]:
     if profile == "balanced":
-        return {}, TurnManagerConfig()
+        return {}, TurnTakingConfig()
     if profile == "vad-only":
         return (
             {"smart_turn": False, "enable_echo_cancellation": True},
-            TurnManagerConfig(
+            TurnTakingConfig(
                 end_of_turn_silence_ms=700,
                 punctuated_end_of_turn_silence_ms=250,
             ),
@@ -73,7 +73,7 @@ def profile_config(profile: Profile) -> tuple[dict[str, Any], TurnManagerConfig]
             },
             # No punctuated_end_of_turn_silence_ms here: once smart turn has judged
             # a pause, punctuation in the transcript no longer shortens the wait.
-            TurnManagerConfig(end_of_turn_silence_ms=400),
+            TurnTakingConfig(end_of_turn_silence_ms=400),
         )
     if profile == "clean":
         return (
@@ -83,7 +83,7 @@ def profile_config(profile: Profile) -> tuple[dict[str, Any], TurnManagerConfig]
                 "enable_noise_reduction": True,
                 "enable_echo_cancellation": True,
             },
-            TurnManagerConfig(),
+            TurnTakingConfig(),
         )
     return (
         {
@@ -91,7 +91,7 @@ def profile_config(profile: Profile) -> tuple[dict[str, Any], TurnManagerConfig]
             "enable_noise_reduction": False,
             "enable_echo_cancellation": False,
         },
-        TurnManagerConfig(end_of_turn_silence_ms=700),
+        TurnTakingConfig(end_of_turn_silence_ms=700),
     )
 
 

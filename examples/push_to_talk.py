@@ -23,8 +23,8 @@ from __future__ import annotations
 
 from easycat import (
     EasyConfig,
-    TurnManagerConfig,
     TurnMode,
+    TurnTakingConfig,
     create_session,
 )
 from easycat.session.push_to_talk import run_stdin_push_to_talk_session
@@ -36,7 +36,7 @@ def main() -> None:
     agent = Agent(name="assistant", instructions="You are a helpful voice assistant.")
 
     config = EasyConfig.mic(
-        turn_taking=TurnManagerConfig(mode=TurnMode.PUSH_TO_TALK),
+        turn_taking=TurnTakingConfig(mode=TurnMode.PUSH_TO_TALK),
         agent=agent,
     )
     session = create_session(config)

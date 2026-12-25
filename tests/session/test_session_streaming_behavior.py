@@ -748,7 +748,7 @@ async def test_session_basic_agent_still_works():
         agent=BasicAgent(),
         tts=FakeTTS(),
         noise_reducer=FakeNoiseReducer(),
-        turn_manager_config=_FAST_TURN,
+        turn_taking=_FAST_TURN,
     )
     session = Session(config)
 
@@ -788,7 +788,7 @@ async def test_session_basic_agent_error_emits_event():
         agent=BrokenAgent(),
         tts=FakeTTS(),
         noise_reducer=FakeNoiseReducer(),
-        turn_manager_config=_FAST_TURN,
+        turn_taking=_FAST_TURN,
     )
     session = Session(config)
 
@@ -818,7 +818,7 @@ async def test_agent_failure_fallback_uses_normal_tts_and_journals():
             agent=FailingStreamingAgent(),
             tts=tts,
             noise_reducer=FakeNoiseReducer(),
-            turn_manager_config=_FAST_TURN,
+            turn_taking=_FAST_TURN,
             journal=journal,
             on_agent_failure=lambda error: (
                 seen_errors.append(error) or "I am having trouble. Please try again."
@@ -856,7 +856,7 @@ async def test_agent_timeout_uses_spoken_failure_fallback():
             agent=TimeoutThenRecoverStreamingAgent(),
             tts=tts,
             noise_reducer=FakeNoiseReducer(),
-            turn_manager_config=_FAST_TURN,
+            turn_taking=_FAST_TURN,
             timeout_config=TimeoutConfig(agent_timeout=0.01),
             on_agent_failure="The service is taking too long. Please try again.",
         )
@@ -901,7 +901,7 @@ async def test_agent_timeout_drops_unfinished_fragment_before_fallback():
             agent=PartialTimeoutAgent(),
             tts=tts,
             noise_reducer=FakeNoiseReducer(),
-            turn_manager_config=_FAST_TURN,
+            turn_taking=_FAST_TURN,
             timeout_config=TimeoutConfig(agent_timeout=0.01),
             on_agent_failure="Please try again.",
         )
@@ -944,7 +944,7 @@ async def test_agent_failure_fallback_is_skipped_after_response_audio():
             agent=PartialResponseAgent(),
             tts=tts,
             noise_reducer=FakeNoiseReducer(),
-            turn_manager_config=_FAST_TURN,
+            turn_taking=_FAST_TURN,
             journal=journal,
             on_agent_failure="Please try again.",
         )
@@ -972,7 +972,7 @@ async def test_session_streaming_agent_emits_deltas():
         agent=StreamingUpperAgent(),
         tts=FakeTTS(),
         noise_reducer=FakeNoiseReducer(),
-        turn_manager_config=_FAST_TURN,
+        turn_taking=_FAST_TURN,
     )
     session = Session(config)
 
@@ -1007,7 +1007,7 @@ async def test_session_streaming_agent_tts_receives_text():
         agent=StreamingUpperAgent(),
         tts=tts,
         noise_reducer=FakeNoiseReducer(),
-        turn_manager_config=_FAST_TURN,
+        turn_taking=_FAST_TURN,
     )
     session = Session(config)
 
@@ -1034,7 +1034,7 @@ async def test_session_streaming_incremental_tts():
         agent=StreamingSentenceAgent(),
         tts=tts,
         noise_reducer=FakeNoiseReducer(),
-        turn_manager_config=_FAST_TURN,
+        turn_taking=_FAST_TURN,
     )
     session = Session(config)
 
@@ -1060,7 +1060,7 @@ async def test_session_streaming_tool_events():
         agent=StreamingToolCallingAgent(),
         tts=FakeTTS(),
         noise_reducer=FakeNoiseReducer(),
-        turn_manager_config=_FAST_TURN,
+        turn_taking=_FAST_TURN,
     )
     session = Session(config)
 
@@ -1097,7 +1097,7 @@ async def test_session_streaming_agent_error_emits_event():
         agent=FailingStreamingAgent(),
         tts=FakeTTS(),
         noise_reducer=FakeNoiseReducer(),
-        turn_manager_config=_FAST_TURN,
+        turn_taking=_FAST_TURN,
     )
     session = Session(config)
 
@@ -1127,7 +1127,7 @@ async def test_streaming_done_terminates_session_consumption() -> None:
             agent=runner,
             tts=tts,
             noise_reducer=FakeNoiseReducer(),
-            turn_manager_config=_FAST_TURN,
+            turn_taking=_FAST_TURN,
         )
     )
 
@@ -1185,7 +1185,7 @@ async def test_streaming_done_stops_unbounded_session_consumption() -> None:
             agent=agent,
             tts=tts,
             noise_reducer=FakeNoiseReducer(),
-            turn_manager_config=_FAST_TURN,
+            turn_taking=_FAST_TURN,
             timeout_config=None,
         )
     )
@@ -1217,7 +1217,7 @@ async def test_streaming_structured_only_done_emits_final_without_tts() -> None:
             agent=StructuredOnlyStreamingAgent(),
             tts=tts,
             noise_reducer=FakeNoiseReducer(),
-            turn_manager_config=_FAST_TURN,
+            turn_taking=_FAST_TURN,
         )
     )
 
@@ -1246,7 +1246,7 @@ async def test_streaming_done_only_bridge_synthesizes_audio() -> None:
             agent=DoneOnlyStreamingAgent(),
             tts=tts,
             noise_reducer=FakeNoiseReducer(),
-            turn_manager_config=_FAST_TURN,
+            turn_taking=_FAST_TURN,
         )
     )
 
@@ -1275,7 +1275,7 @@ async def test_streaming_agent_timeout_does_not_poison_next_turn() -> None:
             agent=agent,
             tts=tts,
             noise_reducer=FakeNoiseReducer(),
-            turn_manager_config=_FAST_TURN,
+            turn_taking=_FAST_TURN,
             timeout_config=TimeoutConfig(agent_timeout=0.03),
         )
     )
@@ -1323,7 +1323,7 @@ async def test_streaming_agent_timeout_cancels_before_error_dispatch() -> None:
             agent=LateSuccessAgent(),
             tts=tts,
             noise_reducer=FakeNoiseReducer(),
-            turn_manager_config=_FAST_TURN,
+            turn_taking=_FAST_TURN,
             timeout_config=TimeoutConfig(agent_timeout=0.01),
         )
     )
@@ -1374,7 +1374,7 @@ async def test_streaming_agent_timeout_drains_cleanup_before_error_dispatch() ->
             agent=SlowCleanupAgent(),
             tts=FakeTTS(),
             noise_reducer=FakeNoiseReducer(),
-            turn_manager_config=_FAST_TURN,
+            turn_taking=_FAST_TURN,
             timeout_config=TimeoutConfig(agent_timeout=0.01),
         )
     )
@@ -1405,7 +1405,7 @@ async def test_streaming_tts_timeout_does_not_poison_next_turn() -> None:
             agent=FastDoneAgent(),
             tts=tts,
             noise_reducer=FakeNoiseReducer(),
-            turn_manager_config=_FAST_TURN,
+            turn_taking=_FAST_TURN,
             timeout_config=TimeoutConfig(tts_first_byte_timeout=0.01),
         )
     )
@@ -1464,7 +1464,7 @@ async def test_voice_turn_tts_timeout_settles_published_turn_task() -> None:
             agent=FastDoneAgent(),
             tts=tts,
             noise_reducer=FakeNoiseReducer(),
-            turn_manager_config=_FAST_TURN,
+            turn_taking=_FAST_TURN,
             timeout_config=TimeoutConfig(tts_first_byte_timeout=0.01),
         )
     )
@@ -1513,7 +1513,7 @@ async def test_voice_turn_tts_timeout_then_graceful_stop_completes() -> None:
             agent=FastDoneAgent(),
             tts=TimeoutThenRecoverTTS(),
             noise_reducer=FakeNoiseReducer(),
-            turn_manager_config=_FAST_TURN,
+            turn_taking=_FAST_TURN,
             timeout_config=TimeoutConfig(tts_first_byte_timeout=0.01),
         )
     )
@@ -1547,7 +1547,7 @@ async def test_graceful_stop_from_bot_stopped_speaking_handler_completes() -> No
             agent=FastDoneAgent(),
             tts=FakeTTS(),
             noise_reducer=FakeNoiseReducer(),
-            turn_manager_config=_FAST_TURN,
+            turn_taking=_FAST_TURN,
         )
     )
     handler_stop_done = asyncio.Event()
@@ -1624,7 +1624,7 @@ async def test_turn_control_from_bot_speaking_handler_settles(
             agent=FastDoneAgent(),
             tts=FakeTTS(),
             noise_reducer=FakeNoiseReducer(),
-            turn_manager_config=_FAST_TURN,
+            turn_taking=_FAST_TURN,
         )
     )
     handler_done = asyncio.Event()
@@ -1707,7 +1707,7 @@ async def test_turn_control_from_spoken_prompt_handler_settles(
             agent=FastDoneAgent(),
             tts=FakeTTS(),
             noise_reducer=FakeNoiseReducer(),
-            turn_manager_config=_FAST_TURN,
+            turn_taking=_FAST_TURN,
         )
     )
     handler_done = asyncio.Event()
@@ -1765,7 +1765,7 @@ async def test_session_reset_clears_agent_history():
         tts=FakeTTS(),
         noise_reducer=FakeNoiseReducer(),
         enable_noise_reduction=False,
-        turn_manager_config=_FAST_TURN,
+        turn_taking=_FAST_TURN,
     )
     session = Session(config)
     await session.reset_state()
@@ -1835,7 +1835,7 @@ async def test_session_with_agent_runner_streaming():
         agent=runner,
         tts=tts,
         noise_reducer=FakeNoiseReducer(),
-        turn_manager_config=_FAST_TURN,
+        turn_taking=_FAST_TURN,
     )
     session = Session(config)
 
@@ -1893,7 +1893,7 @@ async def test_streaming_flushes_final_buffer_to_tts():
         agent=BufferingAgent(),
         tts=tts,
         noise_reducer=FakeNoiseReducer(),
-        turn_manager_config=_FAST_TURN,
+        turn_taking=_FAST_TURN,
     )
     session = Session(config)
 
@@ -1929,7 +1929,7 @@ async def test_streaming_delta_only_still_emits_final_and_flushes_tts():
         agent=DeltaOnlyAgent(),
         tts=tts,
         noise_reducer=FakeNoiseReducer(),
-        turn_manager_config=_FAST_TURN,
+        turn_taking=_FAST_TURN,
     )
     session = Session(config)
 
@@ -1982,7 +1982,7 @@ async def test_streaming_done_flushes_tts_before_stream_cleanup_finishes():
             vad=FakeVAD(),
             stt=FakeSTT(),
             noise_reducer=FakeNoiseReducer(),
-            turn_manager_config=_FAST_TURN,
+            turn_taking=_FAST_TURN,
         )
     )
 
@@ -2005,7 +2005,7 @@ async def test_full_streaming_turn_event_order():
         agent=StreamingUpperAgent(),
         tts=FakeTTS(),
         noise_reducer=FakeNoiseReducer(),
-        turn_manager_config=_FAST_TURN,
+        turn_taking=_FAST_TURN,
     )
     session = Session(config)
 
@@ -2073,7 +2073,7 @@ async def test_streaming_turn_does_not_clear_newer_turn_id() -> None:
             agent=SlowStreamingAgent(),
             tts=DelayedTTS(),
             noise_reducer=FakeNoiseReducer(),
-            turn_manager_config=_FAST_TURN,
+            turn_taking=_FAST_TURN,
         )
     )
 

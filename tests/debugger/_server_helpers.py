@@ -21,7 +21,7 @@ from easycat.journal import InMemoryRingBuffer
 from easycat.journal.artifacts import InMemoryArtifactStore
 from easycat.session._session import Session
 from easycat.session._types import SessionParts
-from easycat.session.turn_manager import TurnManagerConfig
+from easycat.session.turn_manager import TurnTakingConfig
 
 
 class _DeterministicAgent:
@@ -135,7 +135,7 @@ async def _build_voice_bundle(tmp_path: pathlib.Path) -> pathlib.Path:
             tts=_DistinctiveTTS(),
             noise_reducer=PassthroughNoiseReducer(),
             enable_noise_reduction=False,
-            turn_manager_config=TurnManagerConfig(end_of_turn_silence_ms=1),
+            turn_taking=TurnTakingConfig(end_of_turn_silence_ms=1),
             journal=journal,
             artifact_store=artifact_store,
             session_id="debug-ui-test",

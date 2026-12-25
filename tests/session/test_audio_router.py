@@ -34,7 +34,7 @@ from easycat.session._stages.stt import STTStage
 from easycat.session._stages.transport import TransportStage
 from easycat.session._stages.vad import VADStage
 from easycat.session._turn_context import TurnContext
-from easycat.session.turn_manager import TurnManager, TurnManagerConfig, TurnManagerState
+from easycat.session.turn_manager import TurnManager, TurnManagerState, TurnTakingConfig
 from tests.session._session_core_helpers import _full_config
 from tests.session._wiring_helpers import make_wiring
 
@@ -179,7 +179,7 @@ def _make_router(
     stt_stage = STTStage(stt)
     transport_stage = TransportStage(transport)
 
-    tm = turn_manager or TurnManager(bus, config=TurnManagerConfig())
+    tm = turn_manager or TurnManager(bus, config=TurnTakingConfig())
     no_turn = TurnContext(turn_id="no-turn", cancel_token=CancelToken())
     journal_sink = SessionJournalSink(
         event_bus=bus,

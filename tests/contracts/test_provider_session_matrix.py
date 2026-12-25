@@ -50,7 +50,7 @@ from easycat.events import (
     TurnEnded,
     TurnStarted,
 )
-from easycat.session.turn_manager import TurnManagerConfig
+from easycat.session.turn_manager import TurnTakingConfig
 from easycat.stt.cartesia import CartesiaSTTConfig
 from easycat.stt.deepgram import DeepgramSTTConfig
 from easycat.stt.elevenlabs import ElevenLabsSTTConfig
@@ -76,7 +76,7 @@ from tests.integration.harness import (
 
 pytestmark = [pytest.mark.contract, pytest.mark.integration_local]
 
-_FAST_TURN = TurnManagerConfig(end_of_turn_silence_ms=1)
+_FAST_TURN = TurnTakingConfig(end_of_turn_silence_ms=1)
 
 
 # ── Config constructors ──────────────────────────────────────────────

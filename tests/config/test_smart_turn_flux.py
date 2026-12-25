@@ -11,7 +11,7 @@ from easycat import (
 )
 from easycat.config import TelephonyConfig
 from easycat.errors import EasyCatError, EasyConfigError
-from easycat.session.turn_manager import TurnManagerConfig, TurnMode
+from easycat.session.turn_manager import TurnMode, TurnTakingConfig
 from easycat.smart_turn import SmartTurnConfig
 from easycat.stt.deepgram import DeepgramSTTConfig
 from easycat.tts.openai import OpenAITTSConfig
@@ -116,7 +116,7 @@ def test_create_session_keeps_flux_auto_turn_disabled_for_push_to_talk(
     config = EasyConfig(
         stt=DeepgramSTTConfig(api_key="test-key", model="flux-general-en"),
         tts=OpenAITTSConfig(api_key="test-key"),
-        turn_taking=TurnManagerConfig(mode=TurnMode.PUSH_TO_TALK),
+        turn_taking=TurnTakingConfig(mode=TurnMode.PUSH_TO_TALK),
         agent=_DummyAgent(),
     )
 
@@ -254,7 +254,7 @@ def test_create_session_endpoint_threshold_overrides_smart_turn(
     # whose logging setup detaches caplog's handler before the warning lands.
     config = EasyConfig(
         openai_api_key="test-key",
-        turn_taking=TurnManagerConfig(endpoint_threshold=0.8),
+        turn_taking=TurnTakingConfig(endpoint_threshold=0.8),
         smart_turn=SmartTurnConfig(enabled=True, threshold=0.5),
         agent=_DummyAgent(),
         debug="off",

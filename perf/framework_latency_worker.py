@@ -91,7 +91,7 @@ async def _sample_easycat(  # noqa: C901 - self-contained adapter mirrors a real
     )
     from easycat.session._session import Session
     from easycat.session._types import SessionParts
-    from easycat.session.turn_manager import TurnManagerConfig
+    from easycat.session.turn_manager import TurnTakingConfig
     from easycat.tts.input import TTSInput
 
     class Transport:
@@ -188,7 +188,7 @@ async def _sample_easycat(  # noqa: C901 - self-contained adapter mirrors a real
             agent=AgentRunner(agent),
             tts=tts,
             noise_reducer=NoiseReducer(),
-            turn_manager_config=TurnManagerConfig(end_of_turn_silence_ms=1),
+            turn_taking=TurnTakingConfig(end_of_turn_silence_ms=1),
         )
     )
     session.event_bus.subscribe(

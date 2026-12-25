@@ -29,7 +29,7 @@ from easycat import (
     VADStopSpeaking,
     create_session,
 )
-from easycat.session.turn_manager import TurnManagerConfig
+from easycat.session.turn_manager import TurnTakingConfig
 from easycat.telephony import TwilioSessionActionConfig, TwilioSessionActionExecutor
 from easycat.testing.scripted import ScriptedSTT, ScriptedTTS, ScriptedVAD
 from easycat.transports import TwilioConnectionTransport, TwilioTransportConfig
@@ -127,7 +127,7 @@ async def answer_the_phone(socket, scene: str, speed: int | None, twilio: Twilio
             stt=ScriptedSTT("hello"),
             tts=Voice(FRAMES[scene], speed),
             vad=Ears(),
-            turn_taking=TurnManagerConfig(end_of_turn_silence_ms=1),
+            turn_taking=TurnTakingConfig(end_of_turn_silence_ms=1),
             session_actions=actions,
             action_executors=[
                 TwilioSessionActionExecutor(TwilioSessionActionConfig(client=twilio))

@@ -277,7 +277,7 @@ from easycat.agents import PydanticAIBridge
 - `TelephonyConfig`
 - `VoicemailDetectionConfig`
 - `SmartTurnConfig`
-- `TurnManagerConfig`
+- `TurnTakingConfig`
 - `TurnMode`
 - `attach_runtime_feedback`
 - `require_env`

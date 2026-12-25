@@ -118,7 +118,7 @@ async def test_session_streaming_barge_in_cancellation():
         agent=agent,
         tts=FakeTTS(),
         noise_reducer=FakeNoiseReducer(),
-        turn_manager_config=_FAST_TURN,
+        turn_taking=_FAST_TURN,
     )
     session = Session(config)
 
@@ -149,7 +149,7 @@ async def test_session_barge_in_completes_tool_calls():
         agent=agent,
         tts=FakeTTS(),
         noise_reducer=FakeNoiseReducer(),
-        turn_manager_config=_FAST_TURN,
+        turn_taking=_FAST_TURN,
     )
     session = Session(config)
 
@@ -206,7 +206,7 @@ async def test_session_barge_in_calls_notify_interruption():
         agent=agent,
         tts=FakeTTS(),
         noise_reducer=FakeNoiseReducer(),
-        turn_manager_config=_FAST_TURN,
+        turn_taking=_FAST_TURN,
     )
     session = Session(config)
     first_delta = _arm_first_agent_delta(session)
@@ -240,7 +240,7 @@ async def test_session_barge_in_after_agent_done_calls_notify_interruption():
             agent=agent,
             tts=tts,
             noise_reducer=FakeNoiseReducer(),
-            turn_manager_config=_FAST_TURN,
+            turn_taking=_FAST_TURN,
         )
     )
     token = CancelToken()
@@ -272,7 +272,7 @@ async def test_session_barge_in_streaming_task_cancel_records_interruption():
             agent=agent,
             tts=tts,
             noise_reducer=FakeNoiseReducer(),
-            turn_manager_config=_FAST_TURN,
+            turn_taking=_FAST_TURN,
         )
     )
     token = CancelToken()
@@ -311,7 +311,7 @@ async def test_session_barge_in_writes_interruption_journal_record(
             agent=agent,
             tts=tts,
             noise_reducer=FakeNoiseReducer(),
-            turn_manager_config=_FAST_TURN,
+            turn_taking=_FAST_TURN,
             journal=journal,
         )
     )
@@ -355,7 +355,7 @@ async def test_session_barge_in_message_mode():
         agent=agent,
         tts=FakeTTS(),
         noise_reducer=FakeNoiseReducer(),
-        turn_manager_config=_FAST_TURN,
+        turn_taking=_FAST_TURN,
         interruption_mode="message",
     )
     session = Session(config)
@@ -386,7 +386,7 @@ async def test_session_barge_in_with_agent_runner_adds_single_interruption_note(
         agent=runner,
         tts=FakeTTS(),
         noise_reducer=FakeNoiseReducer(),
-        turn_manager_config=_FAST_TURN,
+        turn_taking=_FAST_TURN,
         interruption_mode="message",
     )
     session = Session(config)
@@ -420,7 +420,7 @@ async def test_session_barge_in_without_tool_calls_stops_immediately():
         agent=agent,
         tts=FakeTTS(),
         noise_reducer=FakeNoiseReducer(),
-        turn_manager_config=_FAST_TURN,
+        turn_taking=_FAST_TURN,
     )
     session = Session(config)
 
@@ -498,7 +498,7 @@ async def test_session_barge_in_during_tts_playback():
         agent=agent,
         tts=tts,
         noise_reducer=FakeNoiseReducer(),
-        turn_manager_config=_FAST_TURN,
+        turn_taking=_FAST_TURN,
     )
     session = Session(config)
     first_delta = _arm_first_agent_delta(session)
@@ -578,7 +578,7 @@ async def test_session_barge_in_records_dequeued_unsynthesized_text_as_incomplet
             agent=agent,
             tts=tts,
             noise_reducer=FakeNoiseReducer(),
-            turn_manager_config=_FAST_TURN,
+            turn_taking=_FAST_TURN,
         )
     )
 
@@ -652,7 +652,7 @@ async def test_session_barge_in_records_queued_unsynthesized_text_as_incomplete(
             agent=agent,
             tts=CancelAfterFirstChunkTTS(),
             noise_reducer=FakeNoiseReducer(),
-            turn_manager_config=_FAST_TURN,
+            turn_taking=_FAST_TURN,
         )
     )
 
@@ -735,7 +735,7 @@ async def test_session_barge_in_drain_records_timeline_strings(monkeypatch: pyte
             agent=TwoSentenceAgent(),
             tts=ExplodingTTS(),
             noise_reducer=FakeNoiseReducer(),
-            turn_manager_config=_FAST_TURN,
+            turn_taking=_FAST_TURN,
         )
     )
 
@@ -807,7 +807,7 @@ async def test_session_barge_in_after_full_playback_does_not_notify_interruption
             agent=agent,
             tts=OneShotTTS(),
             noise_reducer=FakeNoiseReducer(),
-            turn_manager_config=_FAST_TURN,
+            turn_taking=_FAST_TURN,
         )
     )
 
@@ -865,7 +865,7 @@ async def test_session_barge_in_after_full_playback_keeps_agent_runner_history()
             agent=runner,
             tts=OneShotTTS(),
             noise_reducer=FakeNoiseReducer(),
-            turn_manager_config=_FAST_TURN,
+            turn_taking=_FAST_TURN,
         )
     )
 
@@ -916,7 +916,7 @@ async def test_session_barge_in_after_full_multichunk_playback_keeps_history():
             agent=runner,
             tts=tts,
             noise_reducer=FakeNoiseReducer(),
-            turn_manager_config=_FAST_TURN,
+            turn_taking=_FAST_TURN,
         )
     )
 
@@ -975,7 +975,7 @@ async def test_streaming_interruption_prefers_cancel_token_timestamp(
             agent=agent,
             tts=tts,
             noise_reducer=FakeNoiseReducer(),
-            turn_manager_config=_FAST_TURN,
+            turn_taking=_FAST_TURN,
         )
     )
 

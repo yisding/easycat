@@ -29,7 +29,7 @@ from easycat.events import (
     VADStartSpeaking,
     VADStopSpeaking,
 )
-from easycat.session.turn_manager import TurnManager, TurnManagerConfig, TurnManagerState, TurnMode
+from easycat.session.turn_manager import TurnManager, TurnManagerState, TurnMode, TurnTakingConfig
 
 
 def _chunk(n_bytes: int = 640) -> AudioChunk:
@@ -108,7 +108,7 @@ async def test_pipeline_noise_reduction_before_vad():
 async def test_pipeline_turn_boundaries():
     """VAD events should drive correct turn boundaries via TurnManager."""
     bus = EventBus()
-    config = TurnManagerConfig(end_of_turn_silence_ms=50)
+    config = TurnTakingConfig(end_of_turn_silence_ms=50)
     tm = TurnManager(bus, config=config)
 
     events_collected: list[Event] = []
@@ -150,7 +150,7 @@ async def test_pipeline_turn_boundaries():
 async def test_pipeline_barge_in_scenario():
     """Barge-in: user speaks while bot is playing -> cancel + new turn."""
     bus = EventBus()
-    config = TurnManagerConfig(end_of_turn_silence_ms=50)
+    config = TurnTakingConfig(end_of_turn_silence_ms=50)
 
     cancel_called = [False]
 
@@ -204,7 +204,7 @@ async def test_pipeline_barge_in_scenario():
 async def test_pipeline_pre_roll_preserved():
     """Pre-roll audio should be captured when turn starts."""
     bus = EventBus()
-    config = TurnManagerConfig(pre_roll_ms=60)  # 3 x 20ms chunks
+    config = TurnTakingConfig(pre_roll_ms=60)  # 3 x 20ms chunks
     tm = TurnManager(bus, config=config)
 
     nr = PassthroughNoiseReducer()
@@ -229,7 +229,7 @@ async def test_pipeline_pre_roll_preserved():
 async def test_pipeline_push_to_talk_integration():
     """Push-to-talk mode should work through the pipeline."""
     bus = EventBus()
-    config = TurnManagerConfig(mode=TurnMode.PUSH_TO_TALK)
+    config = TurnTakingConfig(mode=TurnMode.PUSH_TO_TALK)
     tm = TurnManager(bus, config=config)
 
     events_collected: list[Event] = []
@@ -265,7 +265,7 @@ async def test_pipeline_push_to_talk_integration():
 async def test_pipeline_multiple_turns():
     """Pipeline should handle multiple consecutive turns correctly."""
     bus = EventBus()
-    config = TurnManagerConfig(end_of_turn_silence_ms=50)
+    config = TurnTakingConfig(end_of_turn_silence_ms=50)
     tm = TurnManager(bus, config=config)
 
     events_collected: list[Event] = []
@@ -300,7 +300,7 @@ async def test_pipeline_passthrough_nr_with_vad():
     """Passthrough noise reducer should not affect VAD detection."""
     nr = PassthroughNoiseReducer()
     bus = EventBus()
-    config = TurnManagerConfig(end_of_turn_silence_ms=50)
+    config = TurnTakingConfig(end_of_turn_silence_ms=50)
     tm = TurnManager(bus, config=config)
 
     events_collected: list[Event] = []

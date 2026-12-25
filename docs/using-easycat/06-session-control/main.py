@@ -52,7 +52,7 @@ from easycat import (
     require_env,
 )
 from easycat.helpers import run_session
-from easycat.session.turn_manager import TurnManagerConfig
+from easycat.session.turn_manager import TurnTakingConfig
 from easycat.testing.scripted import (
     ScriptedTransport,
     ScriptedTTS,
@@ -164,7 +164,7 @@ def build_scripted_call(*, hang_up: bool = False) -> tuple[Session, PhoneLine]:
     )
     config.transport = line
     config.vad = ScriptedVAD(start_chunk=1, stop_chunk=QUESTION_FRAMES)
-    config.turn_taking = TurnManagerConfig()  # the normal wait: 500 ms of silence
+    config.turn_taking = TurnTakingConfig()  # the normal wait: 500 ms of silence
     config.tts = ScriptedTTS(REPLY_FRAMES)
     config.session_actions = actions
     return create_session(config), line

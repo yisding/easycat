@@ -46,7 +46,7 @@ from easycat.session.actions import (
     TransferCallAction,
 )
 from easycat.session.interruption import TtsChunk, _estimate_text_spoken
-from easycat.session.turn_manager import TurnManagerConfig, TurnManagerState
+from easycat.session.turn_manager import TurnManagerState, TurnTakingConfig
 from easycat.text.processors import PauseProcessor, PhoneticReplacementProcessor
 from easycat.transports._webrtc_audio import OutboundAudioSource
 from easycat.transports.pacing import TransportPacer
@@ -173,7 +173,7 @@ class _Call:
             "stt": _STT(),
             "tts": _TTS(_REPLY_FRAMES),
             "enable_noise_reduction": False,
-            "turn_manager_config": TurnManagerConfig(end_of_turn_silence_ms=1),
+            "turn_taking": TurnTakingConfig(end_of_turn_silence_ms=1),
         }
         self.session = Session(SessionParts(**{**config, **overrides}))
         self.unheard_at: dict[type[Event], list[float]] = {}

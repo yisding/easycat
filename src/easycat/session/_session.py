@@ -237,7 +237,7 @@ class Session:
         # ── Turn manager (single source of truth for turn state) ──
         self._turn_manager = cfg.turn_manager or TurnManager(
             self.event_bus,
-            config=cfg.turn_manager_config,
+            config=cfg.turn_taking,
         )
         self._turn_manager.bind_journal_hook(self._on_turn_state_changed)
 

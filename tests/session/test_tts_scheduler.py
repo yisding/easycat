@@ -27,7 +27,7 @@ from easycat.session._stages.vad import VADStage
 from easycat.session._tts_scheduler import TTSScheduler
 from easycat.session._turn_context import TurnContext
 from easycat.session.actions import SessionActions
-from easycat.session.turn_manager import TurnManager, TurnManagerConfig, TurnManagerState
+from easycat.session.turn_manager import TurnManager, TurnManagerState, TurnTakingConfig
 from easycat.text.processors import LLMOutputProcessor
 from easycat.tts.input import TTSInput, TTSInputPolicy
 from tests.session._wiring_helpers import make_wiring
@@ -179,7 +179,7 @@ def _build_scheduler(
     no_turn = TurnContext("no-turn", CancelToken())
 
     transport = _FakeTransport()
-    turn_manager = TurnManager(bus, config=TurnManagerConfig())
+    turn_manager = TurnManager(bus, config=TurnTakingConfig())
     turn_manager.bind_session(session_id)
 
     audio_stage = AudioStage(_PassthroughNR(), echo_canceller=None)

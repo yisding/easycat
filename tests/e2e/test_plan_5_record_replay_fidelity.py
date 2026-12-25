@@ -39,7 +39,7 @@ from easycat.journal import InMemoryRingBuffer, JournalRecordKind
 from easycat.journal.artifacts import InMemoryArtifactStore
 from easycat.session._session import Session
 from easycat.session._types import SessionParts
-from easycat.session.turn_manager import TurnManagerConfig
+from easycat.session.turn_manager import TurnTakingConfig
 
 pytestmark = [pytest.mark.asyncio]
 
@@ -336,7 +336,7 @@ async def test_voice_session_replay_is_byte_identical(tmp_path: pathlib.Path) ->
         tts=_DistinctiveTTS(),
         noise_reducer=PassthroughNoiseReducer(),
         enable_noise_reduction=False,
-        turn_manager_config=TurnManagerConfig(end_of_turn_silence_ms=1),
+        turn_taking=TurnTakingConfig(end_of_turn_silence_ms=1),
         journal=journal,
         artifact_store=artifact_store,
         session_id=session_id,
@@ -412,7 +412,7 @@ async def test_stt_input_audio_is_captured_and_replayable(tmp_path: pathlib.Path
             tts=_DistinctiveTTS(),
             noise_reducer=PassthroughNoiseReducer(),
             enable_noise_reduction=False,
-            turn_manager_config=TurnManagerConfig(end_of_turn_silence_ms=1),
+            turn_taking=TurnTakingConfig(end_of_turn_silence_ms=1),
             journal=journal,
             artifact_store=artifact_store,
             session_id=session_id,
@@ -456,7 +456,7 @@ async def test_replay_audio_raises_when_artifact_is_missing(
             tts=_DistinctiveTTS(),
             noise_reducer=PassthroughNoiseReducer(),
             enable_noise_reduction=False,
-            turn_manager_config=TurnManagerConfig(end_of_turn_silence_ms=1),
+            turn_taking=TurnTakingConfig(end_of_turn_silence_ms=1),
             journal=journal,
             artifact_store=artifact_store,
             session_id=session_id,

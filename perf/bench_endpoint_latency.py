@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from easycat.events import EventBus, TurnEnded, VADStartSpeaking, VADStopSpeaking
-from easycat.session.turn_manager import TurnManager, TurnManagerConfig
+from easycat.session.turn_manager import TurnManager, TurnTakingConfig
 
 
 def _percentile(samples: list[float], percentile: float) -> float:
@@ -69,7 +69,7 @@ async def _sample(*, punctuated: bool, full_ms: int, punctuated_ms: int) -> floa
     bus.subscribe(TurnEnded, _on_turn_ended)
     manager = TurnManager(
         bus,
-        config=TurnManagerConfig(
+        config=TurnTakingConfig(
             end_of_turn_silence_ms=full_ms,
             punctuated_end_of_turn_silence_ms=punctuated_ms,
         ),

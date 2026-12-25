@@ -37,10 +37,10 @@ from easycat.events import (
 )
 from easycat.session._session import Session
 from easycat.session._types import SessionParts, TurnState
-from easycat.session.turn_manager import TurnManagerConfig
+from easycat.session.turn_manager import TurnTakingConfig
 from easycat.tts.input import TTSInput
 
-_FAST_TURN = TurnManagerConfig(end_of_turn_silence_ms=1)
+_FAST_TURN = TurnTakingConfig(end_of_turn_silence_ms=1)
 
 # ── Stub providers for smoke test ──────────────────────────────────
 
@@ -151,13 +151,13 @@ def test_session_from_providers_builds_raw_provider_session():
         transport=transport,
         agent=SmokeAgent(),
         noise_reducer=SmokeNoiseReducer(),
-        turn_manager_config=_FAST_TURN,
+        turn_taking=_FAST_TURN,
         session_id="raw-session",
     )
 
     assert session.session_id == "raw-session"
     assert session.transport is transport
-    assert session._config.turn_manager_config is _FAST_TURN
+    assert session._config.turn_taking is _FAST_TURN
 
 
 def test_audio_session_requires_real_agent_when_pipeline_is_real():
@@ -187,7 +187,7 @@ async def test_full_session_smoke():
         agent=SmokeAgent(),
         tts=SmokeTTS(),
         noise_reducer=SmokeNoiseReducer(),
-        turn_manager_config=_FAST_TURN,
+        turn_taking=_FAST_TURN,
     )
     session = Session(config)
 

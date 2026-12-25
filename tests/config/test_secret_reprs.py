@@ -23,7 +23,7 @@ from easycat.config import (
     VoicemailDetectionConfig,
 )
 from easycat.journal.sanitize import _is_secret_name
-from easycat.session.turn_manager import TurnManagerConfig
+from easycat.session.turn_manager import TurnTakingConfig
 from easycat.smart_turn import SmartTurnConfig
 from easycat.stt.factory import _CATALOG as _STT_CATALOG
 from easycat.telephony.session_actions import TelnyxSessionActionConfig, TwilioSessionActionConfig
@@ -112,7 +112,7 @@ def _public_config_factories() -> dict[str, Callable[[], Any]]:
                 auth_token=_SENTINEL,
             ),
         ),
-        "TurnManagerConfig": TurnManagerConfig,
+        "TurnTakingConfig": TurnTakingConfig,
         "TwilioSessionActionConfig": lambda: TwilioSessionActionConfig(
             auth_token=_SENTINEL,
         ),

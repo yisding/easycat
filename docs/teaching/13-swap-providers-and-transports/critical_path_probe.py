@@ -20,7 +20,7 @@ from dataclasses import dataclass, replace
 
 from easycat import EasyConfig, create_session
 from easycat.events import BotStoppedSpeaking, STTEvent, STTEventType
-from easycat.session.turn_manager import TurnManagerConfig
+from easycat.session.turn_manager import TurnTakingConfig
 from easycat.testing.scripted import ScriptedSTT, ScriptedTransport, ScriptedTTS, ScriptedVAD
 
 FRAME_S = 0.02
@@ -103,7 +103,7 @@ class SlowTTS(ScriptedTTS):
 
 def predict_ms(parts: Parts) -> int:
     """The chapter's rule: a race between two clocks, then two waits in a row."""
-    timer = TurnManagerConfig()
+    timer = TurnTakingConfig()
     ends_a_sentence = parts.transcript.endswith((".", "!", "?"))
     endpoint_wait = (
         timer.punctuated_end_of_turn_silence_ms

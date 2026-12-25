@@ -30,7 +30,7 @@ from easycat.events import (
 from easycat.session._session import Session
 from easycat.session._turn_context import TurnContext
 from easycat.session._types import TurnState
-from easycat.session.turn_manager import TurnManagerConfig, TurnManagerState
+from easycat.session.turn_manager import TurnManagerState, TurnTakingConfig
 from easycat.timeouts import AgentTimeoutError
 from tests.session._session_core_helpers import (
     _FAST_TURN,
@@ -48,7 +48,7 @@ from tests.session._session_core_helpers import (
 
 
 def test_stt_segment_silence_ms_forwarded_to_committer():
-    """``TurnManagerConfig.stt_segment_silence_ms`` is read by Session, not
+    """``TurnTakingConfig.stt_segment_silence_ms`` is read by Session, not
     TurnManager, and forwarded to the STTCommitter as ``segment_silence_ms``.
 
     Guards the (intentional) cross-component wiring documented on the field so
@@ -56,7 +56,7 @@ def test_stt_segment_silence_ms_forwarded_to_committer():
     """
     session = Session(
         _full_config(
-            turn_manager_config=TurnManagerConfig(
+            turn_taking=TurnTakingConfig(
                 end_of_turn_silence_ms=1000,
                 stt_segment_silence_ms=250,
             ),
@@ -305,7 +305,7 @@ async def test_pause_commit_keeps_turn_open_but_collects_segment_final():
     session = Session(
         _full_config(
             stt=stt,
-            turn_manager_config=TurnManagerConfig(
+            turn_taking=TurnTakingConfig(
                 end_of_turn_silence_ms=1000,
                 stt_segment_silence_ms=1,
             ),
@@ -388,7 +388,7 @@ async def test_pipeline_full_turn_with_provider_events():
         stt=stt,
         agent=agent,
         tts=tts,
-        turn_manager_config=_FAST_TURN,
+        turn_taking=_FAST_TURN,
     )
     session = Session(config)
 
@@ -470,7 +470,7 @@ async def test_pipeline_skips_empty_transcript():
         vad=vad,
         stt=stt,
         agent=TrackingAgent(),
-        turn_manager_config=_FAST_TURN,
+        turn_taking=_FAST_TURN,
     )
     session = Session(config)
 
@@ -525,7 +525,7 @@ async def test_turn_state_idle_after_basic_agent_turn():
         stt=FakeSTT(transcript="hi"),
         agent=FakeAgent(),
         tts=FakeTTS(),
-        turn_manager_config=_FAST_TURN,
+        turn_taking=_FAST_TURN,
     )
     session = Session(config)
     bot_stopped = asyncio.Event()

@@ -32,7 +32,7 @@ class SmartTurnConfig:
     # stays "incomplete".
     #
     # Precedence: when you build a session via ``EasyConfig``/``create_session``
-    # and leave ``TurnManagerConfig.endpoint_threshold`` unset (``None``), this
+    # and leave ``TurnTakingConfig.endpoint_threshold`` unset (``None``), this
     # value is propagated to the manager so it stays the single source of truth.
     # If you also set ``turn_taking.endpoint_threshold`` to a *different* value,
     # the manager-level threshold wins and this one is ignored (a warning is

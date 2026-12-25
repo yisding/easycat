@@ -19,8 +19,8 @@ from __future__ import annotations
 
 from easycat import (
     EasyConfig,
-    TurnManagerConfig,
     TurnMode,
+    TurnTakingConfig,
     create_session,
     require_env,
 )
@@ -43,7 +43,7 @@ def main() -> None:
             instructions="Answer in one or two friendly sentences.",
         ),
         smart_turn=False,
-        turn_taking=TurnManagerConfig(mode=TurnMode.PUSH_TO_TALK),
+        turn_taking=TurnTakingConfig(mode=TurnMode.PUSH_TO_TALK),
     )
     run_stdin_push_to_talk_session(create_session(config))
 

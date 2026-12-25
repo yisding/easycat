@@ -53,7 +53,7 @@ from easycat.session._session import Session
 from easycat.session._silent import NoopAgent
 from easycat.session._types import Agent, SessionParts
 from easycat.session.debug import DebugConfig
-from easycat.session.turn_manager import TurnManagerConfig
+from easycat.session.turn_manager import TurnTakingConfig
 from easycat.smart_turn import create_smart_turn
 from easycat.stt.factory import create_stt
 from easycat.telephony.call_identity import CallIdentity
@@ -121,7 +121,7 @@ def build(
                 transport=providers.transport,
                 agent=agent,
                 event_bus=bus,
-                turn_manager_config=_turn_taking(bot),
+                turn_taking=_turn_taking(bot),
                 timeout_config=bot.timeouts,
                 journal=journal,
                 artifact_store=artifact_store,
@@ -354,7 +354,7 @@ def _transport(where: Any, bus: EventBus) -> Any:
     return factory(where, bus)
 
 
-def _turn_taking(bot: Resolved) -> TurnManagerConfig:
+def _turn_taking(bot: Resolved) -> TurnTakingConfig:
     detector = create_smart_turn(bot.smart_turn)
     if detector is None:
         return bot.turn_taking

@@ -10,7 +10,7 @@ from easycat.agents.runner import AgentRunner
 from easycat.config import TextSessionConfig
 from easycat.session._build import _agent
 from easycat.session._silent import NoopAgent
-from easycat.session.turn_manager import TurnManagerConfig
+from easycat.session.turn_manager import TurnTakingConfig
 from tests.config._helpers import (
     _DummyAgent,
     _stub_audio_backends,
@@ -159,7 +159,7 @@ def test_shared_agent_resolver_configures_text_agent_before_wrapping():
 
 
 def test_create_session_does_not_mutate_turn_taking_config():
-    turn_cfg = TurnManagerConfig(endpoint_detector=None)
+    turn_cfg = TurnTakingConfig(endpoint_detector=None)
     config = EasyConfig(
         openai_api_key="test-key",
         turn_taking=turn_cfg,

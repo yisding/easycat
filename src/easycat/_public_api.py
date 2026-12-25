@@ -44,7 +44,7 @@ _register("easycat.session.actions", "SessionActions")
 _register("easycat.server.session_manager", "SessionManager")
 _register("easycat.app", "VoiceApp")
 _register("easycat.server.supervisor", "SessionAudioBroadcaster")
-_register("easycat.session.turn_manager", "TurnManagerConfig", "TurnMode")
+_register("easycat.session.turn_manager", "TurnTakingConfig", "TurnMode")
 _register("easycat.agents", "auto_adapt_agent")
 
 # Pluggable audio backends.
@@ -194,7 +194,7 @@ PUBLIC_CONFIG_EXPORTS: frozenset[str] = frozenset(
         "OutboundCallConfig",
         "SmartTurnConfig",
         "TelephonyConfig",
-        "TurnManagerConfig",
+        "TurnTakingConfig",
         "TwilioSessionActionConfig",
         "VADConfig",
         "VoicemailDetectionConfig",

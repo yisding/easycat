@@ -17,7 +17,7 @@ from easycat.journal.artifacts import FilesystemArtifactStore, InMemoryArtifactS
 from easycat.journal.records import JournalRecordKind
 from easycat.session._session import Session
 from easycat.session._turn_context import TurnContext
-from easycat.session.turn_manager import TurnManagerConfig, TurnManagerState
+from easycat.session.turn_manager import TurnManagerState, TurnTakingConfig
 from tests.session._session_core_helpers import (
     FakeTransport,
     MarkerTTS,
@@ -279,7 +279,7 @@ async def test_pause_commit_journals_segment_commit_and_final():
         _full_config(
             stt=stt,
             journal=journal,
-            turn_manager_config=TurnManagerConfig(
+            turn_taking=TurnTakingConfig(
                 end_of_turn_silence_ms=1000,
                 stt_segment_silence_ms=1,
             ),
@@ -329,7 +329,7 @@ async def test_force_stop_cancels_runtime_scoped_stt_pause_commit() -> None:
     session = Session(
         _full_config(
             journal=journal,
-            turn_manager_config=TurnManagerConfig(
+            turn_taking=TurnTakingConfig(
                 end_of_turn_silence_ms=1000,
                 stt_segment_silence_ms=1000,
             ),
@@ -363,7 +363,7 @@ async def test_stop_cancels_runtime_scoped_stt_pause_commit() -> None:
     session = Session(
         _full_config(
             journal=journal,
-            turn_manager_config=TurnManagerConfig(
+            turn_taking=TurnTakingConfig(
                 end_of_turn_silence_ms=1000,
                 stt_segment_silence_ms=1000,
             ),

@@ -6,7 +6,7 @@ import pytest
 
 from easycat.audio.format import PCM16_MONO_16K, AudioChunk
 from easycat.events import EventBus, VADStartSpeaking
-from easycat.session.turn_manager import TurnManager, TurnManagerConfig
+from easycat.session.turn_manager import TurnManager, TurnTakingConfig
 from easycat.transports.websocket import WebSocketConnectionTransport, WebSocketTransport
 
 
@@ -39,7 +39,7 @@ def test_zero_duration_chunks_are_not_retained() -> None:
 
 @pytest.mark.asyncio
 async def test_turn_audio_is_bounded_during_active_turn() -> None:
-    config = TurnManagerConfig(max_turn_audio_ms=60, max_turn_audio_chunks=3)
+    config = TurnTakingConfig(max_turn_audio_ms=60, max_turn_audio_chunks=3)
     tm = TurnManager(EventBus(), config=config)
 
     await tm.on_vad_event(VADStartSpeaking())
@@ -52,7 +52,7 @@ async def test_turn_audio_is_bounded_during_active_turn() -> None:
 
 
 def test_pre_roll_is_bounded_by_chunk_count_for_tiny_frames() -> None:
-    config = TurnManagerConfig(pre_roll_ms=300, max_pre_roll_chunks=4)
+    config = TurnTakingConfig(pre_roll_ms=300, max_pre_roll_chunks=4)
     tm = TurnManager(EventBus(), config=config)
 
     chunks = [_chunk(2, value=i) for i in range(20)]

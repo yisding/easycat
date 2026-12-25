@@ -23,9 +23,9 @@ from easycat.events import (
 )
 from easycat.session.turn_manager import (
     TurnManager,
-    TurnManagerConfig,
     TurnManagerState,
     TurnMode,
+    TurnTakingConfig,
 )
 from easycat.smart_turn import SmartTurnResult
 from easycat.vad.base import _VADBase
@@ -67,9 +67,9 @@ class EventCollector:
     ],
 )
 @pytest.mark.parametrize("value", [math.nan, math.inf, -math.inf])
-def test_turn_manager_config_rejects_nonfinite_time_limits(field: str, value: float) -> None:
+def test_turn_taking_rejects_nonfinite_time_limits(field: str, value: float) -> None:
     with pytest.raises(ValueError, match=field):
-        TurnManagerConfig(**{field: value})
+        TurnTakingConfig(**{field: value})
 
 
 @pytest.mark.parametrize(
@@ -82,19 +82,19 @@ def test_turn_manager_config_rejects_nonfinite_time_limits(field: str, value: fl
         "max_turn_audio_ms",
     ],
 )
-def test_turn_manager_config_rejects_boolean_time_limits(field: str) -> None:
+def test_turn_taking_rejects_boolean_time_limits(field: str) -> None:
     with pytest.raises(ValueError, match=field):
-        TurnManagerConfig(**{field: True})
+        TurnTakingConfig(**{field: True})
 
 
 @pytest.mark.parametrize("field", ["max_pre_roll_chunks", "max_turn_audio_chunks"])
 @pytest.mark.parametrize("value", [0, -1, True, 1.5])
-def test_turn_manager_config_requires_positive_integral_chunk_limits(
+def test_turn_taking_requires_positive_integral_chunk_limits(
     field: str,
     value: object,
 ) -> None:
     with pytest.raises(ValueError, match=field):
-        TurnManagerConfig(**{field: value})
+        TurnTakingConfig(**{field: value})
 
 
 @pytest.mark.asyncio
@@ -120,7 +120,7 @@ async def test_user_turn_completion_emits_one_correlated_event_with_reason(
     reasons: list[str] = []
     bus.subscribe(TurnStarted, started.append)
     bus.subscribe(TurnEnded, ended.append)
-    config = TurnManagerConfig(
+    config = TurnTakingConfig(
         end_of_turn_silence_ms=0,
         endpoint_detector=CompleteDetector() if completion_path == "smart_turn" else None,
     )
@@ -172,7 +172,7 @@ async def test_stale_smart_turn_timer_cannot_end_a_later_pause() -> None:
     detector = CancellationResistantDetector()
     manager = TurnManager(
         EventBus(),
-        config=TurnManagerConfig(end_of_turn_silence_ms=0, endpoint_detector=detector),
+        config=TurnTakingConfig(end_of_turn_silence_ms=0, endpoint_detector=detector),
     )
     try:
         await manager.on_vad_event(VADStartSpeaking())
@@ -220,7 +220,7 @@ async def test_shutdown_reaps_replaced_cancellation_resistant_timer() -> None:
     detector = CancellationResistantDetector()
     manager = TurnManager(
         EventBus(),
-        config=TurnManagerConfig(end_of_turn_silence_ms=0, endpoint_detector=detector),
+        config=TurnTakingConfig(end_of_turn_silence_ms=0, endpoint_detector=detector),
     )
     await manager.on_vad_event(VADStartSpeaking())
     manager.on_audio_frame(_chunk())
@@ -276,7 +276,7 @@ async def test_shutdown_closes_silence_timer_admission_while_reaping() -> None:
     detector = CancellationResistantDetector()
     manager = TurnManager(
         EventBus(),
-        config=TurnManagerConfig(end_of_turn_silence_ms=0, endpoint_detector=detector),
+        config=TurnTakingConfig(end_of_turn_silence_ms=0, endpoint_detector=detector),
     )
     await manager.on_vad_event(VADStartSpeaking())
     manager.on_audio_frame(_chunk())
@@ -322,7 +322,7 @@ def test_default_endpointing_outlasts_vad_restart_confirmation() -> None:
     below that gate, ordinary mid-sentence pauses would be split/truncated.
     """
     vad = VADConfig()
-    turn = TurnManagerConfig()
+    turn = TurnTakingConfig()
 
     assert vad.min_silence_duration_ms == 50
     assert vad.min_speech_duration_ms == 250
@@ -344,7 +344,7 @@ async def test_confirmed_vad_restart_cancels_pending_endpoint() -> None:
     confirmed restart is what cancels the silence timer.
     """
     bus = EventBus()
-    manager = TurnManager(bus, config=TurnManagerConfig(end_of_turn_silence_ms=60_000))
+    manager = TurnManager(bus, config=TurnTakingConfig(end_of_turn_silence_ms=60_000))
     config = VADConfig()
     vad = _VADBase()
     vad.configure(
@@ -431,7 +431,7 @@ async def test_vad_stop_transitions_to_user_paused():
 async def test_silence_timeout_transitions_to_processing():
     """After silence timeout, should transition UserPaused -> Processing."""
     bus = EventBus()
-    config = TurnManagerConfig(end_of_turn_silence_ms=50)  # Short for testing
+    config = TurnTakingConfig(end_of_turn_silence_ms=50)  # Short for testing
     tm = TurnManager(bus, config=config)
     collector = EventCollector(bus)
 
@@ -450,7 +450,7 @@ async def test_silence_timeout_logs_strict_handler_failure(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     bus = EventBus(handler_error_policy="raise")
-    tm = TurnManager(bus, config=TurnManagerConfig(end_of_turn_silence_ms=0))
+    tm = TurnManager(bus, config=TurnTakingConfig(end_of_turn_silence_ms=0))
 
     async def fail(_event: TurnEnded) -> None:
         raise RuntimeError("turn handler failed")
@@ -472,7 +472,7 @@ async def test_silence_timeout_logs_strict_handler_failure(
 async def test_bot_started_from_turn_ended_handler_does_not_cancel_dispatch():
     """bot_started_speaking must not cancel its own silence-timeout dispatch."""
     bus = EventBus()
-    config = TurnManagerConfig(end_of_turn_silence_ms=10)
+    config = TurnTakingConfig(end_of_turn_silence_ms=10)
     tm = TurnManager(bus, config=config)
     lifecycle: list[str] = []
     second_turn_ended_ran = asyncio.Event()
@@ -512,7 +512,7 @@ async def test_bot_started_from_turn_ended_handler_does_not_cancel_dispatch():
 async def test_speech_resumes_cancels_timeout():
     """Speech resuming during UserPaused should cancel the silence timer."""
     bus = EventBus()
-    config = TurnManagerConfig(end_of_turn_silence_ms=200)
+    config = TurnTakingConfig(end_of_turn_silence_ms=200)
     tm = TurnManager(bus, config=config)
     collector = EventCollector(bus)
 
@@ -537,7 +537,7 @@ async def test_punctuated_stt_final_shortens_fixed_endpoint_timeout() -> None:
     bus = EventBus()
     tm = TurnManager(
         bus,
-        config=TurnManagerConfig(
+        config=TurnTakingConfig(
             end_of_turn_silence_ms=120,
             punctuated_end_of_turn_silence_ms=20,
         ),
@@ -561,7 +561,7 @@ async def test_unpunctuated_stt_final_keeps_full_endpoint_timeout() -> None:
     bus = EventBus()
     tm = TurnManager(
         bus,
-        config=TurnManagerConfig(
+        config=TurnTakingConfig(
             end_of_turn_silence_ms=100,
             punctuated_end_of_turn_silence_ms=20,
         ),
@@ -597,7 +597,7 @@ async def test_ellipsis_does_not_shorten_endpoint_timeout(text: str) -> None:
     bus = EventBus()
     tm = TurnManager(
         bus,
-        config=TurnManagerConfig(
+        config=TurnTakingConfig(
             end_of_turn_silence_ms=100,
             punctuated_end_of_turn_silence_ms=20,
         ),
@@ -618,7 +618,7 @@ async def test_single_terminal_stop_still_shortens_endpoint_timeout(text: str) -
     bus = EventBus()
     tm = TurnManager(
         bus,
-        config=TurnManagerConfig(
+        config=TurnTakingConfig(
             end_of_turn_silence_ms=100,
             punctuated_end_of_turn_silence_ms=20,
         ),
@@ -638,7 +638,7 @@ async def test_double_dot_final_keeps_full_endpoint_timeout() -> None:
     bus = EventBus()
     tm = TurnManager(
         bus,
-        config=TurnManagerConfig(
+        config=TurnTakingConfig(
             end_of_turn_silence_ms=100,
             punctuated_end_of_turn_silence_ms=20,
         ),
@@ -665,7 +665,7 @@ async def test_late_punctuated_final_uses_elapsed_pause_time(
     bus = EventBus()
     tm = TurnManager(
         bus,
-        config=TurnManagerConfig(
+        config=TurnTakingConfig(
             end_of_turn_silence_ms=500,
             punctuated_end_of_turn_silence_ms=100,
         ),
@@ -701,7 +701,7 @@ async def test_misconfigured_punctuation_wait_logs_disabled_shortening(
 ) -> None:
     tm = TurnManager(
         EventBus(),
-        config=TurnManagerConfig(
+        config=TurnTakingConfig(
             end_of_turn_silence_ms=100,
             punctuated_end_of_turn_silence_ms=100,
         ),
@@ -722,7 +722,7 @@ async def test_none_punctuation_wait_disables_shortening(
 ) -> None:
     tm = TurnManager(
         EventBus(),
-        config=TurnManagerConfig(
+        config=TurnTakingConfig(
             end_of_turn_silence_ms=100,
             punctuated_end_of_turn_silence_ms=None,
         ),
@@ -739,7 +739,7 @@ async def test_stt_final_before_pause_does_not_shorten_next_pause() -> None:
     bus = EventBus()
     tm = TurnManager(
         bus,
-        config=TurnManagerConfig(
+        config=TurnTakingConfig(
             end_of_turn_silence_ms=100,
             punctuated_end_of_turn_silence_ms=20,
         ),
@@ -758,7 +758,7 @@ async def test_stt_final_before_pause_does_not_shorten_next_pause() -> None:
 async def test_full_turn_cycle():
     """Full cycle: Idle -> UserSpeaking -> UserPaused -> Processing -> BotSpeaking -> Idle."""
     bus = EventBus()
-    config = TurnManagerConfig(end_of_turn_silence_ms=50)
+    config = TurnTakingConfig(end_of_turn_silence_ms=50)
     tm = TurnManager(bus, config=config)
     collector = EventCollector(bus)
 
@@ -794,7 +794,7 @@ async def test_full_turn_cycle():
 async def test_pre_roll_buffer_captures_audio_before_vad():
     """Pre-roll buffer should capture audio from before VAD trigger."""
     bus = EventBus()
-    config = TurnManagerConfig(pre_roll_ms=100)
+    config = TurnTakingConfig(pre_roll_ms=100)
     tm = TurnManager(bus, config=config)
 
     # Feed audio frames before speech (simulating buffering)
@@ -816,7 +816,7 @@ async def test_pre_roll_buffer_captures_audio_before_vad():
 async def test_pre_roll_buffer_trims_to_configured_duration():
     """Pre-roll buffer should not exceed configured duration."""
     bus = EventBus()
-    config = TurnManagerConfig(pre_roll_ms=40)  # Only 40ms = 2 chunks of 20ms
+    config = TurnTakingConfig(pre_roll_ms=40)  # Only 40ms = 2 chunks of 20ms
     tm = TurnManager(bus, config=config)
 
     # Feed 10 chunks (200ms) before speech
@@ -860,7 +860,7 @@ async def test_pre_roll_buffer_does_not_leak_prior_turn_audio_into_barge_in():
     turn already fully consumed was resent to STT as part of the next turn.
     """
     bus = EventBus()
-    config = TurnManagerConfig(end_of_turn_silence_ms=10, pre_roll_ms=100)
+    config = TurnTakingConfig(end_of_turn_silence_ms=10, pre_roll_ms=100)
     tm = TurnManager(bus, config=config)
 
     # Turn 1: user speaks, tagging every chunk with a marker byte (111) so it
@@ -893,7 +893,7 @@ async def test_pre_roll_buffer_does_not_leak_prior_turn_audio_into_barge_in():
 async def test_completing_a_user_turn_empties_the_pre_roll_window():
     """Completing a user turn drops the pre-roll window it already consumed."""
     bus = EventBus()
-    config = TurnManagerConfig(end_of_turn_silence_ms=10, pre_roll_ms=100)
+    config = TurnTakingConfig(end_of_turn_silence_ms=10, pre_roll_ms=100)
     tm = TurnManager(bus, config=config)
 
     await tm.on_vad_event(VADStartSpeaking())
@@ -917,7 +917,7 @@ async def test_push_to_talk_repress_does_not_replay_prior_turn_audio():
     turn's confirmed speech, with no VAD confirmation lag to dilute it.
     """
     bus = EventBus()
-    config = TurnManagerConfig(mode=TurnMode.PUSH_TO_TALK, pre_roll_ms=450)
+    config = TurnTakingConfig(mode=TurnMode.PUSH_TO_TALK, pre_roll_ms=450)
     tm = TurnManager(bus, config=config)
 
     await tm.start_turn()
@@ -938,7 +938,7 @@ async def test_push_to_talk_repress_does_not_replay_prior_turn_audio():
 async def test_push_to_talk_start_turn():
     """Manual start_turn should transition Idle -> UserSpeaking."""
     bus = EventBus()
-    config = TurnManagerConfig(mode=TurnMode.PUSH_TO_TALK)
+    config = TurnTakingConfig(mode=TurnMode.PUSH_TO_TALK)
     tm = TurnManager(bus, config=config)
     collector = EventCollector(bus)
 
@@ -951,7 +951,7 @@ async def test_push_to_talk_start_turn():
 async def test_push_to_talk_end_turn():
     """Manual end_turn should transition UserSpeaking -> Processing."""
     bus = EventBus()
-    config = TurnManagerConfig(mode=TurnMode.PUSH_TO_TALK)
+    config = TurnTakingConfig(mode=TurnMode.PUSH_TO_TALK)
     tm = TurnManager(bus, config=config)
     collector = EventCollector(bus)
 
@@ -966,7 +966,7 @@ async def test_push_to_talk_end_turn():
 async def test_push_to_talk_ignores_vad_events():
     """In push-to-talk mode, VAD events should be ignored."""
     bus = EventBus()
-    config = TurnManagerConfig(mode=TurnMode.PUSH_TO_TALK)
+    config = TurnTakingConfig(mode=TurnMode.PUSH_TO_TALK)
     tm = TurnManager(bus, config=config)
     collector = EventCollector(bus)
 
@@ -993,21 +993,21 @@ async def test_push_to_talk_end_from_paused():
 
 
 def test_config_normalizes_serialized_turn_mode() -> None:
-    config = TurnManagerConfig(mode="push_to_talk")  # type: ignore[arg-type]
+    config = TurnTakingConfig(mode="push_to_talk")  # type: ignore[arg-type]
 
     assert config.mode is TurnMode.PUSH_TO_TALK
 
 
 def test_config_rejects_invalid_turn_mode() -> None:
     with pytest.raises(ValueError, match="Invalid mode"):
-        TurnManagerConfig(mode="push-to-talk")  # type: ignore[arg-type]
+        TurnTakingConfig(mode="push-to-talk")  # type: ignore[arg-type]
 
 
 @pytest.mark.asyncio
 async def test_bot_started_ignores_user_paused_until_turn_ends():
     """bot_started_speaking must not bypass a paused user's TurnEnded path."""
     bus = EventBus()
-    config = TurnManagerConfig(end_of_turn_silence_ms=50)
+    config = TurnTakingConfig(end_of_turn_silence_ms=50)
     tm = TurnManager(bus, config=config)
     collector = EventCollector(bus)
 
@@ -1058,7 +1058,7 @@ async def test_bot_started_cancels_stale_silence_timer_after_turn_completion():
 async def test_barge_in_during_bot_speaking():
     """VAD start during BotSpeaking should trigger barge-in."""
     bus = EventBus()
-    config = TurnManagerConfig(end_of_turn_silence_ms=50)
+    config = TurnTakingConfig(end_of_turn_silence_ms=50)
     cancel_called = [False]
 
     async def mock_cancel():
@@ -1233,7 +1233,7 @@ async def test_barge_in_during_processing_cancels_inflight_token():
     stopped), and a fresh token is issued for the new turn.
     """
     bus = EventBus()
-    config = TurnManagerConfig(end_of_turn_silence_ms=10)
+    config = TurnTakingConfig(end_of_turn_silence_ms=10)
     cancel_called = [False]
 
     async def mock_cancel():
@@ -1280,7 +1280,7 @@ async def test_barge_in_during_processing_logs_real_from_state(caplog):
     transition, so it must read ``processing -> user_speaking`` here.
     """
     bus = EventBus()
-    config = TurnManagerConfig(end_of_turn_silence_ms=10)
+    config = TurnTakingConfig(end_of_turn_silence_ms=10)
 
     async def mock_cancel():
         await bus.emit(Interruption())
@@ -1345,7 +1345,7 @@ async def test_barge_in_via_push_to_talk():
 async def test_barge_in_via_push_to_talk_during_processing():
     """PTT start_turn during PROCESSING is a barge-in: cancel stale token, new turn."""
     bus = EventBus()
-    config = TurnManagerConfig(mode=TurnMode.PUSH_TO_TALK)
+    config = TurnTakingConfig(mode=TurnMode.PUSH_TO_TALK)
     cancel_called = [False]
 
     async def mock_cancel():
@@ -1439,7 +1439,7 @@ async def test_reset_preserve_token_leaves_token_uncancelled():
 async def test_shutdown_cleans_up():
     """shutdown() should cancel timers and reset."""
     bus = EventBus()
-    config = TurnManagerConfig(end_of_turn_silence_ms=5000)
+    config = TurnTakingConfig(end_of_turn_silence_ms=5000)
     tm = TurnManager(bus, config=config)
 
     await tm.on_vad_event(VADStartSpeaking())
@@ -1457,7 +1457,7 @@ async def test_shutdown_cleans_up():
 async def test_new_cancel_token_per_turn():
     """Each new turn should get a fresh cancel token."""
     bus = EventBus()
-    config = TurnManagerConfig(end_of_turn_silence_ms=50)
+    config = TurnTakingConfig(end_of_turn_silence_ms=50)
     tm = TurnManager(bus, config=config)
 
     # First turn
@@ -1540,7 +1540,7 @@ async def test_bot_stopped_speaking_ignored_when_not_bot_speaking():
 def test_config_rejects_negative_values(field):
     """Negative timing values should fail at construction with a clear error."""
     with pytest.raises(ValueError, match=field):
-        TurnManagerConfig(**{field: -1})
+        TurnTakingConfig(**{field: -1})
 
 
 @pytest.mark.parametrize(
@@ -1549,9 +1549,9 @@ def test_config_rejects_negative_values(field):
 )
 def test_config_rejects_invalid_endpoint_threshold(value: object) -> None:
     with pytest.raises(ValueError, match="endpoint_threshold"):
-        TurnManagerConfig(endpoint_threshold=value)  # type: ignore[arg-type]
+        TurnTakingConfig(endpoint_threshold=value)  # type: ignore[arg-type]
 
 
 @pytest.mark.parametrize("value", [0.0, 1.0])
 def test_config_accepts_endpoint_threshold_boundaries(value: float) -> None:
-    assert TurnManagerConfig(endpoint_threshold=value).endpoint_threshold == value
+    assert TurnTakingConfig(endpoint_threshold=value).endpoint_threshold == value

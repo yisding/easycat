@@ -64,13 +64,13 @@ from easycat.session._turn_context import TurnContext
 from easycat.session._turn_runner import TurnRunner, _StreamingTtsState
 from easycat.session._types import SessionParts
 from easycat.session.actions import SessionActions
-from easycat.session.turn_manager import TurnManagerConfig, TurnManagerState, TurnPublication
+from easycat.session.turn_manager import TurnManagerState, TurnPublication, TurnTakingConfig
 from easycat.stt.base import STTBase
 from easycat.timeouts import AgentTimeoutError, STTTimeoutError, TimeoutConfig
 from easycat.tts.input import TTSInput
 from tests._bridge_helpers import _TestBridgeBase
 
-_FAST_TURN = TurnManagerConfig(end_of_turn_silence_ms=1)
+_FAST_TURN = TurnTakingConfig(end_of_turn_silence_ms=1)
 
 
 def test_rejected_stt_cleanup_fits_force_start_lock_budget() -> None:
@@ -425,7 +425,7 @@ def _config(**overrides) -> SessionParts:
         "agent": _SimpleStreamingAgent(),
         "tts": FakeTTS(),
         "noise_reducer": FakeNoiseReducer(),
-        "turn_manager_config": _FAST_TURN,
+        "turn_taking": _FAST_TURN,
     }
     base.update(overrides)
     return SessionParts(**base)
@@ -2123,7 +2123,7 @@ async def test_vad_stop_commit_waits_for_stop_frame_stt_send() -> None:  # noqa:
         _config(
             stt=stt,
             vad=ScriptVAD(),
-            turn_manager_config=TurnManagerConfig(
+            turn_taking=TurnTakingConfig(
                 end_of_turn_silence_ms=10_000,
                 stt_segment_silence_ms=0,
             ),
@@ -2174,7 +2174,7 @@ async def test_vad_stop_updates_turn_state_when_stop_frame_stt_send_fails() -> N
     session = Session(
         _config(
             stt=stt,
-            turn_manager_config=TurnManagerConfig(
+            turn_taking=TurnTakingConfig(
                 end_of_turn_silence_ms=10_000,
                 stt_segment_silence_ms=10_000,
             ),
@@ -2225,7 +2225,7 @@ async def test_vad_events_after_stop_preserve_order_behind_stt_send() -> None:
         _config(
             stt=OrderingSTT(transcript=""),
             vad=StopThenStartVAD(),
-            turn_manager_config=TurnManagerConfig(
+            turn_taking=TurnTakingConfig(
                 end_of_turn_silence_ms=10_000,
                 stt_segment_silence_ms=10_000,
             ),

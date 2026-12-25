@@ -41,7 +41,7 @@ from easycat.session.actions import (
     TransferCallAction,
     TransferPlan,
 )
-from easycat.session.turn_manager import TurnManagerConfig
+from easycat.session.turn_manager import TurnTakingConfig
 from easycat.telephony.call_identity import CallIdentity
 from easycat.telephony.compliance import DNCList
 from easycat.tts.input import TTSInput
@@ -118,7 +118,7 @@ def _config(**overrides: Any) -> SessionParts:
         "tts": FakeTTS(),
         "noise_reducer": PassthroughNoiseReducer(),
         "enable_noise_reduction": False,
-        "turn_manager_config": TurnManagerConfig(end_of_turn_silence_ms=1),
+        "turn_taking": TurnTakingConfig(end_of_turn_silence_ms=1),
     }
     defaults.update(overrides)
     return SessionParts(**defaults)

@@ -25,7 +25,7 @@ from easycat.events import (
     STTEventType,
     VADStartSpeaking,
 )
-from easycat.session.turn_manager import TurnManagerConfig
+from easycat.session.turn_manager import TurnTakingConfig
 from easycat.testing.scripted import ScriptedSTT, ScriptedTransport, ScriptedTTS, ScriptedVAD
 
 FORECAST = (
@@ -145,7 +145,7 @@ async def interrupt(agent: Forecaster) -> dict[str, object]:
             vad=caller,
             stt=QuickSTT("What is the weather this week?"),
             tts=SteadyTTS(),
-            turn_taking=TurnManagerConfig(end_of_turn_silence_ms=100),
+            turn_taking=TurnTakingConfig(end_of_turn_silence_ms=100),
             smart_turn=False,
         )
     )

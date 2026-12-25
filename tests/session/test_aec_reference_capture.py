@@ -31,7 +31,7 @@ from easycat.session._session import Session
 from easycat.session._stages.audio import AudioStage
 from easycat.session._types import SessionParts
 from easycat.session.debug import DebugConfig
-from easycat.session.turn_manager import TurnManagerConfig
+from easycat.session.turn_manager import TurnTakingConfig
 
 # ── Test doubles ─────────────────────────────────────────────────
 
@@ -154,7 +154,7 @@ async def _drive_session(
             echo_canceller=echo_canceller,
             enable_noise_reduction=False,
             capture_aec_reference=capture_aec_reference,
-            turn_manager_config=TurnManagerConfig(end_of_turn_silence_ms=1),
+            turn_taking=TurnTakingConfig(end_of_turn_silence_ms=1),
             journal=journal,
             artifact_store=artifact_store,
             session_id="aec-ref-test",
@@ -330,7 +330,7 @@ async def test_feed_reference_exception_emits_no_capture_and_keeps_sending():
             noise_reducer=PassthroughNoiseReducer(),
             echo_canceller=aec,
             enable_noise_reduction=False,
-            turn_manager_config=TurnManagerConfig(end_of_turn_silence_ms=1),
+            turn_taking=TurnTakingConfig(end_of_turn_silence_ms=1),
             journal=journal,
             artifact_store=artifact_store,
             session_id="aec-raise-test",
