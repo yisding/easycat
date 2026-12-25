@@ -203,9 +203,7 @@ class ElevenLabsTTS(_MultiContextTTSBase):
         if ctx.cancelled:
             mgr.finish_context(ctx)
         else:
-            # ElevenLabs recommends closing completed contexts promptly;
-            # otherwise rapid turns can leave up to the inactivity timeout's
-            # worth of server-side contexts open.
+            # ElevenLabs allows only a few open contexts, so close each one when it is done.
             await mgr.cancel_context(ctx)
 
     # ── Decoding and errors ───────────────────────────────────────
@@ -216,11 +214,7 @@ class ElevenLabsTTS(_MultiContextTTSBase):
         *,
         state: _AudioConversionState | None = None,
     ) -> tuple[list[TTSEvent], bool]:
-        """Decode one parsed ElevenLabs message into (events, is_terminal).
-
-        A context-scoped error frame is surfaced as a provider error and ends
-        the turn.
-        """
+        """Return the events of one message, and whether it is the last one."""
         if message := _error_message(data):
             self._report_server_error(message)
             return [], True

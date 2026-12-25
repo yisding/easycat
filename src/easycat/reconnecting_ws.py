@@ -1,9 +1,4 @@
-"""Reconnecting WebSocket wrapper with full reliability support.
-
-Provides automatic reconnection for WebSocket connections used by
-STT, TTS, and transport providers. This is the single source of
-reconnect logic in EasyCat.
-"""
+"""A client WebSocket that connects again when it drops, for STT, TTS and transports."""
 
 from __future__ import annotations
 
@@ -25,11 +20,8 @@ from easycat._internal.task_scope import BackgroundTaskScope
 
 logger = logging.getLogger(__name__)
 
-# A reconnect callback must be able to send its protocol-primer frames while
-# ordinary writers remain fenced behind the connection-ready event.  A
-# ContextVar scopes that narrow exemption to the callback task (and work it
-# deliberately spawns) instead of briefly publishing a half-primed socket to
-# every concurrent producer.
+# Set only while ``on_reconnect`` runs: the callback must send the first frames of the
+# protocol on the new socket, while every other sender still waits for it to finish.
 _RECONNECT_CALLBACK_SOCKET: ContextVar[tuple[ReconnectingWebSocket, ClientConnection] | None] = (
     ContextVar(
         "reconnect_callback_socket",
@@ -93,16 +85,10 @@ async def connect_until_stopped(  # noqa: C901 - race cleanup preserves exceptio
     ws: ReconnectingWebSocket,
     stop_event: asyncio.Event,
 ) -> bool:
-    """Connect a reconnecting socket unless shutdown is requested first.
+    """Connect, or give up when *stop_event* fires first. Return whether it connected.
 
-    This is the common wrapper for ``ReconnectConfig(max_retries=-1)`` clients:
-    the initial ``connect()`` can retry forever while the server is down, so
-    callers should race it against their shutdown event instead of making
-    Ctrl-C wait for a server to appear.
-
-    Returns:
-        ``True`` when the socket connected. ``False`` when *stop_event* fired
-        first; in that case the socket is closed before returning.
+    With ``max_retries=-1``, ``connect`` alone goes on forever while the server is down, and
+    Ctrl-C would wait for it. The socket is closed when this returns False.
     """
 
     async def capture_connect() -> BaseException | None:
@@ -163,14 +149,11 @@ async def connect_until_stopped(  # noqa: C901 - race cleanup preserves exceptio
 
 
 class ReconnectingWebSocket:
-    """WebSocket client with automatic reconnection.
+    """A WebSocket client that connects again when the connection drops.
 
-    Wraps websockets library to provide:
-    - Automatic reconnection with exponential backoff and jitter
-    - EventBus integration for reconnect.attempt/success/failure events
-    - Callbacks for provider-specific recovery logic
-    - Send/receive methods that handle disconnection transparently
-    - Clean shutdown via close()
+    Attempts wait longer each time, with some randomness. *on_reconnect* prepares a new
+    connection for the protocol of the provider before anything else is sent on it. The event
+    bus gets ``ReconnectAttempt``, ``ReconnectSuccess`` and ``ReconnectFailure``.
     """
 
     def __init__(
@@ -193,18 +176,14 @@ class ReconnectingWebSocket:
         self._on_give_up = on_give_up
         self._on_disconnect = on_disconnect
         self._ws: ClientConnection | None = None
-        # Every connection remains cleanup-owned until its close succeeds,
-        # whether it was committed, rolled back during installation, or
-        # arrived late from a cancellation-resistant connector.
+        # Connections that still need a successful close.
         self._pending_connection_closes: list[ClientConnection] = []
         self._connection_cleanup_lock = asyncio.Lock()
         self._background_tasks = BackgroundTaskScope(name="reconnecting-websocket")
         self._background_task_sequence = 0
         self._closed = False
-        # Set when recv_iter ends because the reconnect budget was exhausted or a
-        # reconnect ultimately failed (terminal mid-stream death), as opposed to a
-        # deliberate close() or a clean end-of-stream. Lets STT/TTS receive loops
-        # surface an Error instead of a silent empty transcript.
+        # The connection was lost for good, and nobody asked for that. A provider then reports
+        # an error, and not an empty transcript.
         self._died_abnormally = False
         #: How the last connection was lost, with the code and reason of the server.
         self.last_drop: websockets.exceptions.ConnectionClosed | None = None
@@ -213,28 +192,15 @@ class ReconnectingWebSocket:
         self._reconnect_exhaustion_reason: str | None = None
         self._connect_lock = asyncio.Lock()
         self._close_event = asyncio.Event()
-        # Set while a live socket is available, cleared during a reconnect
-        # window. ``send()``/``recv()`` await this (with a timeout) so a
-        # concurrent write blocks briefly across a recv_iter-driven reconnect
-        # instead of racing against a half-replaced socket.
+        # Cleared while ``recv_iter`` connects again, so that a send waits for the new socket.
         self._connected = asyncio.Event()
-        # Exact candidate currently being primed by ``on_reconnect``. A child
-        # task inherits the callback's ContextVar, so this separate active
-        # marker prevents that inherited value from becoming a permanent bypass
-        # after installation completes or a later socket generation begins.
+        # The socket that ``on_reconnect`` may use right now. A task that the callback started
+        # keeps the ContextVar, and must not get past the others when the callback is over.
         self._reconnect_callback_candidate: ClientConnection | None = None
-        # True once an initial connection has succeeded. Before that,
-        # send()/recv() fail fast rather than waiting on a reconnect that
-        # isn't happening.
         self._ever_connected = False
-        # Set by ``expect_peer_close()`` while an end-of-stream is in flight,
-        # so the peer's own close is read as the completion of it rather than
-        # as a drop to reconnect from.
         self._expecting_peer_close = False
-        # How long send()/recv() wait for an in-progress reconnect before
-        # giving up. Bounded so a write (or a best-effort cancel frame) does
-        # not stall the pipeline for a full backoff budget; if the reconnect
-        # is slower than this the write fails and defers to turn-level retry.
+        # How long a send waits for a reconnect. A slower one fails the send, because the call
+        # cannot stand still for all the retries.
         self._send_wait_timeout = min(self._config.max_delay, max(self._config.base_delay, 5.0))
 
     @property
@@ -242,25 +208,11 @@ class ReconnectingWebSocket:
         return self._ws is not None and self._ws.close_code is None
 
     def expect_peer_close(self) -> None:
-        """Declare that the peer's next close ends the stream, and is expected.
+        """Treat the peer's next close as the end of the stream, not a drop to reconnect from.
 
-        Some protocols end with the *server* closing: Deepgram terminates the
-        socket after delivering the results and metadata that follow a client
-        ``CloseStream``.  ``recv_iter`` otherwise treats every
-        ``ConnectionClosed`` as a transient drop whenever an ``on_reconnect``
-        hook exists, so that documented shutdown opened a fresh connection
-        just to tear it down, emitted reconnect events plus a spurious
-        provider error, and left the receive task alive until the close
-        timeout expired — about five seconds of dead latency at the end of
-        every turn (gh 1066).
-
-        Reconnecting into a socket that is already being shut down cannot help
-        under *any* close code, so once this is set no close reconnects.  An
-        abnormal close is still recorded as an abnormal death, so a server
-        that dies mid-drain is not silently mistaken for a clean finish.
-
-        Idempotent, and cleared by the next successful connect so a reused
-        wrapper never inherits a stale expectation.
+        Call it before a command that makes the server hang up (Deepgram ``CloseStream``,
+        Cartesia ``close``). An abnormal close is still recorded. The next successful connect
+        clears this.
         """
         self._expecting_peer_close = True
 
@@ -286,23 +238,20 @@ class ReconnectingWebSocket:
             await self._connect_with_retry()
 
     def _compute_delay(self, base_delay: float) -> float:
-        """Compute delay with jitter applied, never exceeding ``max_delay``."""
+        """Spread *base_delay* randomly to both sides, and keep it below ``max_delay``."""
         jitter = self._config.jitter_factor
         if jitter <= 0:
             return base_delay
-        # Apply jitter: delay * (1 - jitter + random * 2 * jitter). The cap is
-        # applied after jitter so ``max_delay`` bounds the actual wait.
         jittered = base_delay * (1.0 - jitter + random.random() * 2.0 * jitter)
         return min(jittered, self._config.max_delay)
 
     def _max_attempts(self) -> int | None:
-        """Return the max number of connect attempts, or None for unlimited."""
+        """How often to try to connect, or None for no limit."""
         if self._config.max_retries < 0:
             return None  # unlimited
         return self._config.max_retries + 1
 
     async def _connect_with_retry(self, *, notify_reconnect: bool = False) -> None:
-        """Connect with exponential backoff and jitter retry."""
         await self._retry_pending_connection_closes()
         delay = self._config.base_delay
         last_error: Exception | None = None
@@ -339,9 +288,7 @@ class ReconnectingWebSocket:
                 delay = min(delay * self._config.backoff_factor, self._config.max_delay)
                 continue
 
-            # The TCP/WebSocket attempt succeeded. Installation includes
-            # observer notification and is transactional; observer failures
-            # are application errors, not failed network attempts to retry.
+            # Outside the ``try``: a callback that fails is no reason to connect again.
             await self._install_connection(candidate, attempt, notify_reconnect)
             return
 
@@ -381,9 +328,6 @@ class ReconnectingWebSocket:
             self._url.partition("?")[0],  # The rest may hold a token.
             attempt + 1,
         )
-        # A dropped connection normally clears this already, but manual
-        # reconnect callers can arrive with a stale set event. Do not let that
-        # publish the replacement while its protocol-primer callback runs.
         self._connected.clear()
         try:
             if (notify_reconnect or attempt > 0) and self._on_reconnect:
@@ -395,10 +339,7 @@ class ReconnectingWebSocket:
                     _RECONNECT_CALLBACK_SOCKET.reset(callback_token)
                     if self._reconnect_callback_candidate is candidate:
                         self._reconnect_callback_candidate = None
-            # The callback may need to replay session configuration or an
-            # in-flight request. Only release ordinary send()/recv() callers
-            # once that primer has completed, otherwise a concurrent frame
-            # can overtake it on the fresh socket.
+            # Not earlier: audio must not reach the server before the configuration does.
             self._connected.set()
             await self._emit_reconnect_success()
             if self._closed:
@@ -431,7 +372,6 @@ class ReconnectingWebSocket:
         self._last_connect_attempts = 0
         self._reconnect_attempts_exhausted = None
         self._reconnect_exhaustion_reason = None
-        # A fresh socket has no end-of-stream in flight yet.
         self._expecting_peer_close = False
 
     def _retain_connection_for_close(self, connection: ClientConnection) -> None:
@@ -446,7 +386,7 @@ class ReconnectingWebSocket:
                 break
 
     async def _close_retained_connection(self, connection: ClientConnection) -> None:
-        """Close one exact owned connection and release it only on success."""
+        """Close *connection*, and forget it only when that worked."""
         async with self._connection_cleanup_lock:
             if not any(owned is connection for owned in self._pending_connection_closes):
                 return
@@ -454,7 +394,7 @@ class ReconnectingWebSocket:
             self._release_connection_after_close(connection)
 
     async def _retry_pending_connection_closes(self) -> None:
-        """Finish all retained connection cleanup before reuse or final close."""
+        """Close what is still open from before."""
         while self._pending_connection_closes:
             connection = self._pending_connection_closes[0]
             caller = asyncio.current_task()
@@ -478,7 +418,7 @@ class ReconnectingWebSocket:
         self,
         operation: Awaitable[ClientConnection],
     ) -> ClientConnection:
-        """Run one connector call while allowing close() to win immediately."""
+        """Wait for one attempt to connect, or raise as soon as ``close`` is called."""
 
         async def await_connection() -> ClientConnection:
             return await operation
@@ -537,7 +477,7 @@ class ReconnectingWebSocket:
             raise ConnectionError("WebSocket closed during reconnect")
 
     def _close_late_connection(self, task: asyncio.Future[ClientConnection]) -> None:
-        """Close a connector result that arrived after its caller stopped waiting."""
+        """Close a connection that came after everybody had stopped waiting for it."""
         if task.cancelled():
             return
         try:
@@ -555,7 +495,6 @@ class ReconnectingWebSocket:
         return f"{prefix}:{self._background_task_sequence}"
 
     async def _close_late_retained_connection(self, connection: ClientConnection) -> None:
-        """Best-effort immediate cleanup; failures remain retry-owned."""
         try:
             await self._close_retained_connection(connection)
         except BaseException:
@@ -568,7 +507,7 @@ class ReconnectingWebSocket:
         self._reconnect_exhaustion_reason = reason
 
     def _reconnect_callback_connection(self) -> ClientConnection | None:
-        """Return the candidate socket only to its active primer callback."""
+        """The new socket, for the ``on_reconnect`` callback that prepares it. None for others."""
         callback = _RECONNECT_CALLBACK_SOCKET.get()
         if callback is not None:
             owner, candidate = callback
@@ -581,20 +520,12 @@ class ReconnectingWebSocket:
         return None
 
     async def _wait_until_connected(self) -> None:
-        """Wait briefly for a reconnect to publish a fully primed socket."""
         if self._connected.is_set():
             return
-        # Only wait if a reconnect could plausibly restore the socket.
-        # A socket that has never connected fails fast. A socket whose
-        # ``_ws`` has been nulled with no reconnect in flight is terminally
-        # dead (e.g. recv_iter gave up after a failed reconnect): fast-fail
-        # rather than burning the full wait timeout on a known-dead socket.
+        # Wait only where a reconnect is on its way.
         if not self._ever_connected:
             raise RuntimeError("WebSocket is not connected")
         if self._ws is None and not self._connect_lock.locked():
-            # A closed socket always reports "closed" regardless of where in
-            # this method the caller happens to observe it (the exact point
-            # is scheduling-dependent across Python versions).
             if self._closed:
                 raise RuntimeError("WebSocket has been closed")
             raise RuntimeError("WebSocket is not connected")
@@ -604,26 +535,14 @@ class ReconnectingWebSocket:
             raise RuntimeError("WebSocket is not connected") from exc
 
     async def _await_connected(self) -> ClientConnection:
-        """Wait for a live socket, snapshot it, and return it.
-
-        Blocks briefly while a ``recv_iter``-driven reconnect swaps in a new
-        connection so a concurrent ``send()``/``recv()`` does not race against
-        a half-replaced or half-open socket. Snapshotting ``self._ws`` into a
-        local guards against it being reassigned out from under us between the
-        ``None`` check and the actual I/O call.
-        """
+        """Return the live socket. While a reconnect is on its way, wait for the new one."""
         if self._closed:
             raise RuntimeError("WebSocket has been closed")
-        # ``_install_connection`` deliberately keeps ordinary writers fenced
-        # until its reconnect callback finishes. The callback itself still has
-        # to send the provider's primer on this exact candidate, so grant it a
-        # task-local bypass without exposing the half-primed socket globally.
         callback_ws = self._reconnect_callback_connection()
         if callback_ws is not None:
             return callback_ws
         await self._wait_until_connected()
-        # close() (and other paths) may wake us by setting ``_connected``;
-        # re-check the closed flag before snapshotting a now-closing socket.
+        # ``close`` wakes the senders too.
         if self._closed:
             raise RuntimeError("WebSocket has been closed")
         ws = self._ws
@@ -634,12 +553,7 @@ class ReconnectingWebSocket:
         return ws
 
     async def send(self, message: str | bytes) -> None:
-        """Send a message over the WebSocket.
-
-        Best-effort across a reconnect: if a ``recv_iter``-driven reconnect is
-        in flight, the send blocks (up to ``max_delay``) for the new socket
-        rather than failing against the closing one.
-        """
+        """Send a message. While a reconnect is on its way, wait for the new socket."""
         ws = await self._await_connected()
         await ws.send(message)
 
@@ -647,12 +561,10 @@ class ReconnectingWebSocket:
         self,
         prepare: Callable[[], str | bytes | None],
     ) -> bool:
-        """Prepare and send one frame behind the reconnect installation fence.
+        """Send what *prepare* returns, and return False when that is None.
 
-        Stateful encoders and resamplers must not produce a replacement-socket
-        frame before the reconnect callback resets their state. The callback
-        itself retains the same task-local primer bypass as :meth:`send`.
-        Returns whether ``prepare`` produced and sent a frame.
+        *prepare* runs only when the socket is ready. An encoder that has state makes its next
+        frame there, after ``on_reconnect`` has reset it.
         """
         callback_ws = self._reconnect_callback_connection()
         if callback_ws is not None:
@@ -665,9 +577,8 @@ class ReconnectingWebSocket:
         while True:
             await self._wait_until_connected()
             async with self._connect_lock:
-                # A receive-side drop can clear readiness just before this
-                # sender acquires the lock. Release it so reconnect installation
-                # can run, then prepare against the newly reset generation.
+                # The connection dropped while this sender waited for the lock. Give the
+                # lock to the reconnect.
                 if not self._connected.is_set():
                     continue
                 if self._closed:
@@ -687,35 +598,20 @@ class ReconnectingWebSocket:
         return await ws.recv()
 
     async def recv_iter(self) -> AsyncIterator[str | bytes]:
-        """Iterate over incoming messages, reconnecting on transient drops.
+        """Yield the messages, also across dropped connections.
 
-        Behaviour on ``ConnectionClosed`` depends on whether an
-        ``on_reconnect`` callback was configured:
-
-        - **With** an ``on_reconnect`` hook, the connection is re-established
-          using the same retry/backoff policy as the initial ``connect()``.
-          The hook re-primes provider session state, then iteration resumes.
-          If reconnection ultimately fails, the iterator ends cleanly.
-        - **Without** an ``on_reconnect`` hook the drop is propagated: the
-          ``ConnectionClosed`` exception is re-raised into the consumer.
-          Stateful providers that send one-shot init frames cannot safely
-          resume a half-open stream, so they surface the error for a clean
-          restart instead of silently reconnecting into a broken session.
-
-        If the socket was explicitly closed via ``close()``, the iterator
-        ends cleanly in both cases.
+        With an ``on_reconnect`` hook, a drop connects again as ``connect`` does, and the messages
+        go on. When that fails, the iterator ends, and ``died_abnormally`` is True. Without the
+        hook, the ``ConnectionClosed`` is raised, because a protocol with a first message cannot go
+        on by itself. After ``close`` the iterator just ends.
         """
         if self._ws is None:
             if self._closed:
                 return
             raise RuntimeError("WebSocket is not connected")
 
-        # Bound successful reconnect cycles within a single receive stream.
-        # ``_connect_with_retry`` caps failed connection *attempts* for one
-        # reconnect, but a peer that accepts and immediately drops can otherwise
-        # cause unbounded successful reconnect churn. Reuse ``max_retries`` as
-        # the per-stream reconnect budget: 0 means fail fast after the first
-        # drop, -1 keeps the explicit unlimited behaviour.
+        # Also a limit for reconnects that succeed: a server that accepts and drops at once
+        # would otherwise keep this loop busy forever.
         remaining_reconnects = self._config.max_retries
 
         while True:
@@ -736,15 +632,12 @@ class ReconnectingWebSocket:
         exc: websockets.exceptions.ConnectionClosed,
         remaining_reconnects: int,
     ) -> bool:
-        """Recover ``recv_iter`` after a dropped socket, if policy allows it."""
-        # The socket is gone; block concurrent sends until reconnect.
+        """Return True when ``recv_iter`` can go on with a new connection."""
         self._connected.clear()
         if self._closed:
             return False
         self.last_drop = exc
-        # Checked before ``on_disconnect``: an expected end-of-stream close is
-        # not the provider "becoming unreachable mid-call", and reporting it as
-        # one made every non-persistent turn end with a spurious EASYCAT_E304.
+        # Before ``on_disconnect``, which reports a provider that is lost during a call.
         if self._expecting_peer_close:
             return self._finish_expected_peer_close(exc)
 
@@ -779,17 +672,13 @@ class ReconnectingWebSocket:
         except Exception:  # noqa: BLE001 intentional boundary or best-effort cleanup
             if self._closed:
                 return False
-            # Reconnect is exhausted and the socket is terminally dead.
-            # Null ``_ws`` (it still references the closed connection)
-            # so a later send()/recv() fast-fails in ``_await_connected``
-            # instead of waiting out the full reconnect timeout.
             logger.error("Reconnection failed; ending recv_iter")
             if not self._died_abnormally:
                 self._mark_reconnect_exhausted(
                     self._last_connect_attempts,
                     "failed reconnect attempts",
                 )
-            self._ws = None
+            self._ws = None  # Later sends fail at once, instead of waiting for a reconnect.
             return False
         return True
 
@@ -797,13 +686,7 @@ class ReconnectingWebSocket:
         self,
         exc: websockets.exceptions.ConnectionClosed,
     ) -> bool:
-        """End ``recv_iter`` for a close the caller declared expected.
-
-        See :meth:`expect_peer_close`. Reconnecting into a socket that is
-        already being shut down cannot help under any close code, so this is
-        terminal either way — but an abnormal close is still recorded so a
-        server that dies mid-drain is not mistaken for a clean finish.
-        """
+        """End ``recv_iter``. An abnormal close is recorded, but no reconnect could help."""
         if not isinstance(exc, websockets.exceptions.ConnectionClosedOK):
             self._mark_reconnect_exhausted(0, "peer closed abnormally during end-of-stream")
         self._ws = None
@@ -814,19 +697,13 @@ class ReconnectingWebSocket:
         exc: websockets.exceptions.ConnectionClosed,
         close_code: int | None,
     ) -> NoReturn:
-        """Re-raise a drop that no ``on_reconnect`` hook can recover from."""
+        """Raise the drop, and record it unless the peer closed cleanly."""
         logger.warning(
             "WebSocket connection lost (code=%s). No on_reconnect callback "
             "configured; propagating ConnectionClosed for a clean restart.",
             close_code,
         )
         if not isinstance(exc, websockets.exceptions.ConnectionClosedOK):
-            # Only an abnormal mid-stream death is a terminal failure worth
-            # reporting (gh 994). A graceful peer close reaches this branch
-            # too, via ``_normal_close_exception``; flagging that as an
-            # abnormal death would make every clean stream end surface a
-            # spurious EASYCAT_E305. No reconnect was attempted either way,
-            # so the attempt count is 0.
             self._mark_reconnect_exhausted(0, "no on_reconnect callback")
         self._ws = None
         raise exc
@@ -842,16 +719,10 @@ class ReconnectingWebSocket:
         return websockets.exceptions.ConnectionClosedOK(frame, frame, True)
 
     async def close(self) -> None:
-        """Close the WebSocket connection permanently.
-
-        Sets ``_closed`` *before* acquiring the lock so that any in-progress
-        ``_connect_with_retry`` loop sees the flag and exits promptly,
-        releasing the lock without completing the full backoff sequence.
-        """
+        """Close for good. An attempt to connect that is running stops at once."""
         self._closed = True
         self._close_event.set()
-        # Wake any sender blocked in ``_await_connected``; it will observe the
-        # closed flag / cleared socket and raise instead of hanging.
+        # Wakes the senders that wait. They see the closed flag and raise.
         self._connected.set()
         ws, self._ws = self._ws, None
         if ws is not None:

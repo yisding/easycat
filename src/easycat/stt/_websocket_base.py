@@ -212,12 +212,9 @@ class WebSocketSTTBase(ProviderErrorEmitter, STTBase):
         await self._drain_emit_tasks()
 
     async def _send_text_control(self, message: str, *, label: str) -> bool:
-        """Send one control frame as a raw text message.
+        """Send a command that is plain text and not JSON, and return whether it went out.
 
-        Not every provider wraps its client commands in a JSON envelope:
-        Cartesia's STT socket defines ``finalize`` and ``close`` as bare text
-        messages.  Delivery is reported rather than raised — a control frame
-        lost to an already-closing socket is not a turn failure.
+        A command that is lost because the socket closes already is not a failure of the turn.
         """
         if self._ws is None:
             return False
@@ -232,24 +229,17 @@ class WebSocketSTTBase(ProviderErrorEmitter, STTBase):
         return await self._send_text_control(json.dumps(payload), label=label)
 
     async def _close_active_websocket(self, *, close_before_drain: bool = False) -> None:
-        """Drain the receive loop, then close the underlying WebSocket.
+        """Wait for the last messages, then close the socket.
 
-        Some providers (e.g. ElevenLabs/OpenAI realtime STT) keep the
-        socket open after delivering the final transcript, so draining
-        first would block in ``recv_iter`` until the close timeout fires.
-        Pass ``close_before_drain=True`` to close the socket up front —
-        waking the receive loop so it returns promptly — then drain it.
-        ``ReconnectingWebSocket.close()`` is idempotent, so the later
-        close in ``_drain_and_close`` is a harmless no-op.
+        A provider that keeps the socket open after the final transcript sets
+        ``close_before_drain``. Its receive loop would otherwise wait until the timeout.
         """
         ws = self._ws
         receive_task = self._receive_task
         if ws is None:
             return
         await self._drain_and_close(ws, receive_task, close_before_drain=close_before_drain)
-        # Do not forget a socket whose close failed: failed-start cleanup keeps
-        # a retry ledger, and it needs these exact references to finish the
-        # ownership obligation on the next start_stream()/close().
+        # Keep a socket whose close failed: the next start or close tries again.
         if self._ws is ws:
             self._ws = None
         if self._receive_task is receive_task:
@@ -300,10 +290,7 @@ class WebSocketSTTBase(ProviderErrorEmitter, STTBase):
 
     async def _receive_loop(self) -> None:
         assert self._ws is not None
-        # Capture the socket this loop consumes: ``self._ws`` can be rebound
-        # (restart/reconnect) or nulled while a late-finishing loop unwinds,
-        # and the abnormal-death check below must inspect THIS socket, not
-        # whatever currently occupies the attribute.
+        # A restart can replace ``self._ws`` while this loop still ends.
         ws = self._ws
         queue = self._event_queue
         try:
@@ -313,9 +300,6 @@ class WebSocketSTTBase(ProviderErrorEmitter, STTBase):
             logger.debug("%s WebSocket closed", self._provider_log_label)
         except Exception as exc:
             logger.exception("Error in %s receive loop", self._provider_log_label)
-            # recv_iter() itself can fail with exceptions other than
-            # ConnectionClosed. Such a terminal failure cannot be recovered
-            # per frame, but it still must not look like a clean EOF.
             self._emit_provider_error(exc, phase="receive_loop")
         finally:
             self._on_receive_loop_end()
@@ -375,14 +359,9 @@ class WebSocketSTTBase(ProviderErrorEmitter, STTBase):
         raise NotImplementedError
 
     def _on_receive_loop_end(self) -> None:
-        """Hook run once the receive loop exits, before the sentinel is queued.
+        """Called when no more messages can come, before the event stream ends.
 
-        The default does nothing.  Providers that gate ``_on_start`` on a
-        post-connect "ready" future (e.g. the OpenAI Realtime
-        ``session.update`` handshake) override this to fail-fast that
-        future when the socket drops before the session is acknowledged —
-        otherwise the start waiter would block for its full timeout
-        instead of surfacing the close immediately.
+        A provider whose start waits for a "ready" message fails that wait here.
         """
 
     def _emit_provider_error_from_message(

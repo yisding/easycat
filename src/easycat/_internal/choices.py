@@ -10,7 +10,7 @@ from typing import Literal, TypeAlias
 FallbackPolicy: TypeAlias = Literal["passthrough", "error"]
 
 
-def require_choice(name: str, value: object, choices: Collection[str]) -> None:
+def require_choice(name: str, value: object, choices: Collection[object]) -> None:
     """Raise :class:`ValueError` unless *value* is one of *choices*."""
     if value not in choices:
         allowed = ", ".join(repr(choice) for choice in choices)

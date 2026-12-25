@@ -83,11 +83,10 @@ class _CleanupDebt:
 
 
 class STTBase:
-    """Concrete base class for STT providers.
+    """Start here to write an STT provider.
 
-    Handles event queue management, audio format validation, and stream
-    lifecycle. Subclasses override ``_on_start``, ``_on_audio``, and
-    ``_on_end`` to add provider-specific behaviour.
+    It has the event queue, the check of the audio format and the lifecycle of a stream. A
+    subclass adds ``_on_start``, ``_on_audio`` and ``_on_end``.
     """
 
     def __init__(
@@ -98,22 +97,16 @@ class STTBase:
         self._event_queue: asyncio.Queue[STTEvent | None] = asyncio.Queue()
         self._running = False
         self._allow_end_during_audio_send = allow_end_during_audio_send
-        # Serialize queue replacement/closure with provider hooks. Batch providers
-        # may emit events after awaiting a cap-triggered transcription in
-        # ``send_audio``; without this lock, ``end_stream``/``start_stream`` could
-        # close or replace the queue underneath that in-flight emit.
+        # Held while an event may still go into the queue of a stream, so that ``start_stream``
+        # and ``end_stream`` do not replace the queue before that.
         self._lifecycle_lock = asyncio.Lock()
-        # Streaming sockets need ordered writes but must still let end_stream()
-        # preempt a reconnect-stalled send. Batch providers keep the historical
-        # lifecycle lock across _on_audio so a cap-triggered HTTP transcription
-        # cannot emit into a replaced queue.
+        # Keeps the audio of a streaming provider in order. ``end_stream`` does not wait for this
+        # lock, because a send can hang in a reconnect.
         self._audio_send_lock = asyncio.Lock()
         self._active_audio_send_task: asyncio.Task[None] | None = None
         self._runtime_scope: RuntimeScope | None = None
         self._owns_runtime_scope = False
-        # Distinguish work queued for an old stream from work admitted after
-        # a rapid end/start cycle. Without a generation check, an audio send
-        # waiting on ``_audio_send_lock`` can leak into the successor stream.
+        # Audio that waited for ``_audio_send_lock`` must not go into the stream after its own.
         self._stream_generation = 0
         # Kept apart, because ending a stream can fail after its transcript is out. Then only
         # the cleanup may run again.
@@ -190,9 +183,7 @@ class STTBase:
                     chunk = self._prepare_audio(chunk)
                     if not chunk.data:
                         return
-                # Run the provider write in an owned task. end_stream() can
-                # cancel that task without cancelling the long-lived audio
-                # ingress task that called send_audio().
+                # A task of its own, which ``end_stream`` can cancel without cancelling our caller.
                 scope = self._ensure_runtime_scope()
                 send_task = scope.create_task(
                     _AUDIO_SEND_TASK,
@@ -214,9 +205,7 @@ class STTBase:
                         # Provider-side cancellation unrelated to lifecycle
                         # teardown remains observable to the caller.
                         raise
-                    # end_stream() cancelled the owned provider write. Treat
-                    # that as an accepted lifecycle cutoff, not cancellation
-                    # of the caller's ingress loop.
+                    # Only the write was cancelled, by ``end_stream``. Our caller goes on.
                 finally:
                     self._forget_audio_send_if_done(send_task)
             return
@@ -231,17 +220,14 @@ class STTBase:
             await self._on_audio(chunk)
 
     async def commit_segment(self) -> bool:
-        """Finalize the current segment without closing the stream.
+        """Ask for the final of what was said so far, and keep the stream open.
 
-        Returns ``True`` when the provider accepted the segment commit request.
-        The default implementation returns ``False`` for providers that only
-        support whole-stream finalization.
+        Returns whether the provider was asked. The default is False, for a provider that can
+        only finish a whole stream.
         """
         if self._allow_end_during_audio_send:
             stream_generation = self._stream_generation
-            # Segment-control writes share the provider socket with audio.
-            # Preserve wire order so a finalize message cannot overtake an
-            # append that is still suspended under transport backpressure.
+            # The commit must not get ahead of audio that still waits to be sent.
             async with self._audio_send_lock, self._lifecycle_lock:
                 if not self._running or stream_generation != self._stream_generation:
                     return False
@@ -266,10 +252,8 @@ class STTBase:
             try:
                 if active_send is not None:
                     try:
-                        # Do not finalize or close provider state until the
-                        # write has actually stopped. Shielding lets an outer
-                        # STT timeout still cancel end_stream() promptly if a
-                        # broken provider ignores cancellation.
+                        # The write must be over before the provider finishes. With the
+                        # shield, a caller can still give up when a provider hangs.
                         current = asyncio.current_task()
                         cancellation_requests = current.cancelling() if current is not None else 0
                         await asyncio.shield(active_send)
@@ -358,12 +342,9 @@ class STTBase:
 
     @asynccontextmanager
     async def _public_lifecycle_operation(self) -> AsyncIterator[None]:
-        """Serialize lifecycle work, then join provider Error publication.
+        """Run one start, stop or close at a time, and then wait for the error reports.
 
-        Provider resource rollback and retained-cleanup ledgers must settle
-        while the lifecycle lock is held. Error subscribers cannot be joined
-        there, though: a subscriber may initiate session teardown and re-enter
-        :meth:`close`. Always release the lock before draining those tasks.
+        They wait outside the lock, because who receives an error may close the provider.
         """
         try:
             async with self._lifecycle_lock:
@@ -379,11 +360,7 @@ class STTBase:
         self._event_queue.put_nowait(event)
 
     def _validate_audio(self, chunk: AudioChunk) -> None:
-        """Reject anything but PCM16. Any sample rate is fine.
-
-        Each provider resamples to its own target rate in ``_on_audio``, so
-        callers can swap providers without matching their input rate to them.
-        """
+        """Reject anything but PCM16. A provider resamples other rates by itself."""
         validate_pcm16_format("STT input", chunk.format)
 
     def _prepare_audio(self, chunk: AudioChunk) -> AudioChunk:

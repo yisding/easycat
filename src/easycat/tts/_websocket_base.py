@@ -173,13 +173,7 @@ class _WSTTSBase(ProviderErrorEmitter, TTSBase):
                 self._ws = None
 
     async def close(self) -> None:
-        """Close the WebSocket and drain in-flight Error-emit tasks.
-
-        Shared teardown for every WebSocket TTS provider. The fire-and-forget
-        ``_emit_provider_error`` tasks are awaited rather than left dangling
-        into interpreter shutdown. A multi-context manager owns its socket, so
-        ``_close_ws`` is then a no-op.
-        """
+        """Close the socket, and wait for the error reports that are on their way."""
         try:
             if self._mgr is not None:
                 await self._mgr.aclose()

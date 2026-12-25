@@ -143,18 +143,13 @@ class OpenAISTT(ProviderErrorEmitter, STTBase):
 
     async def _transcribe_streaming(self, wav_data: bytes) -> str:
         """Submit *wav_data* with retries, and return the final transcript."""
-        # Client construction stays *inside* the reporting ``try``: a failed
-        # ``AsyncClient(...)`` (bad transport/proxy configuration) is a provider
-        # failure and must still reach ``_emit_provider_error``.
+        # Inside the ``try``: a client that cannot be made is an error of the provider too.
         owned_client: httpx.AsyncClient | None = None
         try:
             if self._config.http_client is not None:
                 client = self._config.http_client
             else:
-                # One client for all attempts: a per-attempt client would pay a
-                # fresh DNS+TCP+TLS handshake on every retry, exactly when the
-                # provider is already slow or rate-limited (matches the
-                # ElevenLabs provider).
+                # One client for all attempts, so that a retry does not have to connect again.
                 client = owned_client = httpx.AsyncClient(timeout=self._config.timeout)
             return await self._transcribe_with_retries(wav_data, client)
         except Exception as exc:
@@ -201,13 +196,9 @@ class OpenAISTT(ProviderErrorEmitter, STTBase):
         wav_data: bytes,
         client: httpx.AsyncClient,
     ) -> str:
-        """Run one streaming transcription attempt and emit its events.
+        """Make one request, and emit its events only when it is complete.
 
-        Events are buffered in the parser for the whole attempt so a
-        mid-stream retry does not replay duplicate PARTIAL/FINAL events
-        onto the queue — they are only flushed once the attempt completes
-        successfully.  ``client`` is owned by the caller and shared across
-        retries so a retry reuses the established connection.
+        A retry would otherwise repeat the partials.
         """
         url = f"{self._config.base_url}/audio/transcriptions"
         headers = {"Authorization": f"Bearer {self._config.api_key}"}
@@ -292,13 +283,9 @@ class OpenAISTT(ProviderErrorEmitter, STTBase):
 
 
 class _TranscriptStreamParser:
-    """Incremental SSE-line parser for one streaming transcription attempt.
+    """Reads the events of one streaming response, piece by piece.
 
-    Tracks the byte caps as raw network chunks arrive so an unbounded
-    no-newline body is aborted *before* httpx fully materializes it,
-    rather than after a whole decoded line is buffered by
-    ``aiter_lines()``.  Emitted events are buffered on ``pending_events``
-    so the caller can flush them only after the attempt succeeds.
+    It counts the bytes as they arrive, so that a response without end is refused early.
     """
 
     def __init__(self, config: OpenAISTTConfig) -> None:
@@ -331,9 +318,7 @@ class _TranscriptStreamParser:
             if self._process_line(raw_line):
                 self._done = True
                 return True
-        # A pending fragment without a newline still counts against the
-        # per-line cap so a single gigantic no-newline line is rejected
-        # before it grows without bound.
+        # A line that never ends counts too.
         if len(self._buffer) > self._config.max_stream_line_bytes:
             raise self._line_too_large()
         return False

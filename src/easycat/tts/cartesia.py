@@ -53,17 +53,11 @@ class CartesiaTTSConfig(WebSocketTTSConfig):
 
 
 class CartesiaTTS(_MultiContextTTSBase):
-    """TTS provider using Cartesia's Sonic WebSocket API.
+    """Speaks with Cartesia's Sonic WebSocket.
 
-    One multi-context WebSocket is warmed at session startup and reused across
-    turns, which removes connection setup from reply latency. Each utterance is
-    scoped by a fresh ``context_id``, and barge-in cancels just that context
-    (falling back to a full socket close). Synthesis requests are sent as JSON
-    frames and audio arrives in base64-encoded ``chunk`` messages.
-
-    Two accepted tradeoffs: a mid-stream reconnect replays the utterance from
-    the top, so audio already emitted is repeated, and a socket the server
-    closed after a very long idle gap is reconnected on the next utterance.
+    One socket opens when the session starts and stays open. Each utterance has its own
+    context on it, so an interruption cancels the context and not the socket. When the
+    connection drops in the middle of an utterance, the utterance starts again from the top.
     """
 
     _provider_error_name = "cartesia"
@@ -98,9 +92,7 @@ class CartesiaTTS(_MultiContextTTSBase):
         if terminal_received or ctx.cancelled or ctx.done.is_set():
             mgr.finish_context(ctx)
             return
-        # The consumer can stop early (for example after the first audio chunk).
-        # Tell Cartesia to stop that remote context before unregistering it
-        # locally, or it keeps producing billed audio as unroutable late frames.
+        # Who stops reading early must not pay for the rest of the audio.
         await mgr.cancel_context(ctx)
 
     def _decode_message(
@@ -155,9 +147,7 @@ class CartesiaTTS(_MultiContextTTSBase):
         }
         if self._config.max_buffer_delay_ms is not None:
             request["max_buffer_delay_ms"] = self._config.max_buffer_delay_ms
-        # Sonic-3/3.5 speed/volume/emotion controls travel under
-        # ``generation_config``; only include the keys the caller set so the
-        # model default applies otherwise.
+        # Only what is set, so that the defaults of the model count for the others.
         generation_config = {
             key: value
             for key, value in (

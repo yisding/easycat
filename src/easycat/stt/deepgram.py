@@ -30,17 +30,7 @@ _KEEPALIVE_TASK = "deepgram_keepalive"
 
 @dataclass
 class DeepgramSTTConfig:
-    """Configuration for the Deepgram STT provider.
-
-    .. note::
-
-       ``api_key`` defaults to ``""`` to support the inject-the-key-later
-       workflow (e.g. constructing the config first and assigning the key
-       before use).  A missing key is therefore *not* validated at
-       construction time — it surfaces on the first live request rather
-       than eagerly.  The :func:`easycat.stt.factory` path still
-       fail-fasts on an empty key.
-    """
+    """Settings for Deepgram speech-to-text."""
 
     api_key: str = field(default="", repr=False)
     model: str = "nova-2"
@@ -53,14 +43,10 @@ class DeepgramSTTConfig:
     # Deepgram closes an idle streaming socket after 10 seconds. Its documented
     # recommendation is one text-frame KeepAlive every 3-5 seconds.
     keepalive_interval_s: float = 4.0
-    # Keep best-effort session startup bounded independently of the socket's
-    # reconnect/backoff policy. A timed-out attempt is discarded and first use
-    # retries through the normal stream lifecycle.
+    # A session does not wait longer for the warm-up. The first turn then connects by itself.
     warmup_timeout_s: float = 5.0
-    # Bound the wait for the Finalize-triggered result. On timeout the socket
-    # is discarded (draining any result already buffered in the close window)
-    # and the latest interim transcript is promoted only if no final arrived
-    # during that drain; the next turn reconnects transparently.
+    # How long to wait for the final of a turn. After that the latest partial is the final,
+    # and the next turn gets a new socket.
     final_transcript_timeout_s: float = 2.0
     # Optional WebSocket factory override for testing.
     # Signature: async (url, **kwargs) -> connection
@@ -112,10 +98,8 @@ class DeepgramSTT(PersistentWebSocketSTT):
         self._pending_finalizes: deque[tuple[int, int]] = deque()
         self._finalized_epoch = 0
         self._final_wait_sequence: int | None = None
-        # Set when a bare ``{"from_finalize": true}`` ack (no Results body)
-        # confirmed a Finalize that covered unflushed audio: the transcript
-        # for that audio has not arrived yet, so the socket must not be
-        # reused by the next turn until it is contained.
+        # Deepgram confirmed a ``Finalize`` without its transcript, which may still come. The
+        # socket must not serve the next turn until it did.
         self._bare_finalize_ack_pending = False
         self._audio_resampler = PCM16StreamResampler(config.sample_rate)
 
@@ -196,13 +180,10 @@ class DeepgramSTT(PersistentWebSocketSTT):
         )
 
     async def _on_persistent_reconnect(self) -> None:
-        """Contain unfinalized audio when a Deepgram socket reconnects.
+        """Close the turn of the lost connection.
 
-        Deepgram's ``from_finalize`` acknowledgements carry no request id and
-        are scoped to one physical WebSocket.  A Finalize sent before a drop
-        can therefore never acknowledge audio on the replacement connection.
-        Do not let that stale ledger suppress the replacement connection's
-        next Finalize; close the old audio epoch locally.
+        The new one will never confirm a ``Finalize`` that was sent on the old one, so that must
+        not keep the next ``Finalize`` from being sent.
         """
         had_unfinalized_audio = (
             self._audio_epoch > self._finalized_epoch
@@ -224,10 +205,8 @@ class DeepgramSTT(PersistentWebSocketSTT):
             server_ends_turn=self._config.is_flux, wait_s=self._config.final_transcript_timeout_s
         )
 
-        # ``end_stream`` may be waiting on a Finalize sent through the dead
-        # socket.  Wake it after the ledger reset so it can either complete
-        # (when no replacement-epoch audio was sent) or issue a fresh
-        # Finalize for audio that arrived after reconnect.
+        # Wakes an ``end_stream`` that waits for the lost connection. It sends a new Finalize
+        # when audio has gone to the new one.
         if self._final_received is not None:
             self._final_received.set()
 
@@ -279,9 +258,7 @@ class DeepgramSTT(PersistentWebSocketSTT):
         await super()._discard_connection()
         self._pending_finalizes.clear()
         self._bare_finalize_ack_pending = False
-        # A discarded socket cannot deliver any more results. Treat its audio
-        # epochs as closed so only fresh audio on the replacement connection
-        # needs a future Finalize.
+        # Nothing more can come for the audio of this socket.
         self._finalized_epoch = self._audio_epoch
 
     async def _on_audio(self, chunk: AudioChunk) -> None:
@@ -300,18 +277,14 @@ class DeepgramSTT(PersistentWebSocketSTT):
             await self._append_audio(self._audio_resampler.finish())
 
     async def _on_commit_segment(self) -> bool:
-        # Flux uses provider-side EndOfTurn endpointing, so an explicit
-        # Finalize control message is unnecessary (and unsupported on the
-        # v2 endpoint); keep returning the base ``False`` for Flux models.
+        # Flux ends turns by itself, and has no Finalize message.
         if self._config.is_flux:
             return False
         await self._flush_audio_resampler()
         return await self._send_finalize() is not None
 
     async def _send_finalize(self, *, wait_for_ack: bool = False) -> int | None:
-        # Deepgram acknowledgments carry no request identifier. Keep at most
-        # one Finalize in flight so a later waiter cannot mistake which audio
-        # epoch a bare ``from_finalize`` frame covers.
+        # One Finalize at a time: the answer does not say which one it belongs to.
         if self._pending_finalizes:
             sequence, _ = self._pending_finalizes[-1]
             if wait_for_ack:
@@ -370,11 +343,7 @@ class DeepgramSTT(PersistentWebSocketSTT):
                     self._final_received = None
                     self._final_wait_sequence = None
         if self._bare_finalize_ack_pending:
-            # A bare ``{"from_finalize": true}`` ack confirmed this turn's
-            # audio without carrying its transcript, and Deepgram acks have no
-            # request id. A warm socket could deliver that transcript into the
-            # next turn's queue (or into this turn's closed queue, silently
-            # losing it).
+            # The transcript may still come, and would end up in the next turn.
             logger.warning(
                 "Deepgram acknowledged Finalize without a transcript; draining "
                 "the socket and reconnecting so the late final cannot cross "
@@ -390,10 +359,7 @@ class DeepgramSTT(PersistentWebSocketSTT):
         await self._send_json_control({"type": "CloseStream"}, label="CloseStream")
 
     def _handle_json_message(self, msg: dict[str, Any]) -> None:
-        # Deepgram may acknowledge Finalize with a bare
-        # ``{"from_finalize": true}`` control frame: advance lifecycle state
-        # before any type/channel/transcript guards. A Results-shaped ack then
-        # continues below so its transcript is still emitted normally.
+        # The answer to a Finalize can be this field alone, so look at it before anything else.
         if msg.get("from_finalize") is True:
             self._handle_finalize_ack(results_shaped=msg.get("type") == "Results")
         msg_type = msg.get("type", "")
@@ -409,20 +375,13 @@ class DeepgramSTT(PersistentWebSocketSTT):
     def _handle_finalize_ack(self, *, results_shaped: bool) -> None:
         """Advance the oldest pending Finalize and release its matching waiter."""
         if results_shaped and self._bare_finalize_ack_pending:
-            # Acks are FIFO on one socket, so this Results frame is the late
-            # transcript for the Finalize that a bare ack already confirmed.
-            # Resolve that bare ack instead of consuming the entry for a
-            # still-outstanding Finalize.
+            # This is the transcript of the Finalize that was confirmed without one.
             self._bare_finalize_ack_pending = False
             return
         if not self._pending_finalizes:
             return
         sequence, finalize_epoch = self._pending_finalizes.popleft()
         if not results_shaped and finalize_epoch > self._finalized_epoch:
-            # A bare ack (no Results body) confirmed audio whose transcript
-            # has not arrived. ``_finish_persistent_turn`` must not keep this
-            # socket warm: the real ``from_finalize`` Results frame may still
-            # be in flight and would bleed into the next turn's stream.
             self._bare_finalize_ack_pending = True
         self._finalized_epoch = max(self._finalized_epoch, finalize_epoch)
         if (

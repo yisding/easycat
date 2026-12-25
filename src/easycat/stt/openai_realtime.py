@@ -1,17 +1,8 @@
-"""OpenAI Realtime API streaming STT provider.
+"""Speech-to-text with OpenAI's Realtime API.
 
-Sends audio chunks over a WebSocket as they arrive (no buffering) and
-receives partial/final transcription events in real time.  Uses the
-``input_audio_transcription`` feature of the OpenAI Realtime API.
-
-Unlike :class:`OpenAISTT` (which buffers all audio then POSTs a WAV),
-this provider achieves much lower latency because transcription starts
-while the user is still speaking.
-
-.. note::
-
-   The Realtime API is priced differently from the batch transcription
-   API.  See https://openai.com/pricing for details.
+Audio goes out while the caller speaks, so the transcript is ready sooner than with
+:class:`OpenAISTT`, which sends the whole turn at its end. OpenAI charges other prices for it:
+https://openai.com/pricing.
 """
 
 from __future__ import annotations
@@ -39,17 +30,7 @@ logger = logging.getLogger(__name__)
 
 @dataclass
 class OpenAIRealtimeSTTConfig:
-    """Configuration for the OpenAI Realtime streaming STT provider.
-
-    .. note::
-
-       ``api_key`` defaults to ``""`` to support the inject-the-key-later
-       workflow (e.g. constructing the config first and assigning the key
-       before use).  A missing key is therefore *not* validated at
-       construction time — it surfaces on the first WebSocket connection
-       rather than eagerly.  The :func:`easycat.stt.factory` path still
-       fail-fasts on an empty key.
-    """
+    """Settings for speech-to-text with OpenAI's Realtime API."""
 
     api_key: str = field(default="", repr=False)
     model: str = "gpt-realtime-whisper"
@@ -75,17 +56,10 @@ class OpenAIRealtimeSTTConfig:
 
 
 class OpenAIRealtimeSTT(PersistentWebSocketSTT):
-    """Streaming STT using the OpenAI Realtime API WebSocket.
+    """Streaming speech-to-text with OpenAI's Realtime API.
 
-    Keeps one warmed WebSocket across logical turns, forwards audio chunks in
-    real time via ``send_audio``, and parses incoming transcription events in a
-    background receive loop. Audio is sent as base64-encoded PCM in
-    ``input_audio_buffer.append`` messages. A commit delimits a turn and clears
-    the server buffer, so the same session accepts the next turn.
-
-    The session is configured with ``turn_detection: null`` so that
-    EasyCat's own VAD controls turn boundaries, and with
-    ``input_audio_transcription`` enabled for the configured model.
+    One socket serves many turns. A commit ends a turn and empties the audio buffer of the
+    server. EasyCat decides when, so the turn detection of OpenAI is off.
     """
 
     _provider_error_name = "openai-realtime"
@@ -97,19 +71,11 @@ class OpenAIRealtimeSTT(PersistentWebSocketSTT):
         self._config = config
         self._final_received: asyncio.Event | None = None
         self._audio_pending_commit: bool = False
-        # Bytes appended to the server's input_audio_buffer since the
-        # last commit.  OpenAI Realtime refuses commits with <100ms of
-        # audio (rate: 24 kHz mono 16-bit → 4800 B/100 ms).  We track
-        # locally so ``_send_commit`` can skip the server round-trip
-        # when the tail is too short — the previous code sent the
-        # doomed commit and surfaced it as a warning in the logs.
+        # What the server has in its buffer, to know whether it would accept a commit.
         self._bytes_since_last_commit: int = 0
         self._session_ready: asyncio.Future[None] | None = None
-        # Set when ``_send_commit`` gave up waiting for the current
-        # commit's ``.completed`` and already promoted ``_partial_text``
-        # to a ``STTFinal``.  The flag causes the first subsequent
-        # ``.completed`` to be dropped instead of producing a second
-        # ``STTFinal`` for the same turn.  Cleared on the next commit.
+        # The partial has become the final after a timeout, so the next ``.completed`` message
+        # comes too late. The next commit resets this.
         self._dropping_pending_final: bool = False
         self._commit_pending: bool = False
         self._final_wait_timed_out: bool = False
@@ -170,12 +136,7 @@ class OpenAIRealtimeSTT(PersistentWebSocketSTT):
         self._reset_logical_turn_state()
 
     async def _send_session_update(self) -> None:
-        """Configure a realtime session with input audio transcription enabled.
-
-        Also called by :class:`ReconnectingWebSocket` on transparent
-        reconnects, so reset local buffer-tracking state here — the
-        server-side ``input_audio_buffer`` is empty on a fresh socket.
-        """
+        """Set up the session. On a new connection, the audio buffer of the server is empty."""
         assert self._ws is not None
         self._reset_logical_turn_state()
         transcription: dict[str, Any] = {"model": self._config.model}
@@ -222,12 +183,7 @@ class OpenAIRealtimeSTT(PersistentWebSocketSTT):
         return await self._send_commit(wait_for_final=False)
 
     def pending_commit_bytes(self) -> int | None:
-        """Bytes appended to the input buffer since the last commit.
-
-        Implements :class:`~easycat.providers.PendingCommitReporter` so the
-        session journal can record *why* a segment commit was accepted or
-        skipped (OpenAI Realtime refuses commits below a 100 ms floor).
-        """
+        """Bytes since the last commit, for the journal (see ``PendingCommitReporter``)."""
         return self._bytes_since_last_commit
 
     async def _on_end(self) -> None:
@@ -238,10 +194,8 @@ class OpenAIRealtimeSTT(PersistentWebSocketSTT):
                 if not await self._clear_input_buffer():
                     self._final_wait_timed_out = True
         elif self._commit_pending and self._final_received is not None:
-            # ``commit_segment()`` deliberately does not wait, but a direct
-            # caller may end the logical stream before its completed event
-            # arrives. Wait here so a late prior-turn final cannot enter the
-            # replacement event queue on the next start.
+            # ``commit_segment`` does not wait for its final, which must not get into the next
+            # turn.
             await self._await_final(self._final_received)
 
         self._final_received = None
@@ -250,10 +204,7 @@ class OpenAIRealtimeSTT(PersistentWebSocketSTT):
             self._reset_transcript()
             return
         try:
-            # OpenAI keeps the realtime socket open after delivering the
-            # final transcript, so draining first would block in the receive
-            # loop until the close timeout fires.  Close-before-drain wakes
-            # the receive loop, keeping turn-to-agent latency low.
+            # The server keeps the socket open after the final transcript.
             await self._close_active_websocket(close_before_drain=True)
         finally:
             self._reset_logical_turn_state()
@@ -288,11 +239,7 @@ class OpenAIRealtimeSTT(PersistentWebSocketSTT):
             self._bytes_since_last_commit = 0
         return cleared
 
-    # OpenAI Realtime requires commits to have at least 100ms of audio.
-    # At 24 kHz mono 16-bit that is 4800 bytes.  Skip the commit when
-    # the pending tail is shorter than this — the server would reject
-    # it anyway and we'd surface a spurious warning plus leave the
-    # downstream final_received event waiter hanging.
+    # OpenAI refuses a commit of less audio with an error.
     _COMMIT_MIN_BYTES = _REALTIME_SAMPLE_RATE * 2 // 10  # 100ms of PCM16 mono
 
     async def _send_commit(self, *, wait_for_final: bool) -> bool:
@@ -300,9 +247,7 @@ class OpenAIRealtimeSTT(PersistentWebSocketSTT):
         if ws is None:
             return False
 
-        # The protocol does not let the client attach an identifier to a
-        # commit request. Serialize requests so one completion event can never
-        # acknowledge a later logical segment or escape into the next turn.
+        # One commit at a time: the answer does not say which one it belongs to.
         if self._commit_pending:
             if self._final_wait_timed_out:
                 return False
@@ -319,12 +264,7 @@ class OpenAIRealtimeSTT(PersistentWebSocketSTT):
         if committable_bytes == 0:
             return False
         if committable_bytes < self._COMMIT_MIN_BYTES:
-            # Tail too short — skip the server round-trip (the server
-            # would reject the commit and surface a warning).  Keep
-            # ``_audio_pending_commit`` and ``_bytes_since_last_commit``
-            # intact so a later commit that sees more audio (locally
-            # small tail + fresh audio) still reflects the true server
-            # buffer and eventually reaches the 100 ms threshold.
+            # Keep the counts: the server has this audio, and the next commit covers it too.
             logger.debug(
                 "Skipping input_audio_buffer.commit: only %d bytes (<%d min)",
                 committable_bytes,
@@ -332,17 +272,12 @@ class OpenAIRealtimeSTT(PersistentWebSocketSTT):
             )
             return False
 
-        # Preserve the streaming resampler's interpolation state when a short
-        # segment is rejected. Once the segment is large enough to commit,
-        # append its retained tail before asking the server to finalize it.
+        # After the check: a flush in the middle of speech would make a click.
         await self._flush_audio_resampler()
         final_received = asyncio.Event()
         self._final_received = final_received
         self._commit_pending = True
         self._final_wait_timed_out = False
-        # Each fresh commit starts a clean slate — any stale drop flag
-        # from a previous commit (e.g. one whose timed-out ``.completed``
-        # never arrived) should not suppress this commit's final.
         self._dropping_pending_final = False
         try:
             await ws.send(json.dumps({"type": "input_audio_buffer.commit"}))
@@ -365,10 +300,7 @@ class OpenAIRealtimeSTT(PersistentWebSocketSTT):
         try:
             await asyncio.wait_for(final_received.wait(), timeout=timeout_s)
         except TimeoutError:
-            # Give up on OpenAI's final and promote whatever streamed through
-            # deltas. ``_on_end`` drops this socket afterward: even if a
-            # fallback was available, a late completion must never race into
-            # the next turn's replacement event queue.
+            # The partial becomes the final, and ``_on_end`` closes the socket.
             self._final_wait_timed_out = True
             logger.warning(
                 "Timed out after %.1fs waiting for OpenAI Realtime final; "
@@ -380,14 +312,7 @@ class OpenAIRealtimeSTT(PersistentWebSocketSTT):
                 self._dropping_pending_final = True
 
     def _on_receive_loop_end(self) -> None:
-        """Fail-fast a pending handshake when the receive loop exits.
-
-        OpenAI is the only provider with a ``session.update`` handshake
-        gated on a ``_session_ready`` future, so this base hook rejects
-        that future if the socket drops before the session is
-        acknowledged.  Without it, ``_on_start``'s wait would block for
-        the full 5s timeout instead of surfacing the close immediately.
-        """
+        """Fail a start that still waits for the session to be ready."""
         if self._session_ready is not None and not self._session_ready.done():
             self._session_ready.set_exception(
                 RuntimeError("OpenAI Realtime connection closed before session was ready")
@@ -406,10 +331,7 @@ class OpenAIRealtimeSTT(PersistentWebSocketSTT):
         elif msg_type == "conversation.item.input_audio_transcription.completed":
             self._commit_pending = False
             if self._dropping_pending_final:
-                # A previous ``_send_commit`` already gave up on this
-                # ``.completed`` and promoted the accumulated partial to
-                # a FINAL, so silently discard this late revision to
-                # avoid emitting a second STTFinal for the same turn.
+                # The partial has become the final already, after a timeout.
                 logger.debug("Dropping late OpenAI Realtime .completed (already promoted partial)")
                 self._dropping_pending_final = False
                 self._reset_transcript()
@@ -425,11 +347,6 @@ class OpenAIRealtimeSTT(PersistentWebSocketSTT):
             error_msg = error.get("message", str(error)) if isinstance(error, dict) else str(error)
             error_code = error.get("code") if isinstance(error, dict) else None
             logger.warning("OpenAI Realtime API error: %s", error_msg)
-            # Surface provider errors into the journal via an ``Error``
-            # event.  Without this, diagnosis-from-bundle for buffer-
-            # too-small / auth / rate-limit issues has to reach for the
-            # live log output.  Attach structured context (error code,
-            # buffer state) so the bundle shows everything a user sees.
             self._emit_provider_error(
                 RuntimeError(error_msg),
                 code=error_code,

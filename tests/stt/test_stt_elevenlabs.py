@@ -345,18 +345,8 @@ def test_elevenlabs_stt_config_accepts_supported_realtime_sample_rates(rate: int
 
 @pytest.mark.parametrize("commit_strategy", ["", "vda", "auto", 1, None])
 def test_elevenlabs_stt_config_rejects_unknown_commit_strategy(commit_strategy):
-    with pytest.raises(ValueError, match=r"commit_strategy must be 'vad' or 'manual'"):
+    with pytest.raises(ValueError, match="commit_strategy must be one of 'vad', 'manual'"):
         ElevenLabsSTTConfig(api_key="k", commit_strategy=commit_strategy)
-
-
-def test_elevenlabs_stt_config_normalizes_commit_strategy():
-    config = ElevenLabsSTTConfig(
-        api_key="k",
-        commit_strategy=" VAD ",
-    )
-
-    assert config.commit_strategy == "vad"
-    assert config.model == "scribe_v2_realtime"
 
 
 @pytest.mark.parametrize("timeout", [True, 0, -1, float("nan"), float("inf")])

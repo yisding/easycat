@@ -102,20 +102,17 @@ class _MultiContextTTSBase(_WSTTSBase):
     def _reset_context_audio_alignment(self, context_id: str) -> None:
         state = self._context_audio_states.get(context_id)
         if state is not None:
-            self._reset_audio_alignment(state=state)
+            self._reset_audio_state(state)
 
     def _discard_context_audio_state(self, context_id: str) -> None:
         state = self._context_audio_states.pop(context_id, None)
         if state is not None:
-            self._reset_audio_alignment(state=state)
+            self._reset_audio_state(state)
 
     async def _cancel_live_contexts(self) -> None:
-        """Cancel every live context and keep the shared socket open.
+        """Cancel every utterance, and keep the shared socket open.
 
-        Targeting the manager's live contexts, not a "current context" field
-        the synthesize task's ``finally`` can null underneath us, avoids a
-        cross-task race where the cancel frame is never sent. The manager falls
-        back to a full socket close if the cancel send fails.
+        The manager knows the contexts. One that ``synthesize`` remembers could be gone already.
         """
         if self._mgr is not None:
             await self._mgr.cancel_all()
@@ -150,10 +147,7 @@ class _MultiContextTTSBase(_WSTTSBase):
         text = coerce_tts_input(payload).text
         self._start_synthesis()
         mgr = self._get_mgr()
-        # open_context() performs the initial connect when the socket is cold,
-        # so it lives INSIDE the guarded block: a failed first connect must
-        # still emit the provider error and run _end_synthesis() (clearing
-        # is_active).
+        # Inside the ``try``: this connects when there is no socket yet, and that can fail.
         ctx: _Context | None = None
         terminal_received = False
         try:
@@ -178,11 +172,7 @@ class _MultiContextTTSBase(_WSTTSBase):
                 if terminal:
                     terminal_received = True
                     break
-            # Cancellation is context-scoped on the persistent socket. A
-            # successor context can reset the provider-global cancellation
-            # flag before this generator unwinds, so use the manager-owned
-            # context state when deciding whether delayed resampler output is
-            # still deliverable.
+            # Not ``self._cancelled``, which the next utterance may have reset already.
             tail = self._finish_audio_event(emit=not ctx.cancelled, state=audio_state)
             if tail is not None:
                 yield tail
