@@ -92,7 +92,7 @@ async def test_create_session_replays_gated_audio_after_human_classification(
         assert transport.sent == []
         assert tts.payloads[0].text == agent_final.text
 
-        await outbound_sm.gate.flush_and_release()
+        await outbound_sm.gate.release()
         await transport.wait_for_sent_count(1, timeout=2.0)
         await collector.wait_for(BotStartedSpeaking, timeout=2.0)
 

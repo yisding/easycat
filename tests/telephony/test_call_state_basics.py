@@ -402,7 +402,6 @@ class TestOutboundCallStateMachine:
             classification_timeout_s=60,
             max_call_duration_s=60,
             classification_gate=True,
-            smart_turn_suppress=True,
         )
         sm.start()
 
@@ -415,7 +414,6 @@ class TestOutboundCallStateMachine:
                 await bus.emit(CallAnswered(call_sid="CA1"))
 
             assert sm.state == OutboundCallState.CLASSIFYING
-            assert sm.smart_turn_suppressed is True
             assert sm.gate.is_buffering is True
             assert sm._timers.active("call_classification_timeout")
             assert sm._timers.active("call_max_duration")

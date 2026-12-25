@@ -3,22 +3,19 @@
 from __future__ import annotations
 
 __all__ = [
-    "SMART_TURN_SUPPRESS_STATES",
-    "TERMINAL_CLASSIFICATION_STATES",
     "CallStateChanged",
     "ClassificationGate",
     "OutboundCallState",
     "OutboundCallStateMachine",
-    "starts_new_call",
 ]
 
 import asyncio
 import logging
 from collections import deque
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Coroutine
 from contextvars import ContextVar
 from enum import Enum
-from typing import TYPE_CHECKING, Any, NoReturn
+from typing import Any, NoReturn
 
 from easycat._internal.epoch import Epoch, Lease
 from easycat._internal.task_scope import BackgroundTaskScope
@@ -37,9 +34,9 @@ from easycat.events import (
     TTSAudio,
     VoicemailDetected,
 )
-
-if TYPE_CHECKING:
-    from easycat.telephony.screening import ScreeningPatternSet
+from easycat.telephony.ivr import classify_ivr_prompt
+from easycat.telephony.screening import ScreeningPatternSet, is_conversational
+from easycat.telephony.voicemail import classify_greeting, starts_new_call
 
 logger = logging.getLogger(__name__)
 
@@ -56,11 +53,6 @@ def _raise_prefer_cancellation(errors: list[BaseException]) -> NoReturn:
     raise primary
 
 
-def starts_new_call(call_sid: str, current_call_sid: str) -> bool:
-    """Whether a helper that follows ``current_call_sid`` starts over for ``call_sid``."""
-    return bool(call_sid) and call_sid != current_call_sid
-
-
 class OutboundCallState(Enum):
     INITIATING = "initiating"
     RINGING = "ringing"
@@ -72,26 +64,6 @@ class OutboundCallState(Enum):
     UNKNOWN = "unknown"
     ENDED = "ended"
 
-
-# States that represent a terminal classification (before ENDED).
-TERMINAL_CLASSIFICATION_STATES = frozenset(
-    {
-        OutboundCallState.HUMAN,
-        OutboundCallState.VOICEMAIL,
-        OutboundCallState.IVR,
-        OutboundCallState.UNKNOWN,
-        OutboundCallState.ENDED,
-    }
-)
-
-# States where SmartTurn should be suppressed.
-SMART_TURN_SUPPRESS_STATES = frozenset(
-    {
-        OutboundCallState.CLASSIFYING,
-        OutboundCallState.SCREENING,
-        OutboundCallState.IVR,
-    }
-)
 
 # States that accept voicemail detection signals (CLASSIFYING or SCREENING).
 _VOICEMAIL_ACCEPT_STATES = frozenset(
@@ -132,27 +104,19 @@ class ClassificationGate:
         enabled: bool = True,
         timeout_s: float = 5.0,
         hold_audio: str = "",
-        on_flush: Callable[[list[TTSAudio]], None] | None = None,
     ) -> None:
         self._event_bus = event_bus
         self._enabled = enabled
         self._timeout_s = timeout_s
         self._hold_audio = hold_audio
-        self._on_flush = on_flush
 
-        # Cap the buffer from the gate timeout so the bound scales with how
-        # long the opener may legitimately be held, rather than an arbitrary
-        # fixed count.  ~50 frames/s (20 ms PCMU/PCM frames) is a generous
-        # upper bound for telephony TTS; a 1 s floor keeps very short timeouts
-        # usable.  On overflow we drop the *newest* frames (see
-        # :meth:`_on_tts_audio`) so the intelligible start of the opener
-        # survives for replay after HUMAN classification.
-        _frames_per_s = 50
-        self._buffer_max = max(int(timeout_s * _frames_per_s), _frames_per_s)
+        # Room for all speech that the gate can hold until its timeout, and at least 1 s:
+        # telephony audio comes in frames of 20 ms.
+        frames_per_s = 50
+        self._buffer_max = max(int(timeout_s * frames_per_s), frames_per_s)
         self._closed = False
         self._buffer: deque[TTSAudio] = deque()
         self._buffer_warned = False
-        self._dropped_frames = 0
         self._tasks = BackgroundTaskScope()
         self._timeout_epoch: Epoch[None] = Epoch(None)
         # Keep a direct handle after the timeout detaches from the scope so a
@@ -162,7 +126,6 @@ class ClassificationGate:
         self._timeout_task: asyncio.Task[None] | None = None
         self._started = False
         self._subscription: EventSubscription | None = None
-        self._hold_audio_playing = False
         self._on_flush_async: Callable[[list[TTSAudio]], Any] | None = None
         # Callback invoked when hold audio should be played (set by session wiring).
         self._on_hold_audio: Callable[[str], Any] | None = None
@@ -175,15 +138,6 @@ class ClassificationGate:
     @property
     def buffer(self) -> list[TTSAudio]:
         return list(self._buffer)
-
-    @property
-    def dropped_frames(self) -> int:
-        """Number of TTS frames dropped due to gate buffer overflow.
-
-        Exposed as a metric so overflow (a sign the opener exceeded the
-        gate's hold capacity) is observable rather than only logged once.
-        """
-        return self._dropped_frames
 
     def set_flush_async_callback(self, callback: Callable[[list[TTSAudio]], Any]) -> None:
         """Set the async callback invoked when the gate releases on timeout."""
@@ -213,7 +167,6 @@ class ClassificationGate:
         self._cancel_detached_timeout()
         self._buffer.clear()
         self._closed = False
-        self._hold_audio_playing = False
 
     def close(self) -> None:
         """Close the gate — start buffering TTS audio."""
@@ -224,35 +177,17 @@ class ClassificationGate:
         self._closed = True
         self._buffer.clear()
         self._buffer_warned = False
-        self._dropped_frames = 0
         self._start_timeout()
-        if self._hold_audio:
-            self._hold_audio_playing = True
-            if self._on_hold_audio:
-                self._on_hold_audio(self._hold_audio)
+        if self._hold_audio and self._on_hold_audio:
+            self._on_hold_audio(self._hold_audio)
 
-    def release(self) -> list[TTSAudio]:
-        """Open the gate — flush buffered audio and stop buffering."""
-        self._cancel_timeout()
-        self._closed = False
-        self._hold_audio_playing = False
-        self._stop_buffering()
-        buffered = list(self._buffer)
-        self._buffer.clear()
-        if self._on_flush and buffered:
-            self._on_flush(buffered)
-        return buffered
-
-    async def flush_and_release(self) -> list[TTSAudio]:
+    async def release(self) -> list[TTSAudio]:
         """Replay buffered audio via the async callback, then open the gate.
 
-        Unlike :meth:`release`, the async flush callback is invoked while the
-        gate is still closed.  This prevents in-flight TTS chunks from reaching
-        the outbound queue (and being dropped by ``queue.flush()`` inside the
-        callback) between gate release and replay.
+        The gate is still closed during the callback, which empties the outbound
+        queue. Speech that reached the queue before it would be lost.
         """
         self._cancel_timeout()
-        self._hold_audio_playing = False
         buffered = list(self._buffer)
         self._buffer.clear()
         return await self._replay_and_open(buffered)
@@ -262,15 +197,9 @@ class ClassificationGate:
         buffered: list[TTSAudio],
         *,
         timeout: Lease[None] | None = None,
-        include_sync_callback: bool = False,
     ) -> list[TTSAudio]:
         """Replay one dequeued batch and open this gate generation safely."""
         errors: list[BaseException] = []
-        if include_sync_callback and self._on_flush and buffered:
-            try:
-                self._on_flush(buffered)
-            except Exception as exc:  # noqa: BLE001 - callback invariant boundary
-                errors.append(exc)
         # Replay while the gate is still closed. Invoke the async callback even
         # for an empty explicit flush: session wiring uses it to cancel hold
         # audio synthesized while classification was pending.
@@ -316,7 +245,6 @@ class ClassificationGate:
         self._timeout_epoch.bump(None)
         self._cancel_timeout()
         self._cancel_detached_timeout()
-        self._hold_audio_playing = False
         self._buffer.clear()
         self._closed = False
         self._stop_buffering()
@@ -330,7 +258,6 @@ class ClassificationGate:
                 # the opener carries the intelligible greeting that must survive
                 # for replay after HUMAN classification.  Dropping from the
                 # front (deque maxlen) would truncate the opener mid-sentence.
-                self._dropped_frames += 1
                 if not self._buffer_warned:
                     self._buffer_warned = True
                     logger.warning(
@@ -381,14 +308,9 @@ class ClassificationGate:
         if not timeout.guard():
             return
         if self._closed:
-            self._hold_audio_playing = False
             buffered = list(self._buffer)
             self._buffer.clear()
-            await self._replay_and_open(
-                buffered,
-                timeout=timeout,
-                include_sync_callback=True,
-            )
+            await self._replay_and_open(buffered, timeout=timeout)
 
 
 class OutboundCallStateMachine:
@@ -408,8 +330,6 @@ class OutboundCallStateMachine:
         classification_gate: bool = False,
         classification_gate_timeout_s: float = 5.0,
         classification_gate_hold_audio: str = "",
-        smart_turn_suppress: bool = False,
-        vad_timeout_extension_s: float = 0.0,
         expect_fused_voicemail: bool = False,
         late_voicemail_window_s: float = 0.0,
         voicemail_pickup_window_s: float = 0.0,
@@ -420,8 +340,6 @@ class OutboundCallStateMachine:
         self._classification_timeout_s = classification_timeout_s
         self._max_call_duration_s = max_call_duration_s
         self._expect_fused_voicemail = expect_fused_voicemail
-        self._smart_turn_suppress = smart_turn_suppress
-        self._vad_timeout_extension_s = vad_timeout_extension_s
         self._late_voicemail_window_s = late_voicemail_window_s
         self._voicemail_pickup_window_s = voicemail_pickup_window_s
         self._screening_patterns = screening_patterns
@@ -443,13 +361,6 @@ class OutboundCallStateMachine:
             timeout_s=classification_gate_timeout_s,
             hold_audio=classification_gate_hold_audio,
         )
-
-        # SmartTurn suppression state.
-        self._smart_turn_suppressed = False
-
-        # Callback for SmartTurn suppression (set by session integration).
-        self._on_smart_turn_suppress: Callable[[bool], None] | None = None
-        self._on_vad_timeout_change: Callable[[float], None] | None = None
 
     @property
     def state(self) -> OutboundCallState:
@@ -479,10 +390,6 @@ class OutboundCallStateMachine:
     def gate(self) -> ClassificationGate:
         return self._gate
 
-    @property
-    def smart_turn_suppressed(self) -> bool:
-        return self._smart_turn_suppressed
-
     def set_gate_flush_callback(self, callback: Callable[[list[TTSAudio]], Any]) -> None:
         """Set the async callback for re-enqueuing gated audio on release.
 
@@ -496,15 +403,6 @@ class OutboundCallStateMachine:
     def start(self) -> None:
         if self._started:
             return
-
-        # Cache cross-module helpers at start() to avoid per-event import overhead.
-        from easycat.telephony.ivr import classify_ivr_prompt
-        from easycat.telephony.screening import is_conversational
-        from easycat.telephony.voicemail import classify_greeting
-
-        self._classify_ivr_prompt = classify_ivr_prompt
-        self._is_conversational = is_conversational
-        self._classify_greeting = classify_greeting
 
         self._subscriptions = [
             self._event_bus.subscribe(CallInitiated, self._on_call_initiated),
@@ -526,11 +424,8 @@ class OutboundCallStateMachine:
         for subscription in self._subscriptions:
             subscription.unsubscribe()
         self._gate.stop()
-        self._cancel_timers()
-        self._started = False
-
-    def _cancel_timers(self) -> None:
         self._timers.cancel()
+        self._started = False
 
     # ── New-call reset ─────────────────────────────────────────────
 
@@ -548,31 +443,11 @@ class OutboundCallStateMachine:
                     self._call_sid,
                 )
             return
-        self._cancel_timers()
+        self._timers.cancel()
         self._gate.stop()
         self._gate.start()
         self._call_sid = event.call_sid
-        self._smart_turn_suppressed = False
         self._state = OutboundCallState.INITIATING
-
-    # ── SmartTurn suppression ─────────────────────────────────────
-
-    def _update_smart_turn_suppression(self) -> None:
-        """Update SmartTurn suppression based on current state."""
-        if not self._smart_turn_suppress:
-            return
-        should_suppress = self._state in SMART_TURN_SUPPRESS_STATES
-        if should_suppress != self._smart_turn_suppressed:
-            self._smart_turn_suppressed = should_suppress
-            if self._on_smart_turn_suppress:
-                self._on_smart_turn_suppress(should_suppress)
-
-        # Extend VAD timeout during screening/IVR states.
-        if self._vad_timeout_extension_s > 0 and self._on_vad_timeout_change:
-            if self._state in {OutboundCallState.SCREENING, OutboundCallState.IVR}:
-                self._on_vad_timeout_change(self._vad_timeout_extension_s)
-            elif self._state == OutboundCallState.HUMAN:
-                self._on_vad_timeout_change(0.0)  # Reset to default.
 
     # ── State transitions ─────────────────────────────────────────
 
@@ -644,10 +519,6 @@ class OutboundCallStateMachine:
         """Settle every invariant after state commit, retaining the first failures."""
         invariant_errors: list[BaseException] = []
         try:
-            self._update_smart_turn_suppression()
-        except (Exception, asyncio.CancelledError) as exc:  # noqa: BLE001 - invariant boundary
-            invariant_errors.append(exc)
-        try:
             await self._settle_transition_gate(new_state)
         except (Exception, asyncio.CancelledError) as exc:  # noqa: BLE001 - invariant boundary
             invariant_errors.append(exc)
@@ -664,16 +535,18 @@ class OutboundCallStateMachine:
         """Release or discard classified opener audio after a committed transition."""
         if self._gate.is_buffering and new_state != OutboundCallState.CLASSIFYING:
             if new_state in {OutboundCallState.HUMAN, OutboundCallState.UNKNOWN}:
-                await self._gate.flush_and_release()
+                await self._gate.release()
             else:
                 await self._gate.discard()
 
     def _start_transition_windows(self, new_state: OutboundCallState) -> None:
         answered_by_person = new_state in {OutboundCallState.HUMAN, OutboundCallState.UNKNOWN}
         if answered_by_person and self._late_voicemail_window_s > 0:
-            self._start_late_voicemail_window()
+            self._start_timer(_LATE_VOICEMAIL_TASK, asyncio.sleep(self._late_voicemail_window_s))
         if new_state == OutboundCallState.VOICEMAIL and self._voicemail_pickup_window_s > 0:
-            self._start_voicemail_pickup_window()
+            self._start_timer(
+                _VOICEMAIL_PICKUP_TASK, asyncio.sleep(self._voicemail_pickup_window_s)
+            )
 
     def _matches_active_call(self, call_sid: str) -> bool:
         """Return whether a lifecycle event belongs to the current call."""
@@ -699,18 +572,10 @@ class OutboundCallStateMachine:
 
     async def _on_answered(self, event: CallAnswered) -> None:
         if event.direction == "inbound":
-            # The inbound media transports emit ``CallAnswered`` too, "for a
-            # consistent inbound + outbound lifecycle", and ``_matches_active_call``
-            # accepts any SID while ``_call_sid`` is empty — which it always is on
-            # a fresh inbound session. Adopting the call closed the classification
-            # gate and started both timers for a call this manager never placed:
-            # nothing resolves an inbound classification (AMD and fusion events
-            # are outbound-only, and ``_handle_classifying_stt_final`` defers to
-            # fusion), so every utterance was buffered for the full
-            # ``detection_timeout_s`` and the caller heard silence; then at
-            # ``max_call_duration_s`` the machine journaled a bogus
-            # ``CallEnded(disposition="max_duration")`` for the still-live call
-            # (gh 1098).
+            # Inbound transports emit CallAnswered too. This machine tracks only calls
+            # it placed, and _matches_active_call accepts any SID until it has one.
+            # Nothing ever classifies an inbound call: its gate would hold back the
+            # bot's speech, and its timer would end the call.
             logger.debug(
                 "Ignoring inbound CallAnswered for %s; this manager tracks outbound calls",
                 event.call_sid,
@@ -729,8 +594,8 @@ class OutboundCallStateMachine:
             # Once the answered event is accepted, these timers are owned by the
             # committed CLASSIFYING lifecycle even if a public state observer
             # raises while the transition is being dispatched.
-            self._start_classification_timeout()
-            self._start_max_duration_timer()
+            self._start_timer(_CLASSIFICATION_TIMEOUT_TASK, self._classification_timeout_coro())
+            self._start_timer(_MAX_DURATION_TASK, self._max_duration_coro())
             await self._transition(OutboundCallState.CLASSIFYING)
 
     async def _on_failed(self, event: CallFailed) -> None:
@@ -740,12 +605,7 @@ class OutboundCallStateMachine:
 
     async def _on_ended(self, event: CallEnded) -> None:
         if event.direction == "inbound":
-            # Same gap as _on_answered's gh-1098 fix, for the terminal event:
-            # the inbound media transports emit CallEnded too, and
-            # _matches_active_call accepts any SID while _call_sid is empty --
-            # which it always is on a fresh inbound session -- so this
-            # never-placed machine adopted the inbound hangup and forced a
-            # bogus CallStateChanged to ENDED (gh 1153).
+            # Not a call that this machine placed. See _on_answered.
             logger.debug(
                 "Ignoring inbound CallEnded for %s; this manager tracks outbound calls",
                 event.call_sid,
@@ -762,7 +622,7 @@ class OutboundCallStateMachine:
 
     async def _terminate_call(self, call_sid: str) -> None:
         self._call_sid = call_sid
-        self._cancel_timers()
+        self._timers.cancel()
         await self._transition(OutboundCallState.ENDED)
 
     async def _on_voicemail(self, event: VoicemailDetected) -> None:
@@ -778,15 +638,14 @@ class OutboundCallStateMachine:
             return
         if event_call_sid and not self._matches_active_call(event_call_sid):
             return
-        # When a fusion classifier is active, ignore raw AMD events (empty source)
-        # but accept both fused and detector-sourced events.
+        # The fusion classifier turns a raw verdict (empty source) into a final one.
         if self._expect_fused_voicemail and not event.source:
             return
         if event.result == "human" and self._state in _VOICEMAIL_ACCEPT_STATES:
-            self._cancel_classification_timeout()
+            self._timers.cancel(_CLASSIFICATION_TIMEOUT_TASK)
             await self._transition(OutboundCallState.HUMAN)
         elif event.result == "machine" and self._state in _VOICEMAIL_ACCEPT_STATES:
-            self._cancel_classification_timeout()
+            self._timers.cancel(_CLASSIFICATION_TIMEOUT_TASK)
             await self._transition(OutboundCallState.VOICEMAIL)
         elif (
             event.result == "machine"
@@ -795,7 +654,7 @@ class OutboundCallStateMachine:
         ):
             # A long greeting outlasts the classification timeout, and a beep or a long
             # monologue can correct an early "human".
-            self._cancel_late_voicemail_window()
+            self._timers.cancel(_LATE_VOICEMAIL_TASK)
             logger.info("An answering machine was recognized late")
             await self._transition(OutboundCallState.VOICEMAIL)
         elif (
@@ -804,7 +663,7 @@ class OutboundCallStateMachine:
             and self._timers.active(_VOICEMAIL_PICKUP_TASK)
         ):
             # Voicemail pickup: human answered during voicemail (e.g. iOS Live Voicemail).
-            self._cancel_voicemail_pickup_window()
+            self._timers.cancel(_VOICEMAIL_PICKUP_TASK)
             logger.info("Human pickup detected during VOICEMAIL state — transitioning to HUMAN")
             await self._transition(OutboundCallState.HUMAN)
 
@@ -812,7 +671,7 @@ class OutboundCallStateMachine:
         if not self._matches_active_call(event.call_sid):
             return
         if self._state == OutboundCallState.CLASSIFYING:
-            self._cancel_classification_timeout()
+            self._timers.cancel(_CLASSIFICATION_TIMEOUT_TASK)
             await self._transition(OutboundCallState.SCREENING)
 
     async def _on_screening_timed_out(self, event: ScreeningTimedOut) -> None:
@@ -822,24 +681,18 @@ class OutboundCallStateMachine:
             await self._transition(OutboundCallState.HUMAN)
 
     async def _handle_classifying_stt_final(self, text: str) -> None:
-        if self._classify_ivr_prompt(text):
-            self._cancel_classification_timeout()
+        if classify_ivr_prompt(text):
+            self._timers.cancel(_CLASSIFICATION_TIMEOUT_TASK)
             await self._transition(OutboundCallState.IVR)
             return
-        if self._classify_greeting(text) == "machine":
-            # Short voicemail greetings (e.g. "Please leave a message")
-            # pass is_conversational's word-count check but contain known
-            # voicemail phrases -- let the fusion classifier handle them
-            # instead of misrouting to HUMAN.
+        if classify_greeting(text) == "machine":
+            # is_conversational takes a short voicemail greeting for a person.
             return
         if self._expect_fused_voicemail:
-            # When AMD/STT fusion is active, inbound STT is one of the
-            # classifier inputs rather than a terminal human signal.
-            # Do not let short callee-controlled phrases bypass the
-            # classification gate before fusion can classify voicemail.
+            # The fusion classifier hears the same words, and its verdict counts.
             return
-        if self._is_conversational(text, self._screening_patterns):
-            self._cancel_classification_timeout()
+        if is_conversational(text, self._screening_patterns):
+            self._timers.cancel(_CLASSIFICATION_TIMEOUT_TASK)
             await self._transition(OutboundCallState.HUMAN)
 
     async def _on_stt_final(self, event: STTFinal) -> None:
@@ -864,7 +717,7 @@ class OutboundCallStateMachine:
             return
 
         if self._state == OutboundCallState.SCREENING:  # noqa: SIM102 nested branches preserve decision context
-            if self._is_conversational(text, self._screening_patterns):
+            if is_conversational(text, self._screening_patterns):
                 await self._transition(OutboundCallState.HUMAN)
 
         if self._state == OutboundCallState.VOICEMAIL and self._timers.active(
@@ -873,10 +726,10 @@ class OutboundCallStateMachine:
             if not self._is_trusted_inbound_stt(event):
                 return
             # Exclude voicemail system prompts from triggering false human detection.
-            if self._classify_greeting(text) == "machine":
+            if classify_greeting(text) == "machine":
                 return
-            if self._is_conversational(text, self._screening_patterns):
-                self._cancel_voicemail_pickup_window()
+            if is_conversational(text, self._screening_patterns):
+                self._timers.cancel(_VOICEMAIL_PICKUP_TASK)
                 logger.info("Conversational speech during VOICEMAIL — transitioning to HUMAN")
                 await self._transition(OutboundCallState.HUMAN)
 
@@ -887,35 +740,14 @@ class OutboundCallStateMachine:
 
     # ── Timers ────────────────────────────────────────────────────
 
-    def _start_classification_timeout(self) -> None:
-        try:
-            asyncio.get_running_loop()
-        except RuntimeError:
-            return
-        self._timers.create_task(
-            _CLASSIFICATION_TIMEOUT_TASK,
-            self._classification_timeout_coro(),
-            replace=True,
-        )
-
-    def _cancel_classification_timeout(self) -> None:
-        self._timers.cancel(_CLASSIFICATION_TIMEOUT_TASK)
+    def _start_timer(self, name: str, wait: Coroutine[Any, Any, None]) -> None:
+        """Start a timer, or a window that is open while it runs."""
+        self._timers.create_task(name, wait, replace=True)
 
     async def _classification_timeout_coro(self) -> None:
         await asyncio.sleep(self._classification_timeout_s)
         if self._state == OutboundCallState.CLASSIFYING:
             await self._transition(OutboundCallState.UNKNOWN)
-
-    def _start_max_duration_timer(self) -> None:
-        try:
-            asyncio.get_running_loop()
-        except RuntimeError:
-            return
-        self._timers.create_task(
-            _MAX_DURATION_TASK,
-            self._max_duration_coro(),
-            replace=True,
-        )
 
     async def _max_duration_coro(self) -> None:
         await asyncio.sleep(self._max_call_duration_s)
@@ -924,7 +756,7 @@ class OutboundCallStateMachine:
                 try:
                     await self._max_duration_hangup(self._call_sid)
                 except Exception:
-                    logger.exception("Maximum-duration Twilio hangup failed")
+                    logger.exception("Could not hang up a call that reached its time limit")
             await self._transition(OutboundCallState.ENDED)
             await self._event_bus.emit(
                 CallEnded(call_sid=self._call_sid, disposition="max_duration")
@@ -939,40 +771,4 @@ class OutboundCallStateMachine:
 
     # ── Late voicemail window ────────────────────────────────────
 
-    def _start_late_voicemail_window(self) -> None:
-        try:
-            asyncio.get_running_loop()
-        except RuntimeError:
-            return
-        self._timers.create_task(
-            _LATE_VOICEMAIL_TASK,
-            self._late_voicemail_coro(),
-            replace=True,
-        )
-
-    def _cancel_late_voicemail_window(self) -> None:
-        self._timers.cancel(_LATE_VOICEMAIL_TASK)
-
-    async def _late_voicemail_coro(self) -> None:
-        """After the window expires, stop accepting late voicemail signals."""
-        await asyncio.sleep(self._late_voicemail_window_s)
-
     # ── Voicemail pickup window ─────────────────────────────────
-
-    def _start_voicemail_pickup_window(self) -> None:
-        try:
-            asyncio.get_running_loop()
-        except RuntimeError:
-            return
-        self._timers.create_task(
-            _VOICEMAIL_PICKUP_TASK,
-            self._voicemail_pickup_coro(),
-            replace=True,
-        )
-
-    def _cancel_voicemail_pickup_window(self) -> None:
-        self._timers.cancel(_VOICEMAIL_PICKUP_TASK)
-
-    async def _voicemail_pickup_coro(self) -> None:
-        """After the window expires, stop accepting voicemail pickup signals."""
-        await asyncio.sleep(self._voicemail_pickup_window_s)

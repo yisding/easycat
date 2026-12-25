@@ -34,7 +34,7 @@ from easycat.events import (
     STTPartial,
     VoicemailDetected,
 )
-from easycat.telephony.call_state import starts_new_call
+from easycat.telephony.voicemail import starts_new_call
 
 logger = logging.getLogger(__name__)
 _AGENT_RESPONSE_TIMER_MEMBER = "screening_agent_response_timeout"

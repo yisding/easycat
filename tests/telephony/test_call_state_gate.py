@@ -107,8 +107,6 @@ class TestClassificationGate:
             assert len(buf) == cap
             # The first (oldest) frame survives so the opener start is intact.
             assert buf[0].chunk.data[0] == 0
-            # Newest frames were dropped, surfaced as a metric.
-            assert gate.dropped_frames == 5
         finally:
             gate.stop()
 
@@ -118,7 +116,12 @@ class TestClassificationGate:
 
         bus = EventBus()
         flushed: list[list[TTSAudio]] = []
-        gate = ClassificationGate(bus, enabled=True, timeout_s=5.0, on_flush=flushed.append)
+
+        async def flush(events: list[TTSAudio]) -> None:
+            flushed.append(events)
+
+        gate = ClassificationGate(bus, enabled=True, timeout_s=5.0)
+        gate.set_flush_async_callback(flush)
         gate.start()
         try:
             gate.close()
@@ -130,7 +133,7 @@ class TestClassificationGate:
             )
             await bus.emit(ev)
             assert len(gate.buffer) == 1
-            released = gate.release()
+            released = await gate.release()
             assert len(released) == 1
             assert not gate.is_buffering
             assert len(flushed) == 1
@@ -153,7 +156,7 @@ class TestClassificationGate:
                 )
             )
             await bus.emit(ev)
-            released = gate.release()
+            released = await gate.release()
             assert len(released) == 1
             assert not gate.is_buffering
         finally:
@@ -217,11 +220,13 @@ class TestClassificationGate:
             # A classification signal arriving during replay opens the gate.
             # It must not cancel the timeout task after that task dequeued the
             # only copy of the opener audio.
-            gate.release()
+            releasing = asyncio.create_task(gate.release())
+            await asyncio.sleep(0)
             release_replay.set()
             await asyncio.wait_for(replay_finished.wait(), timeout=1)
+            await releasing
 
-            assert replayed == [[event]]
+            assert [batch for batch in replayed if batch] == [[event]]
             assert not timeout_task.cancelled()
         finally:
             release_replay.set()
@@ -270,10 +275,10 @@ class TestClassificationGate:
                 )
             )
             await bus.emit(ev)
-            gate.release()
+            await gate.release()
             assert not gate.is_buffering
             # Second release is a no-op.
-            second = gate.release()
+            second = await gate.release()
             assert len(second) == 0
         finally:
             gate.stop()
@@ -282,12 +287,13 @@ class TestClassificationGate:
     async def test_gate_hold_audio_plays(self) -> None:
         bus = EventBus()
         gate = ClassificationGate(bus, enabled=True, timeout_s=5.0, hold_audio="hold.wav")
+        played: list[str] = []
+        gate.set_hold_audio_callback(played.append)
         gate.start()
         try:
+            assert played == []
             gate.close()
-            assert gate._hold_audio_playing
-            gate.release()
-            assert not gate._hold_audio_playing
+            assert played == ["hold.wav"]
         finally:
             gate.stop()
 
@@ -305,7 +311,7 @@ class TestClassificationGate:
         gate.start()
         try:
             gate.close()
-            await gate.flush_and_release()
+            await gate.release()
 
             assert flushed == [[]]
             assert not gate.is_buffering
@@ -334,7 +340,7 @@ class TestClassificationGate:
             await bus.emit(TTSAudio(chunk=AudioChunk(data=b"buffered", format=fmt)))
 
             with pytest.raises(failure_type, match="flush failed"):
-                await gate.flush_and_release()
+                await gate.release()
 
             assert not gate.is_buffering
             assert not gate._started
@@ -400,7 +406,7 @@ class TestClassificationGate:
         gate.start()
         try:
             gate.close()
-            gate.release()
+            await gate.release()
             assert not gate.is_buffering
             # After release, new TTS passes through (not buffered).
             ev = TTSAudio(

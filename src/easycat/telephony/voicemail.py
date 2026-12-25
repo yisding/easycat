@@ -22,7 +22,6 @@ from easycat.events import (
     STTFinal,
     VoicemailDetected,
 )
-from easycat.telephony.call_state import starts_new_call
 
 logger = logging.getLogger(__name__)
 _POST_SCREENING_TIMER_MEMBER = "post_screening_voicemail_timeout"
@@ -173,6 +172,11 @@ def classify_greeting(text: str) -> Literal["human", "machine", "unknown"]:
         return "human"
 
     return "unknown"
+
+
+def starts_new_call(call_sid: str, current_call_sid: str) -> bool:
+    """Whether a helper that follows ``current_call_sid`` starts over for ``call_sid``."""
+    return bool(call_sid) and call_sid != current_call_sid
 
 
 # ── Post-screening voicemail detection ────────────────────────────
