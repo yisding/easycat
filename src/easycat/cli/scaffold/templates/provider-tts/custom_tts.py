@@ -1,6 +1,8 @@
-"""A deterministic, offline EasyCat TTS provider authoring skeleton."""
+"""A speech synthesizer to start from: it answers any text with a short tone.
 
-from __future__ import annotations
+EasyCat asks for these methods, not for a base class. The LIVE TODO comments mark where
+your service comes in.
+"""
 
 import math
 from array import array
@@ -16,16 +18,16 @@ from easycat.tts.input import TTSInput
 
 @dataclass(slots=True)
 class ToneTTSConfig:
-    """Config created by ``tts="tone/model"`` shortcut resolution."""
+    """The settings of a :class:`ToneTTS`. ``tts="tone/NAME"`` sets ``model``."""
 
     model: str = "tone-v1"
     frequency_hz: float = 440.0
     duration_ms: int = 80
-    # LIVE TODO: add ``api_key: str | None = None`` for a credentialed backend.
+    # LIVE TODO: add `api_key: str | None = None`. EasyCat fills it in from env_var below.
 
 
 class ToneTTS:
-    """Synthesize one short PCM16 tone as a deterministic placeholder."""
+    """Says everything as one short tone."""
 
     def __init__(self, config: ToneTTSConfig | None = None) -> None:
         self.config = config or ToneTTSConfig()
@@ -34,17 +36,16 @@ class ToneTTS:
     async def synthesize(self, payload: TTSInput | str) -> AsyncIterator[TTSEvent]:
         self._cancelled = False
         text = payload if isinstance(payload, str) else payload.text
-        if not text or self._cancelled:
+        if not text:
             return
-        sample_count = PCM16_MONO_24K.sample_rate * self.config.duration_ms // 1000
-        samples = array(
-            "h",
-            (
-                int(4000 * math.sin(2 * math.pi * self.config.frequency_hz * index / 24000))
-                for index in range(sample_count)
-            ),
+        # LIVE TODO: yield each chunk as your service sends it, and end once self._cancelled
+        # is set. That is how the bot stops talking when the caller interrupts it.
+        rate = PCM16_MONO_24K.sample_rate
+        angles = (
+            2 * math.pi * self.config.frequency_hz * index / rate
+            for index in range(rate * self.config.duration_ms // 1000)
         )
-        # LIVE TODO: stream SDK audio chunks here and check cancellation promptly.
+        samples = array("h", (int(4000 * math.sin(angle)) for angle in angles))
         yield TTSEvent(
             type=TTSEventType.AUDIO,
             audio=AudioChunk(data=samples.tobytes(), format=PCM16_MONO_24K),
@@ -58,11 +59,11 @@ class ToneTTS:
 
 
 def register() -> None:
-    """Make ``tts="tone"`` available to ``create_tts`` and every config."""
+    """Make ``VoiceApp(agent, tts="tone")`` work."""
     register_tts_provider(
         "tone",
         ToneTTS,
         ToneTTSConfig,
         capabilities=frozenset({"offline"}),
-        # LIVE TODO: add env_var, probe_module, and api_domains for your SDK.
+        # LIVE TODO: add env_var, the name of the variable that holds your API key.
     )

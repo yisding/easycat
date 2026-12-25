@@ -1,273 +1,122 @@
-"""Doctor checks on the interpreter, this machine, and installed packages."""
+"""Checks on Python, on what is installed, and on this computer. None of them changes anything."""
 
 from __future__ import annotations
 
 import importlib
-import importlib.metadata
 import os
+import shutil
 import sys
 from pathlib import Path
 
-from easycat._internal.extras import PORTAUDIO_INSTALL_FIX
-from easycat.cli.diagnose._results import CheckResult, _registry_fix
+from easycat._internal.env import data_root
+from easycat._internal.extras import get_package_version, is_installed
+from easycat.cli.diagnose._results import CheckResult, Status, fix_for
+
+_MIN_FREE_MB = 500
 
 
 def check_python_version() -> CheckResult:
-    found = f"{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}"
-    if sys.version_info < (3, 11):  # noqa: UP036 — intentional diagnostic check
-        return CheckResult(
-            name="python_version",
-            status="fail",
-            detail=f"Python {found}",
-            code="EASYCAT_E201",
-            fix=_registry_fix("EASYCAT_E201"),
-        )
-    return CheckResult(name="python_version", status="ok", detail=f"Python {found}")
+    """The version of Python that runs this command."""
+    found = f"Python {sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}"
+    if sys.version_info >= (3, 11):  # noqa: UP036 what this function is for
+        return CheckResult("python_version", "ok", found)
+    return CheckResult(
+        "python_version", "fail", found, code="EASYCAT_E201", fix=fix_for("EASYCAT_E201")
+    )
 
 
 def check_easycat_version() -> CheckResult:
+    """The version of EasyCat, and which of its larger extras are there."""
+    extras = {
+        "openai-agents": "agents",
+        "pydantic-ai": "pydantic_ai",
+        "local": "sounddevice",
+        "smart-turn": "onnxruntime",
+    }
+    installed = [extra for extra, module in extras.items() if is_installed(module)]
+    detail = f"easycat {get_package_version('easycat')}"
+    if installed:
+        detail += f" (extras: {', '.join(installed)})"
+    return CheckResult("easycat_version", "ok", detail)
+
+
+def check_onnxruntime() -> CheckResult:
+    """The library that runs the speech models. Its import can fail although it is installed."""
+    status: Status
     try:
-        version = importlib.metadata.version("easycat")
-    except importlib.metadata.PackageNotFoundError:
-        return CheckResult(
-            name="easycat_version",
-            status="fail",
-            detail="easycat package not found",
-            code="EASYCAT_E202",
-            fix="uv add easycat",
-            probe="import",
-        )
-    # Detect which integration extras are importable — informational,
-    # not fail/ok.
-    # NOTE: the Deepgram/ElevenLabs/Cartesia providers talk to their APIs
-    # directly and never import a vendor SDK, so there is no SDK module to
-    # probe for here — their availability is gated by the API-key env-var
-    # checks (E203) instead, not an importable extra.
-    integrations: list[str] = []
-    for module, name in (
-        ("agents", "openai-agents"),
-        ("pydantic_ai", "pydantic-ai"),
-        ("sounddevice", "local"),
-        ("onnxruntime", "smart-turn"),
-    ):
-        try:
-            importlib.import_module(module)
-            integrations.append(name)
-        except (ImportError, OSError):
-            pass
-    detail = f"easycat {version}"
-    if integrations:
-        detail += f" (extras: {', '.join(integrations)})"
-    return CheckResult(name="easycat_version", status="ok", detail=detail, probe="import")
+        import onnxruntime  # noqa: F401
+    except ImportError:
+        status, detail = "skip", "onnxruntime not installed (smart-turn extra is optional)"
+    else:
+        status, detail = "ok", "onnxruntime importable"
+    return CheckResult("onnxruntime", status, detail, "optional", probe="import")
 
 
 def check_microphone() -> CheckResult:
-    """Probe whether a default input device is available.
-
-    Only meaningful when the ``local`` extra's ``sounddevice`` dep is
-    present — server-side deployments (WebRTC, Twilio, WebSocket) don't
-    need a local mic so a missing ``sounddevice`` is a skip, not a
-    failure. A present Python package that cannot load the PortAudio
-    runtime is a failed local setup (``EASYCAT_E209``). When
-    sounddevice reports no default input, surface ``EASYCAT_E206``
-    with the platform-specific permissions fix.
-    """
+    """The microphone that the place ``"local"`` would use."""
+    status: Status
     try:
-        sd = importlib.import_module("sounddevice")
+        sounddevice = importlib.import_module("sounddevice")
     except ImportError:
-        return CheckResult(
-            name="microphone",
-            status="skip",
-            detail="sounddevice not installed (only required for local transport)",
-            requirement="optional",
-            probe="hardware",
-        )
-    except OSError as exc:
-        return CheckResult(
-            name="microphone",
-            status="fail",
-            detail=f"sounddevice could not load PortAudio: {exc}",
-            requirement="optional",
-            code="EASYCAT_E209",
-            fix=PORTAUDIO_INSTALL_FIX,
-            probe="hardware",
-        )
-    try:
-        # ``sd.default.device`` is a two-tuple ``(input, output)`` when
-        # set, or a pair of -1 when nothing is configured.  Some
-        # sounddevice builds return a single int for non-default
-        # configurations; handle both shapes defensively.
-        raw = sd.default.device
-        default_input = raw[0] if isinstance(raw, (tuple, list)) else raw
-        if default_input is None or default_input == -1:
-            return CheckResult(
-                name="microphone",
-                status="fail",
-                detail="no default input device",
-                requirement="optional",
-                code="EASYCAT_E206",
-                fix=(
-                    "macOS: grant mic access to the terminal. "
-                    "Linux: check PulseAudio/PipeWire. Windows: check Sound settings."
-                ),
-                probe="hardware",
-            )
-        # Try to resolve the device name for an informative OK row.
+        status, code = "skip", ""
+        detail = "sounddevice not installed (only required for local transport)"
+    except OSError as error:
+        status, code = "fail", "EASYCAT_E209"
+        detail = f"sounddevice could not load PortAudio: {error}"
+    else:
         try:
-            info = sd.query_devices(default_input, "input")
-            name = info.get("name", "unknown") if isinstance(info, dict) else "unknown"
-        except Exception:  # noqa: BLE001
-            name = "available"
-        return CheckResult(
-            name="microphone",
-            status="ok",
-            detail=f"default input: {name}",
-            requirement="optional",
-            probe="hardware",
-        )
-    except Exception as exc:  # noqa: BLE001
-        # Unexpected sounddevice errors (portaudio missing, etc.) are
-        # reported as a skip because they don't invalidate the rest of
-        # the doctor output — the user still has a working machine for
-        # non-local transports.
-        return CheckResult(
-            name="microphone",
-            status="skip",
-            detail=f"sounddevice probe failed: {type(exc).__name__}",
-            requirement="optional",
-            probe="hardware",
-        )
-
-
-def _journal_dir() -> Path:
-    """Resolve the default journal directory.
-
-    Mirrors the fallback order the runtime uses so the check reports on
-    the path the runtime will actually try to write to.
-    """
-    return Path(os.environ.get("EASYCAT_DATA_DIR", ".easycat")) / "journals"
+            device = sounddevice.query_devices(kind="input")
+        except (sounddevice.PortAudioError, ValueError) as error:
+            status, code, detail = "fail", "EASYCAT_E206", f"no default input device: {error}"
+        else:
+            status, code, detail = "ok", "", f"default input: {device['name']}"
+    return CheckResult(
+        "microphone",
+        status,
+        detail,
+        "optional",
+        code=code,
+        fix=fix_for(code) if code else "",
+        probe="hardware",
+    )
 
 
 def check_journal_writable() -> CheckResult:
-    """Verify an existing journal directory is writable without creating it.
-
-    A silently read-only journal dir is the highest-pain failure mode
-    because the session looks healthy but loses every record; catching
-    this at ``doctor`` time is the whole point of having E207 in the
-    registry. A missing directory is reported as an unverified skip: the
-    read-only default never mutates the checkout, while ``doctor --fix``
-    explicitly creates it and re-runs this probe.
-    """
-    path = _journal_dir()
-    if not path.exists():
-        existing_parent = path.parent
-        while not existing_parent.exists() and existing_parent != existing_parent.parent:
-            existing_parent = existing_parent.parent
-        if not existing_parent.is_dir():
-            return CheckResult(
-                name="journal_writable",
-                status="fail",
-                detail=f"cannot create {path}: {existing_parent} is not a directory",
-                code="EASYCAT_E207",
-                fix=f"choose a directory for EASYCAT_DATA_DIR, then mkdir -p {path}",
-                probe="filesystem",
-            )
-        return CheckResult(
-            name="journal_writable",
-            status="skip",
-            detail=f"{path} does not exist; writable state was not probed",
-            code="EASYCAT_E207",
-            fix=f"easycat doctor --fix  # creates {path}",
-            probe="filesystem",
-        )
-    if not path.is_dir():
-        return CheckResult(
-            name="journal_writable",
-            status="fail",
-            detail=f"{path} exists but is not a directory",
-            code="EASYCAT_E207",
-            fix=f"set EASYCAT_DATA_DIR to a writable directory; refusing to replace {path}",
-            probe="filesystem",
-        )
-    # Keep the default diagnostic observational: permission inspection can
-    # produce a useful readiness answer without creating and deleting a probe
-    # file in a user's journal. ``--fix`` remains the only mutating path.
-    if not os.access(path, os.W_OK | os.X_OK):
-        return CheckResult(
-            name="journal_writable",
-            status="fail",
-            detail=f"{path} is not writable by the current process",
-            code="EASYCAT_E207",
-            fix=f"chmod u+w {path}",
-            probe="filesystem",
-        )
-    return CheckResult(name="journal_writable", status="ok", detail=str(path), probe="filesystem")
-
-
-def check_disk_space(min_free_mb: int = 500) -> CheckResult:
-    """Warn before the journal dir runs out of space.
-
-    ``min_free_mb`` matches the threshold documented in the
-    ``EASYCAT_E208`` registry entry.
-    """
-    import shutil as _shutil
-
-    path = _journal_dir()
-    # Walk up to the nearest existing parent so the check works even if
-    # the journal dir hasn't been created yet.
-    probe_path = path
-    while not probe_path.exists() and probe_path != probe_path.parent:
-        probe_path = probe_path.parent
-    try:
-        usage = _shutil.disk_usage(probe_path)
-    except OSError as exc:
-        return CheckResult(
-            name="disk_space",
-            status="skip",
-            detail=f"cannot stat {probe_path}: {exc}",
-            probe="filesystem",
-        )
-    free_mb = usage.free // (1024 * 1024)
-    if free_mb < min_free_mb:
-        return CheckResult(
-            name="disk_space",
-            status="fail",
-            detail=f"{free_mb}MB free at {probe_path} (need >= {min_free_mb}MB)",
-            code="EASYCAT_E208",
-            fix="Free up disk space or set EASYCAT_DATA_DIR to a larger filesystem.",
-            probe="filesystem",
-        )
+    """The folder for journals. A session that cannot write there loses its recording."""
+    folder = data_root() / "journals"
+    existing = _nearest_existing(folder)
+    if existing.is_dir() and os.access(existing, os.W_OK | os.X_OK):
+        detail = str(folder) if existing == folder else f"{folder}, made when a call needs it"
+        return CheckResult("journal_writable", "ok", detail, probe="filesystem")
+    problem = "is not writable" if existing.is_dir() else "is not a folder"
     return CheckResult(
-        name="disk_space",
-        status="ok",
-        detail=f"{free_mb}MB free at {probe_path}",
+        "journal_writable",
+        "fail",
+        f"{folder}: {existing} {problem}",
+        code="EASYCAT_E207",
+        fix=fix_for("EASYCAT_E207"),
         probe="filesystem",
     )
 
 
-def check_onnxruntime() -> CheckResult:
-    """Report whether onnxruntime is importable.
-
-    Smart Turn endpoint detection is optional; a missing onnxruntime
-    should surface as a *skip* (informational) rather than a failure.
-    ``EASYCAT_E205`` still exists for the code path that tries to
-    activate Smart Turn without onnxruntime available — that failure
-    happens at config time, not at doctor time.
-    """
-    try:
-        import onnxruntime  # noqa: F401
-    except ImportError:
-        return CheckResult(
-            name="onnxruntime",
-            status="skip",
-            detail="onnxruntime not installed (smart-turn extra is optional)",
-            requirement="optional",
-            probe="import",
-        )
+def check_disk_space() -> CheckResult:
+    """The space that is left for recordings."""
+    folder = _nearest_existing(data_root())
+    free_mb = shutil.disk_usage(folder).free // (1024 * 1024)
+    enough = free_mb >= _MIN_FREE_MB
     return CheckResult(
-        name="onnxruntime",
-        status="ok",
-        detail="onnxruntime importable",
-        requirement="optional",
-        probe="import",
+        "disk_space",
+        "ok" if enough else "fail",
+        f"{free_mb}MB free at {folder}" + ("" if enough else f" (need >= {_MIN_FREE_MB}MB)"),
+        code="" if enough else "EASYCAT_E208",
+        fix="" if enough else fix_for("EASYCAT_E208"),
+        probe="filesystem",
     )
+
+
+def _nearest_existing(path: Path) -> Path:
+    """Return ``path``, or the closest folder above it that exists."""
+    path = path.absolute()
+    while not path.exists():
+        path = path.parent
+    return path

@@ -183,7 +183,7 @@ def _make_handler() -> logging.Handler:
 
     from easycat._internal.console import color_enabled
 
-    if color_enabled():
+    if color_enabled(sys.stderr):
         from rich.console import Console
         from rich.logging import RichHandler
 

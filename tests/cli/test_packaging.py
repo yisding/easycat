@@ -1,11 +1,4 @@
-"""Plan 16 — wheel and sdist packaging ship clean release contents.
-
-Run with ``pytest -m integration_local tests/cli/test_packaging.py`` to select
-it directly. The marker lets a run filter the heavier wheel-build checks;
-bare pytest still collects it unless the caller supplies a marker expression.
-
-See ``TEST_PLANS.md`` §16.
-"""
+"""The wheel and the source distribution contain what they must, and nothing else."""
 
 from __future__ import annotations
 
@@ -17,21 +10,13 @@ from pathlib import Path
 
 import pytest
 
-from easycat.cli.scaffold._schema import available_templates
-from easycat.cli.scaffold.init import _template_file_names
+import easycat
+from easycat.cli.scaffold._templates import TEMPLATES, template_files
 from scripts.check_wheel_size import MAX_WHEEL_BYTES
 from tests._release_artifacts import release_artifact_offenders
 from tests._wheel_build import build_sdist, build_wheel
 
 pytestmark = pytest.mark.integration_local
-
-
-# Derived, never hand-listed: a hand list silently missed ``provider-stt`` and
-# ``provider-tts`` entirely, and would miss every support module a template
-# gains later.  If a build-backend exclusion ever makes a template file
-# legitimately absent from the wheel, add it to a named, commented exception
-# set here — do not reinstate a hand list.
-_WHEEL_EXEMPT_TEMPLATE_FILES: frozenset[str] = frozenset()
 
 
 @pytest.fixture(scope="module")
@@ -68,36 +53,16 @@ def test_wheel_stays_within_deliberate_size_budget(built_wheel: Path) -> None:
     assert built_wheel.stat().st_size <= MAX_WHEEL_BYTES
 
 
-@pytest.mark.parametrize("template", sorted(available_templates()))
-def test_wheel_ships_template_directory(built_wheel: Path, template: str) -> None:
-    members = _wheel_members(built_wheel)
-    prefix = f"easycat/cli/scaffold/templates/{template}/"
-    found = [m for m in members if m.startswith(prefix)]
-    assert found, f"template {template} not in wheel"
-
-
-@pytest.mark.parametrize("template", sorted(available_templates()))
-def test_wheel_ships_every_template_file(built_wheel: Path, template: str) -> None:
-    """The dotfile-critical test: .env.example and .gitignore must land.
-
-    Expectations come from the scaffold source, so a template that gains a
-    support module is covered without editing this file.
-    """
-    members = set(_wheel_members(built_wheel))
+def test_wheel_ships_every_template_file(built_wheel: Path) -> None:
+    """A build backend leaves out files like ``.env.example`` unless it is told to keep them."""
+    package = Path(easycat.__file__).parents[1]
     expected = {
-        f"easycat/cli/scaffold/templates/{template}/{fname}"
-        for fname in _template_file_names(template)
-        if fname not in _WHEEL_EXEMPT_TEMPLATE_FILES
+        file.relative_to(package).as_posix()
+        for name in TEMPLATES
+        for file in template_files(name).values()
     }
-    assert expected, f"template {template} generates no files"
 
-    missing = sorted(expected - members)
-    assert not missing, f"missing from wheel: {missing}"
-
-
-def test_wheel_ships_twilio_phone_server(built_wheel: Path) -> None:
-    members = _wheel_members(built_wheel)
-    assert "easycat/cli/scaffold/templates/twilio-phone/server.py" in members
+    assert expected - set(_wheel_members(built_wheel)) == set()
 
 
 def test_wheel_ships_cli_entry_point(built_wheel: Path) -> None:

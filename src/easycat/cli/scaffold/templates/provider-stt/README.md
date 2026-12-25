@@ -1,86 +1,35 @@
 # $PROJECT_NAME
 
-External EasyCat STT package: typed config, structural provider, named
-registration, lazy package entry point, capability metadata, and offline
-behavioral contracts. `ScriptedSTT` is deterministic so the starter works
-without provider traffic; replace its marked backend seam with your SDK.
+A package that adds a speech recognizer to EasyCat, and an app to try it with. `custom_stt.py` works as it is,
+without a key or a network, so you can replace it step by step.
 
-## Install
+## Try it
 
 ```bash
 uv sync
+uv run pytest                   # needs nothing else
+cp .env.example .env            # then put your OPENAI_API_KEY in it, for the rest of the bot
+uv run easycat doctor           # says what is still missing
+uv run easycat serve agent.py local
 ```
 
-This installs `easycat[$EXTRAS]>=$EASYCAT_VERSION_FLOOR` from
-`pyproject.toml`, including the local demo extras. A scaffold made from an
-editable EasyCat checkout may also contain `[tool.uv.sources]`; remove it once
-you depend on a published EasyCat release. EasyCat is not on PyPI yet, so this
-local source block keeps `uv sync` resolvable during pre-release development.
-For a portable project that will move to CI or another developer, scaffold
-with `--easycat-git URL --easycat-git-rev REV` instead. It writes a Git-backed
-source with no generator-machine path. Git and `--easycat-source` are mutually
-exclusive; keep credentials in a Git credential helper, never in the URL.
+## Make it yours
 
-## Configure
+- Replace the parts marked `LIVE TODO` in `custom_stt.py` with calls to your service. Add its key to the
+  config, to `register_stt_provider(env_var=...)` and to `.env.example`, and `doctor` checks it too.
+- Test the real service in a class marked `integration_live`. `uv run pytest` leaves it out;
+  `uv run pytest -m integration_live` runs it.
+- `STTProviderContractSuite` in `tests/test_custom_stt.py` checks what EasyCat needs from a speech recognizer.
+  Keep it green.
+- `register()` gives the class its name. The entry point in `pyproject.toml` calls it, so
+  `VoiceApp(agent, stt="scripted")` works in every app that installs this package. Change the name in both.
 
-```bash
-cp .env.example .env
-uv run easycat doctor --env-file .env
-uv run easycat doctor --env-file .env --json
-```
+The guide is <https://yisding.github.io/easycat/extending/stt/>.
 
-Set `OPENAI_API_KEY` for the demo's agent and default TTS. The custom STT is
-offline. When you add a live backend, add its key to `.env.example`, its
-config dataclass, and `register_stt_provider(env_var=...)` together.
+## More
 
-## Run
-
-The local demo selects the public `stt="scripted"` shortcut:
-
-```bash
-uv run --env-file .env python agent.py
-```
-
-## Test
-
-```bash
-uv run pytest test_custom_stt.py
-```
-
-The installable `STTProviderContractSuite` checks stream reuse, commit
-acceptance, normalized final events, and idempotent shutdown without network
-access. Bare `uv run pytest` excludes
-`integration_live`, even when provider credentials are present. Run the live
-lane explicitly after adding it:
-
-```bash
-uv run pytest -m "integration_live and provider_custom and surface_stt"
-```
-
-## Check
-
-```bash
-uv run ruff check agent.py custom_stt.py test_custom_stt.py
-```
-
-Apply safe fixes with
-`uv run ruff check --fix agent.py custom_stt.py test_custom_stt.py`, then run
-the primary check again.
-
-## Next steps
-
-- Replace the `LIVE TODO` seam with an async SDK client. Add
-  `api_key: str | None`, `env_var`, `probe_module`, and `api_domains`; keep
-  `capabilities` accurate (only add `native_endpointing` if finals own turns).
-- Add a separate suite marked `integration_live`, `provider_custom`, and
-  `surface_stt`, with `live = True` and `credential_env_var`; never make the
-  offline contract class use the network.
-- Publish the `easycat.stt_providers` entry point from `pyproject.toml`; users
-  can then select your registered name without importing your package first.
-- Debug with `EasyConfig.mic(debug="light", record_to=".easycat/runs")`.
-  Journals stay in `.easycat/journals/`; inspect one with
-  `uv run easycat inspect .easycat/journals/<session_id>.sqlite`.
-- Read the provider guide at <https://yisding.github.io/easycat/extending/>.
-- Compare starters with `uv run easycat init --list-templates` or
-  `uv run easycat init --list-templates --json`. Inspect machine envelopes
-  with `uv run easycat explain json-schema`.
+- [EasyCat's documentation](https://yisding.github.io/easycat/) has every setting and provider.
+- `AGENTS.md` is for the coding agent that helps you here.
+- EasyCat is not on PyPI yet, so `[tool.uv.sources]` in `pyproject.toml` says where it comes from.
+  On another machine a path does not work: use a Git address, as `easycat init --easycat-git URL`
+  writes it.

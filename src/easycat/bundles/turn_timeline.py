@@ -370,9 +370,10 @@ def turn_waterfall(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
 def extract_turn_transcripts(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Return what the caller and the bot said in each turn.
 
-    The caller's words come from ``stt_final``. The answer comes from ``stage_complete`` of the
-    agent, or else from the ``agent_delta`` records put together, or from ``agent_final``. The
-    number of the first record of each side comes with it, for a link.
+    The caller's words come from ``stt_final``. In a turn that was typed, they come from what
+    the agent was asked: ``data.input`` of its ``stage_start``. The answer comes from
+    ``stage_complete`` of the agent, or else from the ``agent_delta`` records put together, or
+    from ``agent_final``. The number of the first record of each side comes with it, for a link.
     """
     by_turn: dict[str, dict[str, Any]] = {}
     for r in records:
@@ -401,6 +402,11 @@ def extract_turn_transcripts(records: list[dict[str, Any]]) -> list[dict[str, An
             txt = data.get("text") or data.get("transcript")
             if isinstance(txt, str) and txt:
                 bucket["user"] = txt
+                bucket["user_seq"] = seq
+        elif name == STAGE_START_RECORD_NAME and data.get("stage") == "agent":
+            asked = data.get("input")
+            if isinstance(asked, str) and not bucket["user"]:
+                bucket["user"] = asked
                 bucket["user_seq"] = seq
         elif name == STAGE_COMPLETE_RECORD_NAME and data.get("stage") == "agent":
             resp = data.get("response")

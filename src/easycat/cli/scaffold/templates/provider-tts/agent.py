@@ -1,26 +1,17 @@
-"""Try the custom TTS provider in a live mic session."""
+"""Try the custom TTS provider with a microphone and a speaker."""
 
 from agents import Agent
-from easycat.config import EasyConfig
-from easycat.helpers import run
+from easycat import VoiceApp
 
 from custom_tts import register
 
-AGENT_NAME = "$AGENT_NAME"
-INSTRUCTIONS = "$AGENT_INSTRUCTIONS"
+register()  # An app that installs this package does not need it: pyproject.toml has an entry point.
 
-register()
-
-
-def make_agent() -> Agent:
-    """Build this project's agent; tests import it, so keep it side-effect free."""
-    return Agent(name=AGENT_NAME, instructions=INSTRUCTIONS)
-
-
-def make_config() -> EasyConfig:
-    """Wire the agent into a voice config using the custom TTS. No mic opens until run()."""
-    return EasyConfig.mic(tts="tone", agent=make_agent())
-
+agent = Agent(
+    name="$AGENT_NAME",
+    instructions="$AGENT_INSTRUCTIONS",
+)
+app = VoiceApp(agent, tts="tone")
 
 if __name__ == "__main__":
-    run(make_config())
+    app.run("local")

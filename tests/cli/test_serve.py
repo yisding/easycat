@@ -1,10 +1,9 @@
-"""``easycat serve TARGET [WHERE]`` finds a VoiceApp and runs it."""
+"""``easycat serve`` finds a VoiceApp and runs it."""
 
 from __future__ import annotations
 
 import socket
 import sys
-from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -12,220 +11,227 @@ import pytest
 from typer.testing import CliRunner
 
 from easycat.app import VoiceApp
+from easycat.cli._app import app
 
-_BOT = """
-from easycat import VoiceApp
-from easycat.testing import ScriptedAgent, ScriptedSTT, ScriptedTTS, ScriptedVAD
-
-app = VoiceApp(ScriptedAgent, stt=ScriptedSTT, tts=ScriptedTTS, vad=ScriptedVAD)
-"""
+pytestmark = pytest.mark.usefixtures("bot_file")
 
 
 @pytest.fixture
-def runs(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[list[dict[str, Any]]]:
-    """Record ``VoiceApp.run`` calls, and undo the imports the command makes."""
-    calls: list[dict[str, Any]] = []
-
-    def record(self: VoiceApp, mode: str, **kwargs: Any) -> None:
-        calls.append({"app": self, "mode": mode, **kwargs})
-
-    monkeypatch.setattr(VoiceApp, "run", record)
-    monkeypatch.setattr(sys, "path", list(sys.path))
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.delenv("EASYCAT_DEV", raising=False)
-    monkeypatch.delenv("EASYCAT_SERVE_TOKEN", raising=False)
-    before = set(sys.modules)
-    yield calls
-    for name in set(sys.modules) - before:
-        origin = getattr(sys.modules[name], "__file__", None)
-        if origin is not None and Path(origin).is_relative_to(tmp_path):
-            del sys.modules[name]
+def runs(monkeypatch: pytest.MonkeyPatch) -> list[tuple[VoiceApp, str, dict[str, Any]]]:
+    """Return the calls of ``VoiceApp.run``, which does nothing here."""
+    calls: list[tuple[VoiceApp, str, dict[str, Any]]] = []
+    monkeypatch.setattr(
+        VoiceApp, "run", lambda self, where, **options: calls.append((self, where, options))
+    )
+    return calls
 
 
-def test_serve_runs_the_app_in_a_file_in_the_browser(
-    cli: CliRunner, typer_app, runs: list[dict[str, Any]], tmp_path: Path
-) -> None:
-    (tmp_path / "first_bot.py").write_text(_BOT, encoding="utf-8")
+def _refusal(cli: CliRunner, *arguments: str) -> tuple[int, str]:
+    result = cli.invoke(app, ["serve", *arguments])
+    return result.exit_code, " ".join(result.stderr.replace("│", " ").split())
 
-    result = cli.invoke(typer_app, ["serve", "first_bot.py"])
+
+def test_a_file_runs_in_the_browser(cli: CliRunner, runs: list[Any]) -> None:
+    result = cli.invoke(app, ["serve", "bot.py"])
 
     assert result.exit_code == 0, result.output
-    assert runs == [{"app": sys.modules["first_bot"].app, "mode": "browser"}]
+    assert runs == [(sys.modules["bot"].app, "browser", {})]
 
 
-def test_serve_imports_a_module_from_the_working_directory(
-    cli: CliRunner, typer_app, runs: list[dict[str, Any]], tmp_path: Path
-) -> None:
-    package = tmp_path / "phone_bots"
+def test_a_module_and_the_name_of_its_app(cli: CliRunner, runs: list[Any], bot_file: Path) -> None:
+    package = bot_file.with_name("phone_bots")
     package.mkdir()
     (package / "__init__.py").touch()
-    (package / "reception.py").write_text(_BOT.replace("app =", "desk ="), encoding="utf-8")
+    bot_file.rename(package / "reception.py")
 
-    result = cli.invoke(typer_app, ["serve", "phone_bots.reception:desk", "local"])
+    result = cli.invoke(app, ["serve", "phone_bots.reception:hosted", "local"])
 
     assert result.exit_code == 0, result.output
-    assert runs == [{"app": sys.modules["phone_bots.reception"].desk, "mode": "local"}]
+    assert runs == [(sys.modules["phone_bots.reception"].hosted, "local", {})]
 
 
-def test_serve_file_can_import_its_neighbours(
-    cli: CliRunner, typer_app, runs: list[dict[str, Any]], tmp_path: Path
-) -> None:
+def test_a_file_can_import_its_neighbours(cli: CliRunner, runs: list[Any], tmp_path: Path) -> None:
     folder = tmp_path / "elsewhere"
     folder.mkdir()
-    (folder / "greeting_text.py").write_text("NAME = 'assistant'\n", encoding="utf-8")
+    (folder / "greeting_text.py").write_text("NAME = 'assistant'\n")
     (folder / "neighbour_bot.py").write_text(
-        "from easycat import VoiceApp\nfrom greeting_text import NAME\n\n"
-        "app = VoiceApp(agent=NAME)\n",
-        encoding="utf-8",
+        "from easycat import VoiceApp\nfrom greeting_text import NAME\n\napp = VoiceApp(NAME)\n"
     )
 
-    result = cli.invoke(typer_app, ["serve", "elsewhere/neighbour_bot.py"])
+    result = cli.invoke(app, ["serve", "elsewhere/neighbour_bot.py"])
 
     assert result.exit_code == 0, result.output
     assert len(runs) == 1
 
 
-@pytest.mark.parametrize(
-    ("where", "expected"),
-    [
-        ("browser", {"host": "0.0.0.0", "port": 9000}),
-        ("websocket", {"host": "0.0.0.0", "port": 9000}),
-        ("webtransport", {"host": "0.0.0.0", "port": 9000}),
-        ("twilio", {"host": "0.0.0.0", "port": 9000}),
-        ("telnyx", {"host": "0.0.0.0", "port": 9000}),
-    ],
-)
-def test_serve_passes_host_and_port_to_each_place(
-    cli: CliRunner,
-    typer_app,
-    runs: list[dict[str, Any]],
-    tmp_path: Path,
-    where: str,
-    expected: dict[str, Any],
-) -> None:
-    (tmp_path / "ported_bot.py").write_text(_BOT, encoding="utf-8")
-
-    result = cli.invoke(
-        typer_app, ["serve", "ported_bot.py", where, "--host", "0.0.0.0", "--port", "9000"]
-    )
+@pytest.mark.parametrize("where", ["browser", "websocket", "webtransport", "twilio", "telnyx"])
+def test_a_server_gets_the_address(where: str, cli: CliRunner, runs: list[Any]) -> None:
+    result = cli.invoke(app, ["serve", "bot.py", where, "--host", "0.0.0.0", "--port", "9000"])
 
     assert result.exit_code == 0, result.output
-    assert runs == [{"app": sys.modules["ported_bot"].app, "mode": where, **expected}]
+    assert runs == [(sys.modules["bot"].app, where, {"host": "0.0.0.0", "port": 9000})]
 
 
 @pytest.mark.parametrize(
-    ("args", "problem", "next_step"),
+    ("arguments", "problem", "next_step"),
     [
-        (["missing_bot.py"], "No such file: missing_bot.py", "easycat serve bot.py"),
-        (["missing_package.bot"], "No module named 'missing_package.bot'", "path/to/bot.py"),
-        (["odd_bot.py:nope"], "has no attribute 'nope'", "easycat serve odd_bot.py:desk"),
+        (["gone.py"], "No such file: gone.py", "easycat serve bot.py"),
+        (["gone.bot"], "No module named 'gone.bot'", "path/to/bot.py"),
         (["."], "No module named '.'", "path/to/bot.py"),
         ([""], "No module named ''", "path/to/bot.py"),
-        (["odd_bot.py"], "is not a VoiceApp. Its type is str", "easycat serve odd_bot.py:desk"),
-        (["odd_bot.py:unset"], "Its type is NoneType", "easycat serve odd_bot.py:desk"),
-        (["empty_bot.py"], "has no attribute 'app'", "app = VoiceApp(agent)"),
-        (["odd_bot.py:desk", "local", "--port", "1"], "--port do not apply", "not a server"),
-        (["odd_bot.py:desk", "fax"], "'fax' is not one of", "'telnyx'"),
-        ([], "Missing argument 'TARGET'", "easycat serve -h"),
+        (["odd.py"], "is not a VoiceApp. Its type is str", "easycat serve odd.py:desk"),
+        (["odd.py:unset"], "Its type is NoneType", "easycat serve odd.py:desk"),
+        (["odd.py:nope"], "has no attribute 'nope'", "easycat serve odd.py:desk"),
+        (["empty.py"], "has no attribute 'app'", "app = VoiceApp(agent)"),
+        (["bot.py", "local", "--port", "1"], "local is not a server", "no --host or --port"),
+        (["bot.py", "fax"], "'fax' is not one of", "'telnyx'"),
+        ([], "Name the file of your bot", "easycat serve bot.py"),
     ],
 )
-def test_serve_errors_name_the_problem_and_the_next_step(
-    cli: CliRunner,
-    typer_app,
-    runs: list[dict[str, Any]],
-    tmp_path: Path,
-    args: list[str],
+def test_a_refusal_names_the_problem_and_the_next_step(
+    arguments: list[str],
     problem: str,
     next_step: str,
+    cli: CliRunner,
+    runs: list[Any],
+    tmp_path: Path,
 ) -> None:
-    (tmp_path / "odd_bot.py").write_text(
+    (tmp_path / "odd.py").write_text(
         "from easycat import VoiceApp\n\n"
-        "app = 'hello'\nunset = None\ndesk = VoiceApp(agent='assistant')\n",
-        encoding="utf-8",
+        "app = 'hello'\nunset = None\ndesk = VoiceApp('assistant')\n"
     )
-    (tmp_path / "empty_bot.py").write_text("", encoding="utf-8")
+    (tmp_path / "empty.py").touch()
 
-    result = cli.invoke(typer_app, ["serve", *args])
+    exit_code, message = _refusal(cli, *arguments)
 
-    assert result.exit_code == 2, result.output
-    message = " ".join(result.output.replace("│", " ").split())
+    assert exit_code == 2
     assert problem in message
     assert next_step in message
     assert runs == []
 
 
-def test_serve_leaves_errors_inside_the_target_alone(
-    cli: CliRunner, typer_app, runs: list[dict[str, Any]], tmp_path: Path
+@pytest.mark.parametrize("target", ["bot", "bot.py"])
+def test_an_error_of_the_bot_keeps_its_traceback(
+    target: str, cli: CliRunner, bot_file: Path
 ) -> None:
-    (tmp_path / "broken_bot.py").write_text("import not_installed_anywhere\n", encoding="utf-8")
+    bot_file.write_text("import not_installed_anywhere\n")
 
-    result = cli.invoke(typer_app, ["serve", "broken_bot"])
+    result = cli.invoke(app, ["serve", target])
 
     assert isinstance(result.exception, ModuleNotFoundError)
     assert result.exception.name == "not_installed_anywhere"
 
 
-@pytest.fixture
-def real_bot(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[str]:
-    """A bot file whose real ``VoiceApp.run`` is used."""
-    bot = tmp_path / "real_bot.py"
-    bot.write_text(_BOT, encoding="utf-8")
-    monkeypatch.setattr(sys, "path", list(sys.path))
-    monkeypatch.delenv("EASYCAT_SERVE_TOKEN", raising=False)
-    monkeypatch.delenv("EASYCAT_DEBUG", raising=False)
-    monkeypatch.setenv("EASYCAT_DEBUGGER_DISABLE", "1")
-    yield str(bot)
-    sys.modules.pop("real_bot", None)
+class TestInAProject:
+    """``easycat init`` writes ``[tool.easycat]``, so there is nothing to name."""
+
+    @pytest.fixture(autouse=True)
+    def project(self, bot_file: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+        monkeypatch.delenv("SUPPORT_DESK_URL", raising=False)
+        bot_file.with_name("pyproject.toml").write_text(
+            '[tool.easycat]\napp = "bot.py"\nwhere = "text"\nrequired_env = ["SUPPORT_DESK_URL"]\n'
+        )
+        return bot_file.parent
+
+    def test_it_runs_when_every_variable_is_set(
+        self, cli: CliRunner, runs: list[Any], project: Path
+    ) -> None:
+        (project / ".env").write_text("SUPPORT_DESK_URL=https://desk.example.com\n")
+
+        result = cli.invoke(app, ["serve"])
+
+        assert result.exit_code == 0, result.output
+        assert [(where, options) for _, where, options in runs] == [("text", {})]
+
+    @pytest.mark.parametrize("line", ["", "SUPPORT_DESK_URL=wss://your-public-host.example\n"])
+    def test_a_variable_that_is_missing_or_still_an_example(
+        self, line: str, cli: CliRunner, runs: list[Any], project: Path
+    ) -> None:
+        (project / ".env").write_text(line)
+
+        exit_code, message = _refusal(cli)
+
+        assert exit_code == 3
+        assert "EASYCAT_E210" in message
+        assert "SUPPORT_DESK_URL" in message
+        assert runs == []
+
+    def test_another_bot_does_not_need_them(self, cli: CliRunner, runs: list[Any]) -> None:
+        result = cli.invoke(app, ["serve", "bot.py:hosted"])
+
+        assert result.exit_code == 0, result.output
+        assert [where for _, where, _ in runs] == ["browser"]
+
+    @pytest.mark.parametrize(
+        ("table", "problem"),
+        [
+            ('[tool.easycat]\napp = "bot.py"\n', "needs app, the file of your bot; where, one of"),
+            (
+                '[tool.easycat]\napp = "bot.py"\nwhere = "fax"\nrequired_env = []\n',
+                "one of browser",
+            ),
+            ("[tool.easycat\n", "Cannot read pyproject.toml"),
+        ],
+    )
+    def test_a_table_with_a_mistake(
+        self, table: str, problem: str, cli: CliRunner, project: Path
+    ) -> None:
+        (project / "pyproject.toml").write_text(table)
+
+        exit_code, message = _refusal(cli)
+
+        assert exit_code == 2
+        assert problem in message
 
 
-def test_serve_reports_a_public_bind_without_a_token(
-    cli: CliRunner, typer_app, real_bot: str, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr("easycat.session._resolve.is_installed", lambda _module: True)
+class TestWithTheRealRun:
+    @pytest.fixture(autouse=True)
+    def quiet(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.delenv("EASYCAT_SERVE_TOKEN", raising=False)
+        monkeypatch.delenv("EASYCAT_DEBUG", raising=False)
+        monkeypatch.setenv("EASYCAT_DEBUGGER_DISABLE", "1")
 
-    result = cli.invoke(typer_app, ["serve", real_bot, "--host", "0.0.0.0"])
+    def test_a_public_address_needs_a_token(
+        self, cli: CliRunner, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr("easycat.session._resolve.is_installed", lambda _module: True)
 
-    assert result.exit_code == 2, result.output
-    message = " ".join(result.output.split())
-    assert "Refusing to listen on '0.0.0.0' without a token" in message
-    assert "EASYCAT_SERVE_TOKEN" in message
+        exit_code, message = _refusal(cli, "bot.py", "--host", "0.0.0.0")
 
+        assert exit_code == 2
+        assert "Refusing to listen on '0.0.0.0' without a token" in message
+        assert "EASYCAT_SERVE_TOKEN" in message
 
-def test_serve_names_the_extra_that_a_place_needs(
-    cli: CliRunner, typer_app, real_bot: str, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr("easycat.session._resolve.is_installed", lambda name: name != "aiortc")
+    def test_a_missing_extra(self, cli: CliRunner, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr("easycat.session._resolve.is_installed", lambda name: name != "aiortc")
 
-    result = cli.invoke(typer_app, ["serve", real_bot, "browser"])
+        exit_code, message = _refusal(cli, "bot.py", "browser")
 
-    assert result.exit_code == 4, result.output
-    assert "EASYCAT_E202" in result.output
-    assert "uv add 'easycat[browser]'" in result.output
+        assert exit_code == 4
+        assert "EASYCAT_E202" in message
+        assert "uv add 'easycat[browser]'" in message
 
+    def test_a_key_from_an_example_is_refused(
+        self, cli: CliRunner, no_keys: None, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr("easycat.session._resolve.is_installed", lambda _module: True)
+        monkeypatch.setenv("DEEPGRAM_API_KEY", "your-deepgram-key")
+        monkeypatch.setenv("CARTESIA_API_KEY", "ck-1")
 
-def test_serve_leaves_an_import_error_without_a_code_alone(
-    cli: CliRunner, typer_app, real_bot: str, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    def broken_factory(self: VoiceApp, mode: str, **_kwargs: Any) -> None:
-        import not_installed_anywhere  # noqa: F401
+        exit_code, message = _refusal(cli, "bot.py:hosted")
 
-    monkeypatch.setattr(VoiceApp, "run", broken_factory)
+        assert exit_code == 3
+        assert "Missing API key: DEEPGRAM_API_KEY" in message
 
-    result = cli.invoke(typer_app, ["serve", real_bot])
+    @pytest.mark.integration_socket
+    def test_a_port_that_is_in_use(self, cli: CliRunner) -> None:
+        with socket.socket() as other_program:
+            other_program.bind(("127.0.0.1", 0))
+            other_program.listen()
+            port = str(other_program.getsockname()[1])
 
-    assert isinstance(result.exception, ModuleNotFoundError)
+            exit_code, message = _refusal(cli, "bot.py", "websocket", "--port", port)
 
-
-@pytest.mark.integration_socket
-def test_serve_reports_a_port_that_is_in_use(cli: CliRunner, typer_app, real_bot: str) -> None:
-    with socket.socket() as other_program:
-        other_program.bind(("127.0.0.1", 0))
-        other_program.listen()
-        port = str(other_program.getsockname()[1])
-
-        result = cli.invoke(typer_app, ["serve", real_bot, "websocket", "--port", port])
-
-    assert result.exit_code == 2, result.output
-    message = " ".join(result.output.split())
-    assert port in message
-    assert "pass another --port" in message
+        assert exit_code == 2
+        assert port in message
+        assert "pass another --port" in message

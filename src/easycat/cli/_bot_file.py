@@ -1,4 +1,4 @@
-"""Find the ``VoiceApp`` in a file or module that the user names."""
+"""Find the bot that a command is about, and the ``VoiceApp`` in its file or module."""
 
 from __future__ import annotations
 
@@ -6,9 +6,13 @@ import importlib
 import importlib.util
 import os
 import sys
+import tomllib
+from dataclasses import dataclass
 from pathlib import Path
 from types import ModuleType
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Literal, cast, get_args
+
+from easycat.cli._errors import CommandError
 
 if TYPE_CHECKING:
     from easycat.app import VoiceApp
@@ -19,20 +23,60 @@ DEFAULT_ATTRIBUTE = "app"
 Place = Literal["browser", "local", "text", "websocket", "webtransport", "twilio", "telnyx"]
 
 
-class NoSuchBot(Exception):
-    """There is no app where the user pointed. The message says what to type instead."""
+@dataclass(frozen=True)
+class Bot:
+    """A bot, and where it runs."""
+
+    #: ``path/to/bot.py`` or ``package.module``, with an optional ``:attribute``.
+    target: str
+    where: Place
+    #: The environment variables without which it cannot start, as far as its project says.
+    required_env: tuple[str, ...] = ()
+
+
+def find_bot(target: str | None, where: Place | None) -> Bot | None:
+    """Return the bot that the command line names, or else the one of the project you are in."""
+    project = _project_bot()
+    if target is None:
+        return project
+    bot = Bot(target, where or "browser")
+    if project and (bot.target, bot.where) == (project.target, project.where):
+        return project
+    return bot
+
+
+def _project_bot() -> Bot | None:
+    """Read ``[tool.easycat]``, which ``easycat init`` writes into ``pyproject.toml``."""
+    path = Path("pyproject.toml")
+    if not path.is_file():
+        return None
+    try:
+        table = tomllib.loads(path.read_text(encoding="utf-8")).get("tool", {}).get("easycat")
+    except (OSError, ValueError) as error:
+        raise CommandError(f"Cannot read {path}: {error}") from error
+    if table is None:
+        return None
+    match table:
+        case {"app": str(app), "where": str(where), "required_env": [*required_env]} if (
+            where in get_args(Place) and all(isinstance(name, str) for name in required_env)
+        ):
+            return Bot(app, cast(Place, where), tuple(required_env))
+    raise CommandError(
+        f"[tool.easycat] in {path} needs app, the file of your bot; where, one of "
+        f"{', '.join(get_args(Place))}; and required_env, a list of variable names."
+    )
 
 
 def _import_file(path: Path, command: str) -> ModuleType:
     """Import a script the way ``python path/to/bot.py`` would find its siblings."""
     if not path.is_file():
-        raise NoSuchBot(
+        raise CommandError(
             f"No such file: {path}. Pass the path to the Python file that defines "
             f"your VoiceApp, for example: easycat {command} bot.py"
         )
     spec = importlib.util.spec_from_file_location(path.stem, path)
     if spec is None or spec.loader is None:
-        raise NoSuchBot(f"{path} is not a Python file. Pass a .py file or a module name.")
+        raise CommandError(f"{path} is not a Python file. Pass a .py file or a module name.")
     sys.path.insert(0, str(path.resolve().parent))
     module = importlib.util.module_from_spec(spec)
     sys.modules[path.stem] = module
@@ -47,7 +91,7 @@ def _import_module(name: str, command: str) -> ModuleType:
         f"(easycat {command} path/to/bot.py), or run the command from the project folder."
     )
     if not all(name.split(".")):  # "." or ".bot", which import_module does not accept
-        raise NoSuchBot(not_found)
+        raise CommandError(not_found)
     sys.path.insert(0, os.getcwd())
     try:
         return importlib.import_module(name)
@@ -55,7 +99,7 @@ def _import_module(name: str, command: str) -> ModuleType:
         # A missing import inside the target is the target's own error.
         if exc.name is None or not f"{name}.".startswith(f"{exc.name}."):
             raise
-        raise NoSuchBot(not_found) from None
+        raise CommandError(not_found) from None
 
 
 def load_voice_app(target: str, *, command: str) -> VoiceApp:
@@ -82,5 +126,5 @@ def load_voice_app(target: str, *, command: str) -> VoiceApp:
     )
     others = [name for name, value in vars(module).items() if isinstance(value, VoiceApp)]
     if others:
-        raise NoSuchBot(f"{problem} Try: easycat {command} {source}:{others[0]}")
-    raise NoSuchBot(f"{problem} Add this line at the top level: {attribute} = VoiceApp(agent)")
+        raise CommandError(f"{problem} Try: easycat {command} {source}:{others[0]}")
+    raise CommandError(f"{problem} Add this line at the top level: {attribute} = VoiceApp(agent)")

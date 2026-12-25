@@ -1,100 +1,48 @@
 # $PROJECT_NAME
 
-Text-mode EasyCat agent — iterate on prompts without audio infrastructure.
-`agent.py` builds the agent in `make_agent()`; importing it starts nothing,
-so the tests can import the real app.
+An agent on the OpenAI Agents SDK that you chat with in the terminal. Use it to work on what the
+agent says; it needs no microphone and no speech provider.
 
-## Install
+## Run it
 
 ```bash
 uv sync
+cp .env.example .env            # then put your OPENAI_API_KEY in it
+uv run easycat doctor           # says what is still missing
+uv run easycat serve agent.py text
 ```
 
-This installs `easycat[$EXTRAS]>=$EASYCAT_VERSION_FLOOR` from
-`pyproject.toml`, including the extras this generated project needs.
+Type a message and press Enter. Ctrl+D or Ctrl+C ends the chat.
 
-EasyCat is not on PyPI yet. If this project was scaffolded from a local
-EasyCat checkout (the default for repo/editable installs, or via
-`--easycat-source`), `pyproject.toml` also carries a `[tool.uv.sources]`
-block so `uv sync` resolves `easycat` from that checkout. Delete the
-block and re-run `uv sync` once you depend on the published package.
-For a portable project that will move to CI or another developer, scaffold
-with `--easycat-git URL --easycat-git-rev REV` instead. It writes a Git-backed
-source with no generator-machine path. Git and `--easycat-source` are mutually
-exclusive; keep credentials in a Git credential helper, never in the URL.
+## Change it
 
-## Configure
+- **What it says and does:** the instructions of `agent` in `agent.py`.
+- **Give it a voice:** the same app runs in the browser.
 
-Copy the example env file and fill in your API key:
+  ```bash
+  uv add 'easycat[browser,silero-vad,aec]'
+  uv run easycat serve agent.py browser
+  ```
+
+## See what happened
+
+`VoiceApp(agent, debug="full")` keeps a recording of each conversation in
+`.easycat/journals/`. Then:
 
 ```bash
-cp .env.example .env
+uv run easycat list             # the recordings
+uv run easycat show PATH        # what was said, and how long each step took
+uv run easycat debug PATH       # the same in the browser
 ```
 
-Edit `.env` and set `OPENAI_API_KEY`. Run doctor with that file loaded:
+A recording holds what people said. `.gitignore` keeps it out of git; `easycat export` makes a copy
+without the words.
 
-```bash
-uv run easycat doctor --env-file .env
-```
+## More
 
-Add `--json` (`uv run easycat doctor --env-file .env --json`) for parseable
-environment/check rows.
-
-## Run
-
-```bash
-uv run --env-file .env python agent.py
-```
-
-You'll get a `you:` prompt. Type something, hit Enter, and the agent responds.
-Hit Enter on a blank line to exit.
-
-## Check
-
-After editing `agent.py`, run the local lint/syntax check:
-
-```bash
-uv run ruff check agent.py
-```
-
-If Ruff reports an auto-fixable issue, run
-`uv run ruff check --fix agent.py` and then re-run the check.
-
-Then run the offline agent tests — no API keys, no network, no microphone
-(`tests/test_agent.py` asserts `agent.py`'s wiring and drives EasyCat's real
-text and audio pipelines with a scripted stand-in for the model; see
-`AGENTS.md` for the testing-and-evals ladder):
-
-```bash
-uv run pytest
-```
-
-## Next steps
-
-- **Change the agent's personality:** edit the `INSTRUCTIONS` constant that
-  `make_agent()` passes to the agent in `agent.py`.
-- **Add tools:** see the OpenAI Agents SDK docs and pass `tools=[...]` to the
-  `Agent(...)` constructor in `make_agent()`.
-- **Swap to a voice agent:** replace `create_text_session` with
-  `easycat.run(EasyConfig.mic(agent=make_agent()))` and add `stt=` / `tts=`.
-  Or run `uv run easycat init my-voice-agent --template openai-agents` for a
-  voice starter.
-- **Debug a session:** pass `debug="full", record_to=".easycat/runs"` to
-  `create_text_session(agent=make_agent(), ...)`. EasyCat writes a SQLite journal under
-  `.easycat/journals/` and a timestamped `RunBundle` under `.easycat/runs/`; inspect
-  the journal with `uv run easycat inspect .easycat/journals/<session_id>.sqlite`.
-  Debug bundles can contain raw transcripts, tool arguments, provider payloads,
-  and artifacts; keep them in the gitignored `.easycat/` tree unless you
-  redact them first.
-- **Graduate to the Session API:** when you need event subscriptions, text
-  turns, or replayable debug bundles beyond `run(...)`, follow the
-  from-EasyConfig-to-Session guide:
-  <https://github.com/yisding/easycat/blob/main/docs/from-easyconfig-to-session.md>.
-- **Read the docs:** <https://yisding.github.io/easycat/>.
-  If this is not the right starter, run `uv run easycat init --list-templates`; use
-  `uv run easycat init --list-templates --json` when automation needs the
-  template catalog. Replace uppercase or angle-bracket placeholders such as
-  `PATH` or `<session_id>` before running those hints.
-  Coding agent? Use this generated project's `AGENTS.md` for local coding
-  rules, and `uv run easycat explain json-schema` for the JSON envelope and
-  field contract.
+- `uv run pytest` runs the tests in `tests/`. They need no key, network or microphone.
+- [EasyCat's documentation](https://yisding.github.io/easycat/) has every setting and provider.
+- `AGENTS.md` is for the coding agent that helps you here.
+- EasyCat is not on PyPI yet, so `[tool.uv.sources]` in `pyproject.toml` says where it comes from.
+  On another machine a path does not work: use a Git address, as `easycat init --easycat-git URL`
+  writes it.

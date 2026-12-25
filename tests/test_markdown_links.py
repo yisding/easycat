@@ -33,7 +33,6 @@ def _maintained_markdown_files() -> list[Path]:
         {
             REPO_ROOT / "examples" / "README.md",
             REPO_ROOT / "src" / "easycat" / "journal" / "DURABILITY.md",
-            REPO_ROOT / "tests" / "cli" / "TEST_PLANS.md",
             REPO_ROOT / "tests" / "contracts" / "README.md",
         }
     )

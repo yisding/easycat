@@ -25,6 +25,7 @@ from easycat.tts import factory as tts_factory
 from easycat.vad import factory as vad_factory
 from tests import _fakes
 from tests._sessions import make_session
+from tests.cli._projects import render
 
 
 @dataclass
@@ -237,3 +238,10 @@ def test_a_vad_does_not_hide_an_stt_with_the_same_name() -> None:
     VAD.register("deepgram", FakeVAD, FakeConfig, env_var="FAKE_VAD_API_KEY")
 
     assert provider_env_vars()["deepgram"] == "DEEPGRAM_API_KEY"
+
+
+def test_a_new_project_names_the_key_of_a_registered_provider() -> None:
+    TTS.register("fake", FakeTTS, FakeConfig, env_var="FAKE_API_KEY")
+
+    files = render("openai-agents", tts="fake/fake-1")
+    assert "\nFAKE_API_KEY=\n" in files[".env.example"]

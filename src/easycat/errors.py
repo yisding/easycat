@@ -20,10 +20,13 @@ load time and (optionally) bind the returned factory to a module-level
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from difflib import get_close_matches
 from typing import Any
+
+from easycat._internal.extras import PORTAUDIO_INSTALL_FIX
 
 
 class EasyCatError(Exception):
@@ -84,11 +87,9 @@ def _rebuild_easycat_error(cls: type[EasyCatError], args: tuple[Any, ...]) -> Ea
 
 
 class EasyConfigError(ValueError, EasyCatError):
-    """Invalid application/session configuration.
+    """A setting that is wrong or missing. Its message says what to do.
 
-    This intentionally remains a :class:`ValueError` for compatibility while
-    also sharing :class:`EasyCatError`, the stable public boundary callers use
-    for provider, credential, and construction failures.
+    It is a :class:`ValueError` too, like the error of any function that gets a bad argument.
     """
 
     def __init__(self, message: str) -> None:
@@ -99,13 +100,9 @@ class EasyConfigError(ValueError, EasyCatError):
 
 
 def _attach_error_code(exc: Exception, coded: EasyCatError) -> None:
-    """Tag an existing public exception type with a stable EasyCat code.
+    """Give an exception of another type, such as ``FileNotFoundError``, a code and a context.
 
-    Some established APIs expose domain-specific exceptions such as
-    ``BundleValidationError`` and ``FileNotFoundError``. Replacing those with
-    ``EasyCatError`` would break callers, so boundary code attaches the same
-    machine-readable ``code`` and ``context`` while preserving the original
-    exception type and traceback.
+    Callers can catch the type that they expect, and still look the code up.
     """
     try:
         exc.code = coded.code  # type: ignore[attr-defined]
@@ -118,13 +115,15 @@ def _attach_error_code(exc: Exception, coded: EasyCatError) -> None:
         exc.add_note(note)
 
 
+_PLACEHOLDER = re.compile(r"\{(\w+)[^{}]*\}")
+
+
 @dataclass
 class ErrorEntry:
     """One entry in the error-code registry.
 
-    ``headline`` is a :meth:`str.format` template — the raising code
-    supplies context kwargs. ``cause``, ``fix``, ``example`` are
-    rendered verbatim by ``easycat explain``.
+    ``headline`` and ``fix`` are :meth:`str.format` templates. The code that raises the
+    error supplies the values.
     """
 
     code: str
@@ -133,6 +132,14 @@ class ErrorEntry:
     fix: str
     example: str = ""
     related: list[str] = field(default_factory=list)
+
+    def readable(self) -> ErrorEntry:
+        """Return the entry for people to read: ``{timeout:.1f}`` becomes ``<timeout>``."""
+        return replace(
+            self,
+            headline=_PLACEHOLDER.sub(r"<\1>", self.headline),
+            fix=_PLACEHOLDER.sub(r"<\1>", self.fix),
+        )
 
 
 REGISTRY: dict[str, ErrorEntry] = {}
@@ -188,7 +195,7 @@ def all_codes() -> list[str]:
 
 def suggest_codes(query: str, n: int = 3) -> list[str]:
     """Return up to ``n`` registered codes similar to ``query``."""
-    return get_close_matches(query.upper(), all_codes(), n=n, cutoff=0.5)
+    return get_close_matches(query.upper(), all_codes(), n=n, cutoff=0.85)
 
 
 # ══════════════════════════════════════════════════════════════════
@@ -246,17 +253,8 @@ EASYCAT_E103 = register(
 EASYCAT_E104 = register(
     "EASYCAT_E104",
     "Unknown provider {provider!r}. Available: {available}.{hint}",
-    cause=(
-        "The requested provider is not registered in the STT/TTS "
-        "factory. Either the name is misspelled or the provider "
-        "requires an optional extra that is not installed."
-    ),
-    fix=(
-        "Check spelling — provider names are lowercased with hyphens "
-        "(`deepgram`, `openai-realtime`). Install the provider extra "
-        "if needed: `uv add 'easycat[deepgram]'`. From the EasyCat "
-        "repo, use `uv sync --extra deepgram --group dev`."
-    ),
+    cause=("No speech provider has this name. Built-in and registered names are listed above."),
+    fix=("Check the spelling. Names are lowercase, with hyphens: `deepgram`, `openai-realtime`."),
     example='stt="deepgram/flux"',
     related=["EASYCAT_E203"],
 )
@@ -317,15 +315,15 @@ EASYCAT_E203 = register(
     "Missing API key: {var}",
     cause=(
         "The provider you selected needs an API key in an environment "
-        "variable, but the variable is unset, empty, or still contains an "
-        "obvious example placeholder."
+        "variable. The variable is not set, or it still has a value from an example, "
+        "such as `sk-your-key-here`."
     ),
     fix=(
-        "Set it: `export {var}=...`. If it is in a `.env` file, run your bot with "
-        "`uv run --env-file .env python bot.py`, and check the file with "
-        "`easycat doctor --env-file .env`."
+        "Set it: `export {var}=...`, or put it in `.env`. `easycat serve` and "
+        "`easycat doctor` read that file. For your own script, use "
+        "`uv run --env-file .env python bot.py`."
     ),
-    example="export OPENAI_API_KEY=sk-...  # or: easycat doctor --env-file .env",
+    example="export OPENAI_API_KEY=sk-...",
     related=["EASYCAT_E202"],
 )
 
@@ -383,13 +381,14 @@ EASYCAT_E207 = register(
     "EASYCAT_E207",
     "Journal directory is not writable: {path}",
     cause=(
-        "EasyCat writes crash-durable session journals to "
-        "`.easycat/journals/` by default. That directory is "
-        "either missing, read-only, or on a filesystem that does not "
-        "support SQLite WAL mode. Set `EASYCAT_DATA_DIR` to move the "
-        "journal root."
+        'With `debug="full"`, EasyCat writes a journal of each session to '
+        "`.easycat/journals/`. It cannot make that folder or write to it, or the "
+        "disk does not support the WAL mode of SQLite."
     ),
-    fix="mkdir -p .easycat/journals && chmod u+w .easycat/journals",
+    fix=(
+        "Let this user write there: `chmod u+w .easycat/journals`. Or set "
+        "`EASYCAT_DATA_DIR` to another folder."
+    ),
     example="",
     related=[],
 )
@@ -414,27 +413,23 @@ EASYCAT_E209 = register(
         "The `sounddevice` Python package is installed, but it could not load "
         "the native PortAudio library required by local microphone and speaker I/O."
     ),
-    fix=(
-        "Install PortAudio first (Debian/Ubuntu: `sudo apt-get install libportaudio2`; "
-        "macOS: `brew install portaudio`), then retry."
-    ),
-    example="sudo apt-get install libportaudio2  # macOS: brew install portaudio",
+    fix=PORTAUDIO_INSTALL_FIX,
     related=["EASYCAT_E202", "EASYCAT_E206"],
 )
 
 EASYCAT_E210 = register(
     "EASYCAT_E210",
-    "Required project environment variable is missing or invalid: {var}",
+    "Not set, or still an example: {var}",
     cause=(
-        "The EasyCat project declares this environment variable as a startup "
-        "requirement in its `[tool.easycat.scaffold]` table, but doctor found it "
-        "unset, still set to an example placeholder, or invalid for its declared use."
+        "`required_env` in the `[tool.easycat]` table of `pyproject.toml` says that the "
+        "bot cannot start without this environment variable. It is not set, or it still "
+        "has the value from `.env.example`."
     ),
     fix=(
-        "Copy `.env.example` to `.env`, replace every required placeholder with "
-        "the real project value, and rerun `easycat doctor --env-file .env`."
+        "Copy `.env.example` to `.env` if there is no `.env` yet, and write the real "
+        "value in it. `easycat serve` and `easycat doctor` read that file."
     ),
-    example="easycat doctor --env-file .env",
+    example="cp .env.example .env",
     related=["EASYCAT_E203", "EASYCAT_E202"],
 )
 
@@ -527,8 +522,7 @@ EASYCAT_E305 = register(
     ),
     fix=(
         "Check sustained network connectivity and the provider's status "
-        "page, then restart the session. Raise the reconnect attempt "
-        "limit only if the outage is expected to be transient."
+        "page, then start a new session."
     ),
     example="",
     related=["EASYCAT_E304"],
@@ -575,17 +569,15 @@ EASYCAT_E404 = register(
     "EASYCAT_E404",
     "Not an EasyCat journal: {path}",
     cause=(
-        "The file is not a SQLite database, or it is a SQLite database "
-        "with no `journal` table. `easycat tail` retries a missing table "
-        "briefly — a live session creates it moments after the file "
-        "appears — then reports the target as unusable rather than "
-        "waiting forever."
+        "The file is not a SQLite database, or it is one without a `journal` table. "
+        "A session makes that table right after the file, so `easycat tail` waits a few "
+        "seconds for it."
     ),
     fix=(
         "Point at a `.sqlite` journal written by a session with "
         '`debug="full"` (by default under `.easycat/journals/`); '
         '`debug="light"` keeps its journal in memory. '
-        "Use `easycat bundles show <path>` for an exported ZIP bundle."
+        "Use `easycat show PATH` for a `.zip` bundle."
     ),
     example="easycat tail .easycat/journals/session-abc123.sqlite",
     related=["EASYCAT_E207", "EASYCAT_E402"],
@@ -598,14 +590,10 @@ EASYCAT_E404 = register(
 
 EASYCAT_E501 = register(
     "EASYCAT_E501",
-    "Unknown error code {code!r}.",
-    cause="`easycat explain` could not find this code in the registry.",
-    fix=(
-        "Run `easycat explain --list` to see every registered code. "
-        "Common codes: E101 (init target exists), E203 (missing API "
-        "key), E204 (provider unreachable)."
-    ),
-    example="easycat explain --list",
+    "Nothing to explain about {code!r}.{hint}",
+    cause="It is not an error code of EasyCat, and not a topic of `easycat explain`.",
+    fix="Run `easycat explain` to see every code and topic.",
+    example="easycat explain E203",
     related=[],
 )
 

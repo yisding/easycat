@@ -90,8 +90,8 @@ deepgram = []
 elevenlabs = []
 cartesia = []
 # Each phone extra covers both ways to take calls: ``VoiceApp.run("twilio")``,
-# which needs only aiohttp, and a FastAPI app of your own, which is what
-# ``easycat init`` generates. phonenumberslite puts dialed numbers in E.164 form.
+# which needs only aiohttp, and a FastAPI app of your own.
+# phonenumberslite puts dialed numbers in E.164 form.
 twilio = [
     # 3.13.3 fixes the request parsing and resource-exhaustion advisories
     # published for every aiohttp release through 3.13.2.
@@ -347,7 +347,6 @@ extend-immutable-calls = ["typer.Option", "typer.Argument"]
 "tests/**/*.py" = ["T201"]
 # These production entry points intentionally own terminal output. Library
 # modules outside this list must route diagnostics through logging.
-"src/easycat/cli/__init__.py" = ["T201"]
 "src/easycat/helpers.py" = ["T201"]
 "src/easycat/config/servers.py" = ["T201"]
 "src/easycat/_launch/terminal.py" = ["T201"]
@@ -359,8 +358,6 @@ extend-immutable-calls = ["typer.Option", "typer.Argument"]
 "examples/telnyx_app.py" = ["C901", "PLR0915"]
 # Landed in concurrent wave-4 items, grandfathered at integration time.
 "scripts/extras_smoke.py" = ["C901", "PLR0912"]
-"src/easycat/cli/debug/diff.py" = ["B904"]
-"src/easycat/cli/scaffold/init.py" = ["C901", "PLR0912", "PLR0915"]
 # Landed in a concurrent wave-4 item, grandfathered at integration time.
 "src/easycat/bundles/turn_timeline.py" = ["C901", "PLR0912", "PLR0915", "B007"]
 "src/easycat/debugger/records.py" = ["C901", "PLR0912"]
@@ -511,7 +508,6 @@ omit = [
     "src/easycat/session/_silent.py",
     "src/easycat/testing/scripted.py",
     "src/easycat/__main__.py",
-    "src/easycat/cli/__main__.py",
     "src/easycat/cli/scaffold/templates/*",
 ]
 
