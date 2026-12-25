@@ -13,7 +13,6 @@ from websockets.datastructures import Headers
 from websockets.http11 import Request, Response
 
 from easycat._internal.auth import authorized_bind, from_websocket
-from easycat._internal.concurrency import RuntimeSupervisor
 from easycat._internal.logging import WEBSOCKET_SERVER_LOGGER
 from easycat.server._open_session import open_session
 from easycat.server.health import OperationalEndpoints
@@ -66,8 +65,6 @@ async def serve(
     runtime = WebSocketSessionRuntime[ServerConnection, Session](
         manager=SessionManager[int](),
         max_sessions=config.max_sessions,
-        runtime_supervisor=RuntimeSupervisor(capacity=1),
-        runtime_id="standalone-websocket-server",
         session_factory=build_session,
         show_transcript=show_transcript,
     )
