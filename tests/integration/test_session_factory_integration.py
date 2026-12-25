@@ -21,7 +21,7 @@ from .harness import (
 )
 
 
-def test_create_session_exposes_outbound_helpers() -> None:
+def test_a_session_has_the_outbound_call_helpers() -> None:
     transport = QueueTransport()
 
     session = voice_session(
@@ -46,7 +46,7 @@ def test_create_session_exposes_outbound_helpers() -> None:
 
 
 @pytest.mark.integration_local
-async def test_create_session_replays_gated_audio_after_human_classification() -> None:
+async def test_gated_audio_is_played_once_a_human_has_answered() -> None:
     transport = QueueTransport()
     stt = ScriptedSTT(["banana"])
     tts = RecordingTTS(chunk_sizes=(640,))

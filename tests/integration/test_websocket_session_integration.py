@@ -32,7 +32,7 @@ class TwoSentenceStreamingAgent(_TestBridgeBase):
 
 
 @pytest.mark.integration_socket
-async def test_create_session_websocket_streaming_barge_in(
+async def test_a_barge_in_over_a_websocket(
     unused_tcp_port_factory: Callable[[], int],
 ) -> None:
     stt = ScriptedSTT(["hello websocket"])

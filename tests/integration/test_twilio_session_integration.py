@@ -33,7 +33,7 @@ class BasicAgent:
 
 
 @pytest.mark.integration_socket
-async def test_create_session_twilio_emits_dtmf_and_playback_ack(
+async def test_a_twilio_call_reports_dtmf_and_played_marks(
     unused_tcp_port_factory: Callable[[], int],
 ) -> None:
     stt = ScriptedSTT(["hello twilio"])
