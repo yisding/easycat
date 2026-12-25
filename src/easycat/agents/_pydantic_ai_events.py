@@ -84,15 +84,11 @@ def _translate_tool_result(
     event: Any,
     recorder: AgentRecorder | None,
 ) -> AgentBridgeEvent:
-    part = getattr(event, "part", None)
-    name = getattr(event, "tool_name", None) or getattr(part, "tool_name", "") or ""
-    call_id = getattr(event, "tool_call_id", None) or getattr(part, "tool_call_id", "") or ""
-    result = getattr(event, "result", None)
-    if result is None:
-        result = getattr(event, "content", None)
-    if result is None:
-        result = getattr(part, "content", "")
-    result_str = "" if result is None else str(result)
+    # ``event.content`` is what the tool adds to the conversation, not what it returned.
+    part = event.part
+    name = part.tool_name or ""
+    call_id = part.tool_call_id
+    result_str = "" if part.content is None else str(part.content)
     if recorder is not None:
         recorder.record_tool_call(phase="result", name=name, call_id=call_id)
     return AgentBridgeEvent(

@@ -141,9 +141,9 @@ class FunctionToolCallEvent:
 
 
 class FunctionToolResultEvent:
-    def __init__(self, tool_call_id: str = "tc1", result: str = "42") -> None:
-        self.tool_call_id = tool_call_id
-        self.result = result
+    def __init__(self, tool_name: str, content: str, tool_call_id: str = "tc1") -> None:
+        self.part = _ToolPart(tool_name, tool_call_id)
+        self.part.content = content
 
 
 class _MockNodeStream:
@@ -568,7 +568,7 @@ class TestPydanticAIAgentModeTransitions:
                 "CallToolsNode",
                 stream_events=[
                     FunctionToolCallEvent("get_weather"),
-                    FunctionToolResultEvent("tc1", "sunny"),
+                    FunctionToolResultEvent("get_weather", "sunny"),
                 ],
             ),
         ]

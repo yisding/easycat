@@ -113,29 +113,13 @@ class FunctionToolCallEvent:
 
 
 class OutputToolResultEvent:
-    def __init__(
-        self,
-        part: Any | None = None,
-        *,
-        result: Any = None,
-        content: Any = None,
-    ) -> None:
+    def __init__(self, part: Any | None = None) -> None:
         self.part = part or _ToolReturnPart()
-        self.result = result
-        self.content = content
 
 
 class FunctionToolResultEvent:
-    def __init__(
-        self,
-        part: Any | None = None,
-        *,
-        result: Any = None,
-        content: Any = None,
-    ) -> None:
+    def __init__(self, part: Any | None = None) -> None:
         self.part = part or _ToolReturnPart()
-        self.result = result
-        self.content = content
 
 
 class _EmptyAgentRun:
@@ -334,14 +318,31 @@ def test_v2_tool_events_translate_to_tool_phases(
     ]
 
 
-def test_v2_function_tool_result_reads_part_content() -> None:
-    event = translate_event(FunctionToolResultEvent())
+async def test_a_tool_result_is_what_the_tool_returned() -> None:
+    """``ToolReturn.content`` is extra text for the model, which the caller never asked for."""
+    pytest.importorskip("pydantic_ai")
+    from pydantic_ai import Agent, ToolReturn
+    from pydantic_ai.models.test import TestModel
 
-    assert event is not None
-    assert event.kind == "tool_result"
-    assert event.tool_name == "lookup"
-    assert event.call_id == "tc1"
-    assert event.result == "{'ok': True}"
+    agent = Agent(TestModel())
+
+    @agent.tool_plain
+    def price() -> str:
+        return "forty two euros"
+
+    @agent.tool_plain
+    def stock() -> Any:
+        return ToolReturn(return_value="nine left", content="Do not promise more.")
+
+    events = [
+        event
+        async for event in PydanticAIBridge(agent=agent).invoke(
+            AgentTurnInput(text="How much?"), make_recorder(InMemoryRingBuffer(capacity=100))
+        )
+    ]
+
+    results = {event.tool_name: event.result for event in events if event.kind == "tool_result"}
+    assert results == {"price": "forty two euros", "stock": "nine left"}
 
 
 @pytest.mark.parametrize("event_cls", [FunctionToolResultEvent, OutputToolResultEvent])
