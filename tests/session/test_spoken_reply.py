@@ -648,6 +648,36 @@ async def test_tts_consumer_starts_before_agent_consumer() -> None:
     assert started.index("bot") < started.index("final")
 
 
+async def test_the_agent_goes_on_while_handlers_hear_that_the_bot_started_speaking() -> None:
+    bot_started = asyncio.Event()
+    agent_done = asyncio.Event()
+
+    class TwoSentences(_TestBridgeBase):
+        async def invoke(
+            self,
+            turn_input: AgentTurnInput,
+            recorder: AgentRecorder,
+            cancel_token: CancelToken | None = None,
+        ) -> AsyncIterator[AgentBridgeEvent]:
+            yield AgentBridgeEvent(kind="text_delta", text="First. ")
+            await bot_started.wait()
+            yield AgentBridgeEvent(kind="text_delta", text="Second.")
+            agent_done.set()
+            yield AgentBridgeEvent(kind="done", text="First. Second.")
+
+    async def _slow_handler(_event: BotStartedSpeaking) -> None:
+        bot_started.set()
+        await asyncio.wait_for(agent_done.wait(), timeout=0.5)
+
+    tts = FakeTTS()
+    session = Session(_config(agent=TwoSentences(), tts=tts))
+    session.event_bus.subscribe(BotStartedSpeaking, _slow_handler)
+    session._turn = TurnContext("turn-slow-start", CancelToken())
+
+    assert await session._spoken_reply.run("hello", token=None) == "First. Second."
+    assert [text.strip() for text in tts.synthesized_texts] == ["First.", "Second."]
+
+
 async def test_first_tts_provider_overlaps_agent_delta_handler() -> None:
     class StartSignalingTTS(FakeTTS):
         def __init__(self) -> None:

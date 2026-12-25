@@ -740,14 +740,21 @@ class TurnManager:
 
     # ── Bot speaking lifecycle ──────────────────────────────────
 
-    async def bot_started_speaking(self) -> Lease[TurnManagerState] | None:
-        """Enter bot playback and return the exact published activity lease."""
+    async def bot_started_speaking(
+        self, activity_started: Callable[[Lease[TurnManagerState]], None] | None = None
+    ) -> None:
+        """Enter bot playback.
+
+        ``activity_started`` gets the lease of the new state before the handlers of
+        ``BotStartedSpeaking`` run. With the old lease, the reply that goes on
+        meanwhile would look like one that another turn has replaced.
+        """
         if self.state in (TurnManagerState.USER_SPEAKING, TurnManagerState.USER_PAUSED):
             logger.warning(
                 "bot_started_speaking called in unexpected state %s, ignoring",
                 self.state.value,
             )
-            return None
+            return
         # Defensive cleanup: there should be no pending silence timer once a
         # turn is complete, but cancel any stale timer to avoid cross-turn
         # races in non-standard/manual integrations.
@@ -756,10 +763,11 @@ class TurnManager:
             TurnManagerState.BOT_SPEAKING,
             reason="bot_started",
         )
+        if activity_started is not None:
+            activity_started(activity)
         await self._event_bus.emit(
             BotStartedSpeaking(session_id=self._session_id, turn_id=self._current_turn_id)
         )
-        return activity
 
     async def bot_stopped_speaking(self) -> Lease[TurnManagerState] | None:
         """Leave bot playback and return the exact published activity lease."""

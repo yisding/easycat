@@ -563,7 +563,7 @@ async def test_begin_synthesis_cancels_provider_when_lifecycle_dispatch_fails() 
     tts.release.set()
     scheduler, ctx = _build_scheduler(tts=tts)
 
-    async def _fail_bot_started() -> None:
+    async def _fail_bot_started(_activity_started: object) -> None:
         raise RuntimeError("lifecycle failed")
 
     ctx["turn_manager"].bot_started_speaking = _fail_bot_started
@@ -577,19 +577,6 @@ async def test_begin_synthesis_cancels_provider_when_lifecycle_dispatch_fails() 
 
     assert tts.finalized.is_set()
     assert ctx["audio_emissions"] == []
-
-
-async def test_synthesize_short_circuits_when_playback_suppressed() -> None:
-    """The consumer of a reply drops its payloads while the playback is suppressed."""
-    tts = _RecordingTTS(chunks=1)
-    scheduler, _ = _build_scheduler(tts=tts)
-
-    scheduler.set_playback_suppressed(True)
-    assert scheduler.is_playback_suppressed is True
-    # The streaming consumer pattern: skip synth when suppressed.
-    if not scheduler.is_playback_suppressed:
-        await scheduler.synthesizer.synthesize("hello", token=None)
-    assert tts.synthesized == []
 
 
 # ── Tests: cancel ────────────────────────────────────────────

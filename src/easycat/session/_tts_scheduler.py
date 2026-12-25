@@ -268,9 +268,7 @@ class TTSScheduler:
                 barrier.set()
                 await asyncio.gather(task, return_exceptions=True)
                 return task
-            activity = await self._turn_manager.bot_started_speaking()
-            if activity is not None and activity_started is not None:
-                activity_started(activity)
+            await self._turn_manager.bot_started_speaking(activity_started)
         except BaseException:
             task.cancel()
             barrier.set()
