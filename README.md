@@ -52,6 +52,29 @@ async with app.session("text") as chat:
     print(await chat.send_text("Hello!"))
 ```
 
+A session also talks through a WebSocket route of your FastAPI or Starlette app:
+
+```python
+calls = SessionManager()
+
+
+@web.websocket("/talk")
+async def talk(socket: WebSocket) -> None:
+    await calls.run(app.session(WebSocketTransport.from_starlette(socket)))
+```
+
+[Production servers](docs/deployment/production-servers.md#inside-your-own-fastapi-or-starlette-app)
+has the whole program, with its imports and a check of who may connect.
+
+No key yet? These parts need none, on any server. The bot hears one "hello" in each call,
+whatever you say, and its answer "Echo: hello" is a moment of silence:
+
+```python
+from easycat.testing import ScriptedAgent, ScriptedSTT, ScriptedTTS, ScriptedVAD
+
+app = VoiceApp(ScriptedAgent, stt=ScriptedSTT, tts=ScriptedTTS, vad=ScriptedVAD)
+```
+
 > Unless you choose others, the bot uses OpenAI for speech to text
 > (`gpt-realtime-whisper`) and for the voice, with the key in `OPENAI_API_KEY`. That is
 > provider traffic, and it may cost money.
