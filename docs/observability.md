@@ -113,7 +113,8 @@ The next session that starts in the same directory moves the journal of the dead
 command can read it.
 
 If the journal itself fails, for example because the disk is full, the conversation goes on without it.
-`session.journal.degraded` is then true.
+`session.journal.degraded` is then true. A conversation that starts while the disk fails is recorded in memory, as with
+`debug="light"`, and EasyCat logs an error.
 
 ## Logs
 

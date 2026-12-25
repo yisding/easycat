@@ -32,7 +32,8 @@ class DebugConfig:
     capture_aec_reference: bool = False
     #: Write a bundle when the process dies. ``EASYCAT_EMERGENCY_EXPORT`` turns it on too.
     emergency_export: bool = False
-    #: Warn when an event handler blocks the loop for longer than this. ``None`` never warns.
+    #: Warn when an event handler takes longer than this: the call waits for it. ``None``
+    #: never warns.
     slow_handler_threshold_s: float | None = 0.005
     handler_error_policy: Literal["continue", "raise"] = "continue"
 

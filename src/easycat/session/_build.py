@@ -12,6 +12,7 @@ from __future__ import annotations
 import copy
 import inspect
 import logging
+import sqlite3
 from collections.abc import Callable, Sequence
 from contextlib import ExitStack
 from dataclasses import dataclass, is_dataclass, replace
@@ -106,8 +107,16 @@ def build(bot: Resolved, *, session_id: str | None = None) -> Session:
     debug = bot.debug
     is_text = bot.where == "text"
     with ExitStack() as rollback:
-        artifact_store = _close_on_failure(rollback, _artifact_store(debug, session_id))
-        journal = _close_on_failure(rollback, _journal(debug, session_id, artifact_store))
+        try:
+            artifact_store, journal = _open_recording(rollback, debug, session_id)
+        except (OSError, sqlite3.Error):
+            logger.exception(
+                "Session %s cannot be recorded on disk, so only its last records are kept, in "
+                "memory. Run 'easycat doctor' to check the directory",
+                session_id,
+            )
+            debug = replace(debug, level="light")
+            artifact_store, journal = _open_recording(rollback, debug, session_id)
         bus = EventBus(
             slow_handler_threshold_s=debug.slow_handler_threshold_s,
             handler_error_policy=debug.handler_error_policy,
@@ -195,6 +204,15 @@ def _close_quietly(part: Any, close: Callable[[], object]) -> None:
 
 
 # ── Journal ──────────────────────────────────────────────────────────
+
+
+def _open_recording(
+    rollback: ExitStack, debug: DebugConfig, session_id: str
+) -> tuple[Any, InMemoryRingBuffer | SqliteJournal | None]:
+    """Open the places for the audio and for the records of the session."""
+    artifact_store = _close_on_failure(rollback, _artifact_store(debug, session_id))
+    journal = _close_on_failure(rollback, _journal(debug, session_id, artifact_store))
+    return artifact_store, journal
 
 
 def _artifact_store(

@@ -402,6 +402,19 @@ async def test_a_session_can_be_built_on_another_thread(tmp_path: Path) -> None:
     await session.stop(force=True)
 
 
+async def test_a_disk_that_fails_turns_no_caller_away(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    (tmp_path / "data").write_text("a file, where the directory should be")
+
+    session = make_text_session(debug=DebugConfig(level="full", data_dir=tmp_path / "data"))
+
+    assert await session.send_text("Hello") == "You said Hello"
+    assert "cannot be recorded on disk" in caplog.text
+    await session.stop()
+    assert "turn_ended" in [record.name for record in session.journal.read()]
+
+
 @pytest.mark.parametrize("make", [make_session, make_text_session])
 def test_the_settings_reach_the_session(make: Callable[..., Any]) -> None:
     debug = DebugConfig(slow_handler_threshold_s=0.125, handler_error_policy="raise")
