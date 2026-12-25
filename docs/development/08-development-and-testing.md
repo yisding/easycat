@@ -227,7 +227,7 @@ and direct-fork tests use the dedicated `serial` marker.
 | most code, docs, and the CLI | `just test-fast` |
 | WebSocket, WebRTC, and other local sockets | `just test-socket` |
 | provider/bridge protocols and cassettes | `just test-contracts` |
-| queues, saturation, reliability | `uv run pytest -m stress` |
+| queues, saturation, reliability | `uv run pytest -m "stress and not integration_live"` |
 | live provider behavior and timing | `just test-live` |
 
 CI runs the same recipes. `just check` runs everything that needs no

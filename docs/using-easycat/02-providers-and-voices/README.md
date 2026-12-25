@@ -230,8 +230,8 @@ Raw audio does not say how fast it should be played. If a provider makes 24,000 
 per second and the speaker plays 16,000, the voice comes out slow and deep. The other
 way round it sounds like a cartoon chipmunk. EasyCat asks each TTS for the rate its
 transport needs, so you can swap providers without thinking about it. If you ever hear
-either effect, look for audio you convert or play yourself, or for
-`auto_align_tts_output_to_transport=False`.
+either effect, look for audio you convert or play yourself, or for a TTS config with an
+`output_format` of its own, which EasyCat leaves alone.
 
 Continue with [the exercises](./EXERCISES.md).
 

@@ -22,7 +22,7 @@ your package manager, or copy the commands out of the short [`justfile`](justfil
 | One file or one test | `just test-one tests/core/test_cancel_token.py` |
 | Servers on localhost | `just test-socket` |
 | Contracts of providers, bridges and transports | `just test-contracts` |
-| Load | `uv run pytest -m stress` |
+| Load | `uv run pytest -m "stress and not integration_live"` |
 | Real providers. This can cost money. | `just test-live` |
 | Lint, formatting, and which package may import which | `just lint` |
 | Format the code | `just fmt` |

@@ -69,7 +69,7 @@ uv run python docs/using-easycat/07-observability/main.py pair .easycat/tutorial
 uv run easycat diff .easycat/tutorial/ch07/baseline.bundle .easycat/tutorial/ch07/candidate.bundle
 ```
 
-Most columns are empty. Why does a typed conversation have no `vad_endpoint_to_stt_final`? Both
+Most columns are empty. Why does a typed conversation have no `vad_endpoint_to_stt_final_ms`? Both
 transcripts are marked "changed". Is that a regression? What would you need to know to decide?
 
 ## 6. Replay one part

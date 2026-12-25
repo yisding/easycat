@@ -330,7 +330,7 @@ flowchart TD
 ```
 
 A forced stop cancels the outbound drain earlier, during the pipeline
-cancellation step; the later `stop_outbound()` call is idempotent. In both
+cancellation step; the later `AudioOutput.stop()` is idempotent. In both
 modes the outbound drain must be stopped before `transport.disconnect()`, or
 a pending `send_audio()` could hang on a disconnected transport.
 
