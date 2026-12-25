@@ -346,7 +346,7 @@ async def test_a_new_connection_that_cannot_be_prepared_ends_the_messages() -> N
     assert await _read(ws) == ["one"]
 
     assert ws.died_abnormally
-    assert ws.reconnect_exhaustion_reason == "failed reconnect attempts"
+    assert ws.reconnect_exhaustion_reason == "no attempt succeeded"
 
 
 async def test_a_later_connect_clears_the_failure() -> None:
