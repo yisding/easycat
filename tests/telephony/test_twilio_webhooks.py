@@ -2,9 +2,20 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 import pytest
 
-from easycat.events import EventBus
+from easycat.events import (
+    CallAnswered,
+    CallEnded,
+    CallFailed,
+    CallInitiated,
+    CallRinging,
+    Event,
+    EventBus,
+    VoicemailDetected,
+)
 from easycat.telephony import (
     TwilioWebhookSignatureError,
     compute_twilio_webhook_signature,
@@ -15,6 +26,7 @@ from easycat.telephony import (
     twilio_stream_parameters_from_form,
     validate_twilio_webhook_signature,
 )
+from easycat.telephony.outbound import emit_call_status, parse_call_status_callback
 
 
 class _FakeUrl:
@@ -407,3 +419,123 @@ def test_twilio_stream_parameters_from_form_defaults_and_copies_caller_fields() 
         "FromCountry": "US",
         "X-Carrier": "pstn",
     }
+
+
+# ── The status of a call ─────────────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    ("params", "event"),
+    [
+        (
+            {"CallStatus": "initiated", "To": "+1555"},
+            CallInitiated(call_sid="CA123", to="+1555", from_="+1999"),
+        ),
+        ({"CallStatus": "ringing"}, CallRinging(call_sid="CA123")),
+        ({"CallStatus": "in-progress"}, CallAnswered(call_sid="CA123")),
+        (
+            {"CallStatus": "completed", "Duration": "45", "To": "+1555"},
+            CallEnded(call_sid="CA123", duration_s=45.0, disposition="completed", number="+1999"),
+        ),
+        (
+            {"CallStatus": "busy", "To": "+1555"},
+            CallFailed(call_sid="CA123", number="+1999", reason="busy"),
+        ),
+        (
+            {"CallStatus": "no-answer"},
+            CallFailed(call_sid="CA123", number="+1999", reason="no-answer"),
+        ),
+        ({"CallStatus": "failed"}, CallFailed(call_sid="CA123", number="+1999", reason="failed")),
+        (
+            {"CallStatus": "canceled"},
+            CallFailed(call_sid="CA123", number="+1999", reason="canceled"),
+        ),
+        (
+            {"CallStatus": "failed", "SipResponseCode": "607"},
+            CallFailed(call_sid="CA123", number="+1999", reason="blocked_unwanted", sip_code=607),
+        ),
+        (
+            {"CallStatus": "failed", "SipResponseCode": "608"},
+            CallFailed(call_sid="CA123", number="+1999", reason="blocked_rejected", sip_code=608),
+        ),
+        (
+            {"CallStatus": "failed", "SipResponseCode": "603"},
+            CallFailed(call_sid="CA123", number="+1999", reason="declined", sip_code=603),
+        ),
+        (
+            {"CallStatus": "failed", "SipResponseCode": "nope"},
+            CallFailed(call_sid="CA123", number="+1999", reason="failed"),
+        ),
+    ],
+)
+def test_a_call_status_becomes_an_event(params: dict[str, str], event: Event) -> None:
+    result = parse_call_status_callback(
+        {"CallSid": "CA123", "From": "+1999", **params}, session_id="session-1"
+    )
+
+    assert result is not None
+    assert result == replace(event, session_id="session-1", timestamp=result.timestamp)
+
+
+@pytest.mark.parametrize(
+    ("durations", "duration_s"),
+    [
+        ({"CallDuration": "45"}, 45.0),
+        ({"Duration": "1", "CallDuration": "45"}, 45.0),
+        ({"Duration": "not-a-number", "CallDuration": "45"}, 45.0),
+        ({"Duration": "not-a-number"}, None),
+        ({"Duration": True}, None),
+    ],
+)
+def test_the_length_of_a_call(durations: dict[str, object], duration_s: float | None) -> None:
+    result = parse_call_status_callback(
+        {"CallStatus": "completed", "CallSid": "CA123", **durations}
+    )
+
+    assert isinstance(result, CallEnded)
+    assert result.duration_s == duration_s
+
+
+@pytest.mark.parametrize(
+    "params",
+    [
+        {"CallSid": "CA123"},
+        {"CallStatus": "ringing"},
+        {"CallStatus": "something_new", "CallSid": "CA123"},
+    ],
+)
+def test_an_unknown_status_is_no_event(params: dict[str, str]) -> None:
+    assert parse_call_status_callback(params) is None
+
+
+async def test_a_status_goes_to_the_event_bus() -> None:
+    bus = EventBus()
+    received: list[CallRinging] = []
+    bus.subscribe(CallRinging, received.append)
+    result = await emit_call_status({"CallStatus": "ringing", "CallSid": "CA1"}, bus)
+    assert isinstance(result, CallRinging)
+    assert len(received) == 1
+    assert received[0].call_sid == "CA1"
+
+
+async def test_an_unknown_status_emits_nothing() -> None:
+    bus = EventBus()
+    received: list[object] = []
+    bus.subscribe(Event, received.append)
+    result = await emit_call_status({"invalid": "data"}, bus)
+    assert result is None
+    assert len(received) == 0
+
+
+async def test_a_status_that_names_a_machine_emits_both_events() -> None:
+    bus = EventBus()
+    received: list[VoicemailDetected] = []
+    bus.subscribe(VoicemailDetected, received.append)
+    result = await emit_call_status(
+        {"CallStatus": "in-progress", "CallSid": "CA1", "AnsweredBy": "machine_start"},
+        bus,
+    )
+    assert isinstance(result, CallAnswered)
+    assert len(received) == 1
+    assert received[0].result == "machine"
+    assert received[0].call_sid == "CA1"

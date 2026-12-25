@@ -1,4 +1,4 @@
-"""Tests for outbound call manager: status callback parsing, emission, and manager lifecycle."""
+"""``OutboundCallManager`` places a call, follows it, and hangs up."""
 
 from __future__ import annotations
 
@@ -15,7 +15,6 @@ from easycat.events import (
     CallFailed,
     CallInitiated,
     CallRinging,
-    Event,
     EventBus,
     VoicemailDetected,
 )
@@ -23,8 +22,6 @@ from easycat.telephony.call_state import OutboundCallState, OutboundCallStateMac
 from easycat.telephony.outbound import (
     OutboundCallManager,
     OutboundCallManagerState,
-    emit_call_status,
-    parse_call_status_callback,
 )
 
 
@@ -40,205 +37,6 @@ def _make_bare_manager(event_bus: EventBus | None = None, **state: object) -> Ou
     for name, value in state.items():
         setattr(manager, name, value)
     return manager
-
-
-class TestParseCallStatusCallback:
-    @pytest.mark.parametrize(
-        "params",
-        [
-            {"CallStatus": "initiated", "CallSid": "CA123"},
-            {"CallStatus": "ringing", "CallSid": "CA123"},
-            {"CallStatus": "in-progress", "CallSid": "CA123"},
-            {"CallStatus": "completed", "CallSid": "CA123"},
-            {"CallStatus": "failed", "CallSid": "CA123"},
-        ],
-    )
-    def test_stamps_session_correlation_on_every_lifecycle_status(
-        self,
-        params: dict[str, str],
-    ) -> None:
-        result = parse_call_status_callback(params, session_id="session-1")
-
-        assert result is not None
-        assert result.session_id == "session-1"
-
-    def test_initiated_status(self) -> None:
-        result = parse_call_status_callback(
-            {"CallStatus": "initiated", "CallSid": "CA123", "To": "+1555", "From": "+1999"}
-        )
-        assert isinstance(result, CallInitiated)
-        assert result.call_sid == "CA123"
-        assert result.to == "+1555"
-        assert result.from_ == "+1999"
-
-    def test_ringing_status(self) -> None:
-        result = parse_call_status_callback({"CallStatus": "ringing", "CallSid": "CA123"})
-        assert isinstance(result, CallRinging)
-        assert result.call_sid == "CA123"
-
-    def test_answered_status(self) -> None:
-        result = parse_call_status_callback({"CallStatus": "in-progress", "CallSid": "CA123"})
-        assert isinstance(result, CallAnswered)
-        assert result.call_sid == "CA123"
-
-    def test_completed_status(self) -> None:
-        result = parse_call_status_callback(
-            {
-                "CallStatus": "completed",
-                "CallSid": "CA123",
-                "Duration": "45",
-                "To": "+1555",
-                "From": "+1999",
-            }
-        )
-        assert isinstance(result, CallEnded)
-        assert result.duration_s == 45.0
-        assert result.disposition == "completed"
-        assert result.number == "+1999"
-
-    def test_completed_status_reads_call_duration_alias(self) -> None:
-        result = parse_call_status_callback(
-            {"CallStatus": "completed", "CallSid": "CA123", "CallDuration": "45"}
-        )
-        assert isinstance(result, CallEnded)
-        assert result.duration_s == 45.0
-
-    def test_completed_status_prefers_call_duration_alias(self) -> None:
-        result = parse_call_status_callback(
-            {
-                "CallStatus": "completed",
-                "CallSid": "CA123",
-                "Duration": "1",
-                "CallDuration": "45",
-            }
-        )
-        assert isinstance(result, CallEnded)
-        assert result.duration_s == 45.0
-
-    def test_completed_status_uses_call_duration_alias_when_duration_is_malformed(self) -> None:
-        result = parse_call_status_callback(
-            {
-                "CallStatus": "completed",
-                "CallSid": "CA123",
-                "Duration": "not-a-number",
-                "CallDuration": "45",
-            }
-        )
-        assert isinstance(result, CallEnded)
-        assert result.duration_s == 45.0
-
-    def test_completed_status_ignores_malformed_duration(self) -> None:
-        result = parse_call_status_callback(
-            {"CallStatus": "completed", "CallSid": "CA123", "Duration": "not-a-number"}
-        )
-        assert isinstance(result, CallEnded)
-        assert result.duration_s is None
-
-    def test_completed_status_ignores_boolean_duration(self) -> None:
-        result = parse_call_status_callback(
-            {"CallStatus": "completed", "CallSid": "CA123", "Duration": True}
-        )
-        assert isinstance(result, CallEnded)
-        assert result.duration_s is None
-
-    def test_busy_status(self) -> None:
-        result = parse_call_status_callback(
-            {"CallStatus": "busy", "CallSid": "CA123", "To": "+1555", "From": "+1999"}
-        )
-        assert isinstance(result, CallFailed)
-        assert result.reason == "busy"
-        assert result.number == "+1999"
-
-    def test_no_answer_status(self) -> None:
-        result = parse_call_status_callback({"CallStatus": "no-answer", "CallSid": "CA123"})
-        assert isinstance(result, CallFailed)
-        assert result.reason == "no-answer"
-
-    def test_failed_status(self) -> None:
-        result = parse_call_status_callback({"CallStatus": "failed", "CallSid": "CA123"})
-        assert isinstance(result, CallFailed)
-        assert result.reason == "failed"
-
-    def test_canceled_status(self) -> None:
-        result = parse_call_status_callback({"CallStatus": "canceled", "CallSid": "CA123"})
-        assert isinstance(result, CallFailed)
-        assert result.reason == "canceled"
-
-    def test_missing_call_status(self) -> None:
-        result = parse_call_status_callback({"CallSid": "CA123"})
-        assert result is None
-
-    def test_missing_call_sid(self) -> None:
-        result = parse_call_status_callback({"CallStatus": "ringing"})
-        assert result is None
-
-    def test_unknown_status(self) -> None:
-        result = parse_call_status_callback({"CallStatus": "something_new", "CallSid": "CA123"})
-        assert result is None
-
-    def test_sip_response_code_607_blocked(self) -> None:
-        result = parse_call_status_callback(
-            {"CallStatus": "failed", "CallSid": "CA123", "SipResponseCode": "607"}
-        )
-        assert isinstance(result, CallFailed)
-        assert result.reason == "blocked_unwanted"
-        assert result.sip_code == 607
-
-    def test_sip_response_code_608_rejected(self) -> None:
-        result = parse_call_status_callback(
-            {"CallStatus": "failed", "CallSid": "CA123", "SipResponseCode": "608"}
-        )
-        assert isinstance(result, CallFailed)
-        assert result.reason == "blocked_rejected"
-        assert result.sip_code == 608
-
-    def test_sip_response_code_603_declined(self) -> None:
-        result = parse_call_status_callback(
-            {"CallStatus": "failed", "CallSid": "CA123", "SipResponseCode": "603"}
-        )
-        assert isinstance(result, CallFailed)
-        assert result.reason == "declined"
-        assert result.sip_code == 603
-
-    def test_malformed_sip_response_code_falls_back_to_status(self) -> None:
-        result = parse_call_status_callback(
-            {"CallStatus": "failed", "CallSid": "CA123", "SipResponseCode": "nope"}
-        )
-        assert isinstance(result, CallFailed)
-        assert result.reason == "failed"
-        assert result.sip_code is None
-
-
-class TestEmitCallStatus:
-    async def test_emits_to_bus(self) -> None:
-        bus = EventBus()
-        received: list[CallRinging] = []
-        bus.subscribe(CallRinging, received.append)
-        result = await emit_call_status({"CallStatus": "ringing", "CallSid": "CA1"}, bus)
-        assert isinstance(result, CallRinging)
-        assert len(received) == 1
-        assert received[0].call_sid == "CA1"
-
-    async def test_skips_unparseable(self) -> None:
-        bus = EventBus()
-        received: list[object] = []
-        bus.subscribe(Event, received.append)
-        result = await emit_call_status({"invalid": "data"}, bus)
-        assert result is None
-        assert len(received) == 0
-
-    async def test_emits_amd_voicemail_detected(self) -> None:
-        bus = EventBus()
-        received: list[VoicemailDetected] = []
-        bus.subscribe(VoicemailDetected, received.append)
-        result = await emit_call_status(
-            {"CallStatus": "in-progress", "CallSid": "CA1", "AnsweredBy": "machine_start"},
-            bus,
-        )
-        assert isinstance(result, CallAnswered)
-        assert len(received) == 1
-        assert received[0].result == "machine"
-        assert received[0].call_sid == "CA1"
 
 
 class TestOutboundCallManager:
