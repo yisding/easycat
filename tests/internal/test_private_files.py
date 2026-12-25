@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import stat
 from pathlib import Path
 from types import SimpleNamespace
@@ -40,6 +41,27 @@ def test_a_path_that_cannot_be_checked_counts_as_a_link(
     _lstat_gives(monkeypatch, tmp_path, PermissionError("denied"))
 
     assert path_is_link_or_reparse(tmp_path)
+
+
+def test_a_file_that_is_swapped_while_it_is_opened_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ours, theirs = tmp_path / "journal.sqlite", tmp_path / "theirs"
+    ours.touch(0o644)
+    theirs.touch(0o644)
+    real_open = os.open
+
+    def swapping_open(path: Path, flags: int) -> int:
+        fd = real_open(path, flags)
+        theirs.replace(ours)
+        return fd
+
+    monkeypatch.setattr(private_files.os, "open", swapping_open)
+
+    with pytest.raises(OSError, match="Refusing"):
+        private_files.chmod_private_file(ours)
+
+    assert stat.S_IMODE(ours.stat().st_mode) == 0o644
 
 
 def test_a_system_without_fchmod_still_gets_private_files(

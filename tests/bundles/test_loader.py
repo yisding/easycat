@@ -115,6 +115,24 @@ def test_another_format_version_is_refused(
         RunBundle.load(write_bundle(tmp_path, manifest=manifest))
 
 
+@pytest.mark.parametrize(
+    ("offset", "value", "message"),
+    [(8, 1, "encrypted"), (6, 200, "zip file version 20.0"), (10, 99, "compression method")],
+)
+def test_an_archive_that_python_cannot_read_is_refused(
+    tmp_path: Path, offset: int, value: int, message: str
+) -> None:
+    path = write_bundle(tmp_path, {"sequence": 1})
+    data = bytearray(path.read_bytes())
+    data[data.index(b"PK\x01\x02") + offset] = value  # in the entry of the first member
+    path.write_bytes(data)
+
+    with pytest.raises(BundleValidationError, match=message) as raised:
+        RunBundle.load(path)
+
+    assert raised.value.reason_code == "BAD_ZIP"
+
+
 def test_two_members_with_one_name_are_refused(tmp_path: Path) -> None:
     with pytest.warns(UserWarning, match="Duplicate name"):
         path = write_bundle(tmp_path, members={"manifest.json": b"{}"})
@@ -127,10 +145,12 @@ def test_two_members_with_one_name_are_refused(tmp_path: Path) -> None:
 
 def test_something_else_than_a_bundle_is_refused(tmp_path: Path) -> None:
     (tmp_path / "text.zip").write_text("no archive")
+    (tmp_path / "folder.zip").mkdir()
 
-    with pytest.raises(BundleValidationError) as raised:
-        RunBundle.load(tmp_path / "text.zip")
-    assert raised.value.reason_code == "BAD_ZIP"
+    for name in ("text.zip", "folder.zip"):
+        with pytest.raises(BundleValidationError) as raised:
+            RunBundle.load(tmp_path / name)
+        assert raised.value.reason_code == "BAD_ZIP"
     with pytest.raises(FileNotFoundError) as missing:
         RunBundle.load(tmp_path / "missing.zip")
     assert missing.value.code == "EASYCAT_E402"
@@ -163,6 +183,27 @@ def test_all_artifacts_together_have_a_size_limit(
         RunBundle.load(path)
 
     assert raised.value.reason_code == "SIZE_EXCEEDED"
+
+
+def test_an_artifact_over_the_limit_is_not_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A few kilobytes of zip can unpack to more memory than the computer has."""
+    path = write_bundle(tmp_path, artifacts=(b"x" * 200,))
+    read: list[str] = []
+    real_read = zipfile.ZipFile.read
+
+    def recording_read(archive: zipfile.ZipFile, member: zipfile.ZipInfo) -> bytes:
+        read.append(member.filename)
+        return real_read(archive, member)
+
+    monkeypatch.setattr(zipfile.ZipFile, "read", recording_read)
+    monkeypatch.setattr(loader, "_ARTIFACT_SIZE_CAP", 100)
+
+    with pytest.raises(BundleValidationError):
+        RunBundle.load(path)
+
+    assert read == ["manifest.json", "journal.ndjson"]
 
 
 def test_a_size_is_checked_before_the_bytes_are_read() -> None:

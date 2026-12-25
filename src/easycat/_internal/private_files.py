@@ -44,6 +44,12 @@ def _open_checked_path(
         if path.is_symlink():
             raise _symlink_error(path) from exc
         raise
+    _check_opened_path(path, fd, expected_type)
+    return fd
+
+
+def _check_opened_path(path: Path, fd: int, expected_type: Callable[[int], bool]) -> None:
+    """Close *fd* and raise when *path* is not the file that it has opened."""
     try:
         named = os.lstat(path)
         opened = os.fstat(fd)
@@ -56,7 +62,6 @@ def _open_checked_path(
     except BaseException:
         os.close(fd)
         raise
-    return fd
 
 
 def _chmod_fd(fd: int, mode: int) -> None:
@@ -257,18 +262,7 @@ def touch_private_file(path: Path) -> None:
     except FileExistsError:
         fd = _open_checked_path(path, os.O_RDONLY, expected_type=stat.S_ISREG)
     else:
-        try:
-            named = os.lstat(path)
-            opened = os.fstat(fd)
-            if (
-                not stat.S_ISREG(named.st_mode)
-                or not stat.S_ISREG(opened.st_mode)
-                or (named.st_dev, named.st_ino) != (opened.st_dev, opened.st_ino)
-            ):
-                raise _symlink_error(path)
-        except BaseException:
-            os.close(fd)
-            raise
+        _check_opened_path(path, fd, stat.S_ISREG)
     _chmod_open_path(fd, PRIVATE_FILE_MODE)
 
 
