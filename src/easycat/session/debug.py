@@ -45,8 +45,8 @@ class DebugConfig:
         capacity = self.journal_capacity
         if not isinstance(capacity, int) or isinstance(capacity, bool) or capacity <= 0:
             raise EasyConfigError("journal_capacity must be a positive integer")
-        _one_of("journal_redaction", self.redaction, ("pii", "secrets"))
-        _one_of("journal_retention", self.retention, ("archive", "delete"))
+        _one_of("redaction", self.redaction, ("pii", "secrets"))
+        _one_of("retention", self.retention, ("archive", "delete"))
         self._check_capture_audio()
 
     def _check_capture_audio(self) -> None:

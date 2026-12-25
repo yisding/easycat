@@ -12,7 +12,7 @@ from easycat.events import EventBus
 from easycat.providers import EventBusBindable
 from easycat.session._session import Session
 from easycat.session._types import SessionParts
-from tests.config._helpers import _IdentitySinkTransport
+from tests._fakes import FakeTransport
 
 
 class _PublicHookProvider:
@@ -180,7 +180,7 @@ def test_build_injects_bus_into_registered_stage_configs(
             noise_reduction=stage,
             echo_cancellation=stage,
             stt_ends_turns=False,
-            where=_IdentitySinkTransport(),
+            where=FakeTransport(),
         )
         with ExitStack() as rollback:
             return _build._providers(bot, bus, rollback)

@@ -3,9 +3,9 @@ from __future__ import annotations
 import pytest
 
 from easycat import TelephonyConfig
-from easycat.config import OutboundCallConfig
 from easycat.events import AgentFinal, BotStartedSpeaking, TTSAudio
 from easycat.telephony.call_state import OutboundCallStateMachine
+from easycat.telephony.config import OutboundCallConfig
 from easycat.telephony.number_health import CallDispositionTracker, NumberHealthMonitor
 from easycat.telephony.outbound import OutboundCallManager
 

@@ -9,16 +9,15 @@ from typing import Any
 
 import pytest
 
+from easycat import TimeoutConfig
 from easycat.agents import AgentRunner, AgentRunnerConfig
 from easycat.agents.runner import _DefaultTimeout
-from easycat.config import EasyConfig, TextSessionConfig, create_session, create_text_session
-from easycat.errors import EasyConfigError
 from easycat.events import AgentFinal, Error
 from easycat.session import Session
 from easycat.session._types import SessionParts
-from easycat.testing.scripted import scripted_turn_config
-from easycat.testing.turns import run_text_turn
-from easycat.timeouts import AgentTimeoutError, TimeoutConfig
+from easycat.testing import scripted_session
+from easycat.timeouts import AgentTimeoutError
+from tests._sessions import make_text_session
 
 _DEFAULT_S = 0.05
 _REPLY_AFTER_S = 0.25
@@ -45,15 +44,12 @@ def _runner_limit(session: Session) -> float | None:
     return session.agent._timeout
 
 
-def _voice_config(**overrides: Any) -> EasyConfig:
-    config = scripted_turn_config(agent=_SlowAgent())
-    for name, value in overrides.items():
-        setattr(config, name, value)
-    return config
+def _voice_session(agent: Any = None, *, agent_timeout: float, **settings: Any) -> Session:
+    timeouts = TimeoutConfig(agent_timeout=agent_timeout)
+    return scripted_session(agent or _SlowAgent(), timeouts=timeouts, **settings)
 
 
-async def _voice_turn(config: EasyConfig) -> AgentFinal | Error:
-    session = create_session(config)
+async def _voice_turn(session: Session) -> AgentFinal | Error:
     outcome: asyncio.Future[AgentFinal | Error] = asyncio.get_running_loop().create_future()
 
     def settle(event: AgentFinal | Error) -> None:
@@ -72,33 +68,23 @@ async def test_voice_turn_may_outlast_the_runner_default(
 ) -> None:
     runner = AgentRunnerConfig(preemptive_generation=True) if preemptive else None
 
-    outcome = await _voice_turn(
-        _voice_config(timeouts=TimeoutConfig(agent_timeout=5), agent_runner=runner)
-    )
+    outcome = await _voice_turn(_voice_session(agent_timeout=5, agent_runner=runner))
 
     assert isinstance(outcome, AgentFinal), outcome
     assert outcome.text == "late hello"
 
 
 async def test_text_turn_may_outlast_the_runner_default(short_default: None) -> None:
-    config = TextSessionConfig(agent=_SlowAgent(), timeouts=TimeoutConfig(agent_timeout=5))
+    timeouts = TimeoutConfig(agent_timeout=5)
 
-    async with create_text_session(config) as session:
+    async with make_text_session(_SlowAgent(), timeouts=timeouts) as session:
         assert await session.send_text("hello") == "late hello"
 
 
-async def test_run_text_turn_keeps_the_easyconfig_limit(short_default: None) -> None:
-    config = _voice_config(timeouts=TimeoutConfig(agent_timeout=5))
-
-    result = await run_text_turn(config, "hello")
-
-    assert result.response == "late hello"
-
-
 async def test_lowered_agent_timeout_ends_a_text_turn() -> None:
-    config = TextSessionConfig(agent=_SlowAgent(), timeouts=TimeoutConfig(agent_timeout=0.05))
+    timeouts = TimeoutConfig(agent_timeout=0.05)
 
-    async with create_text_session(config) as session:
+    async with make_text_session(_SlowAgent(), timeouts=timeouts) as session:
         with pytest.raises(AgentTimeoutError) as caught:
             await session.send_text("hello")
 
@@ -107,9 +93,7 @@ async def test_lowered_agent_timeout_ends_a_text_turn() -> None:
 
 async def test_shorter_runner_timeout_still_ends_the_turn() -> None:
     outcome = await _voice_turn(
-        _voice_config(
-            timeouts=TimeoutConfig(agent_timeout=5), agent_runner=AgentRunnerConfig(timeout=0.05)
-        )
+        _voice_session(agent_timeout=5, agent_runner=AgentRunnerConfig(timeout=0.05))
     )
 
     assert isinstance(outcome, Error)
@@ -136,9 +120,7 @@ def test_runner_limit_follows_agent_timeout_only_when_unset(
 ) -> None:
     before = copy.copy(runner)
 
-    session = create_session(
-        _voice_config(timeouts=TimeoutConfig(agent_timeout=60), agent_runner=runner)
-    )
+    session = _voice_session(agent_timeout=60, agent_runner=runner)
 
     assert _runner_limit(session) == expected
     assert runner == before
@@ -152,35 +134,27 @@ def test_runner_config_default_is_unchanged_without_a_session() -> None:
     assert AgentRunner(_SlowAgent(), config)._timeout == 30.0
 
 
-@pytest.mark.parametrize(
-    "build",
-    [
-        lambda timeouts: create_session(_voice_config(timeouts=timeouts, wrap_agent=False)),
-        lambda timeouts: create_session(
-            _voice_config(timeouts=timeouts, agent=AgentRunner(_SlowAgent()))
-        ),
-        lambda timeouts: Session(
-            SessionParts(agent=_SlowAgent(), timeout_config=timeouts, runtime_mode="text_session")
-        ),
-    ],
-    ids=["unwrapped-by-easyconfig", "caller-built-runner", "raw-session"],
-)
-def test_every_runner_a_session_drives_follows_agent_timeout(build: Any) -> None:
-    session = build(TimeoutConfig(agent_timeout=60))
+def test_a_runner_of_the_caller_follows_agent_timeout() -> None:
+    assert _runner_limit(_voice_session(AgentRunner(_SlowAgent()), agent_timeout=60)) == 60.0
+
+
+def test_an_agent_without_a_runner_gets_one_that_follows_agent_timeout() -> None:
+    session = Session(
+        SessionParts(
+            agent=_SlowAgent(),
+            timeout_config=TimeoutConfig(agent_timeout=60),
+            runtime_mode="text_session",
+        )
+    )
 
     assert _runner_limit(session) == 60.0
 
 
 def test_agent_swapped_into_a_session_follows_agent_timeout() -> None:
-    session = create_session(_voice_config(timeouts=TimeoutConfig(agent_timeout=60)))
+    session = _voice_session(agent_timeout=60)
 
     session.agent = _SlowAgent()
     assert _runner_limit(session) == 60.0
 
     session.agent = AgentRunner(_SlowAgent(), AgentRunnerConfig(timeout=5))
     assert _runner_limit(session) == 5.0
-
-
-def test_text_session_rejects_a_bad_timeouts_value() -> None:
-    with pytest.raises(EasyConfigError, match="timeouts must be a TimeoutConfig"):
-        TextSessionConfig(agent=_SlowAgent(), timeouts=60)  # type: ignore[arg-type]

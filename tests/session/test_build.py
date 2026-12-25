@@ -2,94 +2,50 @@
 
 from __future__ import annotations
 
+import asyncio
+from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import Mock
 
 import pytest
 
-from easycat.app import VoiceApp
+from easycat import DebugConfig, SmartTurnConfig, VoiceApp
+from easycat.agents.runner import AgentRunner
 from easycat.audio.noise_reduction import PassthroughNoiseReducer
-from easycat.config import EasyConfig, TextSessionConfig, create_session, create_text_session
+from easycat.events import EventBus
 from easycat.journal.artifacts import InMemoryArtifactStore
 from easycat.session import _build
 from easycat.session._resolve import Resolved, resolve
-from tests.config._helpers import (
-    _DummyAgent,
-    _IdentitySinkTransport,
-    _stub_audio_backends,
-)
+from easycat.session._silent import NoopAgent
+from easycat.stt.openai import OpenAISTT
+from easycat.tts.input import TTSInputPolicy
+from easycat.tts.openai import OpenAITTS
+from tests._fakes import FakeSTT, FakeTransport, FakeTTS, FakeVAD
+from tests._sessions import EchoAgent, make_app, make_session, make_text_session
 
 
-class _RollbackSTT:
-    async def start_stream(self) -> None:
-        pass
-
-    async def send_audio(self, _chunk: object) -> None:
-        pass
-
-    async def commit_segment(self) -> None:
-        pass
-
-    async def end_stream(self) -> None:
-        pass
-
-    async def events(self):
-        if False:
-            yield None
-
-
-class _RollbackTTS:
-    async def synthesize(self, _text: str):
-        if False:
-            yield None
-
-    async def stop(self) -> None:
-        pass
-
-    async def cancel(self) -> None:
-        pass
-
-
-class _ClosableVAD:
-    def __init__(self) -> None:
-        self.close_calls = 0
-
-    def configure(self, **_kwargs: object) -> None:
-        pass
-
-    async def process(self, _chunk: object):
-        if False:
-            yield None
+class _Closable:
+    close_calls = 0
 
     def close(self) -> None:
         self.close_calls += 1
 
 
-class _ClosableNoiseReducer:
-    def __init__(self) -> None:
-        self.close_calls = 0
+class _ClosableVAD(_Closable, FakeVAD):
+    pass
 
+
+class _ClosableNoiseReducer(_Closable):
     async def process(self, chunk: object) -> object:
         return chunk
 
-    def close(self) -> None:
-        self.close_calls += 1
 
-
-class _ClosableEchoCanceller:
-    def __init__(self) -> None:
-        self.close_calls = 0
-
-    async def process(self, chunk: object) -> object:
-        return chunk
-
+class _ClosableEchoCanceller(_ClosableNoiseReducer):
     def feed_reference(self, _chunk: object) -> None:
         pass
-
-    def close(self) -> None:
-        self.close_calls += 1
 
 
 class _TrackedArtifactStore(InMemoryArtifactStore):
@@ -124,7 +80,6 @@ def _tracked_artifact_store(monkeypatch: pytest.MonkeyPatch) -> _TrackedArtifact
 def test_successful_session_build_transfers_journal_ownership(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    _stub_audio_backends(monkeypatch)
     artifact_store = _tracked_artifact_store(monkeypatch)
     journal = Mock()
     captured: dict[str, object] = {}
@@ -135,9 +90,7 @@ def test_successful_session_build_transfers_journal_ownership(
 
     monkeypatch.setattr(_build, "InMemoryRingBuffer", create_tracked_journal)
 
-    session = create_session(
-        EasyConfig(openai_api_key="test-key", agent=_DummyAgent(), debug="light")
-    )
+    session = make_session()
 
     assert session._journal is journal
     assert session._artifact_store is artifact_store
@@ -159,7 +112,7 @@ def test_journal_creation_failure_closes_artifact_store_before_reraising(
     retained_error: RuntimeError | None = None
 
     try:
-        create_session(EasyConfig(openai_api_key="test-key", agent=_DummyAgent(), debug="light"))
+        make_session()
     except RuntimeError as exc:
         retained_error = exc
 
@@ -181,7 +134,7 @@ def test_journal_creation_failure_preserves_error_when_artifact_close_fails(
     monkeypatch.setattr(_build, "_journal", fail_journal)
 
     with pytest.raises(RuntimeError, match="journal build failed") as caught:
-        create_session(EasyConfig(openai_api_key="test-key", agent=_DummyAgent(), debug="light"))
+        make_session()
 
     assert caught.value is factory_error
     assert artifact_store.close_calls == 1
@@ -205,7 +158,6 @@ def test_debug_level_picks_the_journal_and_forwards_its_settings(
     journal_class: str,
     expected: dict[str, object],
 ) -> None:
-    _stub_audio_backends(monkeypatch)
     journal = Mock()
     captured: dict[str, object] = {}
 
@@ -215,14 +167,12 @@ def test_debug_level_picks_the_journal_and_forwards_its_settings(
 
     monkeypatch.setattr(_build, journal_class, create_tracked_journal)
 
-    session = create_session(
-        EasyConfig(
-            openai_api_key="test-key",
-            agent=_DummyAgent(),
-            debug=debug,
+    session = make_session(
+        debug=DebugConfig(
+            level=debug,
             journal_capacity=42_000,
-            journal_redaction="pii",
-            journal_retention="delete",
+            redaction="pii",
+            retention="delete",
             data_dir=tmp_path,
         )
     )
@@ -233,12 +183,8 @@ def test_debug_level_picks_the_journal_and_forwards_its_settings(
         assert captured[name] == (tmp_path if value == "DATA_DIR" else value)
 
 
-def test_debug_off_records_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
-    _stub_audio_backends(monkeypatch)
-
-    session = create_session(
-        EasyConfig(openai_api_key="test-key", agent=_DummyAgent(), debug="off")
-    )
+def test_debug_off_records_nothing() -> None:
+    session = make_session(debug="off")
 
     assert session._journal is None
     assert session._artifact_store is None
@@ -247,7 +193,6 @@ def test_debug_off_records_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_post_build_failure_rolls_back_acquired_journal(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    _stub_audio_backends(monkeypatch)
     journal = _tracked_journal(monkeypatch)
     artifact_store = _tracked_artifact_store(monkeypatch)
 
@@ -257,7 +202,7 @@ def test_post_build_failure_rolls_back_acquired_journal(
     monkeypatch.setattr(_build, "_settings_for_bundles", fail_snapshot)
 
     with pytest.raises(RuntimeError, match="snapshot failed"):
-        create_session(EasyConfig(openai_api_key="test-key", agent=_DummyAgent(), debug="light"))
+        make_session()
 
     journal.close.assert_called_once_with()
     assert artifact_store.close_calls == 1
@@ -277,23 +222,17 @@ def test_build_failure_rolls_back_acquired_journal(
     monkeypatch.setattr(_build, "_providers", fail_providers)
 
     with pytest.raises(RuntimeError, match="audio build failed") as caught:
-        create_session(EasyConfig(openai_api_key="test-key", agent=_DummyAgent(), debug="light"))
+        make_session()
 
     assert caught.value is factory_error
     journal.close.assert_called_once_with()
     assert artifact_store.close_calls == 1
 
 
-def _injected(**providers: object) -> Resolved:
+def _injected(where: Any = None, **providers: object) -> Resolved:
     """A session made of providers the test built."""
-    settings: dict[str, object] = {
-        "agent": _DummyAgent(),
-        "stt": _RollbackSTT(),
-        "tts": _RollbackTTS(),
-        "vad": _ClosableVAD(),
-        **providers,
-    }
-    return resolve(VoiceApp(**settings), _IdentitySinkTransport(), {})
+    parts = {"stt": FakeSTT(), "tts": FakeTTS(), "vad": FakeVAD(), **providers}
+    return resolve(VoiceApp(EchoAgent(), **parts), where or FakeTransport(), {})
 
 
 def test_audio_pipeline_failure_closes_sync_noise_and_echo_resources(
@@ -333,11 +272,22 @@ def test_text_build_failure_rolls_back_acquired_journal(
     monkeypatch.setattr(_build, "Session", fail_session)
 
     with pytest.raises(RuntimeError, match="text build failed") as caught:
-        create_text_session(TextSessionConfig(agent=_DummyAgent(), debug="light"))
+        make_text_session()
 
     assert caught.value is factory_error
     journal.close.assert_called_once_with()
     assert artifact_store.close_calls == 1
+
+
+def test_a_vad_is_closed_when_the_agent_is_refused() -> None:
+    vad = _ClosableVAD()
+    refuses_its_settings = Mock(spec=["run", "configure_runtime"])
+    refuses_its_settings.configure_runtime.side_effect = RuntimeError("agent refused")
+
+    with pytest.raises(RuntimeError, match="agent refused"):
+        _build.build(replace(_injected(vad=vad), agent=refuses_its_settings))
+
+    assert vad.close_calls == 1
 
 
 def test_an_echo_canceller_failure_comes_before_the_transport_and_after_the_vad(
@@ -368,9 +318,12 @@ def test_an_echo_canceller_failure_comes_before_the_transport_and_after_the_vad(
 
 
 def test_the_providers_the_caller_built_reach_the_session() -> None:
+    class PlainTextTTS(FakeTTS):
+        input_policy = TTSInputPolicy.plain_text()
+
     providers = {
-        "stt": _RollbackSTT(),
-        "tts": _RollbackTTS(),
+        "stt": FakeSTT(),
+        "tts": PlainTextTTS(),
         "vad": _ClosableVAD(),
         "noise_reduction": _ClosableNoiseReducer(),
         "echo_cancellation": _ClosableEchoCanceller(),
@@ -383,6 +336,7 @@ def test_the_providers_the_caller_built_reach_the_session() -> None:
     assert all(part is given for part, given in zip(built, providers.values(), strict=True))
     assert session.transport is bot.where
     assert session._enable_noise_reduction is True
+    assert session._enable_aec is True
 
 
 def test_a_reducer_that_passes_audio_through_is_no_noise_reduction(
@@ -397,7 +351,7 @@ def test_a_reducer_that_passes_audio_through_is_no_noise_reduction(
 
 def test_build_uses_the_connection_it_is_given() -> None:
     bot = _injected()
-    first, second = _IdentitySinkTransport(), _IdentitySinkTransport()
+    first, second = FakeTransport(), FakeTransport()
 
     sessions = [_build.build(replace(bot, where=each)) for each in (first, second)]
 
@@ -406,24 +360,138 @@ def test_build_uses_the_connection_it_is_given() -> None:
     assert _build.build(bot, session_id="caller-1").session_id == "caller-1"
 
 
-def test_the_built_transport_gets_the_session_bus_unless_it_has_one() -> None:
-    connection = _IdentitySinkTransport()
-    connection._event_bus = None
-
-    session = _build.build(replace(_injected(), where=connection))
-
-    assert connection._event_bus is session.event_bus
-
-
-def test_session_keeps_no_reference_to_the_resolved_settings(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_session_keeps_no_reference_to_the_resolved_settings() -> None:
     """They hold the keys, so the session keeps only the settings a bundle may show."""
-    _stub_audio_backends(monkeypatch)
 
-    session = create_session(
-        EasyConfig(openai_api_key="test-key", agent=_DummyAgent(), debug="off")
-    )
+    session = make_session(debug="off")
 
     assert not any(isinstance(value, Resolved) for value in vars(session).values())
     assert isinstance(session._easycat_config, SimpleNamespace)
+
+
+# ── What the session is made of ──────────────────────────────────────
+
+
+def test_a_provider_name_builds_that_provider_on_the_bus_of_the_session(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+
+    session = make_session(stt="openai", tts="openai")
+
+    assert isinstance(session.stt, OpenAISTT)
+    assert isinstance(session.tts, OpenAITTS)
+    assert session.stt._config.event_bus is session.event_bus
+    assert session.tts._config.event_bus is session.event_bus
+
+
+@pytest.mark.parametrize("wanted", [False, True])
+def test_a_noise_reducer_is_built_only_on_request(
+    monkeypatch: pytest.MonkeyPatch, wanted: bool
+) -> None:
+    built = Mock(return_value=_ClosableNoiseReducer())
+    monkeypatch.setattr(_build, "create_noise_reducer", built)
+
+    session = make_session(noise_reduction=wanted)
+
+    assert built.call_count == int(wanted)
+    assert session._enable_noise_reduction is wanted
+
+
+async def test_a_session_can_be_built_on_another_thread(tmp_path: Path) -> None:
+    app = make_app(debug=DebugConfig(level="full", data_dir=tmp_path))
+
+    session = await asyncio.to_thread(app.session, FakeTransport())
+
+    assert session._journal is not None
+    await session.stop(force=True)
+
+
+@pytest.mark.parametrize("make", [make_session, make_text_session])
+def test_the_settings_reach_the_session(make: Callable[..., Any]) -> None:
+    debug = DebugConfig(slow_handler_threshold_s=0.125, handler_error_policy="raise")
+
+    session = make(warmup=False, debug=debug)
+
+    assert session._warmup.enabled is False
+    assert isinstance(session.event_bus, EventBus)
+    assert session.event_bus.slow_handler_threshold_s == 0.125
+    assert session.event_bus.handler_error_policy == "raise"
+
+
+def test_the_endpoint_threshold_reaches_the_turn_manager(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(_build, "create_smart_turn", lambda _config: None)
+    monkeypatch.setattr("easycat.session._resolve.is_installed", lambda _module: True)
+
+    session = make_session(smart_turn=SmartTurnConfig(threshold=0.7))
+
+    assert session._turn_manager._config.endpoint_threshold == 0.7
+
+
+def test_the_data_directory_is_known_when_the_emergency_export_starts(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    exports_to: list[object] = []
+    monkeypatch.setattr(
+        _build,
+        "install_emergency_export",
+        lambda session: exports_to.append(session._data_dir),
+    )
+
+    make_session(debug=DebugConfig(data_dir=tmp_path, emergency_export=True))
+
+    assert exports_to == [tmp_path]
+
+
+# ── The agent ────────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize("make", [make_session, make_text_session])
+def test_the_agent_gets_the_mcp_servers_and_a_runner(make: Callable[..., Any]) -> None:
+    class ToolAgent(EchoAgent):
+        mcp_servers: list[str] | None = None
+
+        def configure_runtime(self, *, mcp_servers: list[str] | None = None, **_: Any) -> None:
+            self.mcp_servers = mcp_servers
+
+    agent = ToolAgent()
+
+    with_servers = make(agent=agent, mcp_servers=["https://tools.example"])
+    assert isinstance(with_servers.agent, AgentRunner)
+    assert with_servers.agent._agent is agent
+    assert agent.mcp_servers == ["https://tools.example"]
+
+    # A session without servers takes away the ones that an earlier session gave.
+    make(agent=agent)
+    assert agent.mcp_servers == []
+
+
+def test_a_text_session_without_an_agent_answers_nothing() -> None:
+    runner = _build._agent(resolve(VoiceApp(None), "text", {}))
+
+    assert isinstance(runner, AgentRunner)
+    assert isinstance(runner._agent, NoopAgent)
+
+
+def test_an_openai_agent_is_adapted() -> None:
+    agents = pytest.importorskip("agents")
+    from easycat.agents.openai_agents import OpenAIAgentsBridge
+
+    session = make_text_session(agents.Agent(name="test", instructions="hi"))
+
+    assert isinstance(session.agent, AgentRunner)
+    assert isinstance(session.agent._agent, OpenAIAgentsBridge)
+
+
+def test_a_pydantic_ai_agent_is_adapted() -> None:
+    pydantic_ai = pytest.importorskip("pydantic_ai")
+    from pydantic_ai.models.test import TestModel
+
+    from easycat.agents.pydantic_ai import PydanticAIBridge
+
+    session = make_text_session(pydantic_ai.Agent(TestModel(custom_output_text="ok")))
+
+    assert isinstance(session.agent, AgentRunner)
+    assert isinstance(session.agent._agent, PydanticAIBridge)

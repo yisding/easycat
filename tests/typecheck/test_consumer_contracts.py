@@ -32,12 +32,16 @@ def register(session: Session) -> None:
         ),
         tmp_path / "invalid_voice_app.py": (
             """\
-from easycat import VoiceApp
+from easycat import DebugConfig, TelephonyConfig, VoiceApp
 from easycat.server import BrowserServerConfig
 
 VoiceApp(agnet=object())
 VoiceApp(object(), port=8080)
 VoiceApp(object(), turn_taking="vad")
+VoiceApp(object(), debug="verbose")
+VoiceApp(object(), record_to=123)
+DebugConfig(retention="forever")
+TelephonyConfig(caller_id_exposure="public")
 app = VoiceApp(object())
 app.run(BrowserServerConfig(prot=9000))
 app.run("nonsense")
@@ -48,26 +52,7 @@ app.greeting = "Hi!"
 async def wrong_async_place() -> None:
     await app.serve("phone")
 """,
-            {4, 5, 6, 8, 9, 10, 11, 12, 15},
-        ),
-        tmp_path / "invalid_easyconfig_presets.py": (
-            """\
-from easycat.config import EasyConfig
-
-EasyConfig.mic(agnet=object())
-EasyConfig.browser(debug="verbose")
-EasyConfig.phone(handler_error_policy="ignore")
-EasyConfig.mic(journal_capacity="10000")
-EasyConfig.browser(journal_retention="forever")
-EasyConfig.phone(enable_echo_cancellation="yes")
-EasyConfig.mic(smart_turn_sensitivity="high")
-EasyConfig.browser(turn_taking="vad")
-EasyConfig.phone(caller_id_exposure="public")
-EasyConfig.mic(record_to=123)
-EasyConfig.browser(transport=123)
-EasyConfig.phone(mcp_servers="stdio://tool")
-""",
-            set(range(3, 15)),
+            {4, 5, 6, 7, 8, 9, 10, 12, 13, 14, 15, 16, 19},
         ),
     }
     for path, (source, _) in consumers.items():
@@ -97,7 +82,6 @@ def test_downstream_consumer_type_contracts(tmp_path: Path) -> None:
     invalid_consumers = _write_invalid_consumers(tmp_path)
     valid_consumers = (
         Path("tests/typecheck/agent_bridge_consumer.py"),
-        Path("tests/typecheck/easyconfig_preset_consumer.py"),
         Path("tests/typecheck/session_event_consumer.py"),
         Path("tests/typecheck/voice_app_consumer.py"),
         Path("tests/typecheck/websocket_runtime_consumer.py"),
@@ -146,5 +130,5 @@ def test_downstream_consumer_type_contracts(tmp_path: Path) -> None:
     assert 'Argument 1 to "run"' in output
     assert 'Argument 1 to "serve"' in output
     assert 'Argument 1 to "session"' in output
-    assert 'Argument "debug" to "browser"' in output
-    assert 'Argument "caller_id_exposure" to "phone"' in output
+    assert 'Argument "debug" to "VoiceApp"' in output
+    assert 'Argument "caller_id_exposure" to "TelephonyConfig"' in output

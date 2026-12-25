@@ -1,6 +1,7 @@
 """Static downstream contract for the ways to describe and run a ``VoiceApp``."""
 
 import asyncio
+from dataclasses import dataclass
 from typing import Any, Literal
 
 from easycat import (
@@ -32,6 +33,11 @@ from easycat.tts import ElevenLabsTTSConfig
 Place = Literal["local", "text", "browser", "websocket", "webtransport", "twilio", "telnyx"]
 
 
+@dataclass
+class ThirdPartyConfig:
+    """A config that an extension registers with EasyCat's provider catalogs."""
+
+
 def describe(agent: Any) -> list[VoiceApp]:
     every_setting = VoiceApp(
         agent,
@@ -56,7 +62,19 @@ def describe(agent: Any) -> list[VoiceApp]:
         warmup=False,
     )
     by_name = VoiceApp(agent=agent, stt="deepgram/nova-2", tts="openai", vad="silero")
-    return [every_setting, by_name, by_name.replace(greeting="Hello!", debug="off")]
+    with_an_extension = VoiceApp(
+        agent,
+        stt=ThirdPartyConfig(),
+        tts=ThirdPartyConfig(),
+        vad=ThirdPartyConfig(),
+        debug=DebugConfig(capture_audio=lambda: True, handler_error_policy="raise"),
+    )
+    return [
+        every_setting,
+        with_an_extension,
+        by_name,
+        by_name.replace(greeting="Hello!", debug="off"),
+    ]
 
 
 def run_everywhere(app: VoiceApp, place: Place) -> None:

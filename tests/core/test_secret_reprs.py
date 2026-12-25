@@ -16,13 +16,6 @@ import easycat.server
 from easycat._internal.auth import BearerTokenAuth
 from easycat.app import VoiceApp
 from easycat.audio.noise_reduction import NoiseReducerConfig
-from easycat.config import (
-    EasyConfig,
-    OutboundCallConfig,
-    TelephonyConfig,
-    TextSessionConfig,
-    VoicemailDetectionConfig,
-)
 from easycat.journal.sanitize import _is_secret_name
 from easycat.server import (
     BrowserServerConfig,
@@ -36,6 +29,11 @@ from easycat.session.turn_manager import TurnTakingConfig
 from easycat.smart_turn import SmartTurnConfig
 from easycat.stt.deepgram import DeepgramSTTConfig
 from easycat.stt.factory import _CATALOG as _STT_CATALOG
+from easycat.telephony.config import (
+    OutboundCallConfig,
+    TelephonyConfig,
+    VoicemailDetectionConfig,
+)
 from easycat.telephony.session_actions import TelnyxSessionActionConfig, TwilioSessionActionConfig
 from easycat.telephony.telnyx_app import TelnyxAppSettings
 from easycat.telephony.twilio_app import TwilioAppSettings
@@ -61,9 +59,9 @@ _PROVIDER_CONFIGS = tuple(
 _SECRET_FIELD_INVENTORY = frozenset(
     {
         "config/easy.py:EasyConfig.openai_api_key",
+        "config/easy.py:_AgentSessionConfig.remote_agent_api_key",
         "telephony/config.py:OutboundCallConfig.telnyx_api_key",
         "telephony/config.py:OutboundCallConfig.twilio_auth_token",
-        "config/easy.py:_AgentSessionConfig.remote_agent_api_key",
         "session/_resolve.py:Resolved.remote_agent_api_key",
         "_internal/auth.py:BearerTokenAuth.token",
         "stt/cartesia.py:CartesiaSTTConfig.api_key",
@@ -113,10 +111,6 @@ def _public_config_factories() -> dict[str, Callable[[], Any]]:
         ),
         "WebSocketServerConfig": lambda: WebSocketServerConfig(serve_token=_SENTINEL),
         "WebTransportServerConfig": lambda: WebTransportServerConfig(serve_token=_SENTINEL),
-        "EasyConfig": lambda: EasyConfig(
-            openai_api_key=_SENTINEL,
-            remote_agent_api_key=_SENTINEL,
-        ),
         "ICEServer": lambda: ICEServer(
             urls="turn:example.test",
             credential=_SENTINEL,
@@ -277,19 +271,6 @@ def test_registered_provider_config_repr_omits_api_key(
 @pytest.mark.parametrize(
     ("config_cls", "secret_field_names", "factory"),
     [
-        (
-            EasyConfig,
-            ("openai_api_key", "remote_agent_api_key"),
-            lambda: EasyConfig(
-                openai_api_key=_SENTINEL,
-                remote_agent_api_key=_SENTINEL,
-            ),
-        ),
-        (
-            TextSessionConfig,
-            ("remote_agent_api_key",),
-            lambda: TextSessionConfig(remote_agent_api_key=_SENTINEL),
-        ),
         (
             BearerTokenAuth,
             ("token",),
