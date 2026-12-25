@@ -8,7 +8,7 @@ from collections.abc import Awaitable, Callable
 from typing import Any
 
 from easycat._internal.task_scope import BackgroundTaskScope
-from easycat.events import CallAnswered, CallEnded, CallFailed
+from easycat.events import CallAnswered, CallEnded, CallFailed, Event
 from easycat.telephony.telnyx_webhooks import call_left_behind, call_that_ended
 
 __all__ = ["CallSessionIndex"]
@@ -22,8 +22,8 @@ _CLOSE_TIMEOUT_S = 5.0
 class CallSessionIndex:
     """The running sessions, by the call that each of them serves.
 
-    A phone provider reports on a call in a request of its own. This finds the session
-    that the report is for.
+    A phone provider reports on a call in a request of its own. :meth:`emit` passes the
+    report to the session that it is for.
 
     Telnyx keeps a call open until somebody hangs up, also when no session serves it: the
     server was full, or the session failed to start. Pass ``hang_up`` and call
@@ -34,7 +34,9 @@ class CallSessionIndex:
         self._sessions: dict[str, Any] = {}
         self._hang_up = hang_up
         self._waiting: dict[str, asyncio.TimerHandle] = {}
+        self._early: dict[str, list[Event]] = {}
         self._hang_ups = BackgroundTaskScope(name="hang up")
+        self._emitting = BackgroundTaskScope(name="early reports on calls")
 
     def __len__(self) -> int:
         """How many calls are open, with a session or still without one."""
@@ -46,6 +48,17 @@ class CallSessionIndex:
     def get(self, call_sid: str) -> Any | None:
         return self._sessions.get(call_sid)
 
+    async def emit(self, call_sid: str, event: Event) -> None:
+        """Emit an event in the session of a call.
+
+        A report can be quicker than the start of the session. If you expect the call, the
+        event waits for the session. Events about unknown calls are dropped.
+        """
+        if call_sid in self._sessions:
+            await self._sessions[call_sid].event_bus.emit(event)
+        elif call_sid in self._waiting:
+            self._early.setdefault(call_sid, []).append(event)
+
     def track(self, session: Any) -> Callable[[], None]:
         call_sid: str | None = None
 
@@ -56,7 +69,10 @@ class CallSessionIndex:
                     self._sessions.pop(call_sid, None)
                 call_sid = event.call_sid
                 self._sessions[event.call_sid] = session
+                early = self._early.get(event.call_sid)
                 self.forget(event.call_sid)
+                if early:
+                    self._emitting.create_task(call_sid, _emit_all(session, early))
 
         def drop(event: CallEnded | CallFailed) -> None:
             nonlocal call_sid
@@ -80,13 +96,16 @@ class CallSessionIndex:
         """Hang up on this call unless a session serves it by then."""
         if call_sid in self._sessions:
             return
-        self.forget(call_sid)
+        timer = self._waiting.get(call_sid)
+        if timer is not None:
+            timer.cancel()
         self._waiting[call_sid] = asyncio.get_running_loop().call_later(
             within_s, self._give_up, call_sid
         )
 
     def forget(self, call_sid: str) -> None:
         """Stop waiting for a session: the call is over, or it was never answered."""
+        self._early.pop(call_sid, None)
         timer = self._waiting.pop(call_sid, None)
         if timer is not None:
             timer.cancel()
@@ -130,3 +149,8 @@ class CallSessionIndex:
     def _start_to_end(self, call_sid: str) -> None:
         self.forget(call_sid)
         self._hang_ups.create_task(call_sid, self.end(call_sid), replace=True)
+
+
+async def _emit_all(session: Any, events: list[Event]) -> None:
+    for event in events:
+        await session.event_bus.emit(event)

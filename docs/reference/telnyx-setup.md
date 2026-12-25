@@ -116,8 +116,9 @@ stops, also when the audio connection fails. Telnyx itself ends a call that you 
 
 In a server of your own, a call can also be left without a session: the server is full, the session does not
 start, or a transfer is not answered. `CallSessionIndex` ends these calls. Tell it about each call that you
-answer or place with `expect()`, and pass it each webhook with `note_telnyx_webhook()`. `app.run("telnyx")`
-does all this for you.
+answer or place with `expect()`, and pass it each webhook with `note_telnyx_webhook()`. It also passes
+reports to the right session with `emit()`, and keeps those that arrive before the session has started.
+`app.run("telnyx")` ends calls in the same way without any of this.
 
 Transfer a call with `TransferCallAction`, not with a client of your own. Otherwise EasyCat does not know
 that the call goes on without the bot, and hangs up.

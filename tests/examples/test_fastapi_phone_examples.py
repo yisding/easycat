@@ -264,8 +264,8 @@ async def test_telnyx_app_calls_somebody_and_leaves_a_message(
     assert telnyx.commands == []
 
     await telnyx.person_answers()
+    # These reports can arrive while the session still starts.
     await phone.webhook("call.answered")
-    await _until(lambda: phone.voices)
     await phone.webhook("call.machine.detection.ended", result="machine")
     await phone.webhook("call.machine.greeting.ended", result="beep_detected")
 

@@ -9,7 +9,7 @@ import pytest
 
 pytest.importorskip("aiohttp")
 
-from easycat.events import CallAnswered, CallEnded, EventBus
+from easycat.events import CallAnswered, CallEnded, Event, EventBus, VoicemailDetected
 from easycat.telephony import CallSessionIndex
 from easycat.telephony.telnyx_webhooks import transfer_client_state
 from tests.telephony._fake_telnyx import CALL, report
@@ -73,6 +73,28 @@ async def test_a_call_is_forgotten_when_it_ends(phone: Phone, calls: CallSession
 
     await asyncio.sleep(0.05)
     assert phone.hung_up == []
+
+
+async def test_a_report_waits_for_the_session_of_its_call(calls: CallSessionIndex) -> None:
+    session = SimpleNamespace(event_bus=EventBus())
+    heard: list[Event] = []
+    session.event_bus.subscribe(VoicemailDetected, heard.append)
+    calls.track(session)
+    first, second = (VoicemailDetected(result=result) for result in ("machine", "unknown"))
+    calls.expect(CALL, within_s=60)
+
+    await calls.emit(CALL, first)
+    calls.expect(CALL, within_s=60)
+    await calls.emit(CALL, second)
+    await calls.emit("a call that nobody expects", first)
+    assert heard == []
+
+    await session.event_bus.emit(CallAnswered(call_sid=CALL))
+    await asyncio.sleep(0.01)
+    assert heard == [first, second]
+
+    await calls.emit(CALL, first)
+    assert heard == [first, second, first]
 
 
 async def test_close_ends_the_calls_that_still_wait(phone: Phone, calls: CallSessionIndex) -> None:

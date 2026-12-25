@@ -54,13 +54,13 @@ from easycat.telephony.outbound import (
     LONGEST_RINGING_S,
     OutboundCallManager,
     TelnyxOutboundClient,
-    emit_telnyx_call_event,
 )
 from easycat.telephony.stream_tokens import StreamTokenStore
 from easycat.telephony.telnyx_client import TelnyxCallControlClient
 from easycat.telephony.telnyx_webhooks import (
     TELNYX_WEBHOOK_SIGNATURE_HEADER,
     TELNYX_WEBHOOK_TIMESTAMP_HEADER,
+    parse_telnyx_call_event,
 )
 from easycat.transports import TelnyxConnectionTransport, TelnyxTransportConfig
 from easycat.transports.limits import MAX_WEBSOCKET_MESSAGE_BYTES
@@ -165,9 +165,9 @@ def create_app(*, stream_url: str | None = None) -> FastAPI:
             await answer(call_id, envelope)
         else:
             await calls.note_telnyx_webhook(envelope)
-            session = calls.get(call_id)
-            if session is not None:
-                await emit_telnyx_call_event(envelope, session.event_bus)
+            event = parse_telnyx_call_event(envelope)
+            if event is not None:
+                await calls.emit(call_id, event)
         return Response(status_code=200)
 
     async def answer(call_id: str, envelope: dict[str, Any]) -> None:
