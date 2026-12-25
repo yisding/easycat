@@ -195,7 +195,7 @@ def all_codes() -> list[str]:
 
 def suggest_codes(query: str, n: int = 3) -> list[str]:
     """Return up to ``n`` registered codes similar to ``query``."""
-    return get_close_matches(query.upper(), all_codes(), n=n, cutoff=0.5)
+    return get_close_matches(query.upper(), all_codes(), n=n, cutoff=0.85)
 
 
 # ══════════════════════════════════════════════════════════════════

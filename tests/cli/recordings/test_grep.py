@@ -56,18 +56,19 @@ def test_words_are_searched_and_not_printed(cli: CliRunner, call: Path) -> None:
     [
         (["--query", "timeout|fine", "--regex"], [2, 3]),
         (["--query", "timeout|fine"], []),
-        (["--query", ".", "--regex", "--errors"], [3]),
-        (["--query", ".", "--regex", "--turn", "t2"], [2, 3]),
-        (["--query", ".", "--regex", "--limit", "1"], [1]),
+        (["--errors"], [3]),
+        (["--query", ".", "--turn", "t2"], []),
+        (["--turn", "t2"], [2, 3]),
+        (["--limit", "1"], [1]),
     ],
-    ids=["regex", "plain text", "errors", "turn", "limit"],
+    ids=["regex", "plain text", "errors", "no match", "turn", "limit"],
 )
 def test_options(options: list[str], expected: list[int], cli: CliRunner, call: Path) -> None:
     assert _sequences(_grep(cli, call, *options)) == expected
 
 
 def test_the_table(cli: CliRunner, call: Path) -> None:
-    result = cli.invoke(app, ["grep", str(call), "-q", ".", "--regex", "--limit", "2"])
+    result = cli.invoke(app, ["grep", str(call), "--limit", "2"])
     errors = cli.invoke(app, ["grep", str(call), "-q", "look_up"])
 
     assert "1 t1 stt_final" in " ".join(result.stdout.split())

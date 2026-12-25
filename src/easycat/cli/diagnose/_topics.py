@@ -93,8 +93,8 @@ The bot does not start
     easycat explain CODE            what the EASYCAT_Exxx in the message means
 
 It crashed
-    easycat grep PATH --query . --regex --errors     every error of the call
-    EASYCAT_DEBUG=1 easycat ...                      adds the traceback to an error of a command
+    easycat grep PATH --errors      every error of the call
+    EASYCAT_DEBUG=1 easycat ...     adds the traceback to an error of a command
 """,
     ),
     "exit-codes": Topic(

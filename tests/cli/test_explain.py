@@ -83,7 +83,7 @@ def _commands_in(topic: str) -> list[list[str]]:
 
 def test_troubleshooting_names_commands_and_options_that_exist(cli: CliRunner) -> None:
     commands = _commands_in("troubleshooting")
-    assert ["grep", "PATH", "--query", ".", "--regex", "--errors"] in commands
+    assert ["grep", "PATH", "--errors"] in commands
 
     for arguments in commands:
         # Typer reads the options in front of --help, so a wrong one is an error.

@@ -19,14 +19,15 @@ from easycat.redaction import redact_text
 def grep(
     path: RecordingPath,
     query: Annotated[
-        str,
+        str | None,
         typer.Option(
             "--query",
             "-q",
-            help="Text to look for in the name, turn id, data and error of each record.",
+            help="Text to look for in the name, turn id, data and error of each record. "
+            "Without it, every record matches.",
             show_default=False,
         ),
-    ],
+    ] = None,
     use_regex: Annotated[
         bool, typer.Option("--regex", help="Read the query as a regular expression.")
     ] = False,
@@ -41,9 +42,9 @@ def grep(
 
     Words are searched, but the output hides them. So you can paste it into a bug report.
 
-    easycat grep PATH --query stt_final              every transcript the bot received
+    easycat grep PATH --query stt_final     every transcript the bot received
 
-    easycat grep PATH --query . --regex --errors     every record with an error
+    easycat grep PATH --errors              every record with an error
     """
     from easycat.debugger.records import _SEARCH_SCAN_LIMIT, _search_records
 
@@ -51,7 +52,10 @@ def grep(
     records = [r for r in recording.records() if turn is None or r.get("turn_id") == turn]
     try:
         found, scan_truncated = _search_records(
-            records, query=query, use_regex=use_regex, errors_only=errors_only
+            records,
+            query="." if query is None else query,
+            use_regex=use_regex or query is None,
+            errors_only=errors_only,
         )
     except ValueError as error:
         raise CommandError(f"Invalid query: {error}.", path=str(path)) from error
@@ -63,7 +67,7 @@ def grep(
         emit_json(
             "grep",
             path=str(path),
-            query=redact_text(query),
+            query=query and redact_text(query),
             total=len(found),
             scan_truncated=scan_truncated,
             scan_limit=_SEARCH_SCAN_LIMIT,
