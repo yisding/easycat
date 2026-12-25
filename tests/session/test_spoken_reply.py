@@ -43,6 +43,7 @@ from easycat.tts.input import TTSInput
 from tests._bridge_helpers import _TestBridgeBase
 from tests._fakes import FakeTTS
 from tests.session._session_core_helpers import _make_chunk as _chunk
+from tests.session._session_streaming_helpers import StartSignalingTTS
 from tests.session._turn_helpers import ReplyAgent, _config
 
 
@@ -679,16 +680,6 @@ async def test_the_agent_goes_on_while_handlers_hear_that_the_bot_started_speaki
 
 
 async def test_first_tts_provider_overlaps_agent_delta_handler() -> None:
-    class StartSignalingTTS(FakeTTS):
-        def __init__(self) -> None:
-            super().__init__()
-            self.started = asyncio.Event()
-
-        async def synthesize(self, payload: TTSInput) -> AsyncIterator[TTSEvent]:
-            self.started.set()
-            async for event in super().synthesize(payload):
-                yield event
-
     tts = StartSignalingTTS()
     handler_started = asyncio.Event()
     release_handler = asyncio.Event()
@@ -779,16 +770,6 @@ async def test_voice_stream_suppresses_output_yielded_after_identity_republicati
 
 
 async def test_first_tts_provider_starts_before_terminal_agent_event() -> None:
-    class StartSignalingTTS(FakeTTS):
-        def __init__(self) -> None:
-            super().__init__()
-            self.started = asyncio.Event()
-
-        async def synthesize(self, payload: TTSInput) -> AsyncIterator[TTSEvent]:
-            self.started.set()
-            async for event in super().synthesize(payload):
-                yield event
-
     tts = StartSignalingTTS()
     provider_started_before_done = False
 
@@ -814,16 +795,6 @@ async def test_first_tts_provider_starts_before_terminal_agent_event() -> None:
 
 
 async def test_agent_delta_handler_failure_rejects_speculative_tts() -> None:
-    class StartSignalingTTS(FakeTTS):
-        def __init__(self) -> None:
-            super().__init__()
-            self.started = asyncio.Event()
-
-        async def synthesize(self, payload: TTSInput) -> AsyncIterator[TTSEvent]:
-            self.started.set()
-            async for event in super().synthesize(payload):
-                yield event
-
     tts = StartSignalingTTS()
     event_bus = EventBus(handler_error_policy="raise")
     bot_started: list[BotStartedSpeaking] = []

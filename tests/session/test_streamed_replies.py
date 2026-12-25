@@ -32,6 +32,7 @@ from tests._fakes import FakeTransport, FakeTTS
 from tests.session._session_streaming_helpers import (
     ScriptedAgent,
     SlowStreamingAgent,
+    StartSignalingTTS,
     _chunk,
     make_voice_session,
     text_reply,
@@ -207,17 +208,7 @@ async def test_the_last_words_do_not_wait_for_the_cleanup_of_the_agent() -> None
                 yield event
             await clean_up.wait()
 
-    class ObservableTTS(FakeTTS):
-        def __init__(self) -> None:
-            super().__init__()
-            self.started = asyncio.Event()
-
-        async def synthesize(self, payload: TTSInput) -> AsyncIterator[TTSEvent]:
-            self.started.set()
-            async for event in super().synthesize(payload):
-                yield event
-
-    tts = ObservableTTS()
+    tts = StartSignalingTTS()
     session = make_voice_session(SlowCleanupAgent(), tts=tts)
     session._turn = TurnContext("test-turn", CancelToken())
 

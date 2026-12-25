@@ -25,20 +25,23 @@ def _preemptive_runner(agent: object, *, timeout: float | None = 30.0) -> AgentR
     )
 
 
+class _SlowAgent:
+    """Answers when ``release`` is set."""
+
+    def __init__(self) -> None:
+        self.started = asyncio.Event()
+        self.release = asyncio.Event()
+        self.calls: list[str] = []
+
+    async def run(self, text: str) -> str:
+        self.calls.append(text)
+        self.started.set()
+        await self.release.wait()
+        return f"Reply to {text}."
+
+
 async def test_stt_final_prepares_simple_agent_before_endpoint_confirmation() -> None:
-    class BlockingSimpleAgent:
-        def __init__(self) -> None:
-            self.started = asyncio.Event()
-            self.release = asyncio.Event()
-            self.calls: list[str] = []
-
-        async def run(self, text: str) -> str:
-            self.calls.append(text)
-            self.started.set()
-            await self.release.wait()
-            return f"Reply to {text}."
-
-    agent = BlockingSimpleAgent()
+    agent = _SlowAgent()
     runner_agent = _preemptive_runner(agent)
     session = Session(_config(agent=runner_agent))
     turn = TurnContext("turn-preemptive", CancelToken())
@@ -102,19 +105,7 @@ async def test_later_stt_final_cancels_and_replaces_preemptive_generation() -> N
 
 
 async def test_replaced_turn_does_not_commit_slow_preemptive_response() -> None:
-    class SlowSimpleAgent:
-        def __init__(self) -> None:
-            self.started = asyncio.Event()
-            self.release = asyncio.Event()
-            self.calls: list[str] = []
-
-        async def run(self, text: str) -> str:
-            self.calls.append(text)
-            self.started.set()
-            await self.release.wait()
-            return f"Reply to {text}."
-
-    agent = SlowSimpleAgent()
+    agent = _SlowAgent()
     runner_agent = _preemptive_runner(agent)
     session = Session(_config(agent=runner_agent))
     old_turn = TurnContext("turn-old", CancelToken())
@@ -223,22 +214,25 @@ async def test_preemptive_provider_dispatch_rechecks_identity_when_task_starts(
     assert agent.calls == []
 
 
+class _EndlessAgent:
+    """Runs until it is cancelled."""
+
+    def __init__(self) -> None:
+        self.started = asyncio.Event()
+        self.cancelled = asyncio.Event()
+
+    async def run(self, text: str) -> str:
+        _ = text
+        self.started.set()
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            self.cancelled.set()
+            raise
+
+
 async def test_preemptive_wait_propagates_confirmed_turn_cancellation() -> None:
-    class BlockingAgent:
-        def __init__(self) -> None:
-            self.started = asyncio.Event()
-            self.cancelled = asyncio.Event()
-
-        async def run(self, text: str) -> str:
-            _ = text
-            self.started.set()
-            try:
-                await asyncio.Event().wait()
-            except asyncio.CancelledError:
-                self.cancelled.set()
-                raise
-
-    agent = BlockingAgent()
+    agent = _EndlessAgent()
     session = Session(_config(agent=_preemptive_runner(agent, timeout=None)))
     turn = TurnContext("turn-cancel", CancelToken())
     session._turn = turn
@@ -258,21 +252,7 @@ async def test_preemptive_wait_propagates_confirmed_turn_cancellation() -> None:
 
 
 async def test_graceful_stop_cancels_preemptive_generation_before_agent_close() -> None:
-    class StopAwareAgent:
-        def __init__(self) -> None:
-            self.started = asyncio.Event()
-            self.cancelled = asyncio.Event()
-
-        async def run(self, text: str) -> str:
-            _ = text
-            self.started.set()
-            try:
-                await asyncio.Event().wait()
-            except asyncio.CancelledError:
-                self.cancelled.set()
-                raise
-
-    agent = StopAwareAgent()
+    agent = _EndlessAgent()
     session = Session(_config(agent=_preemptive_runner(agent, timeout=None)))
     turn = TurnContext("turn-stop", CancelToken())
     session._turn = turn
@@ -289,21 +269,7 @@ async def test_graceful_stop_cancels_preemptive_generation_before_agent_close() 
 
 @pytest.mark.parametrize("lifecycle_method", ["cancel_turn", "reset_state"])
 async def test_turn_teardown_cancels_preemptive_generation(lifecycle_method: str) -> None:
-    class CancellationAwareAgent:
-        def __init__(self) -> None:
-            self.started = asyncio.Event()
-            self.cancelled = asyncio.Event()
-
-        async def run(self, text: str) -> str:
-            _ = text
-            self.started.set()
-            try:
-                await asyncio.Event().wait()
-            except asyncio.CancelledError:
-                self.cancelled.set()
-                raise
-
-    agent = CancellationAwareAgent()
+    agent = _EndlessAgent()
     session = Session(_config(agent=_preemptive_runner(agent, timeout=None)))
     turn = TurnContext(f"turn-{lifecycle_method}", CancelToken())
     session._turn = turn
@@ -342,19 +308,7 @@ class _SlowUnwindAgent:
 async def test_trailing_stt_final_after_take_does_not_restart_preemptive_generation() -> None:
     """An STT may send another final while its stream ends. The agent has been asked by then."""
 
-    class BlockingSimpleAgent:
-        def __init__(self) -> None:
-            self.started = asyncio.Event()
-            self.release = asyncio.Event()
-            self.calls: list[str] = []
-
-        async def run(self, text: str) -> str:
-            self.calls.append(text)
-            self.started.set()
-            await self.release.wait()
-            return f"Reply to {text}."
-
-    agent = BlockingSimpleAgent()
+    agent = _SlowAgent()
     runner_agent = _preemptive_runner(agent)
     session = Session(_config(agent=runner_agent))
     runner = session._turn_runner
