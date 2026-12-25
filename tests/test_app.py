@@ -19,6 +19,7 @@ from easycat.app import AppCheck
 from easycat.errors import EasyConfigError
 from easycat.events import AgentFinal
 from easycat.server import BrowserServerConfig, WebSocketServerConfig
+from easycat.server.config import ServerConfig
 from easycat.stt import DeepgramSTTConfig
 from easycat.telephony import DTMFAggregator
 from easycat.timeouts import AgentTimeoutError
@@ -272,6 +273,14 @@ async def test_a_session_talks_through_the_transport_it_is_given() -> None:
 def test_a_server_is_not_one_conversation(where: Any) -> None:
     with pytest.raises(EasyConfigError, match=r"Use app\.run\('(browser|twilio)'\)"):
         make_app().session(where)
+
+
+def test_a_server_of_your_own_is_not_a_place_to_run() -> None:
+    class CarrierPigeonConfig(ServerConfig):
+        problems = transport_config = ready_message = None  # type: ignore[assignment]
+
+    with pytest.raises(EasyConfigError, match="There is no place .*CarrierPigeonConfig"):
+        make_app().check(CarrierPigeonConfig())
 
 
 def test_something_that_is_no_transport_is_refused() -> None:

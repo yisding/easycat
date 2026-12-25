@@ -225,7 +225,7 @@ def resolve(
     resolved = Resolved(
         where=where,
         agent=bot.agent,
-        agent_runner=bot.agent_runner,
+        agent_runner=_agent_runner(bot.agent_runner),
         mcp_servers=_mcp_servers(bot.mcp_servers),
         timeouts=_timeouts(bot.timeouts),
         on_agent_failure=_on_agent_failure(bot.on_agent_failure),
@@ -233,7 +233,7 @@ def resolve(
         output_processors=tuple(bot.output_processors),
         session_actions=_session_actions(bot.session_actions),
         action_executors=tuple(bot.action_executors),
-        greeting=bot.greeting,
+        greeting=_greeting(bot.greeting),
         greet_on_start=_greet_on_start(bot.telephony, where),
         telephony=_telephony(bot.telephony),
         debug=_debug(bot.debug, env),
@@ -298,7 +298,7 @@ def _with_key(
     known = isinstance(given, (str, *_OTHER_VALUES[setting])) or is_factory(given)
     if not (known or catalog.can_create(given)):
         raise EasyConfigError(
-            f"{setting} cannot be a {type(given).__name__}. Pass the name of a provider, "
+            f"{setting} cannot be of type {type(given).__name__}. Pass the name of a provider, "
             "its config, or the provider itself."
         )
     try:
@@ -472,6 +472,18 @@ def _timeouts(given: Any) -> TimeoutConfig:
     timeouts = copy.copy(given)
     timeouts.validate()
     return timeouts
+
+
+def _agent_runner(given: Any) -> AgentRunnerConfig | None:
+    if given is not None and not isinstance(given, AgentRunnerConfig):
+        raise EasyConfigError("agent_runner must be an AgentRunnerConfig or None.")
+    return given
+
+
+def _greeting(given: Any) -> str | None:
+    if given is not None and not isinstance(given, str):
+        raise EasyConfigError("greeting must be text or None.")
+    return given
 
 
 def _on_agent_failure(given: Any) -> Any:

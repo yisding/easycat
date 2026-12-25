@@ -643,6 +643,8 @@ def _changed_later(**settings: Any) -> TelephonyConfig:
         ({"timeouts": 60}, "timeouts must be a TimeoutConfig"),
         ({"telephony": {}}, "telephony must be a TelephonyConfig"),
         ({"on_agent_failure": " "}, "must not be empty"),
+        ({"greeting": 3}, "greeting must be text"),
+        ({"agent_runner": 30}, "agent_runner must be an AgentRunnerConfig"),
         ({"telephony": _changed_later(caller_id_exposure="everyone")}, "caller_id_exposure"),
         ({"session_actions": "end_call"}, "session_actions must be a SessionActions"),
     ],
@@ -656,10 +658,10 @@ def test_a_wrong_value_raises(where: Any, settings: dict[str, Any], message: str
 @pytest.mark.parametrize(
     ("settings", "message"),
     [
-        ({"vad": False}, "vad cannot be a bool. Pass the name of a provider"),
-        ({"stt": 5}, "stt cannot be a int"),
-        ({"tts": VADConfig()}, "tts cannot be a VADConfig"),
-        ({"noise_reduction": 0.5}, "noise_reduction cannot be a float"),
+        ({"vad": False}, "vad cannot be of type bool. Pass the name of a provider"),
+        ({"stt": 5}, "stt cannot be of type int"),
+        ({"tts": VADConfig()}, "tts cannot be of type VADConfig"),
+        ({"noise_reduction": 0.5}, "noise_reduction cannot be of type float"),
         ({"turn_taking": "vad"}, "turn_taking must be a TurnTakingConfig"),
     ],
 )

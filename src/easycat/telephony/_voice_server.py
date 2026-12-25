@@ -76,6 +76,9 @@ class PhoneServerConfig(ServerConfig):
 
     def __post_init__(self) -> None:
         super().__post_init__()
+        self._require_whole_number("media_port", 0, 65535)
+        if self.media_port == self.port != 0:
+            raise self._invalid("media_port", f"another port than port={self.port}")
         if not is_finite_number(self.start_timeout_s) or self.start_timeout_s <= 0:
             raise self._invalid("start_timeout_s", "a positive number of seconds")
 
