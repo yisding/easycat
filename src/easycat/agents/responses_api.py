@@ -1,10 +1,4 @@
-"""RemoteResponsesAPIBridge — remote agent bridge using the OpenAI Responses API.
-
-Speaks the ``/v1/responses`` HTTP+SSE protocol to a remote agent server,
-translating streamed events into :class:`AgentBridgeEvent` instances.
-Implements the full :class:`AgentBridge` protocol including
-N-1 chain interruption and four-step atomic mutation writes.
-"""
+"""Use a server that speaks the OpenAI Responses API as the agent of a call."""
 
 from __future__ import annotations
 
@@ -233,13 +227,6 @@ class RemoteResponsesAPIBridge:
         # async-generator close cannot expose the prior turn's tool history.
         self._last_accumulated_items = accumulated_items
 
-        # ``turn_cursor`` centralizes enter → error → BaseException → clean
-        # exit.  ``httpx.HTTPStatusError`` and the ``response.failed``
-        # ``RuntimeError`` are both ``Exception`` so the cm's single ``except
-        # Exception`` arm subsumes them; the ``BaseException`` arm closes the
-        # cursor on ``AgentRunner`` timeout / barge-in cancellation.  The
-        # post-loop chain-state updates stay inside the ``with`` block so the
-        # cm's clean ``unit_exited`` still fires last.
         with recorder.turn_cursor(agent_cursor):
             async with self._client.stream("POST", url, json=body, headers=headers) as response:
                 response.raise_for_status()
@@ -263,11 +250,7 @@ class RemoteResponsesAPIBridge:
                             response_id = event_response_id
                             self._last_turn_response_id = event_response_id
 
-                        # A server-side failure is authoritative even after
-                        # local cancellation.  In particular, tool-drain
-                        # mode must not translate-and-ignore the terminal
-                        # event and then report the interrupted turn as
-                        # successful.
+                        # A failure also counts after a cancel, while a tool call is still read.
                         if event_type == "response.failed":
                             error_msg = _response_failure_message(data)
                             recorder.record_framework_error(
@@ -280,11 +263,8 @@ class RemoteResponsesAPIBridge:
                             # The recorder context handles unit-exit recording.
                             raise RuntimeError(f"Responses API failed: {error_msg}")
 
-                        # A completed response cannot still owe a tool
-                        # result.  Accepting this terminal would commit an
-                        # incomplete chain, and cancellation previously
-                        # made that malformed boundary especially easy to
-                        # hide.
+                        # The server would refuse the next turn, which continues from a response
+                        # with an open tool call.
                         if event_type == "response.completed":
                             if event_response_id is None:
                                 _raise_protocol_error(
@@ -323,12 +303,7 @@ class RemoteResponsesAPIBridge:
                                     if isinstance(item, Mapping):
                                         accumulated_items.append(dict(item))
                                 if bridge_ev is not None:
-                                    # Only the tool lifecycle leaves the
-                                    # drain. Post-cancel model text must
-                                    # not reach TTS after the caller has
-                                    # already interrupted, matching
-                                    # ``route_tool_cancellation_event`` and
-                                    # ``_BridgeToolDrain.route``.
+                                    # The user has interrupted, so no more text is spoken.
                                     if bridge_ev.kind in _TOOL_LIFECYCLE_KINDS:
                                         yield bridge_ev
                                     if not pending_tool_calls:
@@ -468,18 +443,11 @@ class RemoteResponsesAPIBridge:
         )
 
     def _truncate_reply(self, delivered_text: str) -> None:
-        """Apply N-1 chain interruption.
+        """Send the interrupted turn again with the next request, cut to what the user heard.
 
-        Reconstructs the interrupted turn as input items for the next
-        ``invoke()`` call:
-        - Original user message
-        - Any completed tool calls from the interrupted turn
-        - Truncated assistant text
-        - A system note about the interruption
-
-        If the interrupted response had already completed generation, roll the
-        chain pointer back to its predecessor. The next invoke then chains from
-        N-1 while replaying the truncated N turn.
+        The server has the whole reply, or none of it. So the next request continues from the
+        turn before, and carries the user's message, the completed tool calls, the shortened
+        reply and a note about the interruption.
         """
         response_id = self._last_turn_response_id
         if (
@@ -571,12 +539,7 @@ class RemoteResponsesAPIBridge:
         model: str | None = None,
         api_key: str | None = None,
     ) -> None:
-        """Apply session-level model / api_key overrides.
-
-        Only non-empty values overwrite the construction-time settings so
-        an unset session field never blanks a value the bridge was built
-        with.  This bridge does not consume ``mcp_servers``.
-        """
+        """Take over the session's model and API key, if it has any."""
         if model:
             self._model = model
         if api_key:

@@ -176,22 +176,11 @@ def translate_sse_event(
     pending: dict[str, str] | None = None,
     aliases: dict[str, str] | None = None,
 ) -> AgentBridgeEvent | None:
-    """Map a Responses API SSE event to an :class:`AgentBridgeEvent`.
+    """Map a Responses API SSE event to an :class:`AgentBridgeEvent`, or to ``None``.
 
-    Returns ``None`` for events handled by the caller (``response.completed``,
-    ``response.failed``) or events that have no bridge-level equivalent.
-
-    *pending* is an optional ``call_id -> tool_name`` map supplied by the
-    caller so the tool name captured on ``output_item.added`` can be reused
-    when recording ``delta`` and ``result`` phases.  When ``None``, tool
-    name is omitted from those records.
-
-    *aliases* is an optional per-turn ``item id -> call_id`` map.  When
-    supplied, ``output_item.added`` records each function-call item's ``id``
-    so a spec-shaped ``function_call_arguments.delta`` (which carries only
-    ``item_id``) resolves to the canonical ``call_id``.  An explicit nonblank
-    ``call_id`` on the delta always wins; unknown item ids pass through
-    unchanged.  Entries are dropped when the matching tool result arrives.
+    *pending* maps a call id to the name of its tool, which only the first event of a
+    call has. *aliases* maps the id of an output item to the call id: a delta of the
+    arguments has only the former.
     """
     translator = _SSE_TRANSLATORS.get(event_type)
     if translator is not None:

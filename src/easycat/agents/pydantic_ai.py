@@ -358,11 +358,8 @@ class PydanticAIBridge:
             async for event in stream:
                 yield event
         finally:
-            # ``async for`` does not forward an early consumer ``aclose()``
-            # (barge-in ``GeneratorExit``) into the delegated generator; close
-            # it explicitly so ``turn_cursor``'s BaseException arm and the
-            # mcp_servers restore run synchronously — before a follow-up
-            # ``apply_interruption()`` — instead of at GC time.
+            # A barge-in closes this generator, not the one it reads from. Close that one now,
+            # so that its cleanup has run before ``apply_interruption()``.
             await aclose_quietly(stream)
 
     def snapshot_state(self) -> FrameworkStateSnapshot:
@@ -448,10 +445,8 @@ class PydanticAIBridge:
             if isinstance(msg, ModelRequest) and any(
                 isinstance(part, UserPromptPart) for part in msg.parts
             ):
-                # PydanticAI may expose the current user request before it
-                # commits a streaming ModelResponse. Preserve what was heard
-                # as this turn's response rather than walking across the user
-                # boundary and rewriting the previous completed turn.
+                # The reply of this turn is not there yet. Add what was heard of it. The next
+                # reply back belongs to an earlier turn, which stays as it is.
                 if replacement:
                     history.append(ModelResponse(parts=[TextPart(content=replacement)]))
                 break
@@ -587,10 +582,7 @@ class PydanticAIBridge:
                     yield ev
                 raw_output = self._last_output
             finally:
-                # Close the delegated stream first: ``_stream_via_iter`` holds
-                # the ``agent.iter()`` context open, and ``async for`` does not
-                # forward a barge-in ``GeneratorExit`` into it — without this
-                # its teardown would only run at GC time.
+                # Before the agent's context ends, which this stream holds open.
                 await aclose_quietly(inner)
 
         yield AgentBridgeEvent(
@@ -649,20 +641,13 @@ class PydanticAIBridge:
                                 yield mapped
 
             except GeneratorExit:
-                # Do not inject GeneratorExit into PydanticAI's Agent.iter
-                # context: v1 records it as a node failure and re-raises it
-                # during __aexit__. Snapshot the partial turn, then consume the
-                # normal async-generator close signal here so the SDK context
-                # exits cleanly.
+                # PydanticAI v1 would record ``GeneratorExit`` as a failed node and raise it
+                # again, so it ends here.
                 await self._commit_interrupted_agent_run(history_key, agent_run)
                 return
             except BaseException:
-                # A hard task cancel or consumer ``aclose()`` can unwind at the
-                # suspended yield above before normal fall-through commits this
-                # turn. PydanticAI exposes ``new_messages()`` while the run is
-                # still active, so snapshot it before the context exits; the
-                # follow-up interruption rewrite must target this turn rather
-                # than the previous completed assistant response.
+                # Take what there is of this turn while the run is still open. An interruption
+                # would otherwise shorten the reply of the turn before.
                 await self._commit_interrupted_agent_run(history_key, agent_run)
                 raise
             else:
@@ -934,14 +919,8 @@ class PydanticAIBridge:
                 recorder.record_unit_exited(prev_cursor, reason="error")
             raise
         except BaseException:
-            # ``AgentRunner``'s timeout/barge-in ``aclose()`` injects
-            # ``asyncio.CancelledError`` / ``GeneratorExit`` here; neither
-            # is an ``Exception`` so the block above is skipped and the
-            # still-open graph-node cursor would be left without a
-            # ``unit_exited`` record, breaking the recorder's strict stack
-            # invariant for the postmortem journal.  Close it defensively
-            # before re-raising; no ``record_framework_error`` since a
-            # cancelled turn isn't a framework fault.
+            # The consumer closed this turn, or its task was cancelled. That is no error of the
+            # framework, so none is recorded.
             if prev_cursor is not None:
                 recorder.safe_exit_cursor(prev_cursor)
             raise

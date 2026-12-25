@@ -85,14 +85,9 @@ class BridgeTemplate:
         """Per-turn setup hook, called after the turn cursor is entered."""
 
     def _serialize_framework_state(self) -> bytes:
-        """Serialize framework state for artifact storage, scrubbed.
+        """Serialize :meth:`snapshot_state` for the journal, without secrets.
 
-        Default: JSON-encode :meth:`snapshot_state` fields after
-        recursively redacting secret-looking nested keys and sensitive
-        string values. Top-level keys that look like credentials are
-        still dropped entirely. Artifacts end up in debug bundles that
-        can be shared, so secrets must never be dumped. Override when
-        richer (still scrubbed!) state is available.
+        The result ends up in debug bundles that people share.
         """
         try:
             fields = self.snapshot_state().fields

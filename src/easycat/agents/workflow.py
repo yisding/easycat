@@ -1,14 +1,4 @@
-"""GenericWorkflowBridge — shallow and deep modes.
-
-Supports user-defined orchestration code that does not use
-``pydantic_ai.Agent`` or ``pydantic_graph.Graph``.
-
-Built on :class:`~easycat.agents.template.BridgeTemplate`,
-which owns the ``invoke()`` cursor lifecycle, the four-step atomic
-interruption journal protocol, and the safe no-op mutation defaults —
-this module only implements event streaming, interruption planning,
-and state snapshots.
-"""
+"""Run your own orchestration code, an object with ``on_user_turn()``, as the agent."""
 
 from __future__ import annotations
 
@@ -83,37 +73,18 @@ def check_workflow(workflow: Any) -> None:
 class GenericWorkflowBridge(BridgeTemplate):
     """Bridge for user-defined orchestration code.
 
-    Two modes:
+    The signature of the workflow chooses one of two modes:
 
-    - **Shallow** (default): ``on_user_turn(text) -> str|AsyncIterator[str]``.
-      One opaque cursor per turn.  A workflow that also has
-      ``on_user_turn_streaming(text)`` answers with that instead.
-    - **Deep** (opt-in): ``on_user_turn(text, *, recorder, cancel_token)``
-      with ``recorder: AgentRecorder`` parameter.  User calls
-      ``recorder.record_*`` methods from inside their orchestration.
+    - **Shallow**: ``on_user_turn(text)`` returns the reply, or an async iterator of its
+      parts. If there is an ``on_user_turn_streaming(text)``, it answers instead.
+    - **Deep**: ``on_user_turn(text, *, recorder, cancel_token)``. The workflow records its
+      own steps, and can stop when the user interrupts. ``cancel_token`` is optional.
 
-    Mode is detected at construction via signature inspection.
-
-    Interruption / barge-in behaviour
-    ----------------------------------
-    **Deep mode** exposes the session's cancellation token so the workflow
-    can stop upstream work cooperatively.  The session's streaming path then
-    calls :meth:`apply_interruption`, and the bridge journals the interruption
-    around the workflow's own hook.
-
-    In **shallow mode**, the bridge still observes cancellation and stops
-    forwarding streamed chunks, while the session cancels queued output.
-    The workflow cannot see that token or safely reconcile opaque internal
-    state by default, though.  ``apply_interruption`` therefore raises
-    :class:`ShallowModeInterruptionError` unless the workflow explicitly
-    implements its own reconciliation hook.
-
-    To opt in to mid-turn interruption in shallow mode, implement
-    ``apply_interruption(self, delivered_text)`` directly on the workflow
-    object.  ``delivered_text`` is what the user heard of the reply.  Give the
-    hook a ``note=None`` parameter to support ``interruption_mode="message"``
-    as well: ``note`` then holds the text to add to the history, and the reply
-    stays as it is.
+    After an interruption, ``apply_interruption(delivered_text)`` of the workflow is
+    called with the part of the reply that the user heard. Give it a ``note=None``
+    parameter to support ``interruption_mode="message"``: the note is then text for the
+    history, and the reply stays as it is. A shallow workflow without this method raises
+    :class:`ShallowModeInterruptionError`, since only the workflow knows its history.
     """
 
     TURN_UNIT_ID_PREFIX = "workflow"
@@ -239,10 +210,8 @@ class GenericWorkflowBridge(BridgeTemplate):
             if state is None:
                 raw = getattr(self._workflow, "__dict__", {})
                 if isinstance(raw, dict):
-                    # Substring-match attribute names (``authtoken``,
-                    # ``apisecret``) that the serializer's word-boundary
-                    # classifier would keep; a blanket ``__dict__`` dump
-                    # warrants the over-exclusion.
+                    # Stricter than the serializer, which would keep names such as ``authtoken``:
+                    # this is everything the object has.
                     state = {k: v for k, v in raw.items() if not _is_secret_name(str(k))}
                 else:
                     state = {}

@@ -497,12 +497,9 @@ class LangGraphBridge:
             # The rewrite is complete, or this turn has no assistant message.
             journal.succeeded(self._serialize_framework_state)
             return
-        # An async-only checkpointer makes the write later, when the pending
-        # writes are flushed. The success record has to wait for it.
-        #
-        # A failed write that carries a journal is not retried, because the
-        # journal already says that the interruption failed. Without a recorder
-        # nothing was announced, so the write stays an ordinary, retried one.
+        # The write is only staged, so the record of its success has to wait for it. If it
+        # fails, a write with a journal is not tried again: the journal says that the
+        # interruption failed. Without a recorder nothing was announced, and it is.
         if recorder is not None:
             self._pending_state_mutations[-1] = replace(
                 self._pending_state_mutations[-1], interruption=journal

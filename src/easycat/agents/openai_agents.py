@@ -40,11 +40,7 @@ from easycat.agents.base import (
 from easycat.cancel import CancelToken
 from easycat.journal.records import ErrorInfo
 
-# Optional dependency: under type-checking mypy sees the real ``Runner`` type,
-# while at runtime it may be absent.  This keeps the gated type-check stable
-# regardless of whether openai-agents is installed in the check env (the
-# ``except`` branch is not analysed, so ``Runner = None`` never conflicts with
-# the imported type).
+# Without the SDK, ``Runner`` is ``None``. Type checkers always see the real class.
 if TYPE_CHECKING:
     from agents import Runner
     from agents.mcp import MCPServer
@@ -291,16 +287,8 @@ class OpenAIAgentsBridge:
             display_name=getattr(self._agent, "name", "OpenAIAgent"),
             committable=False,
         )
-        # NOTE: this bridge deliberately does NOT wrap the turn in
-        # ``recorder.turn_cursor(...)`` (the canonical enter → error →
-        # BaseException → clean-exit ordering used by the other bridges).  Its
-        # clean/cancelled cursor close lives inside the ``finally`` below so the
-        # SDK-state snapshot (``to_input_list`` / ``last_response_id``) runs on
-        # every path, and a handoff exit ENTERS a second cursor -- neither fits
-        # a single-cursor context manager.  The arms below still follow
-        # ``turn_cursor``'s semantics: setup/stream ``Exception`` →
-        # framework_error + unit_exited(reason="error"); non-handoff clean/cancel
-        # exit → committed exit(reason=None).
+        # Not ``recorder.turn_cursor()``: a handoff opens a second unit, and the state of the
+        # run has to be read in the ``finally``, before the unit is closed.
         recorder.record_unit_entered(agent_cursor)
 
         input_data: Any = []
@@ -349,16 +337,9 @@ class OpenAIAgentsBridge:
                 if cancel_token and cancel_token.is_cancelled:
                     if not run_cancelled:
                         run_cancelled = True
-                        # ``Runner.run_streamed`` drives the agent loop in a
-                        # background task; abandoning ``stream_events()`` does
-                        # not stop it -- on GC-finalize the SDK awaits the run
-                        # to completion, firing post-cancel tool side-effects,
-                        # billing tokens, and snapshotting ``to_input_list()``/
-                        # ``last_response_id`` from a still-mutating run.
-                        # Explicitly cancel: ``after_turn`` drains in-flight
-                        # tools, ``immediate`` stops now.  Keep consuming
-                        # ``stream_events()`` afterwards so the cancellation
-                        # settles, as the SDK requires.
+                        # The run is a task of its own. Without a cancel it would go on calling
+                        # tools and buying tokens. Its events are read to the end after it, since
+                        # only then is its history final.
                         result.cancel(mode="after_turn" if pending_tool_calls else "immediate")
                     if pending_tool_calls:
                         if event.type == "run_item_stream_event":
@@ -377,13 +358,6 @@ class OpenAIAgentsBridge:
                                 yield bridge_ev
                         continue
                     else:
-                        # No tools in flight (or the last pending tool just
-                        # drained): the cancel set ``is_complete``, so drain to
-                        # the natural end of the stream rather than abandoning
-                        # the generator -- ``after_turn`` keeps emitting events
-                        # while the SDK saves session state, and snapshotting
-                        # ``to_input_list()``/``last_response_id`` before that
-                        # settles would capture a still-mutating run.
                         continue
 
                 if event.type == "raw_response_event":
@@ -406,16 +380,8 @@ class OpenAIAgentsBridge:
                     if bridge_ev is not None:
                         yield bridge_ev
         except (GeneratorExit, asyncio.CancelledError):
-            # An external ``aclose()`` of this generator (a text-session
-            # barge-in closes ``invoke()``) or a hard task cancel tears the
-            # turn down without the cooperative ``cancel_token``.  Neither is
-            # an ``Exception``, so the arm below is skipped and the ``finally``
-            # would snapshot a still-running background run.  Explicitly cancel
-            # it (mirroring the Llama bridge); a cancelled turn is not a
-            # framework fault, so do not record a framework error.  Guard the
-            # cancel itself: an SDK error here would supersede the in-flight
-            # ``GeneratorExit`` and turn a clean close into
-            # ``RuntimeError("async generator ignored GeneratorExit")``.
+            # The consumer closed this turn, or its task was cancelled, without the token. An
+            # error of the SDK here must not take the place of that.
             try:
                 result.cancel(mode="immediate")
             except Exception:
@@ -431,24 +397,14 @@ class OpenAIAgentsBridge:
             # bridge, not into that delegated iterator, so release it before
             # snapshotting the now-settled SDK state.
             await aclose_quietly(event_stream)
-            # This ``finally`` also runs on ``GeneratorExit`` /
-            # ``CancelledError`` injected by ``AgentRunner``'s timeout/
-            # barge-in ``aclose()`` (neither is an ``Exception`` so the
-            # block above is skipped).  ``result.to_input_list()`` can
-            # raise when the stream was cancelled mid-flight; guard it so
-            # the agent cursor below is *always* closed, otherwise it is
-            # left without a ``unit_exited`` record and breaks the
-            # recorder's strict stack invariant for the postmortem journal.
+            # This can fail for a run that was cancelled. The unit is closed all the same.
             try:
                 history = result.to_input_list()
             except Exception:  # noqa: BLE001, S110 intentional boundary or best-effort cleanup
                 pass
             else:
-                # A hard ``aclose()`` cancel can snapshot before the run
-                # settles, capturing a ``function_call`` item whose
-                # ``function_call_output`` never arrived; replaying that
-                # history is rejected by the Responses API. Drop the
-                # unmatched calls rather than poisoning every later turn.
+                # A cancelled run can have a tool call without its output, which the
+                # Responses API would refuse in every later turn.
                 self._message_history = _drop_dangling_function_calls(history)
             if self._use_previous_response_id:
                 self._previous_response_id = getattr(result, "last_response_id", None)
@@ -598,12 +554,9 @@ class OpenAIAgentsBridge:
             original = _replace_assistant_content(item, text)
             break
 
-        # When chaining by response_id the server maintains its own
-        # conversation and won't see local history edits.  Do not place
-        # the rewritten assistant text in a developer note: the text is
-        # model/user-influenced and would be promoted to higher-priority
-        # instructions on the next turn.  Instead, break the response-id
-        # chain so the next turn sends the locally corrected history.
+        # The server has its own copy of the conversation. Send the corrected history
+        # instead of its id. The corrected text must not go into a developer note: a user
+        # can influence it, and the note would give it the rank of an instruction.
         if (
             self._use_previous_response_id
             and self._previous_response_id is not None
@@ -614,13 +567,7 @@ class OpenAIAgentsBridge:
             self._pending_interruption = None
 
     def _append_note(self, note: str) -> None:
-        """Append an interruption note so the next turn sees it.
-
-        Appends a ``developer``-role message to ``_message_history`` for
-        the full-history code path, and also stores it as
-        ``_pending_interruption`` so that the response-id chaining path
-        in ``_build_input`` surfaces it on the next turn.
-        """
+        """Add an interruption note to both the local history and the next chained request."""
         self._message_history.append({"role": "developer", "content": note})
         if self._use_previous_response_id:
             self._pending_interruption = note

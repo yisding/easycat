@@ -45,14 +45,10 @@ class TurnCursorMixin:
 
     @contextmanager
     def turn_cursor(self, cursor: ExecutionCursor) -> Iterator[ExecutionCursor]:
-        """Per-turn cursor lifecycle: enter, error/cancel cleanup, clean commit.
+        """Record the unit of one turn, whichever way it ends.
 
-        Centralizes the enter → error → BaseException → clean-exit ordering that
-        the shipped bridges used to hand-roll: a plain ``Exception`` records a
-        framework error plus an ``error`` unit-exit, a ``BaseException``
-        (CancelledError / GeneratorExit from an AgentRunner timeout or barge-in
-        ``aclose``) defensively closes the cursor via ``safe_exit_cursor``, and a
-        clean exit commits the cursor.
+        After an error the journal gets a framework error too. A cancel, or a consumer that
+        closes the turn, is none.
         """
         self.record_unit_entered(cursor)
         try:
@@ -147,12 +143,8 @@ class JournalAgentRecorder(TurnCursorMixin):
         )
 
     def safe_exit_cursor(self, cursor: ExecutionCursor, reason: str | None = "error") -> None:
-        """Close ``cursor`` defensively, swallowing recorder errors.
-
-        Bridges call this from their error / cancellation cleanup arms so a
-        recorder fault can't mask the original exception while still keeping
-        the strict enter/exit stack invariant intact for the postmortem
-        journal.  Logs and continues on failure; never raises.
+        """Close ``cursor`` after an error or a cancel. A failure here is only logged, so that
+        it does not hide the first error.
         """
         try:
             self.record_unit_exited(cursor, reason=reason)
