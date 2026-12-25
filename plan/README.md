@@ -11,6 +11,9 @@ before adding, promoting, retiring, or refreshing anything here.
 - [roadmap/2026-08-03-peer-set-adr.md](roadmap/2026-08-03-peer-set-adr.md):
   every shipped transport and agent bridge stays in the tree, with twelve
   per-peer obligations and three revisit triggers.
+- [roadmap/2026-12-25-voice-app-adr.md](roadmap/2026-12-25-voice-app-adr.md):
+  `VoiceApp` is the one way to describe and run a bot. What a user learns, the
+  package map, and what was removed.
 
 ## Open Work
 
