@@ -1,6 +1,6 @@
 # docker compose -f docker/compose.yaml up --build
 #
-# Requires OPENAI_API_KEY in your shell (or a sibling .env file).
+# Set OPENAI_API_KEY and EASYCAT_SERVE_TOKEN in your shell or in docker/.env.
 
 services:
   easycat:
@@ -13,27 +13,16 @@ services:
       OPENAI_API_KEY: ${OPENAI_API_KEY:?set OPENAI_API_KEY in your shell or a .env file}
       EASYCAT_WS_HOST: 0.0.0.0
       EASYCAT_SERVE_TOKEN: ${EASYCAT_SERVE_TOKEN:?set EASYCAT_SERVE_TOKEN in your shell or a .env file}
-      # Browser-demo opt-in. Safe here because the published host port below
-      # is loopback-only; production clients should use Authorization headers.
+      # For examples/ws_browser_client.html. A token in an address ends up in logs, so
+      # remove this before other machines can connect.
       EASYCAT_WS_ALLOW_QUERY_TOKEN: "1"
       EASYCAT_WS_MAX_SESSIONS: ${EASYCAT_WS_MAX_SESSIONS:-10}
     ports:
       - "127.0.0.1:8765:8765"
     volumes:
-      # Crash-durable journals (EASYCAT_DATA_DIR, default ".easycat") — an
-      # ephemeral container filesystem would silently drop the framework's
-      # journal-durability guarantee across `docker compose down`/recreate.
-      # See "Persisting the journal across restarts" in docs/deployment/docker.md.
+      # Keeps the journals of a bot with `debug="full"` when the container is replaced.
       - easycat-journal:/app/.easycat
     restart: unless-stopped
-    # Delegates to the image's own HEALTHCHECK (docker/healthcheck.py), which
-    # asks GET /health/live on EASYCAT_WS_HOST/EASYCAT_WS_PORT. Set
-    # EASYCAT_HEALTH_URL if you swap the CMD for a server on another port.
-    healthcheck:
-      interval: 30s
-      timeout: 3s
-      retries: 3
-      start_period: 10s
 
 volumes:
   easycat-journal:

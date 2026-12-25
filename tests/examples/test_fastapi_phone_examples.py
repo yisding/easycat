@@ -38,7 +38,7 @@ TWILIO_AUTH_TOKEN = "twilio-test-token"
 
 @pytest.fixture
 def agents(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Stand in for the Agents SDK, which the CI job for these tests does not install."""
+    """Stand in for the Agents SDK, so that these tests need only the phone extras."""
     monkeypatch.setitem(sys.modules, "agents", SimpleNamespace(Agent=SimpleNamespace))
     monkeypatch.setenv("OPENAI_API_KEY", "test-key")
 

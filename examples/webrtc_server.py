@@ -1,85 +1,41 @@
-"""Multi-client WebRTC voice chat server — deployable on EC2.
+r"""A bot on a web page that you put on a server of your own.
 
-A bundled HTML client is served automatically from the signaling server.
-Each browser offer creates its own EasyCat session, so multiple browser tabs
-or users can talk to isolated agents in one server process.
+``ec2_webrtc/deploy.sh`` installs this file on an EC2 machine, with a TURN server. On your own
+machine, ``voice_app.py`` is all you need.
 
-Setup (local):
-    export OPENAI_API_KEY="..."
-    uv sync --extra openai --extra openai-agents --extra browser --group dev
-    uv run easycat doctor
-    uv run easycat doctor --env-file .env  # if keys live in .env
-    uv run easycat doctor --env-file .env --json  # for parseable checks
-    uv run python examples/webrtc_server.py
-    uv run --env-file .env python examples/webrtc_server.py  # if keys live in .env
+Setup:
+  uv sync --extra openai --extra openai-agents --extra silero-vad --extra browser --extra aec \
+      --group dev
+  export OPENAI_API_KEY="..."
+  export SIGNALING_HOST="0.0.0.0"  # optional; without it, only this machine can connect
+  export SIGNALING_PORT="8080"  # optional
+  export EASYCAT_SERVE_TOKEN="..."  # a password; needed with SIGNALING_HOST
+  export TURN_SERVER_URL="turn:turn.example.com:3478"  # optional, for callers behind a firewall
+  export TURN_USERNAME="..."
+  export TURN_CREDENTIAL="..."
+Run:
+  uv run python examples/webrtc_server.py
 
-Setup (EC2):
-    See examples/ec2_webrtc/deploy.sh for a full deployment script that
-    installs coturn and systemd services. For browser microphone access on
-    a public hostname, put the HTTP server behind an HTTPS reverse proxy.
+Then open the address that it prints, with the password after ``#token=``. A browser gives a page
+the microphone only on localhost or over HTTPS, so put nginx or Caddy with a TLS certificate in
+front of a public server.
 
-Environment variables:
-    OPENAI_API_KEY        — Required.  OpenAI API key for STT/TTS/Agent.
-    TURN_SERVER_URL       — Optional.  TURN server URL (e.g. turn:1.2.3.4:3478).
-    TURN_USERNAME         — Optional.  TURN server username.
-    TURN_CREDENTIAL       — Optional.  TURN server credential.
-    WEBRTC_EXPOSE_ICE_CREDENTIALS — Optional. Set to 1 to return complete TURN
-                                    entries from /config. Use only with
-                                    trusted demos or short-lived credentials;
-                                    otherwise browser config is STUN-only and
-                                    TURN is server-side relay only.
-    SIGNALING_HOST        — Optional.  Bind address (default 127.0.0.1).
-    SIGNALING_PORT        — Optional.  Listen port (default 8080).
-    EASYCAT_SERVE_TOKEN — Optional on localhost; required for public binds.
-    WEBRTC_MAX_SESSIONS   — Optional.  Concurrent browser sessions (default 64).
-
-Then open http://localhost:8080 in your browser. When
-``EASYCAT_SERVE_TOKEN`` is set, use the printed ``#token=`` bootstrap URL and
-replace its placeholder with the URL-encoded token value.
-The bundled client is same-origin with the signaling server. If you host a
-custom browser UI elsewhere, pass explicit cors_allowed_origins to
-WebRTCTransportConfig instead of relying on wildcard CORS.
-
-NOTE: getUserMedia() requires a secure context.  For localhost this works
-over plain HTTP.  For remote deployments, place the server behind an HTTPS
-reverse proxy (e.g. nginx or Caddy with a TLS certificate).
+The browser never sees the TURN password: only the server relays its audio. A browser that needs
+a relay too needs WEBRTC_EXPOSE_ICE_CREDENTIALS=1. Use that only with a password that expires soon.
 """
 
-from __future__ import annotations
+import os
 
-from easycat import require_env
-from easycat.config import EasyConfig
-from easycat.server import run_webrtc_config_server
-from easycat.transports import webrtc_transport_config_from_env
+from agents import Agent  # type: ignore[import-untyped]
 
+from easycat import VoiceApp
 
-def main() -> None:
-    require_env("OPENAI_API_KEY")
-
-    def config(transport):
-        from agents import Agent  # type: ignore[import-untyped]
-
-        agent = Agent(
-            name="assistant",
-            instructions="You are a helpful voice assistant. Keep responses concise.",
-        )
-        return EasyConfig.browser(transport=transport, agent=agent)
-
-    transport = webrtc_transport_config_from_env()
-    token_hint = "#token=<URL_ENCODED_TOKEN>" if transport.auth_token else ""
-    print(f"Open http://localhost:{transport.port}/webrtc_client.html{token_hint} in your browser")
-    ice_urls = (url for server in transport.ice_servers for url in server.urls)
-    if any(url.lower().startswith(("turn:", "turns:")) for url in ice_urls):
-        print("TURN server:  configured")
-        if transport.expose_ice_credentials:
-            print("TURN browser: /config includes only entries with complete credentials")
-        else:
-            print("TURN browser: omitted from /config (server-side relay only)")
-    else:
-        print("TURN server:  not configured (STUN only — NAT traversal may fail)")
-
-    run_webrtc_config_server(config, transport)
-
+app = VoiceApp(Agent(name="assistant", instructions="You are a helpful voice assistant."))
 
 if __name__ == "__main__":
-    main()
+    app.run(
+        "browser",
+        host=os.getenv("SIGNALING_HOST", "127.0.0.1"),
+        port=int(os.getenv("SIGNALING_PORT", "8080")),
+        max_sessions=int(os.getenv("WEBRTC_MAX_SESSIONS", "64")),
+    )

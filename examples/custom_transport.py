@@ -1,46 +1,29 @@
-"""Inject a custom Transport via EasyConfig.
+"""Connect the bot to its caller with a transport of your own.
 
-The mirror of ``custom_stt_provider.py`` / ``custom_tts_provider.py`` /
-``custom_vad_provider.py`` for the transport stage.  Transports implement
-the ``Transport`` Protocol structurally (connect / disconnect /
-receive_audio / send_audio) — no base class required.
-
-Here ``CountingTransport`` wraps the built-in ``LocalTransport`` and
-tallies the audio bytes flowing each way, then is passed straight to
-``EasyConfig(transport=...)``.  To build a transport from scratch instead
-of wrapping one, inherit ``easycat.transports.AudioQueueMixin`` for the
-inbound queue and ``TransportDegraded`` plumbing — see
-``docs/extending/transport.md``.
+A transport brings in the sound of the caller and plays the sound of the bot. It is a class with
+these methods, and no base class. This one wraps your microphone and speakers, and counts the bytes
+in both directions. Yours could use a radio, or the audio stream of another server.
+``docs/extending/transport.md`` explains how to write one from scratch.
 
 Setup:
-  export OPENAI_API_KEY="..."
   uv sync --extra quickstart --group dev
-  uv run easycat doctor
-  uv run easycat doctor --env-file .env  # if keys live in .env
-  uv run easycat doctor --env-file .env --json  # for parseable checks
+  export OPENAI_API_KEY="..."
+Run:
   uv run python examples/custom_transport.py
-  uv run --env-file .env python examples/custom_transport.py  # if keys live in .env
 """
 
-from __future__ import annotations
-
+import asyncio
 from collections.abc import AsyncIterator
 from typing import Any
 
-from easycat import AudioChunk, AudioFormat, require_env
-from easycat.config import EasyConfig
-from easycat.helpers import run
+from agents import Agent  # type: ignore[import-untyped]
+
+from easycat import AudioChunk, AudioFormat, VoiceApp
 from easycat.transports import LocalTransport
 
 
 class CountingTransport:
-    """Wraps a ``LocalTransport`` and counts the audio bytes flowing each way.
-
-    Implements the ``Transport`` Protocol structurally — no base class.
-    Explicit methods instrument the core audio path; ``__getattr__`` delegates
-    every other optional capability so the wrapper preserves local playback,
-    delivery-reporting, event-bus, and AEC behavior.
-    """
+    """Counts the audio bytes that go through a :class:`LocalTransport`."""
 
     default_echo_cancellation_enabled = True
 
@@ -50,7 +33,7 @@ class CountingTransport:
         self.bytes_out = 0
 
     def __getattr__(self, name: str) -> Any:
-        """Delegate optional transport capabilities to the wrapped transport."""
+        """Offer what else the local transport can do, such as reporting what was played."""
         return getattr(self._inner, name)
 
     async def connect(self) -> None:
@@ -58,7 +41,7 @@ class CountingTransport:
 
     async def disconnect(self) -> None:
         await self._inner.disconnect()
-        print(f"[transport] mic in: {self.bytes_in} bytes, bot out: {self.bytes_out} bytes")
+        print(f"Heard {self.bytes_in} bytes and played {self.bytes_out} bytes.")
 
     async def receive_audio(self) -> AsyncIterator[AudioChunk]:
         async for chunk in self._inner.receive_audio():
@@ -77,19 +60,8 @@ class CountingTransport:
         return self._inner.audio_format
 
 
-def main() -> None:
-    require_env("OPENAI_API_KEY")
-
-    from agents import Agent  # type: ignore[import-untyped]
-
-    transport = CountingTransport(LocalTransport())
-    run(
-        EasyConfig(
-            transport=transport,
-            agent=Agent(name="assistant", instructions="You are a helpful voice assistant."),
-        )
-    )
-
+app = VoiceApp(Agent(name="assistant", instructions="You are a helpful voice assistant."))
 
 if __name__ == "__main__":
-    main()
+    session = app.session(CountingTransport(LocalTransport()))
+    asyncio.run(session.run())

@@ -89,8 +89,8 @@ from easycat.helpers import run
 run(EasyConfig.mic(vad=EnergyVAD(), agent=my_agent))
 ```
 
-See `examples/custom_vad_provider.py` for a runnable wrapper-style variant,
-and `examples/vad_backends.py` for pinning the built-in backends.
+`examples/custom_stt_provider.py` runs a provider that wraps another one. A VAD
+provider can do the same.
 
 If an injected VAD emits provider-scoped events beyond its returned
 start/stop iterator, implement synchronous `set_event_bus(event_bus)`. Session

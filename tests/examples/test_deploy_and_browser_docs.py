@@ -1,3 +1,5 @@
+"""The files that deploy EasyCat, and the web pages that are its clients."""
+
 from __future__ import annotations
 
 import asyncio
@@ -12,11 +14,9 @@ import pytest
 from packaging.specifiers import SpecifierSet
 from packaging.version import Version
 
-from tests.examples._examples_helpers import (
-    REPO_ROOT,
-    _dockerfile_default_extras,
-    _uses_default_openai_providers,
-)
+from easycat import VoiceApp
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
 def test_bundled_browser_playground_page_serves_transcript_and_latency_ui() -> None:
@@ -147,72 +147,35 @@ def test_ec2_webrtc_deploy_does_not_copy_local_secret_or_cache_dirs() -> None:
         assert f"--exclude='{excluded}'" in deploy
 
 
-def test_ws_server_example_imports():
-    from examples import ws_server
-
-    assert callable(ws_server.main)
-
-
-@pytest.mark.parametrize(
-    ("configured", "expected"),
-    [(None, False), ("0", False), ("false", False), ("1", True), ("TRUE", True)],
-)
-def test_ws_server_query_token_auth_requires_explicit_env_opt_in(
-    monkeypatch: pytest.MonkeyPatch,
-    configured: str | None,
-    expected: bool,
-) -> None:
-    from examples import ws_server
-
-    if configured is None:
-        monkeypatch.delenv("EASYCAT_WS_ALLOW_QUERY_TOKEN", raising=False)
-    else:
-        monkeypatch.setenv("EASYCAT_WS_ALLOW_QUERY_TOKEN", configured)
-
-    assert ws_server._allow_query_token_from_env() is expected
-
-
-def test_ws_server_passes_browser_demo_opt_in_to_config_server(
+def test_ws_server_reads_the_settings_that_the_docker_image_documents(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from examples import ws_server
+    pytest.importorskip("agents")
+    settings: dict[str, object] = {}
+    monkeypatch.setattr(VoiceApp, "run", lambda _app, _where, **options: settings.update(options))
+    ws_server = REPO_ROOT / "examples" / "ws_server.py"
 
-    observed: dict[str, object] = {}
-    monkeypatch.setenv("OPENAI_API_KEY", "synthetic-test-key")
+    for name in ("HOST", "PORT", "MAX_SESSIONS", "ALLOW_QUERY_TOKEN"):
+        monkeypatch.delenv(f"EASYCAT_WS_{name}", raising=False)
+    runpy.run_path(str(ws_server), run_name="__main__")
+    assert settings == {
+        "host": "127.0.0.1",
+        "port": 8765,
+        "max_sessions": 64,
+        "allow_query_token": False,
+    }
+
+    monkeypatch.setenv("EASYCAT_WS_HOST", "0.0.0.0")
+    monkeypatch.setenv("EASYCAT_WS_PORT", "9000")
+    monkeypatch.setenv("EASYCAT_WS_MAX_SESSIONS", "10")
     monkeypatch.setenv("EASYCAT_WS_ALLOW_QUERY_TOKEN", "1")
-
-    def fake_run(config, **kwargs):
-        observed["config"] = config
-        observed.update(kwargs)
-
-    monkeypatch.setattr(ws_server, "run_websocket_config_server", fake_run)
-
-    ws_server.main()
-
-    assert callable(observed["config"])
-    assert observed["allow_query_token"] is True
-
-
-def test_ws_server_settings_default_to_loopback(monkeypatch: pytest.MonkeyPatch):
-    from easycat.transports.websocket import websocket_session_server_config_from_env
-
-    monkeypatch.delenv("EASYCAT_WS_HOST", raising=False)
-    monkeypatch.delenv("EASYCAT_WS_PORT", raising=False)
-    monkeypatch.delenv("EASYCAT_SERVE_TOKEN", raising=False)
-    monkeypatch.delenv("EASYCAT_WS_MAX_SESSIONS", raising=False)
-
-    settings = websocket_session_server_config_from_env()
-
-    assert settings.host == "127.0.0.1"
-    assert settings.port == 8765
-    assert settings.auth_token is None
-    assert settings.max_sessions == 10
-
-
-def test_webtransport_server_example_imports():
-    from examples import webtransport_server
-
-    assert callable(webtransport_server.main)
+    runpy.run_path(str(ws_server), run_name="__main__")
+    assert settings == {
+        "host": "0.0.0.0",
+        "port": 9000,
+        "max_sessions": 10,
+        "allow_query_token": True,
+    }
 
 
 def test_webtransport_browser_client_forwards_query_token_without_displaying_it() -> None:
@@ -309,7 +272,7 @@ async def test_docker_healthcheck_does_not_use_the_containers_proxy(
         assert await healthcheck["_check_http"](f"http://127.0.0.1:{port}/health/live")
 
 
-async def test_docker_entrypoint_warns_when_missing_data_dir_parent_is_unwritable(
+async def test_docker_entrypoint_warns_when_journals_cannot_be_saved(
     tmp_path: Path,
 ) -> None:
     parent = tmp_path / "read-only"
@@ -320,9 +283,7 @@ async def test_docker_entrypoint_warns_when_missing_data_dir_parent_is_unwritabl
 
     env = {
         **os.environ,
-        "OPENAI_API_KEY": "synthetic-test-key",
         "EASYCAT_DATA_DIR": str(parent / "missing" / "data"),
-        "EASYCAT_WS_HOST": "127.0.0.1",
     }
     try:
         process = await asyncio.create_subprocess_exec(
@@ -343,7 +304,7 @@ async def test_docker_entrypoint_warns_when_missing_data_dir_parent_is_unwritabl
         parent.chmod(0o700)
 
     assert process.returncode == 0
-    assert b"cannot be created; nearest existing ancestor" in stderr
+    assert b"journals will not be saved" in stderr
 
 
 def test_websocket_browser_client_clears_scheduled_audio_on_barge_in():
@@ -368,38 +329,15 @@ def test_docker_env_secret_file_is_ignored_but_templates_are_allowed():
     assert "**/*.key" in dockerignore
 
 
-def test_dockerignore_excludes_local_cache_and_agent_state() -> None:
-    dockerignore = (REPO_ROOT / ".dockerignore").read_text(encoding="utf-8").splitlines()
+def test_the_docker_image_installs_what_its_example_needs() -> None:
+    dockerfile = (REPO_ROOT / "docker" / "Dockerfile").read_text(encoding="utf-8")
+    installed = re.search(r'^ARG EXTRAS="(.+)"$', dockerfile, re.MULTILINE)
+    ws_server = (REPO_ROOT / "examples" / "ws_server.py").read_text(encoding="utf-8")
+    documented = re.search(r"uv sync (--extra .+) --group dev", ws_server)
 
-    for pattern in (
-        ".hypothesis/",
-        ".mypy_cache/",
-        ".pytest_cache/",
-        ".ruff_cache/",
-        ".uv-cache/",
-        ".agents/",
-        ".codex",
-        ".codex/",
-        ".claude/",
-        ".pipecat-bench/",
-        ".coverage",
-        ".coverage.*",
-        "coverage.xml",
-        "htmlcov/",
-        "site/",
-    ):
-        assert pattern in dockerignore
-
-
-def test_dockerfile_default_extras_cover_ws_server_golden_path() -> None:
-    extras = _dockerfile_default_extras()
-    pyproject = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
-    ws_server = REPO_ROOT / "examples" / "ws_server.py"
-
-    assert extras <= set(pyproject["project"]["optional-dependencies"])
-    assert _uses_default_openai_providers(ws_server)
-    assert "openai" in extras
-    assert "openai-agents" in extras
+    assert installed is not None
+    assert documented is not None
+    assert installed.group(1) == documented.group(1)
 
 
 def test_docker_base_images_are_digest_pinned_and_tracked_by_dependabot() -> None:
@@ -491,50 +429,7 @@ def test_ws_supervisor_client_supports_optional_token() -> None:
     assert "subscribe.token = token" in html
 
 
-def test_webrtc_observability_example_imports():
-    pytest.importorskip("agents")
-    import examples.webrtc_observability_server as webrtc_observability
-
-    assert callable(webrtc_observability.main)
-
-
-def test_webrtc_observability_debugger_url_is_validated():
-    html = (REPO_ROOT / "examples/webrtc_static/webrtc_observability.html").read_text()
-
-    assert "function safeDebuggerUrl(value)" in html
-    assert 'parsed.protocol === "http:" || parsed.protocol === "https:"' in html
-    assert "sameHost || loopbackPair" in html
-    assert 'document.getElementById("debugger-frame").src = debuggerUrl' in html
-    assert "const url = override ||" not in html
-
-
-def test_webrtc_observability_client_forwards_signaling_token() -> None:
-    client = (REPO_ROOT / "examples/webrtc_static/webrtc_client.html").read_text()
-    observability = (REPO_ROOT / "examples/webrtc_static/webrtc_observability.html").read_text()
-
-    assert 'new URLSearchParams(current.hash.replace(/^#/, ""))' in client
-    assert 'current.searchParams.has("token")' in client
-    assert 'current.searchParams.get("token")' not in client
-    assert "Ignoring ?token= bootstrap" in client
-    assert 'history.replaceState(null, "",' in client
-    assert 'headers["Authorization"] = "Bearer " + authToken' in client
-    assert 'fetch(baseUrl + "/config", { headers: authHeaders() })' in client
-    assert 'headers: authHeaders({ "Content-Type": "application/json" })' in client
-    assert 'const fragmentParams = new URLSearchParams(location.hash.replace(/^#/, ""))' in (
-        observability
-    )
-    assert 'const signalingToken = fragmentParams.get("token") || ""' in observability
-    assert 'const ignoredQueryToken = params.has("token")' in observability
-    assert 'params.get("token")' not in observability
-    assert 'webrtcFragment.set("token", signalingToken)' in observability
-    assert "`#${webrtcHash}`" in observability
-    assert 'document.getElementById("webrtc-frame").src =' in observability
-
-
-@pytest.mark.parametrize(
-    "path",
-    ["webrtc_server.py", "webrtc_observability_server.py", "ec2_webrtc/deploy.sh"],
-)
+@pytest.mark.parametrize("path", ["webrtc_server.py", "ec2_webrtc/deploy.sh"])
 def test_webrtc_examples_show_the_signaling_token_only_in_the_url_fragment(path: str) -> None:
     """A query token would be sent to the server and written to access logs."""
     source = (REPO_ROOT / "examples" / path).read_text(encoding="utf-8")

@@ -11,7 +11,7 @@ security model for running EasyCat against Telnyx Call Control v2.
 
    ```bash
    # This example also uses the OpenAI voice providers and agent bridge.
-   uv sync --extra openai --extra telnyx --extra openai-agents --group dev
+   uv sync --extra openai --extra openai-agents --extra silero-vad --extra telnyx --group dev
    ```
 
 3. A public `wss://` endpoint that Telnyx can reach for media streams.
@@ -151,7 +151,7 @@ export OPENAI_API_KEY="..."
 export TELNYX_STREAM_URL="wss://your-public-host:8766"
 export TELNYX_API_KEY="..."
 export TELNYX_PUBLIC_KEY="..."
-uv run python examples/telnyx_voice.py
+uv run easycat serve examples/voice_app.py telnyx
 ```
 
 Or programmatically:

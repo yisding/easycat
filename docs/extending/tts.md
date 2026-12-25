@@ -71,7 +71,8 @@ from easycat.helpers import run
 run(EasyConfig.mic(tts=SilenceTTS(), agent=my_agent))
 ```
 
-See `examples/custom_tts_provider.py` for a runnable wrapper-style variant.
+`examples/custom_stt_provider.py` runs a provider that wraps another one. A TTS
+provider can do the same.
 
 ### Receiving the session EventBus
 

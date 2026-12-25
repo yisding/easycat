@@ -136,11 +136,11 @@ add your key before running doctor:
 uv sync --extra quickstart --group dev
 test -e .env || cp .env.example .env
 uv run easycat doctor --env-file .env
-uv run --env-file .env python examples/openai_agents_voice.py
+uv run --env-file .env easycat serve examples/voice_app.py local
 ```
 
 Prefer exported shell variables? `uv run easycat doctor` and
-`uv run python examples/openai_agents_voice.py` work the same once
+`uv run easycat serve examples/voice_app.py local` work the same once
 `OPENAI_API_KEY` is exported. Add `--json` (`uv run easycat doctor --json`, or
 `uv run easycat doctor --env-file .env --json`) for parseable checks. See the
 [installation and extras guide](docs/install.md) for browser, telephony,
@@ -150,11 +150,11 @@ provider, agent-framework, and local-model installs.
 
 | You want to | Start here | First move |
 |---|---|---|
-| Run a local mic/speaker voice bot | [Install](#install) | `uv sync --extra quickstart --group dev`, then `uv run easycat doctor`; for `.env` keys, use `uv run easycat doctor --env-file .env` and `uv run --env-file .env python examples/openai_agents_voice.py` |
+| Run a local mic/speaker voice bot | [Install](#install) | `uv sync --extra quickstart --group dev`, then `uv run easycat doctor`; for `.env` keys, use `uv run easycat doctor --env-file .env` and `uv run --env-file .env easycat serve examples/voice_app.py local` |
 | No mic or API key yet | [Journal demo](examples/journal_demo.py) and [hardware-free teaching spine](docs/teaching/#hardware-free-checkpoint-spine) | Run `uv run easycat console --voice-demo` or `uv run python examples/journal_demo.py`; use `uv run python docs/teaching/offline_spine.py --run --jobs 4` for one credential-free checkpoint from every chapter |
 | Learn EasyCat feature by feature | [EasyCat feature ladder](docs/using-easycat/) | Start with [`VoiceApp`](docs/using-easycat/00-first-voice-app/), then add one product capability per chapter |
 | Understand how voice agents work | [One-page overview](docs/teaching/how-voice-agents-work.md), then the [teaching ladder](docs/teaching/) | `uv run python docs/teaching/one_turn.py` shows a real session, with an interruption, and needs no mic or key |
-| Choose a runnable example | [Examples matrix](examples/README.md) | Use its chooser for no-key, browser, provider, or debugging examples |
+| Choose a runnable example | [Examples matrix](examples/README.md) | Pick a bot for the browser, a phone number or your agent framework |
 | Scaffold a new app | [CLI and scaffolds](#cli) | `uv run easycat init --list-templates` before `uv run easycat init my-agent` |
 | Contribute or validate a change | [Developer textbook](docs/development/) and [Contributing](CONTRIBUTING.md) | Read the system map, then run `just check` |
 | Maintain architecture, package boundaries, or coding-agent context | [Architecture map](CLAUDE.md) and [agent guide](AGENTS.md) | Review provider registries and session lifecycle |

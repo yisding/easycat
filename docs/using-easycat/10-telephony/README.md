@@ -331,9 +331,9 @@ Install one of these. `uv sync` removes what you do not name, so the second repl
 
 ```bash
 # both providers
-uv sync --extra openai --extra twilio --extra telnyx --extra openai-agents --group dev
+uv sync --extra openai --extra openai-agents --extra silero-vad --extra twilio --extra telnyx --group dev
 # or Telnyx alone
-uv sync --extra openai --extra telnyx --extra openai-agents --group dev
+uv sync --extra openai --extra openai-agents --extra silero-vad --extra telnyx --group dev
 ```
 
 ```bash

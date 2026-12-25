@@ -354,7 +354,6 @@ extend-immutable-calls = ["typer.Option", "typer.Argument"]
 # ── Complexity-lint grandfather list (M4) ─────────────────────────
 # Pre-existing C901/PLR0912/PLR0915 offenders at the time the rules were
 # enabled.  Fix a file → delete its line.  Do not add new entries.
-"examples/reconnecting_ws_client.py" = ["C901"]
 "examples/twilio_app.py" = ["C901", "PLR0915"]
 "examples/telnyx_app.py" = ["C901", "PLR0915"]
 # Landed in concurrent wave-4 items, grandfathered at integration time.

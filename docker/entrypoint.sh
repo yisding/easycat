@@ -1,64 +1,13 @@
 #!/usr/bin/env bash
-# entrypoint.sh — fail fast on missing/inconsistent config, then exec the server.
+# Warn when the journals cannot be saved, and then start the server.
+#
+# Only a bot with `debug="full"` saves them, so this is a warning and not an error.
 set -euo pipefail
 
-if [ -z "${OPENAI_API_KEY:-}" ]; then
-    echo "error: OPENAI_API_KEY is not set" >&2
-    echo "       pass it via \`-e OPENAI_API_KEY=...\` or in compose.yaml" >&2
-    exit 1
-fi
-
-# A non-loopback WebSocket bind with no token would serve an unauthenticated
-# voice endpoint to anything that can reach the container's network. The app
-# itself raises ValueError at start() for this (enforce_bind_guard); fail
-# here too so a misconfigured container exits before the slower Python
-# import/model-load path. EASYCAT_UNSAFE_ALLOW_NO_AUTH=1 mirrors the app's
-# `unsafe_allow_no_auth` escape hatch for deployments that terminate auth at
-# an ingress proxy and mount their own server script.
-ws_host="${EASYCAT_WS_HOST:-127.0.0.1}"
-# Normalize like the app's is_loopback_host: lowercase, strip IPv6 brackets.
-ws_host_normalized="$(printf '%s' "$ws_host" | tr '[:upper:]' '[:lower:]')"
-ws_host_normalized="${ws_host_normalized#\[}"
-ws_host_normalized="${ws_host_normalized%\]}"
-if [ -z "${EASYCAT_SERVE_TOKEN:-}" ]; then
-    if [ "${EASYCAT_UNSAFE_ALLOW_NO_AUTH:-}" = "1" ]; then
-        echo "warning: EASYCAT_UNSAFE_ALLOW_NO_AUTH=1 — serving without a token on EASYCAT_WS_HOST=$ws_host" >&2
-        echo "         make sure authentication is enforced upstream (ingress proxy)" >&2
-    else
-        case "$ws_host_normalized" in
-            127.* | localhost | ::1 | ::ffff:127.*) ;;
-            *)
-                echo "error: EASYCAT_WS_HOST=$ws_host is not loopback, but EASYCAT_SERVE_TOKEN is unset" >&2
-                echo "       set EASYCAT_SERVE_TOKEN, or keep EASYCAT_WS_HOST on loopback behind your own ingress auth" >&2
-                echo "       (EASYCAT_UNSAFE_ALLOW_NO_AUTH=1 skips this check when auth terminates upstream)" >&2
-                exit 1
-                ;;
-        esac
-    fi
-fi
-
-# EASYCAT_DATA_DIR (default ".easycat", relative to WORKDIR /app) holds the
-# crash-durable journal, artifacts, crash-dumps, and archive directories
-# `debug="full"` writes on every session (the `EasyConfig` default is the
-# in-memory `debug="light"`, which writes nothing here). Warn — do not fail —
-# when it is not writable: deployments that keep the default `debug="light"`
-# (or set `debug="off"`) write no journal here and never mount anything.
 data_dir="${EASYCAT_DATA_DIR:-.easycat}"
-data_dir_ancestor="$data_dir"
-while [ ! -e "$data_dir_ancestor" ]; do
-    parent_dir="$(dirname -- "$data_dir_ancestor")"
-    if [ "$parent_dir" = "$data_dir_ancestor" ]; then
-        break
-    fi
-    data_dir_ancestor="$parent_dir"
-done
-if [ ! -w "$data_dir_ancestor" ] || [ ! -x "$data_dir_ancestor" ]; then
-    if [ -e "$data_dir" ]; then
-        echo "warning: EASYCAT_DATA_DIR=$data_dir exists but is not writable by this user" >&2
-    else
-        echo "warning: EASYCAT_DATA_DIR=$data_dir cannot be created; nearest existing ancestor $data_dir_ancestor is not writable by this user" >&2
-    fi
-    echo "         journals will not persist; chown it to uid 1000 (the 'easycat' user) on the host/volume" >&2
+if ! mkdir -p -m 700 "$data_dir" 2>/dev/null || [ ! -w "$data_dir" ]; then
+    echo "warning: cannot write to EASYCAT_DATA_DIR=$data_dir, so journals will not be saved" >&2
+    echo "         On the host, give the mounted directory to uid 1000." >&2
 fi
 
 exec "$@"
