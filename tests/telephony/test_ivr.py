@@ -352,7 +352,7 @@ class TestIVRAgentDecision:
                 await never_released.wait()
             return {"action": "dtmf", "digits": "1"}
 
-        cfg = IVRNavigatorConfig(agent_timeout_s=0.05)
+        cfg = IVRNavigatorConfig(agent_timeout_s=0.05, agent_retry_delay_s=0.0)
         nav = IVRNavigator(bus, agent_callback=slow_then_fast_agent, config=cfg)
         nav.start()
         nav.activate()
