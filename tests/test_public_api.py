@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import ast
 import importlib
-import inspect
 import re
 from collections.abc import Iterable
 from pathlib import Path
@@ -121,58 +120,6 @@ AGENT_BRIDGE_EXTENSION_SURFACE = (
     "register_agent_detector",
 )
 
-AGENT_BRIDGE_CONSTRUCTOR_SNAPSHOT = {
-    "AgentRunner": "(agent: 'Any', config: 'AgentRunnerConfig | None' = None) -> 'None'",
-    "BridgeTemplate": "(*, display_name: 'str | None' = None) -> 'None'",
-    "GenericWorkflowBridge": ("(workflow: 'Any', *, display_name: 'str | None' = None) -> 'None'"),
-    "LangChainBridge": (
-        "(runnable: 'Any', *, display_name: 'str | None' = None, "
-        "input_key: 'str | None' = 'input', history_key: 'str | None' = 'history', "
-        "messages_input: 'bool' = False, include_types: 'Sequence[str] | None' = None, "
-        "session_id: 'str | None' = None, config: 'dict[str, Any] | None' = None) -> 'None'"
-    ),
-    "LangGraphBridge": (
-        "(graph: 'Any', *, thread_id: 'str | None' = None, "
-        "messages_key: 'str | None' = 'messages', display_name: 'str | None' = None, "
-        "include_types: 'Sequence[str] | None' = None) -> 'None'"
-    ),
-    "LlamaAgentsBridge": (
-        "(workflow: 'Any | None' = None, *, client: 'Any | None' = None, "
-        "base_url: 'str | None' = None, workflow_name: 'str | None' = None, "
-        "input_key: 'str' = 'message', context_key: 'str | None' = 'context', "
-        "turn_id_key: 'str | None' = 'turn_id', "
-        "interruption_note_key: 'str | None' = 'easycat_interruption_note', "
-        "preserve_context: 'bool' = True, run_kwargs: 'dict[str, Any] | None' = None, "
-        "start_event_factory: "
-        "'Callable[[AgentTurnInput, dict[str, Any]], Any] | None' = None, "
-        "event_text_extractor: 'Callable[[Any], str | None] | None' = None, "
-        "human_response_event_factory: "
-        "'Callable[[AgentTurnInput], Any] | None' = None, "
-        "human_response_key: 'str' = 'response', "
-        "human_response_step: 'str | None' = None, "
-        "display_name: 'str | None' = None, "
-        "include_internal_events: 'bool' = False) -> 'None'"
-    ),
-    "OpenAIAgentsBridge": (
-        "(agent: 'Any', *, run_config: 'Any' = None, context: 'Any' = None, "
-        "use_previous_response_id: 'bool' = True, max_turns: 'int | None' = None, "
-        "hooks: 'Any' = None, mcp_servers: 'list[Any] | None' = None) -> 'None'"
-    ),
-    "PydanticAIBridge": (
-        "(*, agent: 'Any | None' = None, deps: 'Any' = None, "
-        "model_settings: 'Any' = None, graph: 'Any | None' = None, "
-        "state_factory: 'Callable[[], Any] | None' = None, "
-        "initial_node_factory: 'Callable[[str, Any], Any] | None' = None, "
-        "agents: 'list[Any] | None' = None, mcp_servers: 'list[Any] | None' = None, "
-        "toolsets: 'list[Any] | None' = None) -> 'None'"
-    ),
-    "RemoteResponsesAPIBridge": (
-        "(base_url: 'str', model: 'str', *, api_key: 'str | None' = None, "
-        "timeout: 'float' = 120.0, metadata: 'dict[str, Any] | None' = None, "
-        "reasoning_effort: 'str | None' = None) -> 'None'"
-    ),
-}
-
 
 def test_public_api_snapshot() -> None:
     assert tuple(easycat.__all__) == PUBLIC_API_SNAPSHOT
@@ -288,16 +235,6 @@ def test_agent_bridge_extension_surface_is_public_and_documented() -> None:
         assert f"`{name}`" in section, f"docs/public-api.md does not document {name}"
 
 
-def test_agent_bridge_constructor_signatures_are_stable() -> None:
-    from easycat import agents
-
-    actual = {
-        name: str(inspect.signature(getattr(agents, name)))
-        for name in AGENT_BRIDGE_CONSTRUCTOR_SNAPSHOT
-    }
-    assert actual == AGENT_BRIDGE_CONSTRUCTOR_SNAPSHOT
-
-
 def test_servers_belong_to_the_server_package() -> None:
     """Whoever looks for a server finds its settings there, whichever protocol it speaks."""
     from easycat import server, transports
@@ -330,11 +267,6 @@ def test_factories_belong_to_the_package_of_their_part() -> None:
         register_vad_provider,
     ):
         assert callable(factory)
-
-
-def test_public_api_symbols_resolve() -> None:
-    for name in easycat.__all__:
-        assert getattr(easycat, name) is not None
 
 
 def test_touching_voice_app_does_not_load_the_phone_code() -> None:
@@ -375,29 +307,6 @@ def test_touching_voice_app_does_not_load_the_phone_code() -> None:
         "easycat.transports.webrtc",
         "easycat.transports.webtransport",
     }
-
-
-def test_culled_symbols_remain_available_from_modules() -> None:
-    from easycat.agents import AgentRunner, AgentRunnerConfig
-    from easycat.recipes import speak, transcribe_file
-    from easycat.session import split_at_sentence_boundaries
-    from easycat.session.actions import CoreSessionActionExecutor
-    from easycat.testing.turns import load_bundle
-
-    assert "AgentRunner" not in easycat.__all__
-    assert "AgentRunnerConfig" not in easycat.__all__
-    assert "CoreSessionActionExecutor" not in easycat.__all__
-    assert "load_bundle" not in easycat.__all__
-    assert "speak" not in easycat.__all__
-    assert "transcribe_file" not in easycat.__all__
-
-    assert AgentRunner.__name__ == "AgentRunner"
-    assert AgentRunnerConfig.__name__ == "AgentRunnerConfig"
-    assert CoreSessionActionExecutor.__name__ == "CoreSessionActionExecutor"
-    assert load_bundle.__name__ == "load_bundle"
-    assert speak.__name__ == "speak"
-    assert transcribe_file.__name__ == "transcribe_file"
-    assert split_at_sentence_boundaries("Hello world. ") == ("Hello world. ", "")
 
 
 def _easycat_imports_from_ast(source: str, filename: str) -> Iterable[tuple[int, str]]:

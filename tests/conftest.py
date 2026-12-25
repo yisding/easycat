@@ -93,12 +93,8 @@ def _format_task(task: asyncio.Task[object]) -> str:
 def _restore_easycat_logger_state():
     """Restore the ``easycat`` logger after each test.
 
-    ``enable_console_logging`` (reached via ``run()``, ``EasyConfig`` debug
-    modes, and the console/serve CLI paths) attaches a handler and flips
-    ``propagate = False`` on the ``easycat`` logger. Left in place, that state
-    leaks across tests and blinds ``caplog`` (which relies on root-handler
-    propagation) for every later test in a serial full-suite run. Snapshot and
-    restore handlers, level, and propagate so each test sees pristine state.
+    ``VoiceApp.run()`` and some commands print the logs of EasyCat, which turns off
+    ``propagate``. The tests that follow could then see no log record in ``caplog``.
     """
     said_once.clear()
     logger = logging.getLogger("easycat")

@@ -39,8 +39,6 @@ def _environment(monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.delenv(name, raising=False)
     for module in ("easycat.session._resolve", "easycat.telephony._voice_server"):
         monkeypatch.setattr(f"{module}.is_installed", lambda _name: True)
-    # The console output of run() would stay on for the tests after this one.
-    monkeypatch.setattr(terminal, "show_logs", lambda: None)
 
 
 class Microphone(FakeTransport):
@@ -374,6 +372,30 @@ async def test_feedback_prints_the_conversation(
     assert "Listening" in capsys.readouterr().err
 
 
+@pytest.mark.parametrize(
+    ("feedback", "at_a_terminal", "quiet", "expected"),
+    [
+        ("auto", True, "", True),
+        ("auto", False, "", False),
+        ("on", False, "", True),
+        ("off", True, "", False),
+        ("on", True, "1", False),
+    ],
+)
+def test_who_sees_the_conversation(
+    monkeypatch: pytest.MonkeyPatch,
+    feedback: terminal.Feedback,
+    at_a_terminal: bool,
+    quiet: str,
+    expected: bool,
+) -> None:
+    monkeypatch.delenv("PYTEST_CURRENT_TEST")
+    monkeypatch.setenv("EASYCAT_QUIET", quiet)
+    monkeypatch.setattr(sys.stderr, "isatty", lambda: at_a_terminal)
+
+    assert terminal.wants_transcript(feedback) is expected
+
+
 async def test_an_unknown_feedback_is_an_error(microphone: type[Microphone]) -> None:
     with pytest.raises(ValueError, match="Unknown feedback mode"):
         await make_app().serve(feedback="loud")  # type: ignore[arg-type]
@@ -405,17 +427,35 @@ async def test_dev_opens_the_debugger_and_keeps_a_full_record(
     assert debug == ["full"]
 
 
-def test_the_logging_of_the_program_is_kept(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.undo()
+@pytest.mark.parametrize(
+    ("setting", "level"),
+    [(None, logging.WARNING), ("Debug", logging.DEBUG), ("loud", logging.WARNING)],
+)
+def test_run_prints_the_logs_that_you_ask_for(
+    microphone: type[Microphone],
+    monkeypatch: pytest.MonkeyPatch,
+    setting: str | None,
+    level: int,
+) -> None:
+    monkeypatch.delenv("EASYCAT_LOG_LEVEL", raising=False)
+    if setting:
+        monkeypatch.setenv("EASYCAT_LOG_LEVEL", setting)
+
+    make_app().run()
+
+    assert logging.getLogger("easycat").level == level
+
+
+def test_the_logging_of_the_program_is_kept(
+    microphone: type[Microphone], monkeypatch: pytest.MonkeyPatch
+) -> None:
     package = logging.getLogger("easycat")
-    level, handlers = package.level, list(package.handlers)
+    handlers = list(package.handlers)
     monkeypatch.setattr(logging.getLogger(), "handlers", [logging.StreamHandler(io.StringIO())])
-    try:
-        terminal.show_logs()
-        assert package.handlers == handlers
-    finally:
-        package.setLevel(level)
-        package.handlers = handlers
+
+    make_app().run()
+
+    assert package.handlers == handlers
 
 
 # ── Ctrl+C ────────────────────────────────────────────────────────────

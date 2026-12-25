@@ -9,6 +9,7 @@ import asyncio
 import dataclasses
 import subprocess
 import sys
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -17,11 +18,12 @@ from easycat import EasyCatError, SessionActions, TelephonyConfig, TimeoutConfig
 from easycat.agents import RemoteResponsesAPIBridge
 from easycat.app import AppCheck
 from easycat.errors import EasyConfigError
-from easycat.events import AgentFinal
+from easycat.events import AgentFinal, BotStoppedSpeaking
 from easycat.server import BrowserServerConfig, WebSocketServerConfig
 from easycat.server.config import ServerConfig
 from easycat.stt import DeepgramSTTConfig
 from easycat.telephony import DTMFAggregator
+from easycat.testing import extract_transcript, load_bundle, scripted_session
 from easycat.timeouts import AgentTimeoutError
 from easycat.transports.local import LocalTransportConfig
 from easycat.transports.twilio import TwilioTransportConfig
@@ -244,6 +246,19 @@ def test_check_reads_as_a_report() -> None:
     assert any(line.split() == ["agent", "EchoAgent()"] for line in lines)
 
 
+def test_check_names_a_part_that_you_wrote() -> None:
+    class QuietRoom:
+        async def process(self, chunk: Any) -> Any:
+            return chunk
+
+        def feed_reference(self, chunk: Any) -> None:
+            pass
+
+    check = make_app(echo_cancellation=QuietRoom()).check()
+
+    assert "QuietRoom" in check.parts["echo_cancellation"]
+
+
 def test_raise_for_problems_raises_what_check_found() -> None:
     make_app().check().raise_for_problems()
 
@@ -257,6 +272,18 @@ def test_raise_for_problems_raises_what_check_found() -> None:
 async def test_a_text_session_answers_without_audio() -> None:
     async with make_app().session("text") as chat:
         assert await chat.send_text("hello") == "You said hello"
+
+
+async def test_a_conversation_can_be_exported_after_it_has_ended(tmp_path: Path) -> None:
+    async with scripted_session(EchoAgent(), transcript="hello world") as call:
+        spoken = asyncio.Event()
+        call.on(BotStoppedSpeaking, lambda _event: spoken.set())
+        await asyncio.wait_for(spoken.wait(), timeout=5)
+
+    call.export_debug_bundle(str(tmp_path / "call.zip"))
+
+    bundle = load_bundle(tmp_path / "call.zip")
+    assert extract_transcript(bundle) == "User: hello world\nBot: You said hello world"
 
 
 async def test_a_session_talks_through_the_transport_it_is_given() -> None:
