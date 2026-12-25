@@ -429,15 +429,7 @@ class PydanticAIBridge:
                 return
 
         replacement = truncated_reply(delivered_text)
-        try:
-            from pydantic_ai.messages import (
-                ModelRequest,
-                ModelResponse,
-                TextPart,
-                UserPromptPart,
-            )
-        except ImportError:
-            return
+        from pydantic_ai.messages import ModelRequest, ModelResponse, TextPart, UserPromptPart
 
         history = self._history_for_key(history_key or self._last_history_key)
         for i in range(len(history) - 1, -1, -1):
@@ -451,15 +443,9 @@ class PydanticAIBridge:
                     history.append(ModelResponse(parts=[TextPart(content=replacement)]))
                 break
             if isinstance(msg, ModelResponse):
-                text_parts: list[Any] = [
-                    part for part in msg.parts if type(part).__name__ == "TextPart"
-                ]
+                text_parts = [part for part in msg.parts if isinstance(part, TextPart)]
                 for idx, part in enumerate(text_parts):
-                    value = replacement if idx == 0 else ""
-                    try:
-                        part.content = value
-                    except (AttributeError, TypeError):
-                        object.__setattr__(part, "content", value)
+                    part.content = replacement if idx == 0 else ""
                 break
 
     def reset(self) -> None:
@@ -494,16 +480,9 @@ class PydanticAIBridge:
     # ── History post-processing ───────────────────────────────────
 
     def replace_last_assistant_text(self, text: str) -> None:
-        """Rewrite the last assistant ``TextPart`` in history to ``text``.
+        """Put ``text`` in place of the reply of this turn, for example without Markdown."""
+        from pydantic_ai.messages import ModelRequest, ModelResponse, TextPart, UserPromptPart
 
-        Called by the adapter shim after post-processing (e.g. Markdown
-        stripping) so that subsequent turns condition on the cleaned text
-        rather than the raw LLM output.
-        """
-        try:
-            from pydantic_ai.messages import ModelRequest, ModelResponse, UserPromptPart
-        except ImportError:
-            return
         for msg in reversed(self._history_for_key(self._last_history_key)):
             if isinstance(msg, ModelRequest) and any(
                 isinstance(part, UserPromptPart) for part in msg.parts
@@ -511,37 +490,21 @@ class PydanticAIBridge:
                 return
             if not isinstance(msg, ModelResponse):
                 continue
-            text_parts: list[Any] = [
-                part for part in msg.parts if type(part).__name__ == "TextPart"
-            ]
+            text_parts = [part for part in msg.parts if isinstance(part, TextPart)]
             if not text_parts:
                 return
             originals = [p.content for p in text_parts]
             replacements = split_replacement_by_original_parts(originals, text)
             for part, repl in zip(text_parts, replacements):
-                try:
-                    part.content = repl
-                except (AttributeError, TypeError):
-                    object.__setattr__(part, "content", repl)
+                part.content = repl
             return
 
     def _append_note(self, note: str) -> None:
-        """Append an interruption note to PydanticAI message history.
+        from pydantic_ai.messages import ModelRequest, SystemPromptPart
 
-        Appends a ``ModelRequest`` containing a ``SystemPromptPart`` so
-        the next turn sees the interruption signal. Best effort — if the
-        required message types can't be imported, this is a no-op.
-        """
-        try:
-            from pydantic_ai.messages import ModelRequest, SystemPromptPart
-        except ImportError:
-            return
-        try:
-            self._history_for_key(self._last_history_key).append(
-                ModelRequest(parts=[SystemPromptPart(content=note)])
-            )
-        except Exception:
-            logger.debug("Failed to append interruption note to PydanticAI history", exc_info=True)
+        self._history_for_key(self._last_history_key).append(
+            ModelRequest(parts=[SystemPromptPart(content=note)])
+        )
 
     # ── Agent mode ───────────────────────────────────────────────
 
@@ -725,12 +688,7 @@ class PydanticAIBridge:
         context_messages = normalize_context_messages(context, own_history=bool(history))
         if not context_messages:
             return history or None
-        try:
-            converted = [_pydantic_message_from_context(item) for item in context_messages]
-        except ImportError:
-            logger.debug("PydanticAI message types unavailable; dropping turn context")
-            return history or None
-        return [*converted, *history]
+        return [*(_pydantic_message_from_context(item) for item in context_messages), *history]
 
     def _graph_iter(self, initial_input: Any, state: Any) -> Any:
         graph = self._graph
@@ -884,23 +842,16 @@ class PydanticAIBridge:
                 except (TypeError, ValueError):
                     logger.debug("Failed to serialize graph run history")
 
-            # Populate _message_history so the default interruption
-            # truncation path has something to work with in graph mode.
             if accumulated:
-                try:
-                    from pydantic_ai.messages import ModelResponse, TextPart
+                from pydantic_ai.messages import ModelResponse, TextPart
 
-                    self._set_history_for_key(
-                        history_key, [ModelResponse(parts=[TextPart(content=accumulated)])]
-                    )
-                except ImportError:
-                    pass
-
-            # Convention enforcement: verify handler was actually used.
-            if not _handler.was_called and prev_node_name is not None:
-                from easycat.agents.base import (
-                    ConventionViolationError,
+                # For an interruption to shorten, if the state cannot do it itself.
+                self._set_history_for_key(
+                    history_key, [ModelResponse(parts=[TextPart(content=accumulated)])]
                 )
+
+            if not _handler.was_called and prev_node_name is not None:
+                from easycat.agents.base import ConventionViolationError
 
                 raise ConventionViolationError(
                     "PydanticAIBridge Graph mode: the _easycat_event_handler "

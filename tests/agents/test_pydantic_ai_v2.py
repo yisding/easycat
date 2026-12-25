@@ -830,6 +830,8 @@ async def test_explicit_toolsets_replace_the_sessions_mcp_servers() -> None:
 
 
 async def test_session_without_mcp_servers_leaves_graph_agents_their_toolsets() -> None:
+    pytest.importorskip("pydantic_ai")
+
     class _GraphAgent:
         def override(self, *, toolsets: list[Any]) -> None:
             raise AssertionError(f"toolsets were replaced with {toolsets}")

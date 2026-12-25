@@ -225,6 +225,7 @@ def test_an_interrupted_graph_state_without_a_truncate_method_changes_the_messag
 
 
 def test_an_interrupted_graph_state_without_messages_is_not_a_failure():
+    pytest.importorskip("pydantic_ai")
     bridge = _graph_bridge(_StateWithoutTruncate)
     journal = InMemoryRingBuffer(capacity=100)
     recorder = make_recorder(journal)
