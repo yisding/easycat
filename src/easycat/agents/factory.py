@@ -239,11 +239,9 @@ def _workflow_signature_is_supported(
 
 
 def _reject_pydantic_graph(agent: Any, _model: str | None) -> _AdaptedAgent | None:
-    try:
-        from pydantic_graph import Graph as PydanticGraph
-    except ImportError:
-        return None
-    if not isinstance(agent, PydanticGraph):
+    # Told by name, because importing ``Graph`` makes pydantic-graph print a warning.
+    names = {(cls.__module__.partition(".")[0], cls.__name__) for cls in type(agent).__mro__}
+    if ("pydantic_graph", "Graph") not in names:
         return None
     raise BridgeInputError(
         "pydantic_graph.Graph requires explicit bridge construction: "
