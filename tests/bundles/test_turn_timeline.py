@@ -113,7 +113,7 @@ def test_a_typed_turn_shows_what_the_agent_was_asked():
     assert (spoken["user"], spoken["user_seq"]) == ("Hello", 2)
 
 
-# ── Milestone deltas (gh 1106) ────────────────────────────────────
+# ── Milestone deltas ──────────────────────────────────────────────
 
 
 def test_delta_ms_measures_a_forward_span():

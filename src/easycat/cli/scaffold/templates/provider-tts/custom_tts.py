@@ -64,6 +64,5 @@ def register() -> None:
         "tone",
         ToneTTS,
         ToneTTSConfig,
-        capabilities=frozenset({"offline"}),
         # LIVE TODO: add env_var, the name of the variable that holds your API key.
     )

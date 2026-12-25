@@ -332,13 +332,12 @@ EASYCAT_E204 = register(
     "Provider {provider!r} unreachable: {detail}",
     cause=(
         "`easycat doctor` sent an unauthenticated HEAD probe to the provider's "
-        "API endpoint and received no response. This only checks network/DNS "
-        "liveness; it does not validate the configured credential."
+        "API endpoint and received no response. This checks the network only, not "
+        "whether your key is right."
     ),
     fix=(
         "Check internet connectivity and DNS, then re-run. If the host still "
-        "cannot be reached, check the provider's status page. Validate credentials "
-        "with an explicitly selected live/provider workflow."
+        "cannot be reached, check the provider's status page."
     ),
     example="easycat doctor --provider openai",
     related=["EASYCAT_E203"],

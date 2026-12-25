@@ -68,6 +68,5 @@ def register() -> None:
         "scripted",
         ScriptedSTT,
         ScriptedSTTConfig,
-        capabilities=frozenset({"offline"}),
         # LIVE TODO: add env_var, the name of the variable that holds your API key.
     )

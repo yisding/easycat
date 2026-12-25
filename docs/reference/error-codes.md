@@ -96,8 +96,8 @@ A word in brackets stands for the value that your error message shows.
 
 **Provider <provider> unreachable: <detail>**
 
-- **Cause:** `easycat doctor` sent an unauthenticated HEAD probe to the provider's API endpoint and received no response. This only checks network/DNS liveness; it does not validate the configured credential.
-- **Fix:** Check internet connectivity and DNS, then re-run. If the host still cannot be reached, check the provider's status page. Validate credentials with an explicitly selected live/provider workflow.
+- **Cause:** `easycat doctor` sent an unauthenticated HEAD probe to the provider's API endpoint and received no response. This checks the network only, not whether your key is right.
+- **Fix:** Check internet connectivity and DNS, then re-run. If the host still cannot be reached, check the provider's status page.
 - **Example:** `easycat doctor --provider openai`
 - **Related:** [EASYCAT_E203](#easycat_e203)
 

@@ -513,7 +513,7 @@ Compared with chapter 13's `main.py`:
 -
 -def build_agent() -> object:
 -    """The same agent in every combination. It only ever sees text."""
--    from agents import Agent  # type: ignore[import-untyped]
+-    from agents import Agent
 -
 -    return Agent(
 -        name="assistant",

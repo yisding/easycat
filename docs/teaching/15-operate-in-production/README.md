@@ -521,7 +521,7 @@ Compared with chapter 14's `main.py`:
 -    """An agent with no framework: a message list and the OpenAI chat API."""
 +def build_app() -> VoiceApp:
 +    """Describe the bot. A server does this once, when it starts."""
-+    from agents import Agent  # type: ignore[import-untyped]
++    from agents import Agent
 
 -    def __init__(self, client: AsyncOpenAI, actions: SessionActions) -> None:
 -        self._client = client

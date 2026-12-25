@@ -95,7 +95,7 @@ async def run_text_turn(bot: Any, user_input: str) -> TurnResult:
     ``assert_*`` function here accepts it like a loaded bundle::
 
         turn = await run_text_turn(app, "What time is it?")
-        assert_tool_called(turn, "current_time")
+        assert_tool_called(turn, tool_name="current_time")
 
     Use :func:`run_text_turns` for several turns of one conversation.
     """

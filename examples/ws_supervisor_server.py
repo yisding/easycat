@@ -13,8 +13,6 @@ Setup:
     export EASYCAT_SUPERVISOR_TOKEN="..."
     uv sync --extra openai --extra openai-agents --group dev
     uv run easycat doctor
-    uv run easycat doctor --env-file .env  # if keys live in .env
-    uv run easycat doctor --env-file .env --json  # for parseable checks
     uv run python examples/ws_supervisor_server.py
     uv run --env-file .env python examples/ws_supervisor_server.py  # if keys live in .env
 
@@ -56,7 +54,7 @@ def serve_pages() -> None:
 async def main() -> None:
     require_env("OPENAI_API_KEY")
     supervisor_token = require_env("EASYCAT_SUPERVISOR_TOKEN")
-    from agents import Agent  # type: ignore[import-untyped]
+    from agents import Agent
 
     bot = VoiceApp(Agent(name="assistant", instructions="You are a helpful voice assistant."))
     manager = SessionManager()

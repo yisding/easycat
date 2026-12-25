@@ -12,7 +12,7 @@ Run:
 from __future__ import annotations
 
 try:
-    from agents import Agent  # type: ignore[import-untyped]
+    from agents import Agent
 except ImportError as exc:
     raise SystemExit(
         "This chapter needs the quickstart dependencies. Run "

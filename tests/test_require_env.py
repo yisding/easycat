@@ -44,7 +44,6 @@ def test_a_missing_value_stops_the_program_and_says_what_to_do(
         f"export {name}=...",
         "uv run easycat doctor",
         "uv run --env-file .env ...",
-        "uv run easycat doctor --env-file .env",
     ):
         assert hint in str(stopped)
 

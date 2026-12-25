@@ -16,7 +16,7 @@ from easycat import TurnMode, TurnTakingConfig, VoiceApp, require_env
 
 def main() -> None:
     try:
-        from agents import Agent  # type: ignore[import-untyped]
+        from agents import Agent
     except ImportError as exc:
         raise SystemExit(
             "This chapter needs the quickstart dependencies. Run "

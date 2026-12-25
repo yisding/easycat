@@ -74,7 +74,7 @@ def preview() -> None:
 
 def build_app(tool_delay: float = 0.0) -> VoiceApp:
     try:
-        from agents import Agent, RunContextWrapper, function_tool  # type: ignore[import-untyped]
+        from agents import Agent, RunContextWrapper, function_tool
     except ImportError as exc:
         raise SystemExit(
             "This chapter needs the quickstart dependencies. Run "

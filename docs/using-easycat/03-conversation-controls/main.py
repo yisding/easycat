@@ -80,7 +80,7 @@ def profile_config(profile: Profile) -> tuple[dict[str, Any], TurnTakingConfig]:
 
 def build_app(profile: Profile) -> VoiceApp:
     try:
-        from agents import Agent  # type: ignore[import-untyped]
+        from agents import Agent
     except ImportError as exc:
         raise SystemExit(
             "This chapter needs the quickstart dependencies. Run "

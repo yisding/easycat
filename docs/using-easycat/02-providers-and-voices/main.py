@@ -74,7 +74,7 @@ def list_providers() -> None:
 
 def build_app(options: Options) -> VoiceApp:
     try:
-        from agents import Agent  # type: ignore[import-untyped]
+        from agents import Agent
     except ImportError as exc:
         raise SystemExit(
             "This chapter needs the quickstart dependencies. Run "

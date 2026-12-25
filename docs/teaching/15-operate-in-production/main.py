@@ -42,7 +42,7 @@ def reading_commands(bundle: Path) -> list[str]:
 
 def build_app() -> VoiceApp:
     """Describe the bot. A server does this once, when it starts."""
-    from agents import Agent  # type: ignore[import-untyped]
+    from agents import Agent
 
     agent = Agent(
         name="assistant",

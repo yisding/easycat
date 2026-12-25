@@ -44,7 +44,7 @@ class EnergyVAD:
         self,
         *,
         min_speech_duration_ms: int = 250,
-        min_silence_duration_ms: int = 150,
+        min_silence_duration_ms: int = 50,
         sensitivity: float = 0.5,
     ) -> None:
         self._config = EnergyVADConfig(threshold=1000.0 * (1.0 - sensitivity))
@@ -52,6 +52,4 @@ class EnergyVAD:
 
 def register() -> None:
     """Make ``VoiceApp(agent, vad="energy")`` work."""
-    register_vad_provider(
-        "energy", EnergyVAD, EnergyVADConfig, capabilities=frozenset({"offline"})
-    )
+    register_vad_provider("energy", EnergyVAD, EnergyVADConfig)

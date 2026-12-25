@@ -21,10 +21,9 @@ def require_env(name: str) -> str:
     # and ``VoiceApp``; a usable value is returned unchanged.
     if not has_usable_credential(value):
         err = SystemExit(
-            f"{name} is required. Set it before running, for example: "
-            f"export {name}=...; verify provider keys with `uv run easycat doctor`. "
-            "With a project `.env`, run commands as `uv run --env-file .env ...` "
-            "and verify with `uv run easycat doctor --env-file .env`."
+            f"{name} is required. Set it with `export {name}=...`, or keep it in `.env` and run "
+            "your script with `uv run --env-file .env ...`. `uv run easycat doctor` checks "
+            "your keys."
         )
         # The code gets an attribute of its own, because ``SystemExit.code`` is the message that
         # the interpreter prints. The imports are here to keep a good start fast.

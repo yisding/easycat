@@ -13,7 +13,7 @@ uv run easycat doctor
 uv run python examples/voice_app.py
 ```
 
-To keep your keys in a `.env` file instead, put `--env-file .env` after `uv run`, and after `doctor`.
+To keep your keys in a `.env` file instead, put `--env-file .env` after `uv run`. `doctor` reads that file by itself.
 
 | Example | What it shows |
 | --- | --- |
