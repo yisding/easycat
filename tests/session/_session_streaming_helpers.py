@@ -163,6 +163,10 @@ class TimeoutThenRecoverTTS(FakeTTS):
     def __init__(self) -> None:
         super().__init__()
         self.calls = 0
+        self.cancels = 0
+
+    async def cancel(self) -> None:
+        self.cancels += 1
 
     async def synthesize(self, payload: TTSInput) -> AsyncIterator[TTSEvent]:
         self.calls += 1

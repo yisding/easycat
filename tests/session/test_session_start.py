@@ -13,6 +13,7 @@ from easycat.events import EventBus, TurnStarted
 from easycat.journal import InMemoryRingBuffer
 from easycat.session._session import Session
 from easycat.session._types import TurnState
+from easycat.session.actions import SessionActionExecutor
 from tests.session._session_core_helpers import (
     FakeTransport,
     Gate,
@@ -172,6 +173,26 @@ async def test_a_start_that_cannot_be_undone_blocks_the_next_one() -> None:
     assert session._closed
     assert transport.disconnect_calls == 2
     assert not transport.connected
+
+
+async def test_a_failed_start_ends_the_phone_call() -> None:
+    """The phone provider may have connected the caller already."""
+    calls: list[str] = []
+
+    class Phone(SessionActionExecutor):
+        async def leave_call(self, session: Session) -> None:
+            calls.append(f"hang up, connected={session.transport.connected}")
+
+    class BrokenTransport(_Transport):
+        async def warmup(self) -> None:
+            raise OSError("transport warmup failed")
+
+    session = Session(_full_config(transport=BrokenTransport(), action_executors=[Phone()]))
+
+    with pytest.raises(OSError, match="transport warmup failed"):
+        await session.start()
+
+    assert calls == ["hang up, connected=True"]
 
 
 # ── A stop while the session starts ──────────────────────────────

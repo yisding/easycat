@@ -77,9 +77,6 @@ class TurnCancellation:
         elif manager_token is not None:
             # The turn manager opens a turn before the session has its context.
             manager_token.cancel()
-        prompt_token = session._application_turns.application_prompt_cancel_token
-        if prompt_token is not None:
-            prompt_token.cancel()
         prompt_cleanup = asyncio.create_task(
             session._application_turns.cancel_application_prompt(),
             name="application_prompt_cancel_cleanup",

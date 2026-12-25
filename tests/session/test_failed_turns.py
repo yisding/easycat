@@ -289,6 +289,7 @@ async def test_streaming_tts_timeout_does_not_poison_next_turn() -> None:
 
     session._turn = TurnContext("turn-1", CancelToken())
     await session._spoken_reply.run("first", token=None)
+    assert tts.cancels == 1, "else the provider goes on with the sentence"
     session._turn = TurnContext("turn-2", CancelToken())
     await session._spoken_reply.run("second", token=None)
 

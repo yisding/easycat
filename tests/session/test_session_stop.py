@@ -14,7 +14,7 @@ from easycat._internal.provider_errors import ProviderErrorEmitter
 from easycat.audio.format import AudioChunk
 from easycat.audio.queue import BoundedAudioQueue
 from easycat.cancel import CancelToken
-from easycat.events import AgentFinal, Error, ErrorStage, Interruption
+from easycat.events import AgentFinal, CallEnded, Error, ErrorStage, Interruption
 from easycat.session._session import Session
 from easycat.session._turn_context import TurnContext
 from easycat.session._types import TurnState
@@ -416,6 +416,23 @@ async def test_a_caller_that_waits_for_a_stop_can_be_cancelled() -> None:
     running.cancel()
     with pytest.raises(asyncio.CancelledError):
         await running
+
+
+async def test_a_handler_that_the_stop_calls_can_stop_the_session() -> None:
+    """For example a handler of ``CallEnded``, which the transport emits when it disconnects."""
+
+    class Transport(FakeTransport):
+        async def disconnect(self) -> None:
+            await super().disconnect()
+            await session.event_bus.emit(CallEnded(call_sid="call-1"))
+
+    session = Session(_full_config(transport=Transport()))
+    session.on(CallEnded, lambda _event: session.stop())
+    await session.start()
+
+    await asyncio.wait_for(session.stop(), timeout=1)
+
+    assert session._closed
 
 
 @pytest.mark.parametrize("owner", ["voice turn", "text turn", "early agent work"])

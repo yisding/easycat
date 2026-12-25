@@ -102,10 +102,6 @@ class ApplicationTurns:
     def active_application_prompt(self) -> asyncio.Task[str] | None:
         return self._active_application_prompt
 
-    @property
-    def application_prompt_cancel_token(self) -> CancelToken | None:
-        return self._application_prompt_cancel_token
-
     def owns(self, turn_id: str | None) -> bool:
         """Whether ``turn_id`` belongs to an application prompt, not to the caller."""
         return turn_id in self._prompt_turn_ids
