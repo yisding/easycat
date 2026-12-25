@@ -9,7 +9,7 @@ import subprocess
 
 import pytest
 
-from easycat.debugger._sources import _run_bundle_source
+from easycat.debugger._sources import RecordingSource
 
 from ._server_helpers import crash_dump_bundle, debugger_client
 
@@ -70,7 +70,7 @@ async def test_aec_js_draws_the_turn_states_of_a_crash_dump(tmp_path):
         ],
         {},
     )
-    async with debugger_client(_run_bundle_source(bundle, label="journal.sqlite")) as client:
+    async with debugger_client(RecordingSource(bundle, label="journal.sqlite")) as client:
         resp = await client.get("/api/records?turn=t1&name=turn_state_changed&limit=500")
         assert resp.status == 200
         records = (await resp.json())["records"]

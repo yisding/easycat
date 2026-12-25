@@ -91,7 +91,6 @@ TESTING_EXTENSION_SURFACE = (
     "run_text_turn",
     "run_text_turns",
     "scripted_session",
-    "scripted_turn_config",
     "scripted_turn_providers",
     "silent_pcm16_chunk",
     "turn_records",

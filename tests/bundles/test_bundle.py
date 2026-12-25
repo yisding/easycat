@@ -15,7 +15,7 @@ from easycat.bundles.bundle import (
     checkpoint_id,
     discover_bundles,
 )
-from easycat.bundles.export import export_turn_bundle, slice_bundle_by_turn
+from easycat.bundles.export import slice_bundle_by_turn
 from easycat.testing.turns import load_bundle
 
 from ._helpers import ref_of, write_bundle
@@ -154,7 +154,7 @@ def test_a_failed_save_keeps_the_older_bundle(
 def test_a_turn_is_cut_out_with_its_artifacts(bundle: RunBundle, tmp_path: Path) -> None:
     out = tmp_path / "t1.zip"
 
-    export_turn_bundle(bundle, "t1", out)
+    slice_bundle_by_turn(bundle, "t1").save(out)
 
     turn = RunBundle.load(out)
     assert _sequences(turn.records()) == [1, 3]

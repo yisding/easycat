@@ -68,6 +68,14 @@ def test_every_milestone_on_the_page_exists() -> None:
     assert shown <= set(turn["milestones"])
 
 
+def test_the_page_follows_only_a_running_session() -> None:
+    """A recording has no feed. To ask again and again would load every table each time."""
+    assert re.findall(r"^ *(.*)\bconnectWS\(\);", _PAGE, re.MULTILINE) == [
+        'if (document.visibilityState === "visible") ',
+        "if (state.manifest.is_live) ",
+    ]
+
+
 def test_live_sessions_get_no_annotation_controls() -> None:
     # Once around loading the verdicts, once around drawing the controls.
     assert _PAGE.count("if (state.manifest && state.manifest.supports_annotate) {") == 2

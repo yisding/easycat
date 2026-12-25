@@ -194,11 +194,6 @@ def slice_bundle_by_turn(bundle: RunBundle, turn_id: str) -> RunBundle:
     )
 
 
-def export_turn_bundle(source: RunBundle, turn_id: str, path: str | Path) -> None:
-    """Write one turn of a bundle to a bundle of its own at *path*."""
-    slice_bundle_by_turn(source, turn_id).save(path)
-
-
 def _collect_provider_versions(session: object) -> dict[str, Any]:
     versions: dict[str, Any] = {}
     for attr in (

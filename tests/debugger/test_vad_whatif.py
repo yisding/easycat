@@ -11,12 +11,13 @@ import pytest
 
 from easycat.audio.format import PCM16_MONO_16K, AudioChunk, AudioFormat
 from easycat.debugger._audio import MAX_ANALYZED_BYTES
-from easycat.debugger._sources import DebuggerSource, _session_source
+from easycat.debugger._sources import DebuggerSource, SessionSource
 from easycat.debugger._vad_whatif import vad_whatif
 from easycat.events import Event, VADStartSpeaking
 from easycat.vad import factory
+from tests._sessions import make_text_session
 
-from ._server_helpers import _SAFE_HEADERS, audio_record, debugger_client, recording
+from ._server_helpers import HEADERS, audio_record, debugger_client, recording
 
 
 class _VAD:
@@ -155,12 +156,12 @@ async def test_the_route_answers_with_the_counts(use_vad) -> None:
     pytest.importorskip("aiohttp")
     use_vad(_VAD())
     async with debugger_client(_source(b"\x01\x00")) as client:
-        response = await client.post("/api/aec/t1/vad-whatif?threshold=0.3", headers=_SAFE_HEADERS)
+        response = await client.post("/api/aec/t1/vad-whatif?threshold=0.3", headers=HEADERS)
         assert response.status == 200
         assert (await response.json())["whatif_starts"] == 1
         for threshold in ("loud", "2", "nan"):
             response = await client.post(
-                f"/api/aec/t1/vad-whatif?threshold={threshold}", headers=_SAFE_HEADERS
+                f"/api/aec/t1/vad-whatif?threshold={threshold}", headers=HEADERS
             )
             assert response.status == 400
         # A page of another site can send JSON only together with its origin.
@@ -178,7 +179,7 @@ async def test_the_route_says_when_there_is_no_vad(monkeypatch: pytest.MonkeyPat
 
     monkeypatch.setattr(factory, "create_vad", missing)
     async with debugger_client(_source(bytes(4))) as client:
-        response = await client.post("/api/aec/t1/vad-whatif", headers=_SAFE_HEADERS)
+        response = await client.post("/api/aec/t1/vad-whatif", headers=HEADERS)
         assert response.status == 422
         assert await response.json() == {
             "error_code": "VAD_UNAVAILABLE",
@@ -191,7 +192,7 @@ async def test_the_route_refuses_too_much_audio(use_vad) -> None:
     vad = _VAD()
     use_vad(vad)
     async with debugger_client(_source(bytes(MAX_ANALYZED_BYTES), bytes(2))) as client:
-        response = await client.post("/api/aec/t1/vad-whatif", headers=_SAFE_HEADERS)
+        response = await client.post("/api/aec/t1/vad-whatif", headers=HEADERS)
         assert response.status == 413
         assert (await response.json())["error_code"] == "AUDIO_TOO_LARGE"
     assert vad.formats == []
@@ -200,13 +201,6 @@ async def test_the_route_refuses_too_much_audio(use_vad) -> None:
 async def test_the_route_is_only_for_recordings() -> None:
     pytest.importorskip("aiohttp")
 
-    class _LiveSession:
-        session_id = "live-1"
-        is_running = True
-        turn_state = "idle"
-        journal = None
-        _artifact_store = None
-
-    async with debugger_client(_session_source(_LiveSession())) as client:
-        response = await client.post("/api/aec/t1/vad-whatif", headers=_SAFE_HEADERS)
+    async with debugger_client(SessionSource(make_text_session())) as client:
+        response = await client.post("/api/aec/t1/vad-whatif", headers=HEADERS)
         assert response.status == 405

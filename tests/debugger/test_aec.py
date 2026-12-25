@@ -8,7 +8,6 @@ import numpy as np
 import pytest
 
 from easycat.audio.format import PCM16_MONO_16K, AudioFormat
-from easycat.audio.noise_reduction import PassthroughNoiseReducer
 from easycat.debugger._aec import (
     aec_diagnostics,
     double_talk,
@@ -17,28 +16,17 @@ from easycat.debugger._aec import (
     self_echo,
 )
 from easycat.debugger._audio import MAX_ANALYZED_BYTES, AudioError, TurnAudio
-from easycat.debugger._sources import _bundle_source, _run_bundle_source
-from easycat.journal import InMemoryRingBuffer
-from easycat.journal.artifacts import InMemoryArtifactStore
+from easycat.debugger._sources import RecordingSource
 from easycat.journal.records import AEC_REFERENCE_FRAME_NAME
-from easycat.session._session import Session
-from easycat.session._types import SessionParts
-from easycat.session.turn_manager import TurnTakingConfig
 
 from ._server_helpers import (
-    _build_voice_bundle,
-    _DistinctiveTTS,
-    _FakeAgent,
-    _FakeSTT,
-    _FakeTransport,
-    _FakeVAD,
-    _silent_chunk,
     answered_turn,
     audio_record,
     crash_dump_bundle,
     debugger_client,
+    open_recording,
+    record_call,
     recording,
-    run_one_turn_then_stop,
 )
 
 WINDOW = 320  # samples in 20 ms at 16 kHz
@@ -188,7 +176,7 @@ def test_a_crash_journal_has_the_same_checks(tmp_path) -> None:
         ],
         {"post": _windows(8000)},
     )
-    result = aec_diagnostics(_run_bundle_source(bundle, label="j.sqlite"), "t1")
+    result = aec_diagnostics(RecordingSource(bundle, label="j.sqlite"), "t1")
     assert result["interruption_frames"] == [0]
     assert result["self_echo"] == []
 
@@ -222,42 +210,15 @@ class _PassthroughAEC:
     def configure(self, **_kw) -> None: ...
 
 
-class _DeliveringTransport(_FakeTransport):
-    """Say that the audio was delivered. Only delivered audio is a reference."""
-
-    async def send_audio(self, chunk) -> bool:
-        await super().send_audio(chunk)
-        return True
-
-
-async def _aec_bundle(tmp_path):
-    artifact_store = InMemoryArtifactStore()
-    journal = InMemoryRingBuffer(capacity=2048, artifact_store=artifact_store)
-    session = Session(
-        SessionParts(
-            transport=_DeliveringTransport([_silent_chunk(), _silent_chunk()]),
-            vad=_FakeVAD(),
-            stt=_FakeSTT(),
-            agent=_FakeAgent(),
-            tts=_DistinctiveTTS(),
-            noise_reducer=PassthroughNoiseReducer(),
-            echo_canceller=_PassthroughAEC(),
-            enable_noise_reduction=False,
-            capture_aec_reference=True,
-            turn_taking=TurnTakingConfig(end_of_turn_silence_ms=1),
-            journal=journal,
-            artifact_store=artifact_store,
-        )
-    )
-    await run_one_turn_then_stop(session)
-    path = tmp_path / "aec.zip"
-    session.export_debug_bundle(str(path))
-    return path
-
-
 async def test_a_recorded_session_has_checks_and_a_picture_of_each_track(tmp_path) -> None:
     pytest.importorskip("aiohttp")
-    source = _bundle_source(await _aec_bundle(tmp_path))
+    source = open_recording(
+        await record_call(
+            tmp_path,
+            echo_cancellation=_PassthroughAEC(),
+            capture_aec_reference=True,
+        )
+    )
     turn = answered_turn(source)
     async with debugger_client(source) as client:
         result = await (await client.get(f"/api/aec/{turn}")).json()
@@ -270,7 +231,7 @@ async def test_a_recorded_session_has_checks_and_a_picture_of_each_track(tmp_pat
 
 async def test_a_session_without_an_echo_canceller_has_no_reference(tmp_path) -> None:
     pytest.importorskip("aiohttp")
-    source = _bundle_source(await _build_voice_bundle(tmp_path))
+    source = open_recording(await record_call(tmp_path))
     async with debugger_client(source) as client:
         result = await (await client.get(f"/api/aec/{answered_turn(source)}")).json()
         assert result["has_reference"] is False

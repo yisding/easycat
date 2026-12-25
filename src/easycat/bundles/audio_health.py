@@ -20,7 +20,7 @@ import numpy.typing as npt
 
 from easycat.bundles.pcm import decode_pcm_mono
 from easycat.bundles.turn_timeline import record_wall_ns, reply_audio_ns, safe_turn_id
-from easycat.journal.record_fields import record_name
+from easycat.journal.record_fields import record_data, record_name, record_stage
 from easycat.journal.records import NO_TURN_ID
 
 Side = Literal["bot", "caller"]
@@ -53,7 +53,7 @@ class RecordedAudio:
         ref = record.get("input_ref" if side == "caller" else "output_ref")
         if side is None or not isinstance(ref, str) or not _is_safe_ref(ref):
             return np.zeros(0, dtype=np.int16)
-        if not _is_pcm16(_data(record)):
+        if not _is_pcm16(record_data(record)):
             return np.zeros(0, dtype=np.int16)
         if ref not in self._samples:
             # The bot has its own limit. A long reply must not use up that of the caller.
@@ -64,16 +64,11 @@ class RecordedAudio:
         return self._samples[ref]
 
 
-def _data(record: Mapping[str, Any]) -> dict[str, Any]:
-    data = record.get("data")
-    return data if isinstance(data, dict) else {}
-
-
 def _side(record: Mapping[str, Any]) -> Side | None:
     name = record_name(record)
     if name == "tts_frame":
         return "bot"
-    if name == "stage_start" and _data(record).get("stage") == "stt":
+    if name == "stage_start" and record_stage(record) == "stt":
         return "caller"
     return None
 
@@ -153,7 +148,7 @@ def find_dead_air(records: list[dict[str, Any]], *, dead_air_ms: float) -> dict[
         name = record_name(record)
         if name not in _ACTIVE_AUDIO_NAMES:
             continue
-        if name == "stage_start" and _data(record).get("stage") != "stt":
+        if name == "stage_start" and record_stage(record) != "stt":
             continue
         turn_id = safe_turn_id(record.get("turn_id"))
         if turn_id is None or turn_id == NO_TURN_ID:

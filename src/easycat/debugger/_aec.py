@@ -16,6 +16,7 @@ from easycat.bundles.pcm import decode_pcm_mono, is_supported_width
 from easycat.bundles.turn_timeline import record_mono_ns
 from easycat.debugger._audio import TurnAudio, turn_audio
 from easycat.debugger._sources import DebuggerSource
+from easycat.journal.record_fields import record_data
 
 Levels = npt.NDArray[np.float64]
 
@@ -89,11 +90,9 @@ def _interruptions(
     """Return the windows in which the caller interrupted the bot."""
     found = []
     for record in records:
-        data = record.get("data")
         started_speaking = (
             record.get("name") == "turn_state_changed"
-            and isinstance(data, dict)
-            and data.get("to") == "user_speaking"
+            and record_data(record).get("to") == "user_speaking"
         )
         if record.get("turn_id") != turn_id or not (
             started_speaking or record.get("name") == "assistant_interruption_notified"

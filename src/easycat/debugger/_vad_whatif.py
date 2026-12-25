@@ -11,6 +11,7 @@ from easycat.audio.convert import to_mono_chunk
 from easycat.audio.format import AudioChunk
 from easycat.debugger._audio import turn_audio
 from easycat.debugger._sources import DebuggerSource
+from easycat.journal.record_fields import record_data, record_stage
 from easycat.providers import close_if_supported
 
 logger = logging.getLogger(__name__)
@@ -65,14 +66,12 @@ def _recorded_starts(records: list[dict[str, Any]], turn_id: str) -> int:
     """Return how often the session itself heard the caller start to speak."""
     count = 0
     for record in records:
-        data = record.get("data")
         if (
             record.get("turn_id") == turn_id
             and record.get("name") == "stage_complete"
-            and isinstance(data, dict)
-            and data.get("stage") == "vad"
+            and record_stage(record) == "vad"
         ):
-            events = data.get("events") or []
+            events = record_data(record).get("events") or []
             count += sum(
                 isinstance(e, dict) and e.get("type") == "VADStartSpeaking" for e in events
             )

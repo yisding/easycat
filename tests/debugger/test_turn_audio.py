@@ -25,7 +25,7 @@ from ._server_helpers import audio_record, recording
         ("post_aec", "stage_complete", "audio"),
     ],
 )
-def test_a_track_has_its_own_frames_in_recorded_order(track: str, name: str, stage: str) -> None:
+def test_a_track_has_its_own_frames(track: str, name: str, stage: str) -> None:
     everything = [
         audio_record(1, "tts_frame", "tts", stage="tts"),
         audio_record(2, "stage_start", "stt", stage="stt"),
@@ -37,8 +37,8 @@ def test_a_track_has_its_own_frames_in_recorded_order(track: str, name: str, sta
     ]
     others = [r for r in everything if (r["name"], r["data"]["stage"]) != (name, stage)]
     wanted = [
-        audio_record(9, name, "second", stage=stage),
         audio_record(8, name, "first", stage=stage),
+        audio_record(9, name, "second", stage=stage),
     ]
     artifacts = {
         **{ref: b"XX" for ref in ("tts", "stt", "vad", "raw", "ref", "post", "other turn")},
@@ -58,17 +58,6 @@ def test_a_turn_without_the_track_has_no_audio() -> None:
     source = recording([audio_record(1, "tts_frame", "missing")], {})
     assert turn_audio(source, "t1", "tts") is None
     assert turn_audio(source, "nope", "tts") is None
-
-
-@pytest.mark.parametrize("sequence", ["bad", True, None])
-def test_a_record_without_a_sequence_number_is_skipped(sequence: Any) -> None:
-    source = recording(
-        [audio_record(sequence, "tts_frame", "bad"), audio_record(2, "tts_frame", "ok")],
-        {"bad": b"NO", "ok": b"OK"},
-    )
-    audio = turn_audio(source, "t1", "tts")
-    assert audio is not None
-    assert audio.frames == [b"OK"]
 
 
 def test_a_microphone_frame_of_another_format_is_left_out_with_a_warning(

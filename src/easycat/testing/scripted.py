@@ -5,8 +5,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import AsyncIterator, Callable, Sequence
 from dataclasses import dataclass
-from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Any
 
 from easycat.audio.format import PCM16_MONO_16K, AudioChunk
 from easycat.events import (
@@ -21,7 +20,6 @@ from easycat.events import (
 from easycat.tts.input import TTSInput, coerce_tts_input
 
 if TYPE_CHECKING:
-    from easycat.config import EasyConfig
     from easycat.providers import Transport
     from easycat.session import Session
 
@@ -33,7 +31,6 @@ __all__ = [
     "ScriptedTurnProviders",
     "ScriptedVAD",
     "scripted_session",
-    "scripted_turn_config",
     "scripted_turn_providers",
     "silent_pcm16_chunk",
 ]
@@ -262,39 +259,3 @@ def scripted_session(
         "greeting": None,
     }
     return bot.replace(**(scripted | settings)).session(transport or providers.transport)
-
-
-def scripted_turn_config(
-    *,
-    agent: object = None,
-    transcript: str = "hello",
-    reply: str | Callable[[str], str] | None = None,
-    debug: Literal["off", "light", "full"] = "light",
-    record_to: str | Path | None = None,
-) -> EasyConfig:
-    """Build an ``EasyConfig`` that drives one scripted, key-free audio turn.
-
-    Wires :func:`scripted_turn_providers` into ``EasyConfig.mic(...)`` so the
-    transport → VAD → STT → agent → TTS pipeline really runs with no
-    microphone, no provider extra and no network.  Pass *agent* to
-    substitute your own agent object for the scripted echo agent — the
-    default one is keyless, but a substituted agent is passed through
-    untouched, so a real framework agent still needs its model credential and
-    calls the model for real.
-
-    The audio is synthetic: this exercises pipeline wiring, not speech quality.
-    """
-    from easycat.config import EasyConfig
-    from easycat.session.turn_manager import TurnTakingConfig
-
-    providers = scripted_turn_providers(transcript=transcript, reply=reply)
-    return EasyConfig.mic(
-        transport=providers.transport,
-        vad=providers.vad,
-        stt=providers.stt,
-        agent=agent if agent is not None else providers.agent,
-        tts=providers.tts,
-        turn_taking=TurnTakingConfig(end_of_turn_silence_ms=1),
-        debug=debug,
-        record_to=record_to,
-    )

@@ -19,7 +19,7 @@ from __future__ import annotations
 import re
 import time
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass, field, fields, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
@@ -28,7 +28,6 @@ from easycat.session.debug import DebugConfig
 
 if TYPE_CHECKING:
     from easycat.app import VoiceApp
-    from easycat.session import Session
 
 __all__ = [
     "JUDGE_RUBRIC",
@@ -143,7 +142,7 @@ async def run_text_turns(bot: Any, user_inputs: Sequence[str]) -> list[TurnResul
     if isinstance(bot, Session):
         return [await _run_turn_on_session(bot, text) for text in inputs]
 
-    session = _text_session(bot)
+    session = _with_journal(bot).session("text")
     try:
         return [await _run_turn_on_session(session, text) for text in inputs]
     finally:
@@ -229,17 +228,6 @@ def _with_journal(bot: Any) -> VoiceApp:
     elif app.debug == "off":
         app = app.replace(debug="light")
     return app
-
-
-def _text_session(bot: Any) -> Session:
-    from easycat.config import EasyConfig, TextSessionConfig, create_text_session
-
-    if isinstance(bot, EasyConfig):
-        shared = {field.name for field in fields(TextSessionConfig)}
-        bot = TextSessionConfig(**{name: getattr(bot, name) for name in shared})
-    if isinstance(bot, TextSessionConfig):
-        return create_text_session(replace(bot, debug="light") if bot.debug == "off" else bot)
-    return _with_journal(bot).session("text")
 
 
 async def _run_turn_on_session(session: Any, user_input: str) -> TurnResult:

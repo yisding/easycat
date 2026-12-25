@@ -1482,7 +1482,7 @@ async function postJSON(url, body) {
     body: JSON.stringify(body || {}),
   });
   const data = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(data.error || `${url}: ${r.status}`);
+  if (!r.ok) throw new Error(data.message || `${url}: ${r.status}`);
   return data;
 }
 
@@ -1542,7 +1542,7 @@ async function refreshDevSessions() {
 // Pure data-in -> DOM-out render of the selector. Reused by the GET path and
 // the WebSocket push so both stay in sync. Skips a rebuild while the developer
 // has the <select> focused (mid-interaction) so it never clobbers an open
-// dropdown; the filter box narrows the listed sessions by label/id substring.
+// dropdown; the filter box narrows the listed sessions by a part of the id.
 function renderDevSessions(data) {
   const picker = $("#dev-session-picker");
   const select = $("#dev-session-select");
@@ -1553,7 +1553,7 @@ function renderDevSessions(data) {
   if (state.devFollowNewest) _applyFollowNewest();
   const filter = (state.devSessionFilter || "").toLowerCase();
   const shown = state.devSessions.filter((s) =>
-    !filter || `${s.label} ${s.session_id}`.toLowerCase().includes(filter));
+    !filter || s.session_id.toLowerCase().includes(filter));
   clear(select);
   if (shown.length === 0) {
     const opt = el("option", { value: "" },
@@ -1567,7 +1567,7 @@ function renderDevSessions(data) {
     // ▶ active (turn in flight) · ● running idle · ○ stopped. Per-session error
     // counts live on the overview strip (the sessions payload stays lightweight).
     const mark = !s.is_running ? "○" : (s.activity === "active" ? "▶" : "●");
-    opt.textContent = `${mark} ${s.label}`;
+    opt.textContent = `${mark} ${s.session_id}`;
     if (s.registry_id === state.devActiveSession) opt.selected = true;
     select.appendChild(opt);
   }
@@ -1607,7 +1607,7 @@ function renderDevOverview(data) {
     const chip = el("span", { class: cls.join(" "), title: `${s.turn_count || 0} turns` });
     chip.appendChild(el("span", { class: "ov-dot" }));
     const errors = s.error_count ? ` ⚠${s.error_count}` : "";
-    chip.appendChild(el("span", {}, `${s.label}${errors}`));
+    chip.appendChild(el("span", {}, `${s.session_id}${errors}`));
     chip.addEventListener("click", () => selectDevSession(s.registry_id));
     strip.appendChild(chip);
   }
@@ -3045,45 +3045,25 @@ function renderReplayError(err) {
     el("button", { onclick: () => { host.hidden = true; } }, "Dismiss")));
 }
 
+// Download a bundle of everything, or of one turn. A developer puts the latter in
+// tests/regressions/.
 async function exportBundle() {
-  try {
-    const r = await fetch("/api/export", { method: "POST" });
-    if (!r.ok) { alert(`Export failed: ${r.status}`); return; }
-    const blob = await r.blob();
-    const url = URL.createObjectURL(blob);
-    const a = el("a", { href: url, download: "session.zip" });
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-  } catch (e) { alert(`Export failed: ${e.message}`); }
+  await _downloadExport("/api/export", "session.zip", "Export");
 }
-
-// "Save as test case": POST /api/export?turn=<id> to download a single-turn,
-// replayable slice the developer can drop into tests/regressions/.  Reuses the
-// exportBundle blob-download flow; only live sessions support export, so the
-// button is wired wherever a turn is shown.  The download name and the query
-// value are the only places the turn id is used and both go through
-// encodeURIComponent / textContent — never innerHTML or a blessed URL attr.
 async function _saveTestCase(turnId) {
+  const query = `?turn=${encodeURIComponent(turnId)}`;
+  await _downloadExport(`/api/export${query}`, `turn-${turnId}.zip`, "Save as test case");
+}
+async function _downloadExport(path, name, action) {
   try {
-    const r = await fetch(`/api/export?turn=${encodeURIComponent(turnId)}`, { method: "POST" });
-    if (!r.ok) {
-      if (r.status === 405) {
-        alert("Save as test case only works on a live session.");
-      } else if (r.status === 404) {
-        alert(`No records for turn ${turnId}.`);
-      } else {
-        alert(`Save as test case failed: ${r.status}`);
-      }
-      return;
-    }
-    const blob = await r.blob();
-    const url = URL.createObjectURL(blob);
-    const a = el("a", { href: url, download: `turn-${turnId}.zip` });
+    const r = await fetch(path, { method: "POST" });
+    if (!r.ok) { alert(`${action} failed: ${r.status}`); return; }
+    const url = URL.createObjectURL(await r.blob());
+    const a = el("a", { href: url, download: name });
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
-  } catch (e) { alert(`Save as test case failed: ${e.message}`); }
+  } catch (e) { alert(`${action} failed: ${e.message}`); }
 }
 
 // ── WebSocket live updates ───────────────────────────────────────
@@ -3312,6 +3292,9 @@ const _bootTab = _applyHashToState() || "overview";
 state.activeTab = _bootTab;
 _suppressHashWrite = true;
 refreshAll().then(() => {
+  // A recording has no news.
+  if (state.manifest.is_live) connectWS();
+  else $("#ws-label").textContent = "recording";
   activateTab(_bootTab);
   if (Number.isInteger(state.selectedSeq)) {
     const seq = state.selectedSeq;
@@ -3324,7 +3307,6 @@ refreshAll().then(() => {
   _suppressHashWrite = false;
   _writeHash();
 });
-connectWS();
 </script>
 </body>
 </html>

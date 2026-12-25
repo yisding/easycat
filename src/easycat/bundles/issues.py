@@ -22,7 +22,12 @@ from easycat.bundles.turn_timeline import (
     safe_turn_id,
     turn_waterfall,
 )
-from easycat.journal.record_fields import record_name, record_sequence
+from easycat.journal.record_fields import (
+    record_data,
+    record_name,
+    record_sequence,
+    record_stage,
+)
 from easycat.journal.records import (
     BOT_STARTED_SPEAKING_RECORD_NAME,
     BOT_STOPPED_SPEAKING_RECORD_NAME,
@@ -113,10 +118,8 @@ def _record_issues(
         name = record_name(record)
         turn_id = safe_turn_id(record.get("turn_id"))
         seq = record_sequence(record)
-        data = record.get("data")
-        data = data if isinstance(data, dict) else {}
-        stage = data.get("stage")
-        stage = stage if isinstance(stage, str) else None
+        data = record_data(record)
+        stage = record_stage(record) or None
 
         error = record.get("error")
         if error:

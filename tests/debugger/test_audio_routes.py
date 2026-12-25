@@ -11,20 +11,21 @@ import pytest
 pytest.importorskip("aiohttp")
 
 from easycat.debugger._audio import MAX_ANALYZED_BYTES
-from easycat.debugger._sources import _bundle_source
 
 from ._server_helpers import (
-    _build_voice_bundle,
+    SPEECH,
     answered_turn,
     audio_record,
     debugger_client,
+    open_recording,
+    record_call,
     recording,
 )
 
 
 @pytest.mark.parametrize("track", ["tts", "mic"])
 async def test_download_is_a_wav_file_with_the_audio_of_the_turn(tmp_path, track: str) -> None:
-    source = _bundle_source(await _build_voice_bundle(tmp_path))
+    source = open_recording(await record_call(tmp_path))
     async with debugger_client(source) as client:
         response = await client.get(f"/api/audio/concat/{answered_turn(source)}?track={track}")
         body = await response.read()
@@ -35,7 +36,7 @@ async def test_download_is_a_wav_file_with_the_audio_of_the_turn(tmp_path, track
         assert (wav.getframerate(), wav.getnchannels(), wav.getsampwidth()) == (16_000, 1, 2)
         spoken = wav.readframes(wav.getnframes())
     if track == "tts":
-        assert spoken == b"\x11\x22" * 160 + b"\x33\x44" * 160
+        assert spoken == b"".join(SPEECH)
     else:
         assert spoken and not any(spoken)
 

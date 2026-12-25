@@ -184,27 +184,6 @@ def test_two_reviewers_at_once_keep_both_records(
     assert set(real_load(bundle)) == {"t1", "t2"}
 
 
-def test_serve_run_bundle_propagates_annotation_path(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    from easycat.bundles.bundle import RunBundle
-    from easycat.debugger import server
-
-    captured = []
-    monkeypatch.setattr(server, "_serve", lambda source, **_kwargs: captured.append(source))
-
-    bundle_path = tmp_path / "call.zip"
-    server.serve_run_bundle(
-        RunBundle(),
-        label="call.zip",
-        annotate_path=bundle_path,
-        open_browser=False,
-    )
-
-    assert captured[0]._annotate_path == bundle_path
-
-
 def test_save_annotation_rejects_unknown_allowed_turn(tmp_path: Path) -> None:
     bundle = tmp_path / "call.zip"
     with pytest.raises(AnnotationError, match="does not exist"):

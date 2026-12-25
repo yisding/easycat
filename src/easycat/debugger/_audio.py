@@ -10,7 +10,7 @@ from typing import Any
 from easycat.audio.format import PCM16_MONO_16K, AudioFormat
 from easycat.bundles.turn_timeline import record_mono_ns
 from easycat.debugger._sources import DebuggerSource
-from easycat.journal.record_fields import record_sequence
+from easycat.journal.record_fields import record_data, record_stage
 from easycat.journal.records import AEC_REFERENCE_FRAME_NAME
 
 logger = logging.getLogger(__name__)
@@ -76,16 +76,16 @@ def turn_audio(
     *max_bytes*.
     """
     spec = TRACKS[track]
-    found: list[tuple[int, dict[str, Any], bytes]] = []
+    found: list[tuple[dict[str, Any], bytes]] = []
     size = 0
     for record in source.records():
         if record.get("turn_id") != turn_id or record.get("name") != spec.record_name:
             continue
-        if spec.stage is not None and _data(record).get("stage") != spec.stage:
+        if spec.stage is not None and record_stage(record) != spec.stage:
             continue
-        sequence, ref = record_sequence(record), record.get(spec.ref_field)
-        pcm = source.artifact(ref) if ref and sequence is not None else None
-        if sequence is None or not pcm:
+        ref = record.get(spec.ref_field)
+        pcm = source.artifact(ref) if ref else None
+        if not pcm:
             continue
         size += len(pcm)
         if max_bytes is not None and size > max_bytes:
@@ -95,14 +95,13 @@ def turn_audio(
                 code="AUDIO_TOO_LARGE",
                 status=413,
             )
-        found.append((sequence, record, pcm))
+        found.append((record, pcm))
     if not found:
         return None
 
-    found.sort(key=lambda frame: frame[0])
-    first = found[0][1]
-    fmt = recorded_format(_data(first))
-    frames = [pcm for _, record, pcm in found if recorded_format(_data(record)) == fmt]
+    first = found[0][0]
+    fmt = recorded_format(record_data(first))
+    frames = [pcm for record, pcm in found if recorded_format(record_data(record)) == fmt]
     if left_out := len(found) - len(frames):
         if track == "tts":
             raise AudioError(
@@ -118,11 +117,6 @@ def turn_audio(
             fmt,
         )
     return TurnAudio(frames, fmt, record_mono_ns(first))
-
-
-def _data(record: Mapping[str, Any]) -> dict[str, Any]:
-    data = record.get("data")
-    return data if isinstance(data, dict) else {}
 
 
 def recorded_format(data: Mapping[str, Any]) -> AudioFormat:

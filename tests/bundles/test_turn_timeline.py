@@ -4,7 +4,62 @@ from __future__ import annotations
 
 import pytest
 
-from easycat.bundles.turn_timeline import _delta_ms, extract_turn_transcripts, record_mono_ns
+from easycat.bundles.turn_timeline import (
+    _delta_ms,
+    extract_turn_transcripts,
+    record_mono_ns,
+    summarise_turns,
+)
+
+
+def test_a_summary_counts_what_a_turn_recorded():
+    def record(sequence, name, ms, turn_id="t1", **data):
+        timing = {"wall_ns": ms * 1_000_000}
+        return {"sequence": sequence, "name": name, "turn_id": turn_id, "timing": timing} | (
+            {"data": data} if data else {}
+        )
+
+    records = [
+        record(1, "stage_start", 1, stage="stt", audio_bytes=64),
+        record(2, "tts_frame", 5, stage="tts", audio_bytes=320),
+        record(3, "tts_frame", 9, stage="tts", audio_bytes=640),
+        {**record(4, "interruption", 9), "error": {"type": "Boom"}},
+        # A bundle can hold anything where a turn id or the data belongs.
+        record(5, "tts_frame", 9, turn_id=["bad"]),
+        {**record(6, "tts_frame", 7), "data": "bad"},
+    ]
+
+    assert summarise_turns(records) == [
+        {
+            "turn_id": "t1",
+            "first_sequence": 1,
+            "last_sequence": 6,
+            "first_wall_ns": 1_000_000,
+            "last_wall_ns": 9_000_000,
+            "wall_ms": 8.0,
+            "stage_counts": {"stt": 1, "tts": 2},
+            "stt_audio_bytes": 64,
+            "tts_audio_bytes": 960,
+            "interruption_count": 1,
+            "error_count": 1,
+        }
+    ]
+
+
+def test_a_transcript_has_both_sides_and_the_records_they_come_from():
+    records = [
+        {"sequence": 1, "name": "stt_final", "turn_id": "t1", "data": {"text": "hello"}},
+        {
+            "sequence": 2,
+            "name": "stage_complete",
+            "turn_id": "t1",
+            "data": {"stage": "agent", "response": "hi there"},
+        },
+        {"sequence": 3, "name": "stt_final", "turn_id": {"id": "bad"}, "data": {"text": "x"}},
+    ]
+    assert extract_turn_transcripts(records) == [
+        {"turn_id": "t1", "user": "hello", "agent": "hi there", "user_seq": 1, "agent_seq": 2}
+    ]
 
 
 def _delta_record(seq: int, data: dict) -> dict:

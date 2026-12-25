@@ -43,6 +43,7 @@ from easycat.journal.codec import (
     JournalVersionError,
     has_current_journal,
 )
+from easycat.journal.record_fields import record_stage
 
 __all__ = [
     "FORMAT_VERSION",
@@ -79,13 +80,7 @@ class RunBundle:
         yield from _iter_journal_records(self.journal_ndjson)
 
     def filter_by_stage(self, stage_name: str) -> list[dict[str, Any]]:
-        """Filter journal records by stage name."""
-        results: list[dict[str, Any]] = []
-        for r in self.records():
-            data = r.get("data") or {}
-            if isinstance(data, dict) and data.get("stage") == stage_name:
-                results.append(r)
-        return results
+        return [r for r in self.records() if record_stage(r) == stage_name]
 
     def filter_by_turn(self, turn_id: str) -> list[dict[str, Any]]:
         return [r for r in self.records() if r.get("turn_id") == turn_id]

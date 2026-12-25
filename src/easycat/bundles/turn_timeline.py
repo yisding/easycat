@@ -15,7 +15,7 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 
 from easycat._internal.numeric import is_finite_number
-from easycat.journal.record_fields import record_name
+from easycat.journal.record_fields import record_data, record_name, record_sequence, record_stage
 from easycat.journal.records import (
     AGENT_DELTA_RECORD_NAME,
     AGENT_FINAL_RECORD_NAME,
@@ -106,8 +106,7 @@ def _record_time(record: Mapping[str, Any], clock: str) -> int | None:
 
 def reply_audio_ns(record: Mapping[str, Any]) -> int:
     """Return how long the bot's audio in a ``tts_audio`` record takes to play, else 0."""
-    data = record.get("data")
-    duration_ms = data.get("duration_ms") if isinstance(data, dict) else None
+    duration_ms = record_data(record).get("duration_ms")
     if record_name(record) != "tts_audio" or not isinstance(duration_ms, int | float):
         return 0
     duration_ns = duration_ms * 1_000_000
@@ -122,13 +121,6 @@ def safe_turn_id(value: Any) -> str | None:
     return value if isinstance(value, str) and value else None
 
 
-def _safe_sequence(value: Any) -> int | None:
-    """Return a comparable journal sequence, ignoring malformed values."""
-    if isinstance(value, bool) or not isinstance(value, int):
-        return None
-    return value
-
-
 def summarise_turns(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Count the records, stages, audio bytes and errors of each turn."""
     by_turn: dict[str, dict[str, Any]] = {}
@@ -137,7 +129,7 @@ def summarise_turns(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
         turn_id = safe_turn_id(r.get("turn_id"))
         if turn_id is None:
             continue
-        seq = _safe_sequence(r.get("sequence"))
+        seq = record_sequence(r)
         bucket = by_turn.get(turn_id)
         if bucket is None:
             bucket = {
@@ -155,26 +147,23 @@ def summarise_turns(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
             by_turn[turn_id] = bucket
             order.append(turn_id)
         if seq is not None:
-            if bucket["first_sequence"] is None or seq < bucket["first_sequence"]:
+            if bucket["first_sequence"] is None:
                 bucket["first_sequence"] = seq
-            if bucket["last_sequence"] is None or seq > bucket["last_sequence"]:
-                bucket["last_sequence"] = seq
+            bucket["last_sequence"] = seq
         wall = record_wall_ns(r)
         if wall is not None:
             if bucket["first_wall_ns"] is None or wall < bucket["first_wall_ns"]:
                 bucket["first_wall_ns"] = wall
             if bucket["last_wall_ns"] is None or wall > bucket["last_wall_ns"]:
                 bucket["last_wall_ns"] = wall
-        data = r.get("data") or {}
-        if isinstance(data, dict):
-            stage = data.get("stage")
-            if isinstance(stage, str):
-                bucket["stage_counts"][stage] = bucket["stage_counts"].get(stage, 0) + 1
-            audio_bytes = data.get("audio_bytes")
-            if r.get("name") == TTS_FRAME_RECORD_NAME and isinstance(audio_bytes, int):
+        stage = record_stage(r)
+        if stage:
+            bucket["stage_counts"][stage] = bucket["stage_counts"].get(stage, 0) + 1
+        audio_bytes = record_data(r).get("audio_bytes")
+        if isinstance(audio_bytes, int):
+            if r.get("name") == TTS_FRAME_RECORD_NAME:
                 bucket["tts_audio_bytes"] += audio_bytes
-            is_stt_input = stage == "stt" and r.get("name") == STAGE_START_RECORD_NAME
-            if is_stt_input and isinstance(audio_bytes, int):
+            elif r.get("name") == STAGE_START_RECORD_NAME and stage == "stt":
                 bucket["stt_audio_bytes"] += audio_bytes
         if r.get("name") == INTERRUPTION_RECORD_NAME:
             bucket["interruption_count"] += 1
@@ -217,11 +206,8 @@ def build_timeline(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
             bucket["turn_started_wall_ns"] = wall
         if bucket["turn_ended_wall_ns"] is None or wall > bucket["turn_ended_wall_ns"]:
             bucket["turn_ended_wall_ns"] = wall
-        data = r.get("data") or {}
-        if not isinstance(data, dict):
-            continue
-        stage = data.get("stage")
-        if not isinstance(stage, str):
+        stage = record_stage(r)
+        if not stage:
             continue
         name = r.get("name")
         slot = bucket["stages"].setdefault(
