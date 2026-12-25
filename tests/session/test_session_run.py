@@ -223,6 +223,24 @@ async def test_run_retries_a_stop_that_failed() -> None:
     assert call.session._closed
 
 
+async def test_run_stops_by_force_a_session_that_does_not_stop_otherwise(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    call = _Call()
+
+    async def cancel_without_success(_turn: object = None) -> bool:
+        return False
+
+    monkeypatch.setattr(call.session._stt_committer, "cancel", cancel_without_success)
+    running = asyncio.create_task(call.session.run())
+    await _until(lambda: call.session.is_running)
+
+    call.far_end.caller_hangs_up()
+
+    await asyncio.wait_for(running, 1)
+    assert call.session._closed
+
+
 async def test_stopping_twice_is_harmless() -> None:
     call = _Call()
     running = asyncio.create_task(call.session.run())

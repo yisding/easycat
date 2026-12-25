@@ -91,6 +91,21 @@ class _HangEvenInForceSession:
         self._released.set()
 
 
+async def test_a_caller_who_leaves_takes_a_session_that_needs_force_along(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Otherwise its tasks and its audio would stay until the server stops."""
+    async with running_server(
+        "websocket", monkeypatch, session_factory=lambda: FakeSession(needs_force=True)
+    ) as server:
+        async with websockets.connect(server.ws_url):
+            await wait_until(lambda: server.gate.active_count == 1)
+
+        await wait_until(lambda: server.sessions[0].stopped.is_set())
+        await wait_until(lambda: server.gate.reserved_count == 0)
+        await server.stop()
+
+
 async def test_graceful_stop_drains_active_session_without_force(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

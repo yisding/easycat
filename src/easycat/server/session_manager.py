@@ -96,7 +96,7 @@ class SessionManager(Generic[TKey]):
         await manager.run(session)    # in each connection's handler
         await manager.stop_all()      # when the server shuts down
 
-    :meth:`connection`, :meth:`add` and :meth:`remove` are for servers that have
+    :meth:`connection`, :meth:`add` and :meth:`finish` are for servers that have
     something of their own to do between start and stop.
 
     Concurrency contract:
@@ -174,7 +174,7 @@ class SessionManager(Generic[TKey]):
             # Not if the session has already been stopped and removed: another
             # one may be running under this id by now.
             if self.get(key) is session:
-                await self.remove(key)
+                await self.finish(key)
 
     async def _track(self, key: TKey, session: Session) -> None:
         async with self._lock:
@@ -196,9 +196,21 @@ class SessionManager(Generic[TKey]):
             # ran needs its stop too. Not if remove() or stop_all() has stopped it
             # already: another session may have this key by now.
             if self.get(key) is session:
-                await self.remove(key)
+                await self.finish(key)
             raise
         return session
+
+    async def finish(self, key: TKey) -> None:
+        """Stop a session whose conversation is over, by force when it does not stop otherwise.
+
+        For whoever served the caller, because nobody comes back later to retry. A session
+        whose graceful stop failed would keep its tasks and its key until the server stops.
+        """
+        try:
+            await self.remove(key)
+        except Exception:  # noqa: BLE001 logged with its cause where the stop failed
+            logger.warning("Session %s is stopped by force", key)
+            await self.remove(key, force=True)
 
     async def remove(self, key: TKey, *, force: bool = False) -> None:
         """Stop one session, dropping its key only after successful teardown.
@@ -394,7 +406,7 @@ class SessionManager(Generic[TKey]):
     ) -> AsyncIterator[Session]:
         """Manage a session's lifetime within an ``async with`` block.
 
-        The ``finally`` clause always calls :meth:`remove`, so ``session.stop``
+        The ``finally`` clause always calls :meth:`finish`, so ``session.stop``
         may run even if it was already stopped elsewhere (e.g. by
         :meth:`stop_all`); this is safe only because ``Session.stop`` is
         idempotent. ``show_transcript=True`` prints what is said to the terminal.
@@ -408,7 +420,7 @@ class SessionManager(Generic[TKey]):
         try:
             yield session
         finally:
-            await self.remove(key)
+            await self.finish(key)
 
 
 async def _await_owned_stop(task: asyncio.Task[None]) -> bool:

@@ -1066,13 +1066,18 @@ class Session:
         Returns when the caller leaves, when the bot ends the call, or when
         another task calls :meth:`stop`. The stop is the graceful one, also when
         the task running this is cancelled: a reply in progress is finished
-        first. The session is released if it fails to start, too.
+        first. A session that does not stop that way is stopped by force. The
+        session is released if it fails to start, too.
         """
         try:
             await self.start()
             await self.wait_ended()
         finally:
-            await self.stop()
+            try:
+                await self.stop()
+            except Exception:
+                logger.warning("Session %s is stopped by force", self.session_id, exc_info=True)
+                await self.stop(force=True)
 
     async def wait_ended(self) -> None:
         """Wait until the conversation is over.

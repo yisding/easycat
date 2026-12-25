@@ -371,7 +371,7 @@ class WebRTCRoutes:
 
     async def _unregister_session(self, key: int) -> None:
         """Untrack a session that failed after being registered."""
-        await self._manager.remove(key)
+        await self._manager.finish(key)
         self._gate.untrack(key)
         if self._active_session_objs is not None:
             self._active_session_objs.pop(key, None)
@@ -400,13 +400,18 @@ class WebRTCRoutes:
 
     async def _finalize_session_cleanup(self, key: int, *, force: bool) -> None:
         """Stop and release one offer exactly once, including pre-start cancellation."""
-        await self._manager.remove(key, force=force)
-        self._gate.untrack(key)
-        if self._active_session_objs is not None:
-            self._active_session_objs.pop(key, None)
-        if key not in self._released_cleanup_keys:
-            self._released_cleanup_keys.add(key)
-            self._gate.release()
+        try:
+            if force:
+                await self._manager.remove(key, force=True)
+            else:
+                await self._manager.finish(key)
+        finally:
+            self._gate.untrack(key)
+            if self._active_session_objs is not None:
+                self._active_session_objs.pop(key, None)
+            if key not in self._released_cleanup_keys:
+                self._released_cleanup_keys.add(key)
+                self._gate.release()
 
     def _cleanup_task_done(self, task: asyncio.Task[Any]) -> None:
         self._cleanup_task_keys.pop(task, None)

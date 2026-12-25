@@ -92,6 +92,9 @@ class _Manager:
         if session is not None:
             await session.stop()
 
+    async def finish(self, key: int) -> None:
+        await self.remove(key)
+
     async def stop_all(self) -> None:
         sessions = list(self.sessions.values())
         self.sessions.clear()

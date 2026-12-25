@@ -474,3 +474,22 @@ async def test_shutdown_stops_a_live_browser_session(
 
         assert server.sessions[0].stopped.is_set()
         assert server.gate.reserved_count == 0
+
+
+@pytest.mark.integration_socket
+async def test_a_browser_that_leaves_takes_a_session_that_needs_force_along(
+    fake_webrtc: None, client: object, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Otherwise its place would stay taken until the server stops."""
+    async with running_server(
+        "browser", monkeypatch, session_factory=lambda: FakeSession(needs_force=True)
+    ) as server:
+        async with client.post(f"{server.http_url}/offer", json=_OFFER_BODY) as resp:
+            assert resp.status == 200
+        await wait_until(lambda: server.gate.active_count == 1)
+
+        await server.connections[0].disconnect()
+
+        await wait_until(lambda: server.sessions[0].stopped.is_set())
+        await wait_until(lambda: server.gate.reserved_count == 0)
+        assert server.gate.active_count == 0

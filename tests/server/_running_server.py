@@ -29,13 +29,14 @@ STREAM_URL = "wss://example.invalid/media"
 
 
 class FakeSession:
-    """A session whose graceful ``stop`` can be told to hang until it is forced."""
+    """A session whose graceful ``stop`` can be told to hang until it is forced, or to fail."""
 
-    def __init__(self, *, hang_until_force: bool = False) -> None:
+    def __init__(self, *, hang_until_force: bool = False, needs_force: bool = False) -> None:
         self.started = asyncio.Event()
         self.stopped = asyncio.Event()
         self.force_stopped = asyncio.Event()
         self._hang_until_force = hang_until_force
+        self._needs_force = needs_force
 
     async def start(self) -> None:
         self.started.set()
@@ -43,6 +44,8 @@ class FakeSession:
     async def stop(self, *, force: bool = False) -> None:
         if force:
             self.force_stopped.set()
+        elif self._needs_force:
+            raise RuntimeError("a provider is still closing")
         elif self._hang_until_force:
             await self.force_stopped.wait()
         self.stopped.set()

@@ -353,6 +353,32 @@ async def test_session_manager_stop_all_reports_failures_without_short_circuitin
     assert manager.active_keys() == ()
 
 
+class _StopsOnlyByForce(_DummySession):
+    """Like a session whose provider does not close in time."""
+
+    forced = False
+
+    async def stop(self, *, force: bool = False) -> None:
+        self.stopped += 1
+        if not force:
+            raise RuntimeError("the provider is still closing")
+        self.forced = True
+
+
+@pytest.mark.asyncio
+async def test_a_call_that_is_over_is_stopped_by_force_when_it_has_to_be() -> None:
+    manager: SessionManager[str] = SessionManager()
+    session = _StopsOnlyByForce()
+
+    async with manager.connection("call", session):  # type: ignore[arg-type]
+        pass
+
+    assert session.forced
+    assert manager.active_keys() == ()
+    # The next caller may get the same key.
+    await manager.add("call", _DummySession())  # type: ignore[arg-type]
+
+
 @pytest.mark.asyncio
 async def test_session_manager_stop_all_empty_report_is_successful() -> None:
     report = await SessionManager[str]().stop_all()

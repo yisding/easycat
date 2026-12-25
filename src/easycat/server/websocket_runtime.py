@@ -380,7 +380,7 @@ class WebSocketSessionRuntime(Generic[ConnectionT, SessionT]):
                 # Shutdown began in the final scheduling window of startup.
                 # Roll the newly-started session back instead of publishing it
                 # after the drain snapshot has already been taken.
-                await self.manager.remove(key)
+                await self.manager.finish(key)
                 return
             self.gate.track(key)
             self._sessions[key] = session
@@ -388,7 +388,7 @@ class WebSocketSessionRuntime(Generic[ConnectionT, SessionT]):
                 await connection.wait_closed()  # type: ignore[attr-defined]
             finally:
                 if not self.gate.is_draining:
-                    await self.manager.remove(key)
+                    await self.manager.finish(key)
         finally:
             if cleanup is not None:
                 cleanup()
