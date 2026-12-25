@@ -205,6 +205,32 @@ async def test_root_capacity_rejects_before_factory_invocation() -> None:
     await asyncio.sleep(0)
 
 
+async def test_a_finished_task_leaves_its_place_before_its_callbacks_run() -> None:
+    """A waiter that the task itself woke can start the next task at once."""
+    registry = SurvivorRegistry(
+        supervisor=RuntimeSupervisor(capacity=1), root_id="root", capacity=1
+    )
+    woken = asyncio.Event()
+
+    async def wake() -> None:
+        woken.set()
+
+    async def nothing() -> None: ...
+
+    async def start_second() -> None:
+        await woken.wait()
+        second = await start_owned(
+            nothing, registry=registry, owner_id="session", task_name="second"
+        )
+        await second.task
+
+    waiter = asyncio.create_task(start_second())
+    await asyncio.sleep(0)
+    await start_owned(wake, registry=registry, owner_id="session", task_name="first")
+
+    await waiter
+
+
 async def test_runtime_capacity_is_aggregate_across_roots() -> None:
     supervisor = RuntimeSupervisor(capacity=1)
     first_root = SurvivorRegistry(supervisor=supervisor, root_id="root-1", capacity=2)

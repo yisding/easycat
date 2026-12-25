@@ -243,6 +243,9 @@ class SurvivorRegistry:
         self._validate_label("task_name", task_name)
         if self.owner_state(owner_id) is not OwnerState.OPEN:
             raise RuntimeError(f"Lifecycle owner {owner_id!r} is closed")
+        # A task can be done before its callback gave the reservation back.
+        for owned in self.owned_tasks():
+            owned._settle()
         if self.active_count >= self.capacity:
             raise SurvivorCapacityError("root", self.capacity)
         reservation = self.supervisor._reserve(

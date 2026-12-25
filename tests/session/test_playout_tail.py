@@ -226,6 +226,17 @@ async def test_bot_keeps_speaking_until_the_reply_has_been_heard() -> None:
         assert call.unheard_at[BotStoppedSpeaking] == [pytest.approx(0, abs=25)]
 
 
+async def test_a_turn_that_ends_during_a_segment_commit_gets_its_reply() -> None:
+    class CommittingSTT(_STT):
+        async def commit_segment(self) -> bool:
+            await asyncio.sleep(0.2)
+            return False
+
+    async with _Call(stt=CommittingSTT()) as call:
+        call.far_end.caller_speaks()
+        await call.reply_sent()
+
+
 async def test_speech_over_the_tail_interrupts_the_bot() -> None:
     async with _Call() as call:
         call.far_end.caller_speaks()
