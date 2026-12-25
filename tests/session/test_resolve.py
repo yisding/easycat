@@ -8,6 +8,7 @@ import os
 import subprocess
 import sys
 import textwrap
+from collections.abc import AsyncIterator
 from dataclasses import dataclass, replace
 from typing import Any
 
@@ -518,6 +519,11 @@ class _SyncAgent:
         return text
 
 
+class _YieldingAgent:
+    async def run(self, text: str) -> AsyncIterator[str]:
+        yield text
+
+
 class _TenantWorkflow:
     async def on_user_turn(self, text: str, tenant: str) -> str:
         return text
@@ -528,9 +534,10 @@ class _TenantWorkflow:
     [
         (3, "int is not an agent. Pass an agent of"),
         (_SyncAgent(), "_SyncAgent.run must be async"),
+        (_YieldingAgent(), "_YieldingAgent.run yields its answer. Return the whole text"),
         (_TenantWorkflow(), "2 required positional parameters"),
     ],
-    ids=["int", "sync", "workflow"],
+    ids=["int", "sync", "yields", "workflow"],
 )
 @pytest.mark.parametrize("shared", [False, True])
 def test_an_object_that_cannot_answer_is_a_problem(agent: Any, message: str, shared: bool) -> None:
