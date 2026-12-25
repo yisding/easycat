@@ -1,7 +1,6 @@
 """Chapter 7: Record EasyCat calls so that you can inspect them later.
 
     incidents  four scripted voice calls: good, slow, silent, wrong
-    read       what the caller and the bot said in a bundle
     pair       the same two typed questions to two versions of an agent
     record     one of those two, at a path you choose
 
@@ -13,7 +12,6 @@ Dependencies:
 
 Run:
     uv run python docs/using-easycat/07-observability/main.py incidents OUTPUT_DIR
-    uv run python docs/using-easycat/07-observability/main.py read PATH.bundle
     uv run python docs/using-easycat/07-observability/main.py record PATH.bundle
     uv run python docs/using-easycat/07-observability/main.py pair OUTPUT_DIR
 """
@@ -28,13 +26,13 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, cast
 
-from easycat import AudioChunk, RunBundle, TurnTakingConfig, VoiceApp
+from easycat import AudioChunk, TurnTakingConfig, VoiceApp
 from easycat.audio import PCM16_MONO_16K
 from easycat.events import BotStoppedSpeaking, Error
 from easycat.testing import scripted_session
 from easycat.testing.scripted import ScriptedTransport, ScriptedTTS, ScriptedVAD
 
-Mode = Literal["incidents", "read", "pair", "record"]
+Mode = Literal["incidents", "pair", "record"]
 Variant = Literal["baseline", "candidate"]
 
 
@@ -129,7 +127,7 @@ def parse_options() -> Options:
     parser = argparse.ArgumentParser(
         description="Record scripted voice calls, one text bundle, or a text pair."
     )
-    parser.add_argument("mode", choices=("incidents", "read", "pair", "record"))
+    parser.add_argument("mode", choices=("incidents", "pair", "record"))
     parser.add_argument("path", type=Path, help="A bundle path, or a directory for several.")
     parser.add_argument("--variant", choices=("baseline", "candidate"), default="baseline")
     args = parser.parse_args()
@@ -170,17 +168,7 @@ async def record_call(path: Path, call: Call) -> None:
     print(f"saved {path}")
 
 
-def read_conversation(path: Path) -> None:
-    speakers = {"stt_final": "caller", "agent_final": "bot"}
-    for record in RunBundle.load(path).records():
-        if record["name"] in speakers:
-            print(f"{speakers[record['name']]:<8}{record['data']['text']}")
-
-
 async def run(options: Options) -> None:
-    if options.mode == "read":
-        read_conversation(options.path)
-        return
     if options.mode == "incidents":
         for name, call in CALLS.items():
             await record_call(options.path / f"{name}.bundle", call)

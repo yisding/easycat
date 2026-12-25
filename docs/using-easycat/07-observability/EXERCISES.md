@@ -9,7 +9,7 @@ uv run python docs/using-easycat/07-observability/main.py incidents .easycat/tut
 ## 1. Predict the row, then make it
 
 In `main.py`, class `Voice` waits 0.15 seconds before the first sound. Change that to 1.2 seconds.
-Which one column of the latency table will grow, and what will `vad→tts` be, roughly? Write both down,
+Which one column of the latency table will grow, and what will `vad->tts` be, roughly? Write both down,
 record again, and check with:
 
 ```bash
@@ -19,7 +19,7 @@ uv run easycat show .easycat/tutorial/ch07/good.bundle
 <details markdown="1">
 <summary>What you should see</summary>
 
-Only `agent→tts` grows, to about 1,200 ms, and `vad→tts` becomes about 2,100: 500 for the end-of-turn
+Only `token->tts` grows, to about 1,200 ms, and `vad->tts` becomes about 2,100: 500 for the end-of-turn
 wait, 400 for the agent and 1,200 for the voice.
 
 </details>
@@ -49,9 +49,9 @@ is wrong. If the transcript is wrong, listen.
 
 ## 3. Find out what `light` leaves out
 
-In `record_call`, change `debug="full"` to `debug="light"` and record again. Run `bundles show` on
-`good.bundle`. Which of these survive: the latency columns, the `spans`, the artifact count, the
-conversation from `read`? Which of the three complaints in the README could you no longer settle?
+In `record_call`, change `debug="full"` to `debug="light"` and record again. Run `easycat show` on
+`good.bundle`. Which of these survive: what was said, the main latency columns, the `spans`? Can you still
+listen to it in `easycat debug`? Which of the three complaints in the README could you no longer settle?
 
 ## 4. Follow one word
 

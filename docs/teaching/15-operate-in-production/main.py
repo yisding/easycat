@@ -36,7 +36,7 @@ def reading_commands(bundle: Path) -> list[str]:
     path = str(_display_path(bundle))
     return [
         shlex.join([*easycat, "latency", path]),
-        shlex.join([*easycat, "debugger", "serve", path]),
+        shlex.join([*easycat, "debug", path]),
     ]
 
 

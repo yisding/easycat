@@ -7,7 +7,7 @@ In this repository, write `uv run easycat ...`. `easycat COMMAND --help` lists t
 For your bot:
 
 ```text
-easycat demo                      hear one scripted turn, without a key
+easycat demo                      run one scripted turn, without a key
 easycat init my-agent             start a project
 easycat doctor                    find out what this machine lacks
 easycat doctor bot.py twilio      find out what this bot lacks to run there
@@ -19,7 +19,7 @@ For [recorded conversations](observability.md):
 
 ```text
 easycat list                      what is there
-easycat show PATH                 a summary, or with --issues what went wrong
+easycat show PATH                 what was said and how long it took. --issues adds what went wrong
 easycat latency PATH              where the time went in each turn
 easycat diff PATH_A PATH_B        compare two conversations turn by turn
 easycat grep PATH --query TEXT    search

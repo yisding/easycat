@@ -30,8 +30,8 @@ middle belongs to the silent call. Everything lands under `.easycat/`, which git
 
 ## "It was slow"
 
-Start with the summary. The last table is the useful part. These are its main columns for the good
-and the slow call:
+Start with the summary. It prints what was said, and then a row of waits for each turn. These are the
+main columns of that row for the good and the slow call:
 
 ```bash
 uv run easycat show .easycat/tutorial/ch07/good.bundle
@@ -39,24 +39,23 @@ uv run easycat show .easycat/tutorial/ch07/slow.bundle
 ```
 
 ```text
-Per-turn latency (ms)
-         vad→stt  stt→req  req→token  agent→tts  vad→tts
- good      504.1      0.5      401.4      175.2   1081.2
- slow      504.7      0.9     2802.5      156.4   3464.4
+         vad->stt  stt->req  req->token  token->tts  vad->tts
+ good       504.1       0.5       401.4       175.2    1081.2
+ slow       504.7       0.9      2802.5       156.4    3464.4
 ```
 
 Read a row from left to right as one wait passed from stage to stage. The caller stops talking, the
-transcript settles, the agent is asked, its first word appears, the first sound is made. `vad→tts`
+transcript settles, the agent is asked, its first word appears, the first sound is made. `vad->tts`
 covers the whole of it, and it is close to what the caller feels. In the slow call one column has
 grown, and it is the agent's.
 
 | Column | The wait between | If it is large, look at |
 |---|---|---|
-| `vad→stt` | the caller going quiet and the transcript settling | a slow STT service, or the end-of-turn wait |
-| `stt→req` | the transcript and the request to the agent | the end-of-turn wait, when the STT settles early |
-| `req→token` | the request and the agent's first word | the model, a long prompt, or a tool that runs first |
-| `agent→tts` | the first word and the first sound | the TTS service, or a long first sentence |
-| `vad→tts` | all of the above | |
+| `vad->stt` | the caller going quiet and the transcript settling | a slow STT service, or the end-of-turn wait |
+| `stt->req` | the transcript and the request to the agent | the end-of-turn wait, when the STT settles early |
+| `req->token` | the request and the agent's first word | the model, a long prompt, or a tool that runs first |
+| `token->tts` | the first word and the first sound | the TTS service, or a long first sentence |
+| `vad->tts` | all of the above | |
 | `barge-in` | the caller interrupting and the bot going quiet | the transport; empty if nobody interrupted |
 
 The end-of-turn wait is the time EasyCat holds back in case the caller continues. Here it is the 500
@@ -65,7 +64,7 @@ second. [Chapter 3](../03-conversation-controls/) is where you change it, and
 [Why was that turn slow?](../../latency.md) lists the settings that add delay.
 
 For a recording with many turns, ask for percentiles instead of reading rows. The columns are the ones you
-have just seen. (`token->tts` here is `agent→tts` above.)
+have just seen.
 
 ```bash
 uv run easycat latency .easycat/tutorial/ch07/slow.bundle
@@ -73,21 +72,21 @@ uv run easycat latency .easycat/tutorial/ch07/slow.bundle
 
 ## "It went silent"
 
-`show --issues` adds a list of things that look wrong, most serious first:
+`--issues` adds a list of things that look wrong, most serious first:
 
 ```bash
 uv run easycat show .easycat/tutorial/ch07/silent.bundle --issues
 ```
 
 ```text
-Issues — 2 error, 0 warning, 0 info
+Likely problems: 2 error, 0 warning, 0 info
  severity  code          turn                seq  title
  error     record_error  turn-0001-19a95fb1  228  RuntimeError during framework_error
  error     record_error  turn-0001-19a95fb1  231  RuntimeError during error
 ```
 
-The agent raised an exception. In the latency table this turn has values up to `stt→req` and dashes
-after that: the caller was heard and understood, and then nothing was ever spoken. The fix is
+The agent raised an exception. The table above that list has no words after "Bot", and
+the row of waits stops at `stt->req`: the caller was heard and understood, and then nothing was ever spoken. The fix is
 `on_agent_failure=` from [chapter 4](../04-tools-actions/), so that the next failure has a voice.
 
 Run the same command on `slow.bundle` and it warns about a `slow_milestone` and adds a note about
@@ -96,16 +95,17 @@ a wait of 2.4 seconds is unpleasant and passes without comment.
 
 ## "It answered a different question"
 
-`wrong.bundle` has no issues and its times look like the good call's. Nothing failed. Command output
-hides what people said, so read the conversation from the bundle itself:
+`wrong.bundle` has no issues and its times look like the good call's. Nothing failed. So read what was
+said:
 
 ```bash
-uv run python docs/using-easycat/07-observability/main.py read .easycat/tutorial/ch07/wrong.bundle
+uv run easycat show .easycat/tutorial/ch07/wrong.bundle
 ```
 
 ```text
-caller  what are your opening offers
-bot     I can help with opening hours. Which day do you need?
+ turn                     what was said
+ turn-0001-22b414c7  You  what are your opening offers
+                     Bot  I can help with opening hours. Which day do you need?
 ```
 
 The caller said "hours". The speech recognizer heard "offers", and the agent gave a sensible reply to
@@ -114,9 +114,11 @@ the bundle also holds the caller's audio. In a real recording you can listen and
 microphone, the line or the recognizer let you down, and the browser view below plays it. (In this scripted
 call you will hear only a hum. Nobody really spoke.)
 
-The script does this in three lines, and `RunBundle` is public, so you can do the same:
+Your own programs can read a bundle too:
 
 ```python
+from easycat import RunBundle
+
 for record in RunBundle.load(path).records():
     if record["name"] in ("stt_final", "agent_final"):
         print(record["name"], record["data"]["text"])
@@ -202,9 +204,9 @@ VoiceApp(agent, debug=DebugConfig(level="full", capture_audio=False, redaction="
   permanent, and you will not be able to diagnose a "wrong answer" complaint from such a record.
 - **Nothing at all.** `debug="off"`.
 
-The commands on this page blank out what people said before they print. The file they read is
-untouched. Output redaction is not bundle redaction. When someone outside your team needs a
-recording, export a reduced copy, and read it before you send it:
+`show` and `debug` print what people said. `grep` and `tail` hide it, so that you can paste their output into a
+ticket. All of them leave the file as it is. When someone outside your team needs a recording,
+export a copy without the words, and read it before you send it:
 
 ```bash
 uv run easycat export .easycat/tutorial/ch07/wrong.bundle --output .easycat/tutorial/ch07/context
@@ -257,9 +259,10 @@ names the stage.
 Compare what the recognizer heard with what the agent replied. If the transcript is already wrong,
 listen to the audio.
 
-> Can I send a colleague a bundle because the command output looked clean?
+> `grep` shows no words. Can I send that bundle to a colleague?
 
-Treat it as the recording of a person. The output was redacted and the bundle was not.
+Treat it as the recording of a person. `grep` hides the words, and the bundle still has them. Send what
+`easycat export` makes.
 
 ## What's next
 

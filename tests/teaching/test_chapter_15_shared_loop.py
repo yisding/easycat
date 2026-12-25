@@ -57,13 +57,10 @@ def test_incident_bundles_support_the_walkthrough(tmp_path: Path, monkeypatch) -
 
     # The heartbeat says the whole process was frozen.
     lag = ("--regex", "--query", r"loop_lag_ms\D+\d{3}")
-    assert _cli_json("journal", "grep", caller_a, *lag)["total"] >= 1
+    assert _cli_json("grep", caller_a, *lag)["total"] >= 1
 
     # Only the other call ran a tool.
     tools = ("--query", "look_up_order")
-    assert _cli_json("journal", "grep", caller_a, *tools)["total"] == 0
-    phases = [
-        match["data"]["phase"]
-        for match in _cli_json("journal", "grep", caller_b, *tools)["matches"]
-    ]
+    assert _cli_json("grep", caller_a, *tools)["total"] == 0
+    phases = [match["data"]["phase"] for match in _cli_json("grep", caller_b, *tools)["matches"]]
     assert phases == ["start", "result"]

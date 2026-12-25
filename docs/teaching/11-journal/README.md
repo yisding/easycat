@@ -268,7 +268,7 @@ uv run easycat show docs/teaching/11-journal/bundles/bug_01_empty_final.bundle -
 ```
 
 ```text
-Issues — 0 error, 1 warning, 0 info
+Likely problems: 0 error, 1 warning, 0 info
  severity  code             turn               seq  title
  warning   empty_stt_final  ch11-bug01-turn-1   10  Empty transcript committed
 ```

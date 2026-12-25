@@ -175,7 +175,7 @@ and no proof.
 
 Each call costs some processor time, memory and an open connection to every provider. Above some
 number, all calls get worse together. Where that is depends on your providers and your tools. The
-[Docker guide](../../deployment/docker.md) starts with about ten sessions per vCPU and tells you to
+[Docker guide](../../deployment/docker.md) starts with ten callers per CPU core and tells you to
 measure.
 
 What do you do with caller number eleven? A web server would let the request wait. A caller who
@@ -260,8 +260,9 @@ uv run easycat grep docs/teaching/15-operate-in-production/runs/incident/caller-
 ```
 
 ```text
-"turn_id": "turn-0002-972be49d",
 "name": "pipeline_heartbeat",
+"turn_id": "turn-0002-972be49d",
+"wall_ns": 1798179576066740833,
 "data": {"loop_lag_ms": 554.104, ...}
 ```
 
@@ -269,10 +270,9 @@ One match, in just that turn. The model is innocent. Even if its answer had arri
 to read it.
 
 **Who stopped the loop?** Nothing in caller A's journal can say, because caller A did nothing wrong.
-So look at who else was in the process at the time. The output above shows no clock, but every record
-carries one, `timing.wall_ns` ([chapter 11](../11-journal/)). On a busy server you would compare it across
-all the calls, with `load_bundle(path).records()` in Python. Here only one other call was running, so the
-search is short:
+So look at who else was in the process at the time. `wall_ns` is the time of day when the record was
+written ([chapter 11](../11-journal/)). On a busy server you would compare it across all the calls. Here
+only one other call was running, so the search is short:
 
 ```bash
 uv run easycat grep docs/teaching/15-operate-in-production/runs/incident/caller-b.bundle \
@@ -280,9 +280,9 @@ uv run easycat grep docs/teaching/15-operate-in-production/runs/incident/caller-
 ```
 
 ```text
- seq  turn       name                detail
-  73  turn-0002  tool_phase_changed  tool_name=look_up_order; call_id=lookup-1; phase=start
-  74  turn-0002  tool_phase_changed  tool_name=look_up_order; call_id=lookup-1; phase=result
+ seq  turn       name                found in  detail
+  73  turn-0002  tool_phase_changed  data      tool_name=look_up_order; call_id=lookup-1; phase=start
+  74  turn-0002  tool_phase_changed  data      tool_name=look_up_order; call_id=lookup-1; phase=result
 ```
 
 Caller B asked about an order. The lookup is a blocking call, which you find by reading `ShopAgent`
@@ -513,7 +513,7 @@ Compared with chapter 14's `main.py`:
 -            phone_ellipsis_count=1,
 -        ),
 +        shlex.join([*easycat, "latency", path]),
-+        shlex.join([*easycat, "debugger", "serve", path]),
++        shlex.join([*easycat, "debug", path]),
      ]
 
 

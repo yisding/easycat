@@ -282,7 +282,7 @@ def test_observability_pair_supports_show_replay_and_diff_without_credentials(
     candidate = bundles / "candidate.bundle"
     easycat = Path(sys.executable).with_name("easycat")
     show = script_runner.run(
-        [str(easycat), "bundles", "show", str(baseline), "--json"],
+        [str(easycat), "show", str(baseline), "--json"],
         cwd=REPO_ROOT,
         check=True,
         capture_output=True,
@@ -339,9 +339,16 @@ def test_observability_incidents_record_what_each_caller_met_without_credentials
     assert first_token_ms["slow"] - first_token_ms["good"] > 1_500
 
     # The caller heard nothing in one call, and was misheard in the other.
-    assert "bot " not in _run_offline(script, "read", str(tmp_path / "silent.bundle"))
-    misheard = _run_offline(script, "read", str(tmp_path / "wrong.bundle"))
-    assert "caller  what are your opening offers" in misheard
+    said = {}
+    for name in ("silent", "wrong"):
+        records = RunBundle.load(tmp_path / f"{name}.bundle").records()
+        said[name] = [
+            record["data"]["text"]
+            for record in records
+            if record["name"] in ("stt_final", "agent_final")
+        ]
+    assert said["silent"] == ["what are your opening hours"]
+    assert said["wrong"][0] == "what are your opening offers"
 
 
 def test_testing_evals_suite_passes_and_latency_budget_can_fail_without_credentials() -> None:

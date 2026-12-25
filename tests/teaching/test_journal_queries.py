@@ -87,7 +87,7 @@ def test_easycat_tools_read_the_recordings() -> None:
     _register_commands()
     found = {}
     for path in sorted((CHAPTER / "bundles").glob("*.bundle")):
-        result = CliRunner().invoke(app, ["bundles", "show", str(path), "--json"])
+        result = CliRunner().invoke(app, ["show", str(path), "--json"])
         assert result.exit_code == 0, result.output
         summary = json.loads(result.stdout)
         assert summary["turns"][0]["milestones"]["vad_endpoint_to_stt_final_ms"] == 180.0
@@ -101,7 +101,7 @@ def test_easycat_tools_read_the_recordings() -> None:
 
 
 def test_second_recording_goes_silent_for_less_than_the_dead_air_limit() -> None:
-    """The solutions give this as the reason why ``easycat inspect`` stays quiet."""
+    """The solutions give this as the reason why ``easycat show --issues`` stays quiet."""
     bundle = load_bundle(CHAPTER / "bundles" / "bug_02_tts_stutter.bundle")
     heard_until, silences = None, []
     for record in bundle.records():

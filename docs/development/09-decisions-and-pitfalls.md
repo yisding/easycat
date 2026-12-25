@@ -138,7 +138,7 @@ flowchart LR
 **Evidence.** [`journal/`](../../src/easycat/journal),
 [`redaction.py`](../../src/easycat/redaction.py),
 [`tests/journal/`](../../tests/journal), and
-[`tests/cli/test_bundles.py`](../../tests/cli/test_bundles.py).
+[`tests/cli/`](../../tests/cli).
 
 ## 9.5 Decision: Protocols and Catalogs Are the Extension Boundary
 

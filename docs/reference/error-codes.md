@@ -5,7 +5,7 @@ means, what causes it, and what to do. The terminal says the same:
 
 ```bash
 uv run easycat explain EASYCAT_E304
-uv run easycat explain --list
+uv run easycat explain
 ```
 
 A word in brackets stands for the value that your error message shows.

@@ -19,16 +19,17 @@ silence noticed ──► transcript ──► agent starts ──► first word
     (VAD)             (STT)                           (agent)          (TTS)
 ```
 
-With `--json`, each turn has the times between them, in milliseconds. A step that did not happen is `null`.
+The columns are the times between them, in milliseconds. `--json` has longer names for the same times. A step that did
+not happen is `-`, or `null`.
 
-| Name | From | To |
-|---|---|---|
-| `vad_endpoint_to_stt_final_ms` | The user has stopped speaking. | The transcript is there. |
-| `stt_final_to_agent_request_ms` | the transcript | The agent starts. This is mostly the rest of the wait for the user to go on. |
-| `agent_request_to_first_token_ms` | the start of the agent | its first words |
-| `agent_first_token_to_tts_first_byte_ms` | the first words | the first sound |
-| `vad_endpoint_to_tts_first_byte_ms` | The user has stopped speaking. | the first sound: the whole wait. The caller waits a little longer, because the VAD needs a moment to notice silence, and the sound has to travel. |
-| `user_speech_start_to_bot_stopped_ms` | The user interrupts. | The bot is silent. |
+| Column | With `--json` | From | To |
+|---|---|---|---|
+| `vad->stt` | `vad_endpoint_to_stt_final_ms` | The user has stopped speaking. | The transcript is there. |
+| `stt->req` | `stt_final_to_agent_request_ms` | the transcript | The agent starts. This is mostly the rest of the wait for the user to go on. |
+| `req->token` | `agent_request_to_first_token_ms` | the start of the agent | its first words |
+| `token->tts` | `agent_first_token_to_tts_first_byte_ms` | the first words | the first sound |
+| `vad->tts` | `vad_endpoint_to_tts_first_byte_ms` | The user has stopped speaking. | the first sound: the whole wait. The caller waits a little longer, because the VAD needs a moment to notice silence, and the sound has to travel. |
+| `barge-in` | `user_speech_start_to_bot_stopped_ms` | The user interrupts. | The bot is silent. |
 
 If your STT provider decides when the user has finished, as Deepgram Flux does, its wait is part of the first number. The
 settings for silence below then do nothing.
@@ -37,11 +38,11 @@ settings for silence below then do nothing.
 
 | The big number is | Then |
 |---|---|
-| `stt_final_to_agent_request_ms`, about 200 to 500 | EasyCat is waiting in case the user goes on. Use `smart_turn=True` where it is off, which is everywhere but `"local"`. It lets a model judge the voice, and ends the turn at once when it is sure. Or set a shorter `end_of_turn_silence_ms`. |
-| `vad_endpoint_to_stt_final_ms` | The STT provider is slow, or returns its text only after that same wait. Compare it with another provider. |
-| `agent_request_to_first_token_ms` | The model or your tools are slow. Take a faster model, shorten the prompt, stream the answer, and call slow tools while the bot says something. |
-| `agent_first_token_to_tts_first_byte_ms` | The TTS provider is slow, or the first sentence is long. |
-| Everything, now and then | Something blocks the event loop, such as a slow function without `await`. [Chapter 9](using-easycat/09-multi-caller/README.md) has an example. The records `pipeline_heartbeat` say how late the loop was, in `loop_lag_ms`. |
+| `stt->req`, about 200 to 500 | EasyCat is waiting in case the user goes on. Use `smart_turn=True` where it is off, which is everywhere but `"local"`. It lets a model judge the voice, and ends the turn at once when it is sure. Or set a shorter `end_of_turn_silence_ms`. |
+| `vad->stt` | The STT provider is slow, or returns its text only after that same wait. Compare it with another provider. |
+| `req->token` | The model or your tools are slow. Take a faster model, shorten the prompt, stream the answer, and call slow tools while the bot says something. |
+| `token->tts` | The TTS provider is slow, or the first sentence is long. |
+| Every one, now and then | Something blocks the event loop, such as a slow function without `await`. [Chapter 9](using-easycat/09-multi-caller/README.md) has an example. The records `pipeline_heartbeat` say how late the loop was, in `loop_lag_ms`. |
 
 Aim for less than a second from silence to sound. EasyCat reports slow turns and does not act on them. To fail a build, use `assert_latency` from [`easycat.testing`](testing-and-evals.md).
 

@@ -18,7 +18,7 @@ Nothing was released yet, so nothing had to stay for compatibility.
 
 ```python
 app = VoiceApp(agent, stt="deepgram/nova-3", greeting="Hi!")
-app.run("local")      # or "text", "browser", "websocket", "webtransport", "twilio", "telnyx"
+app.run("local")  # or "text", "browser", "websocket", "webtransport", "twilio", "telnyx"
 ```
 
 1. `VoiceApp` describes a bot and is free: no key, network, device or environment variable is touched until it runs.
