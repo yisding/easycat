@@ -145,6 +145,24 @@ class TestLangGraphBridgeInvoke:
         assert text == "still works"
         assert [event.kind for event in events][-1] == "done"
 
+    async def test_a_turn_that_cannot_be_set_up_closes_the_agent_unit(self):
+        graph = _MockCompiledGraph()
+        graph.config = {"configurable": 1}
+        journal = InMemoryRingBuffer(capacity=1000)
+        recorder = make_recorder(journal)
+
+        with pytest.raises(TypeError):
+            async for _ in LangGraphBridge(graph).invoke(AgentTurnInput.from_text("x"), recorder):
+                pass
+
+        records = journal.read()
+        assert [record.name for record in records] == [
+            "unit_entered",
+            "framework_error",
+            "unit_exited",
+        ]
+        assert records[2].data["exit_reason"] == "error"
+
     @pytest.mark.asyncio
     async def test_ignores_stream_events_with_invalid_nested_fields(self):
         graph = _MockCompiledGraph(

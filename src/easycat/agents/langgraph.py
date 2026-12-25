@@ -36,7 +36,7 @@ import logging
 import time
 import uuid
 from collections.abc import AsyncIterator, Iterator, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from typing import Any
 from uuid import uuid4
 
@@ -148,6 +148,8 @@ class _LangGraphTurnAccumulator:
     # final-message fallback would be skipped and the caller would only
     # hear the progress narration.
     model_text_streamed: bool = False
+    # The config that every state read after the stream uses.
+    config: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -479,7 +481,6 @@ class LangGraphBridge:
         # for, so the post-turn history walk records each id once.
         seen_checkpoints: set[str] = set()
 
-        config = self._config()
         # Pre-turn baseline for the post-turn checkpoint trail: the
         # checkpoint that already existed when this turn started (this
         # bridge's prior-turn final, or ``None`` on the first turn).
@@ -527,10 +528,10 @@ class LangGraphBridge:
         # LangGraph versions), inspect ``state.tasks[i].interrupts`` and
         # fail loudly so the voice doesn't go silently dead.
         try:
-            final_state = await self._get_state(config)
+            final_state = await self._get_state(acc.config)
             self._last_state_snapshot = final_state
             await self._record_checkpoint_trail(
-                config, baseline_checkpoint_id, recorder, seen_checkpoints
+                acc.config, baseline_checkpoint_id, recorder, seen_checkpoints
             )
             # Advance the baseline so the *next* turn's trail starts
             # after this turn's last checkpoint.
@@ -598,26 +599,29 @@ class LangGraphBridge:
             if not acc.accumulated:
                 self._turn_produced_no_assistant = True
 
-        input_payload = self._build_input(turn_input.text, turn_input.context)
-        # Honour a caller-pinned resume/time-travel checkpoint for *this*
-        # turn's stream only, then consume the cursor: LangGraph treats
-        # ``configurable.checkpoint_id`` as "run from this checkpoint", so
-        # carrying it forward (or into this turn's post-stream
-        # ``get_state``) would keep forking the original snapshot and read
-        # stale state.  ``config`` (from ``_config()``, unpinned) is used
-        # for every post-turn read so they see the freshly forked head.
-        stream_config = self._resume_config()
-        self._resume_checkpoint_id = None
-        stream_kwargs: dict[str, Any] = {
-            "version": "v2",
-            "config": stream_config,
-            "stream_mode": list(_DEFAULT_STREAM_MODES),
-        }
-        if self._include_types is not None:
-            stream_kwargs["include_types"] = self._include_types
-
         stream: AsyncIterator[dict[str, Any]] | None = None
         try:
+            # A bound config of the wrong type fails here, inside the ``try``, so
+            # that the agent's unit is closed as after any other failure.
+            acc.config = self._config()
+            input_payload = self._build_input(turn_input.text, turn_input.context)
+            # Honour a caller-pinned resume/time-travel checkpoint for *this*
+            # turn's stream only, then consume the cursor: LangGraph treats
+            # ``configurable.checkpoint_id`` as "run from this checkpoint", so
+            # carrying it forward (or into this turn's post-stream
+            # ``get_state``) would keep forking the original snapshot and read
+            # stale state.  ``acc.config`` is not pinned, so every read after
+            # the turn sees the freshly forked head.
+            stream_config = self._resume_config()
+            self._resume_checkpoint_id = None
+            stream_kwargs: dict[str, Any] = {
+                "version": "v2",
+                "config": stream_config,
+                "stream_mode": list(_DEFAULT_STREAM_MODES),
+            }
+            if self._include_types is not None:
+                stream_kwargs["include_types"] = self._include_types
+
             stream = self._graph.astream_events(input_payload, **stream_kwargs)
             async for event in stream:
                 requested = bool(cancel_token and cancel_token.is_cancelled)
