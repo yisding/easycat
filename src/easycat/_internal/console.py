@@ -8,10 +8,12 @@ from typing import TextIO
 
 from rich.console import Console
 
+from easycat._internal.env import is_truthy
+
 
 def color_enabled(stream: TextIO) -> bool:
-    """Return whether ``stream`` gets color: only a terminal, and not with NO_COLOR or CI=true."""
-    if os.getenv("NO_COLOR") or os.getenv("CI") == "true":
+    """Return whether ``stream`` gets color: only a terminal, and not with NO_COLOR or CI set."""
+    if os.getenv("NO_COLOR") or is_truthy(os.getenv("CI")):
         return False
     return stream.isatty()
 

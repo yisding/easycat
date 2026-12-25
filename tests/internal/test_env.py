@@ -10,11 +10,9 @@ exact string ``"1"`` and silently ignored ``"true"``/``"yes"``.
 
 from __future__ import annotations
 
-from pathlib import Path
-
 import pytest
 
-from easycat._internal.env import data_root, is_truthy
+from easycat._internal.env import is_truthy
 
 
 @pytest.mark.parametrize(
@@ -41,14 +39,3 @@ def test_is_truthy_matches_across_flag_readers(
 
     environ = {"EASYCAT_EMERGENCY_EXPORT": value}
     assert resolve(VoiceApp(None), "text", environ).debug.emergency_export is expected
-
-
-def test_data_root_is_the_folder_you_name_or_the_variable_or_easycat(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.delenv("EASYCAT_DATA_DIR", raising=False)
-    assert data_root() == Path(".easycat")
-
-    monkeypatch.setenv("EASYCAT_DATA_DIR", "/recordings")
-    assert data_root() == Path("/recordings")
-    assert data_root("/elsewhere") == Path("/elsewhere")

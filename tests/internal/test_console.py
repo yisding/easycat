@@ -34,7 +34,7 @@ def test_each_stream_decides_for_itself(monkeypatch: pytest.MonkeyPatch, piped: 
     }
 
 
-@pytest.mark.parametrize(("variable", "value"), [("NO_COLOR", "0"), ("CI", "true")])
+@pytest.mark.parametrize(("variable", "value"), [("NO_COLOR", "0"), ("CI", "1")])
 def test_a_setting_switches_color_off(
     monkeypatch: pytest.MonkeyPatch, variable: str, value: str
 ) -> None:
