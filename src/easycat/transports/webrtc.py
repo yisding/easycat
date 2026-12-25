@@ -13,7 +13,7 @@ provider emits to 48 kHz and sent via an Opus-encoded audio track.
 Session events (transcripts, interruptions, per-turn latency) are forwarded
 to the browser over a client-created data channel named ``"events"`` using
 the JSON wire format in :mod:`easycat.transports._browser_events`; the
-maintained reader-facing description lives in ``docs/reference/browser-protocol.md``.
+maintained reader-facing description lives in ``docs/browser-playground.md``.
 
 Requires the ``browser`` extra: ``uv add 'easycat[browser]'``. From the
 EasyCat repo, use ``uv sync --extra browser --group dev``.

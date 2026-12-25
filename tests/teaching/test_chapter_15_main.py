@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import shlex
+import sys
 from pathlib import Path
+from types import ModuleType
 
 import pytest
 
@@ -59,5 +61,7 @@ async def test_ctrl_c_ends_the_call_and_the_journal_stays_readable(
         "easycat.debugger.serve_run_bundle",
         lambda bundle, **options: opened.append(options["label"]),
     )
+    # The debugger is replaced, so its server package need not be installed.
+    monkeypatch.setitem(sys.modules, "aiohttp", ModuleType("aiohttp"))
     run_printed_command(debug)
     assert opened == [Path(debug[-1]).name]
