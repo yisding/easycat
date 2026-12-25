@@ -9,8 +9,10 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
+import sys
 import time
 from dataclasses import replace
+from types import SimpleNamespace
 from typing import Any
 
 import httpx
@@ -209,6 +211,7 @@ async def test_telnyx_app_calls_somebody_and_leaves_a_message(
         return sessions[-1]
 
     create_session = telnyx_app.create_session
+    monkeypatch.setitem(sys.modules, "agents", SimpleNamespace(Agent=SimpleNamespace))
     monkeypatch.setattr(telnyx_app, "create_session", without_openai)
     monkeypatch.setattr(websockets, "serve", serve_on_a_free_port)
 
