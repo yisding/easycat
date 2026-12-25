@@ -402,7 +402,9 @@ def _telephony_helpers(bot: Resolved, bus: EventBus) -> TelephonyHelpers | None:
 def _phone_action_executors(bot: Resolved) -> Sequence[Any]:
     from easycat.telephony.wiring import create_action_executors
 
-    executors = create_action_executors(bot.telephony)
+    executors = create_action_executors(
+        bot.telephony, telnyx_api_key=getattr(bot.where, "telnyx_api_key", "")
+    )
     if getattr(bot.where, "call_outlives_stream", False) and not any(
         executor.supports(EndCallAction()) for executor in (*bot.action_executors, *executors)
     ):

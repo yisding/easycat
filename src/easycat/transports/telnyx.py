@@ -99,6 +99,8 @@ class TelnyxTransportConfig:
     stream_token_validation_timeout_s: float = 5.0
     unsafe_allow_no_auth: bool = False
     max_pending_bytes: int = DEFAULT_INBOUND_AUDIO_MAX_BYTES
+    # Lets the session end the call, also without ``TelephonyConfig(telnyx_actions=...)``.
+    telnyx_api_key: str = field(default="", repr=False)
 
     def __post_init__(self) -> None:
         if self.codec not in ("L16", "PCMU"):
@@ -169,6 +171,10 @@ class _TelnyxProtocolMixin(TelephonyProtocolMixin):
         self._coalescer = _TelnyxOutboundCoalescer(
             _codec_bytes_per_ms(self._negotiated_encoding, self._negotiated_sample_rate, 1)
         )
+
+    @property
+    def telnyx_api_key(self) -> str:
+        return self._config.telnyx_api_key
 
     @property
     def stream_id(self) -> str | None:

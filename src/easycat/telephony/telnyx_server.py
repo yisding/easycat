@@ -11,15 +11,13 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Awaitable, Callable, Iterator, Mapping
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, ClassVar
 
 from easycat._internal.extras import require_module
 from easycat.session._resolve import Problem, raise_problems
 from easycat.telephony._voice_server import PhoneServerConfig, serve_calls
 from easycat.telephony.call_sessions import CallSessionIndex
-from easycat.telephony.config import TelephonyConfig
-from easycat.telephony.session_actions import TelnyxSessionActionConfig
 from easycat.telephony.stream_tokens import StreamTokenStore
 from easycat.telephony.telnyx_webhooks import (
     TELNYX_WEBHOOK_SIGNATURE_HEADER,
@@ -159,16 +157,6 @@ async def _command(web: Any, name: str, request: Awaitable[Any]) -> Any:
     return web.Response(status=200)
 
 
-def _able_to_hang_up(app: VoiceApp, api_key: str) -> VoiceApp:
-    """Let each session end its call: Telnyx keeps it open when the audio stream closes."""
-    telephony = app.telephony or TelephonyConfig()
-    actions = telephony.telnyx_actions or TelnyxSessionActionConfig()
-    if actions.api_key:
-        return app
-    actions = replace(actions, api_key=api_key)
-    return app.replace(telephony=replace(telephony, telnyx_actions=actions))
-
-
 async def serve(
     app: VoiceApp,
     config: TelnyxServerConfig,
@@ -193,7 +181,8 @@ async def serve(
     assert config.telnyx_api_key is not None
     web = require_module("aiohttp.web", extra="telnyx", purpose="the Telnyx webhook")
     stream_tokens = StreamTokenStore()
-    api_client = TelnyxCallControlClient(config.telnyx_api_key)
+    api_key = config.telnyx_api_key
+    api_client = TelnyxCallControlClient(api_key)
     calls = CallSessionIndex(api_client.hangup)
 
     async def handle_webhook(request: Any, line_is_busy: Callable[[], bool]) -> Any:
@@ -209,14 +198,17 @@ async def serve(
 
     try:
         await serve_calls(
-            _able_to_hang_up(app, config.telnyx_api_key),
+            app,
             config,
             web=web,
             webhook_path=config.webhook_path,
             handle_webhook=handle_webhook,
             build_transport=lambda ws: TelnyxConnectionTransport(
                 ws,
-                config=TelnyxTransportConfig(stream_token_validator=stream_tokens.consume_start),
+                config=TelnyxTransportConfig(
+                    stream_token_validator=stream_tokens.consume_start,
+                    telnyx_api_key=api_key,
+                ),
             ),
             calls=calls,
             per_session=per_session,

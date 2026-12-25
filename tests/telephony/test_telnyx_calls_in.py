@@ -13,7 +13,9 @@ pytest.importorskip("aiohttp")
 
 import aiohttp
 
-from easycat.telephony import telnyx_client, telnyx_server
+from easycat import Session, VoiceApp
+from easycat.telephony import TelephonyConfig, telnyx_client, telnyx_server
+from easycat.telephony.session_actions import TelnyxSessionActionConfig
 from easycat.telephony.telnyx_server import TelnyxServerConfig
 from tests._sessions import make_app
 from tests.telephony._fake_telnyx import CALL, FakeTelnyx, HalfASecond, report
@@ -99,8 +101,27 @@ async def serve(telnyx: FakeTelnyx) -> AsyncIterator[Any]:
         await task
 
 
-async def test_a_caller_talks_until_the_server_stops(telnyx: FakeTelnyx, serve: Any) -> None:
-    server = await serve()
+def _another_app(_app: VoiceApp, _transport: Any) -> VoiceApp:
+    return make_app(tts=HalfASecond, greeting="Hello")
+
+
+def _session_of_another_app(_app: VoiceApp, transport: Any) -> Session:
+    return make_app(tts=HalfASecond, greeting="Hello").session(transport)
+
+
+def _own_actions_without_a_key(app: VoiceApp, _transport: Any) -> VoiceApp:
+    actions = TelnyxSessionActionConfig(sms_from_number="+14155550100")
+    return app.replace(telephony=TelephonyConfig(telnyx_actions=actions))
+
+
+@pytest.mark.parametrize(
+    "per_session", [None, _another_app, _session_of_another_app, _own_actions_without_a_key]
+)
+async def test_a_caller_talks_until_the_server_stops(
+    telnyx: FakeTelnyx, serve: Any, per_session: Any
+) -> None:
+    """Telnyx keeps a call open when its audio stream closes, so the session has to end it."""
+    server = await serve(per_session=per_session)
     await server.webhook("call.initiated", direction="incoming")
     await telnyx.person_answers()
     await until(lambda: telnyx.heard)
