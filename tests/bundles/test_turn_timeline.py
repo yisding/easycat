@@ -42,23 +42,12 @@ def test_transcript_fallback_keeps_flat_deltas_as_appends():
     assert entry["agent_seq"] == 1
 
 
-# ── Milestone deltas (gh 1106) ────────────────────────────────────
-
-
 def test_delta_ms_measures_a_forward_span():
     assert _delta_ms(0, 100_000_000) == 100.0
     assert _delta_ms(5, 5) == 0.0
 
 
 def test_delta_ms_reports_a_backward_wall_step_as_unmeasurable():
-    """A negative delta is ``None``, not a negative latency (gh 1106).
-
-    A backward wall-clock step between two records of the same turn (an NTP
-    correction, a suspend/resume) used to produce a negative milestone, which
-    ``LatencyPercentileStats.from_values`` rejects with a ``ValueError`` — and
-    ``@cli_command`` only maps ``EasyCatError``, so one bad turn aborted the
-    whole ``easycat latency`` summary with a raw traceback.
-    """
     assert _delta_ms(100_000_000, 0) is None
     assert _delta_ms(2, 1) is None
 
@@ -72,14 +61,11 @@ def test_delta_ms_passes_through_missing_endpoints():
     ("record", "expected"),
     [
         ({"timing": {"mono_ns": 7}}, 7),
-        ({"mono_ns": 9}, 9),
-        ({"timing": {"mono_ns": 7}, "mono_ns": 9}, 7),
-        ({"timing": {"mono_ns": True}, "mono_ns": 9}, 9),
-        ({"mono_ns": True}, None),
-        ({"mono_ns": "5"}, None),
+        ({"timing": {"mono_ns": True}}, None),
+        ({"timing": {"mono_ns": "5"}}, None),
         ({"timing": "bad"}, None),
         ({}, None),
     ],
 )
-def test_record_mono_ns_reads_bundle_and_crash_journal_records(record, expected):
+def test_record_mono_ns_reads_nothing_else_than_a_number(record, expected):
     assert record_mono_ns(record) == expected

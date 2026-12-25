@@ -1,31 +1,18 @@
-"""Heuristic issue detection for debug bundles and live sessions.
+"""Find what went wrong in a recording, or in a session that still runs.
 
-``build_issues`` scans a sequence of plain journal-record dicts (as yielded
-by :meth:`RunBundle.records` or a live ``JournalView``) and returns a
-severity-ranked rollup answering "what went wrong, and where?" without
-opening the debugger UI.  It powers the debugger ``/api/issues`` tab and the
-``easycat bundles show --issues`` / ``easycat inspect --issues`` CLI surface.
+:func:`build_issues` reads the journal records and returns a list of issues, the worst
+first. The debugger and ``easycat show`` print it. An issue is one of these:
 
-Two kinds of finding are produced:
-
-- **Record-level** — an individual journal record carries an error, names a
-  tool/timeout failure, or commits an empty transcript.  These reference the
-  offending ``turn_id`` + ``sequence``.
-- **Milestone-level** — a per-turn latency delta (computed by
-  :func:`easycat.bundles.turn_timeline.turn_waterfall`) exceeds its threshold,
-  or the turn is slow even without the time its reply takes to play.  These
-  reference the ``turn_id`` and the metric/value/threshold that tripped.
-
-All numeric thresholds live in the frozen :class:`IssueThresholds` dataclass
-so they are tunable from one place and never scatter as magic numbers.  The
-output dict shape is stable so the (generic, no-innerHTML) debugger renderer
-and the CLI table can both consume it without per-code special-casing.
+- a record with an error, a tool that failed, a timeout, or an empty transcript;
+- a turn or a step of a turn that took too long;
+- a barge-in that the bot missed or reacted to slowly;
+- recorded audio that is distorted or silent (see :mod:`easycat.bundles.audio_health`).
 """
 
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any
 
 from easycat.bundles.turn_timeline import (
@@ -35,7 +22,7 @@ from easycat.bundles.turn_timeline import (
     safe_turn_id,
     turn_waterfall,
 )
-from easycat.journal.record_fields import record_name
+from easycat.journal.record_fields import record_name, record_sequence
 from easycat.journal.records import (
     BOT_STARTED_SPEAKING_RECORD_NAME,
     BOT_STOPPED_SPEAKING_RECORD_NAME,
@@ -44,51 +31,38 @@ from easycat.journal.records import (
     VAD_START_SPEAKING_RECORD_NAME,
 )
 
-# Severity rank for sorting (higher = more urgent).  Used to surface errors
-# before warnings before info in both the SPA cards and the CLI table.
 _SEVERITY_RANK = {"error": 2, "warning": 1, "info": 0}
 
 
 @dataclass(frozen=True)
 class IssueThresholds:
-    """All numeric heuristics ``build_issues`` applies, in one tunable place.
+    """From where on something counts as an issue."""
 
-    ``latency_checks`` pairs each milestone key with its warn threshold (ms)
-    and the stage to blame; the milestone keys mirror the WP3 split chain
-    (``stt_final_to_agent_request_ms`` is end-of-turn wait plus dispatch and
-    ``agent_request_to_first_token_ms`` is raw LLM TTFT).  ``tool_failure_names``
-    and ``timeout_names`` are the record ``name`` sets that flag a failed tool
-    call or a timeout even when the record carries no structured ``error``.
-    """
-
+    # The longest turn, without the time in which its reply plays.
     slow_turn_wall_ms: float = 10_000.0
+    # (milestone, limit in ms, the stage to look at). ``stt_final_to_agent_request_ms`` is
+    # what EasyCat waited, ``agent_request_to_first_token_ms`` what the model took.
     latency_checks: tuple[tuple[str, float, str], ...] = (
         ("vad_endpoint_to_stt_final_ms", 1_500.0, "stt"),
         ("stt_final_to_agent_request_ms", 2_500.0, "agent"),
         ("agent_request_to_first_token_ms", 2_500.0, "agent"),
         ("agent_first_token_to_tts_first_byte_ms", 1_500.0, "tts"),
     )
-    # ``barge_in_cutoff_ms`` is how long the bot may keep talking after a
-    # barge-in before the cutoff is "slow"; ``missed_barge_in_window_ms`` is how
-    # long the bot may keep playing over a user who started speaking before the
-    # turn is flagged as a missed barge-in (the bot never stopped).
+    # How long the bot may speak on after an interruption.
     barge_in_cutoff_ms: float = 600.0
+    # How long the caller may speak over the bot before it reacts at all.
     missed_barge_in_window_ms: float = 1_500.0
-    # Audio-health heuristics (applied only when ``build_issues`` is given an
-    # ``artifact_resolver``).  ``clip_consecutive`` is the run of near-full-scale
-    # samples that counts as audible clipping; ``silence_rms`` is the caller-input
-    # RMS below which capture is "near silent" (a dead/muted mic); ``dead_air_ms``
-    # is the intra-turn gap with no bot output or caller input that counts as
-    # dead air.
+    # So many samples in a row at full volume are heard as clipping.
     clip_consecutive: int = 16
+    # A caller who is never louder than this has a muted microphone.
     silence_rms: float = 200.0
+    # The longest gap in a turn in which nobody says anything.
     dead_air_ms: float = 3_000.0
-    tool_failure_names: frozenset[str] = field(
-        default_factory=lambda: frozenset({"tool_call_failed", "tool_error", "tool_call_error"})
+    # Records with these names are failures, also without an ``error``.
+    tool_failure_names: frozenset[str] = frozenset(
+        {"tool_call_failed", "tool_error", "tool_call_error"}
     )
-    timeout_names: frozenset[str] = field(
-        default_factory=lambda: frozenset({"timeout", "stage_timeout", "provider_timeout"})
-    )
+    timeout_names: frozenset[str] = frozenset({"timeout", "stage_timeout", "provider_timeout"})
 
 
 _THRESHOLDS = IssueThresholds()
@@ -107,12 +81,7 @@ def _issue(
     value: float | None = None,
     threshold: float | None = None,
 ) -> dict[str, Any]:
-    """Build one issue card with the stable shape the renderers expect.
-
-    Every field is always present so the generic debugger renderer and the
-    CLI table never branch on ``code``; optional context is ``None`` when the
-    finding has no turn/sequence/metric to point at.
-    """
+    """Make an issue. Every key is always there, so a reader never has to look at ``code``."""
     return {
         "code": code,
         "severity": severity,
@@ -142,10 +111,8 @@ def _record_issues(
     issues: list[dict[str, Any]] = []
     for record in records:
         name = record_name(record)
-        turn_id = record.get("turn_id")
-        turn_id = turn_id if isinstance(turn_id, str) and turn_id else None
-        seq = record.get("sequence")
-        seq = seq if isinstance(seq, int) else None
+        turn_id = safe_turn_id(record.get("turn_id"))
+        seq = record_sequence(record)
         data = record.get("data")
         data = data if isinstance(data, dict) else {}
         stage = data.get("stage")
@@ -243,11 +210,10 @@ def _milestone_issues(
     issues: list[dict[str, Any]] = []
     reply_ms = _reply_playing_ms(records)
     for turn in turn_waterfall(records):
-        turn_id = turn.get("turn_id")
-        turn_id = turn_id if isinstance(turn_id, str) and turn_id else None
+        turn_id = turn["turn_id"]
         # A turn lasts until its reply has been heard, and a long answer is not
         # a slow one.
-        wall_ms = float(turn.get("wall_ms") or 0.0) - reply_ms.get(turn_id, 0.0)
+        wall_ms = turn["wall_ms"] - reply_ms.get(turn_id, 0.0)
         if wall_ms > thresholds.slow_turn_wall_ms:
             issues.append(
                 _issue(
@@ -265,10 +231,9 @@ def _milestone_issues(
                     threshold=thresholds.slow_turn_wall_ms,
                 )
             )
-        milestones = turn.get("milestones") or {}
         for metric, limit, stage in thresholds.latency_checks:
-            value = milestones.get(metric)
-            if isinstance(value, int | float) and value > limit:
+            value = turn["milestones"][metric]
+            if value is not None and value > limit:
                 issues.append(
                     _issue(
                         code="slow_milestone",
@@ -281,106 +246,64 @@ def _milestone_issues(
                         turn_id=turn_id,
                         stage=stage,
                         metric=metric,
-                        value=float(value),
+                        value=value,
                         threshold=limit,
                     )
                 )
     return issues
 
 
-# Barge-in record names.  An ``interruption`` is an acted-on barge-in; a user
-# starting to talk over the bot is ``vad_start_speaking`` inside a playback
-# window opened by ``bot_started_speaking``.
-#
-# ``playback_mark_ack`` is the subtle one, and it is wrong in both directions to
-# treat it as "the bot went quiet".  Transports with playback acknowledgements
-# emit one every ``_playback_mark_bytes_interval`` bytes (~125ms) while audio is
-# still streaming and one more when the send queue drains — same record name for
-# both.  So:
-#
-# - only ``bot_stopped_speaking`` CLOSES the playback window; closing on an ack
-#   would drop every barge-in that happens after the first ack, and
-# - only a DRAIN ack (the last of its playback run, see
-#   :func:`easycat.bundles.turn_timeline.drain_ack_indices`) counts as the bot
-#   going quiet; accepting a mid-playback progress ack would resolve every
-#   missed barge-in ~125ms after it started, which is exactly the case this
-#   card exists to report.
-#
-# This mirrors ``easycat.bundles.turn_timeline._barge_in_walls``, so the issue
-# cards and the ``user_speech_start_to_bot_stopped_ms`` milestone agree on the
-# same journal.
-_INTERRUPTION = INTERRUPTION_RECORD_NAME
-_BOT_STARTED_SPEAKING = BOT_STARTED_SPEAKING_RECORD_NAME
-_VAD_START_SPEAKING = VAD_START_SPEAKING_RECORD_NAME
-_BOT_STOPPED_NAMES = frozenset({BOT_STOPPED_SPEAKING_RECORD_NAME, PLAYBACK_MARK_ACK_RECORD_NAME})
-_BOT_WINDOW_CLOSED = BOT_STOPPED_SPEAKING_RECORD_NAME
+# (time, record name), in the order of the time.
+_Moments = list[tuple[int, str]]
+
+_BARGE_IN_RECORDS = frozenset(
+    {
+        BOT_STARTED_SPEAKING_RECORD_NAME,
+        VAD_START_SPEAKING_RECORD_NAME,
+        INTERRUPTION_RECORD_NAME,
+        BOT_STOPPED_SPEAKING_RECORD_NAME,
+        PLAYBACK_MARK_ACK_RECORD_NAME,
+    }
+)
 
 
 def _barge_in_cards(
     records: list[dict[str, Any]], thresholds: IssueThresholds
 ) -> list[dict[str, Any]]:
-    """Flag slow barge-in cutoffs and missed barge-ins per turn.
+    """Report a bot that spoke on after an interruption, or never noticed the caller.
 
-    Detection is pure wall-clock ordering: an ``interruption`` whose next
-    bot-quiet marker lands more than ``barge_in_cutoff_ms`` later is a
-    ``slow_barge_in``; a ``vad_start_speaking`` inside an open playback window
-    with no interruption and no bot-quiet marker within
-    ``missed_barge_in_window_ms`` is a ``missed_barge_in`` (the bot talked over
-    the user).  "Bot quiet" is ``bot_stopped_speaking`` or a drain
-    ``playback_mark_ack``; mid-playback progress acks are not, so both walkers
-    take the per-turn drain-ack indices computed here.
+    The bot is quiet after ``bot_stopped_speaking``, or after the last
+    ``playback_mark_ack`` of what it said (see :func:`drain_ack_indices`).
     """
-    by_turn: dict[str, list[tuple[int, str, bool]]] = {}
+    by_turn: dict[str, _Moments] = {}
     for record in records:
         turn_id = safe_turn_id(record.get("turn_id"))
-        if turn_id is None:
-            continue
         wall = record_wall_ns(record)
-        if wall is None:
-            continue
         name = record_name(record)
-        if name == _INTERRUPTION:
-            by_turn.setdefault(turn_id, []).append((wall, _INTERRUPTION, True))
-        elif name in (_BOT_STARTED_SPEAKING, _VAD_START_SPEAKING) or name in _BOT_STOPPED_NAMES:
-            by_turn.setdefault(turn_id, []).append((wall, str(name), False))
+        if turn_id is not None and wall is not None and name in _BARGE_IN_RECORDS:
+            by_turn.setdefault(turn_id, []).append((wall, name))
 
     issues: list[dict[str, Any]] = []
-    for turn_id, raw in by_turn.items():
-        ordered = sorted(raw, key=lambda item: item[0])
-        drain_acks = drain_ack_indices([name for _wall, name, _interrupt in ordered])
-        issues.extend(_slow_barge_in_cards(turn_id, ordered, drain_acks, thresholds))
-        issues.extend(_missed_barge_in_cards(turn_id, ordered, drain_acks, thresholds))
+    for turn_id, moments in by_turn.items():
+        moments.sort(key=lambda moment: moment[0])
+        names = [name for _wall, name in moments]
+        quiet = drain_ack_indices(names) | {
+            index for index, name in enumerate(names) if name == BOT_STOPPED_SPEAKING_RECORD_NAME
+        }
+        issues.extend(_slow_barge_in_cards(turn_id, moments, quiet, thresholds))
+        issues.extend(_missed_barge_in_cards(turn_id, moments, quiet, thresholds))
     return issues
 
 
 def _slow_barge_in_cards(
-    turn_id: str,
-    ordered: list[tuple[int, str, bool]],
-    drain_acks: frozenset[int],
-    thresholds: IssueThresholds,
+    turn_id: str, moments: _Moments, quiet: frozenset[int], thresholds: IssueThresholds
 ) -> list[dict[str, Any]]:
-    """Flag barge-ins the bot kept talking through for too long.
-
-    The cutoff ends at the first record that really means the bot went quiet:
-    ``bot_stopped_speaking`` or a drain ``playback_mark_ack``.  A mid-playback
-    progress ack would stop the clock ~125ms after the interruption on every
-    ack-emitting transport and hide the slow cutoff it is meant to expose.
-    """
     issues: list[dict[str, Any]] = []
-    for index, (wall, _name, is_interruption) in enumerate(ordered):
-        if not is_interruption:
+    for index, (wall, name) in enumerate(moments):
+        quiet_after = min((later for later in quiet if later > index), default=None)
+        if name != INTERRUPTION_RECORD_NAME or quiet_after is None:
             continue
-        stop_wall = next(
-            (
-                w
-                for offset, (w, n, _i) in enumerate(ordered[index + 1 :], index + 1)
-                if n == _BOT_WINDOW_CLOSED or offset in drain_acks
-            ),
-            None,
-        )
-        if stop_wall is None:
-            continue
-        delta_ms = (stop_wall - wall) / 1_000_000
+        delta_ms = (moments[quiet_after][0] - wall) / 1_000_000
         if delta_ms > thresholds.barge_in_cutoff_ms:
             issues.append(
                 _issue(
@@ -401,45 +324,32 @@ def _slow_barge_in_cards(
     return issues
 
 
-def _resolve_missed_barge_in(
-    wall: int,
-    tail: list[tuple[int, str, bool]],
-    start_offset: int,
-    drain_acks: frozenset[int],
-    window_ms: float,
+def _reaction_to_speech(
+    moments: _Moments, start: int, quiet: frozenset[int], window_ms: float
 ) -> tuple[bool, float | None, float | None]:
-    """Scan forward from a barge-in candidate for what (if anything) resolved it.
+    """Return whether the bot reacted to the speech at *start* in time, and to what.
 
-    Returns ``(resolved, stop_delay_ms, interrupt_delay_ms)``. ``stop_delay_ms``
-    is the delay to a genuine bot-quiet marker (``bot_stopped_speaking`` or a
-    drain ack), set whenever one is found regardless of whether it lands
-    inside the window. ``interrupt_delay_ms`` is the delay to an
-    ``interruption`` record found *before* any bot-quiet marker — interruption
-    only means firing was attempted, not that the bot's audio actually
-    stopped, so it never overrides a real stop marker and scanning continues
-    past it looking for one.
+    The two delays are those until the bot was quiet, and until an interruption before that.
+    An interruption in time is enough.  A late one does not say when the bot was quiet, so
+    the search goes on.
     """
-    interrupt_delay_ms: float | None = None
-    for offset, (next_wall, next_name, next_interrupt) in enumerate(tail, start_offset):
-        is_stop_marker = next_name == _BOT_WINDOW_CLOSED or offset in drain_acks
-        if not is_stop_marker and not next_interrupt:
-            continue
-        delay_ms = (next_wall - wall) / 1_000_000
-        if is_stop_marker:
-            return delay_ms <= window_ms, delay_ms, interrupt_delay_ms
-        if interrupt_delay_ms is None:
-            interrupt_delay_ms = delay_ms
-        if delay_ms <= window_ms:
-            return True, None, interrupt_delay_ms
-        # The interruption fired outside the window; keep scanning for the
-        # bot-quiet marker that actually proves the bot's audio stopped.
-    return False, None, interrupt_delay_ms
+    interrupted_ms: float | None = None
+    for index in range(start + 1, len(moments)):
+        wall, name = moments[index]
+        delay_ms = (wall - moments[start][0]) / 1_000_000
+        if index in quiet:
+            return delay_ms <= window_ms, delay_ms, interrupted_ms
+        if name == INTERRUPTION_RECORD_NAME:
+            if delay_ms <= window_ms:
+                return True, None, delay_ms
+            if interrupted_ms is None:
+                interrupted_ms = delay_ms
+    return False, None, interrupted_ms
 
 
 def _missed_barge_in_detail(
     window_ms: float, stop_delay_ms: float | None, interrupt_delay_ms: float | None
 ) -> str:
-    """Word the card from what actually resolved it, never claiming more."""
     if stop_delay_ms is not None:
         return (
             "The user started speaking while the bot was talking, and the bot "
@@ -460,53 +370,31 @@ def _missed_barge_in_detail(
 
 
 def _missed_barge_in_cards(
-    turn_id: str,
-    ordered: list[tuple[int, str, bool]],
-    drain_acks: frozenset[int],
-    thresholds: IssueThresholds,
+    turn_id: str, moments: _Moments, quiet: frozenset[int], thresholds: IssueThresholds
 ) -> list[dict[str, Any]]:
-    """Flag user speech inside a playback window that nothing ever stopped.
-
-    ``bot_started_speaking`` opens the window and only ``bot_stopped_speaking``
-    closes it, so a run of mid-playback ``playback_mark_ack`` records keeps the
-    bot "speaking" and later speech is still a barge-in candidate.  Those same
-    progress acks do not resolve the candidate either: a missed barge-in means
-    the bot kept streaming, so acks keep arriving every ~125ms and the first one
-    after the user spoke would always land inside the window.  Only a drain ack
-    (the last of its playback run) is the bot actually going quiet.
-    """
     issues: list[dict[str, Any]] = []
+    window_ms = thresholds.missed_barge_in_window_ms
     bot_speaking = False
-    for index, (wall, name, is_interruption) in enumerate(ordered):
-        if name == _BOT_STARTED_SPEAKING:
+    for index, (_wall, name) in enumerate(moments):
+        if name == BOT_STARTED_SPEAKING_RECORD_NAME:
             bot_speaking = True
-            continue
-        if name == _BOT_WINDOW_CLOSED:
+        elif name == BOT_STOPPED_SPEAKING_RECORD_NAME:
             bot_speaking = False
+        if name != VAD_START_SPEAKING_RECORD_NAME or not bot_speaking:
             continue
-        if name != _VAD_START_SPEAKING or not bot_speaking:
-            continue
-        # User started speaking over the bot. A miss is when nothing resolved
-        # the candidate within the window; a resolving record found later
-        # still tells us when (if ever) the bot's audio actually stopped, so
-        # the card can say that instead of falsely claiming it never did.
-        resolved, stop_delay_ms, interrupt_delay_ms = _resolve_missed_barge_in(
-            wall, ordered[index + 1 :], index + 1, drain_acks, thresholds.missed_barge_in_window_ms
-        )
-        if not resolved:
+        in_time, quiet_ms, interrupted_ms = _reaction_to_speech(moments, index, quiet, window_ms)
+        if not in_time:
             issues.append(
                 _issue(
                     code="missed_barge_in",
                     severity="warning",
                     title="Missed barge-in",
-                    detail=_missed_barge_in_detail(
-                        thresholds.missed_barge_in_window_ms, stop_delay_ms, interrupt_delay_ms
-                    ),
+                    detail=_missed_barge_in_detail(window_ms, quiet_ms, interrupted_ms),
                     turn_id=turn_id,
                     stage="vad",
                     metric="missed_barge_in_window_ms",
-                    value=stop_delay_ms if stop_delay_ms is not None else interrupt_delay_ms,
-                    threshold=thresholds.missed_barge_in_window_ms,
+                    value=quiet_ms if quiet_ms is not None else interrupted_ms,
+                    threshold=window_ms,
                 )
             )
     return issues
@@ -591,14 +479,13 @@ def _audio_health_cards(
 
 
 def _sort_key(issue: Mapping[str, Any]) -> tuple[int, str, int, str]:
-    """Errors before warnings before info, then stable by turn/sequence/code."""
-    rank = _SEVERITY_RANK.get(str(issue.get("severity")), 0)
-    turn_id = issue.get("turn_id")
-    turn_id = turn_id if isinstance(turn_id, str) else ""
-    sequence = issue.get("sequence")
-    sequence = sequence if isinstance(sequence, int) else -1
-    code = str(issue.get("code") or "")
-    return (-rank, turn_id, sequence, code)
+    sequence = issue["sequence"]
+    return (
+        -_SEVERITY_RANK[issue["severity"]],
+        issue["turn_id"] or "",
+        -1 if sequence is None else sequence,
+        issue["code"],
+    )
 
 
 def build_issues(
@@ -606,19 +493,10 @@ def build_issues(
     *,
     artifact_resolver: Callable[[str], bytes | None] | None = None,
 ) -> dict[str, Any]:
-    """Scan journal records and return a severity-ranked issue rollup.
+    """Return the issues of a recording, errors first, and how many there are of each severity.
 
-    Returns ``{"issues": [...], "summary": {"error": int, "warning": int,
-    "info": int}, "total": int}``.  ``issues`` is sorted error-before-warning
-    (then by turn id, sequence, and code) so the most urgent findings render
-    first.  The shape is stable across an empty journal (no issues, all-zero
-    summary) so callers never special-case the no-findings path.
-
-    When *artifact_resolver* is provided (a ``ref -> bytes | None`` callable,
-    e.g. ``bundle.artifact_blobs.get`` or ``DebuggerSource.artifact``), stored
-    PCM artifacts are decoded to add audio-health cards (clipping, near-silent
-    capture, dead air).  Passing ``None`` (the default) skips that work and
-    preserves the record-only contract for callers without artifact bytes.
+    *artifact_resolver* gives the bytes of an artifact, as ``bundle.artifact_blobs.get``
+    does. Without it the recorded audio is not checked.
     """
     thresholds = _THRESHOLDS
     issues = (
@@ -631,9 +509,7 @@ def build_issues(
     issues.sort(key=_sort_key)
     summary = {"error": 0, "warning": 0, "info": 0}
     for issue in issues:
-        severity = str(issue.get("severity"))
-        if severity in summary:
-            summary[severity] += 1
+        summary[issue["severity"]] += 1
     return {"issues": issues, "summary": summary, "total": len(issues)}
 
 

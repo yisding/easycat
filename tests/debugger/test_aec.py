@@ -35,8 +35,8 @@ from ._server_helpers import (
     _silent_chunk,
     answered_turn,
     audio_record,
+    crash_dump_bundle,
     debugger_client,
-    flat_journal_bundle,
     recording,
     run_one_turn_then_stop,
 )
@@ -166,13 +166,10 @@ def test_each_track_is_read_in_its_own_sample_rate() -> None:
         ({"name": "assistant_interruption_notified", "turn_id": "t2"}, []),
     ],
 )
-@pytest.mark.parametrize("nested", [True, False], ids=["bundle", "sqlite"])
 def test_an_interruption_explains_loud_audio(
-    interruption: dict[str, Any], frames: list[int], nested: bool
+    interruption: dict[str, Any], frames: list[int]
 ) -> None:
-    """The time is in ``timing`` in a bundle, and beside the other fields in a crash journal."""
-    at_ns = SECOND_NS + 15 * 20_000_000
-    time = {"timing": {"mono_ns": at_ns}} if nested else {"mono_ns": at_ns}
+    time = {"timing": {"mono_ns": SECOND_NS + 15 * 20_000_000}}
     tracks = {"post_aec": _windows(*[0] * 4, 8000, *[0] * 10, 8000, *[0] * 4)}
     records = [*_turn(**tracks), {"sequence": 9, "turn_id": "t1", **time, **interruption}]
 
@@ -183,7 +180,7 @@ def test_an_interruption_explains_loud_audio(
 
 
 def test_a_crash_journal_has_the_same_checks(tmp_path) -> None:
-    bundle = flat_journal_bundle(
+    bundle = crash_dump_bundle(
         tmp_path,
         [
             (1, "stage_complete", SECOND_NS, {"stage": "audio"}, "post"),

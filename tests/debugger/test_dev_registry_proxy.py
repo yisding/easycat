@@ -367,10 +367,26 @@ def test_session_overview_stats_pure():
     from easycat.debugger._dev_routes import _session_overview_stats
 
     records = [
-        {"sequence": 1, "turn_id": "t1", "name": "stage_start", "wall_ns": 1_000_000_000},
-        {"sequence": 2, "turn_id": "t1", "name": "error", "error": True, "wall_ns": 1_050_000_000},
-        {"sequence": 3, "turn_id": "t2", "name": "stage_start", "wall_ns": 2_000_000_000},
-        {"sequence": 4, "turn_id": "t2", "name": "turn_end", "wall_ns": 2_200_000_000},
+        {
+            "sequence": 1,
+            "turn_id": "t1",
+            "name": "stage_start",
+            "timing": {"wall_ns": 1_000_000_000},
+        },
+        {
+            "sequence": 2,
+            "turn_id": "t1",
+            "name": "error",
+            "error": True,
+            "timing": {"wall_ns": 1_050_000_000},
+        },
+        {
+            "sequence": 3,
+            "turn_id": "t2",
+            "name": "stage_start",
+            "timing": {"wall_ns": 2_000_000_000},
+        },
+        {"sequence": 4, "turn_id": "t2", "name": "turn_end", "timing": {"wall_ns": 2_200_000_000}},
     ]
     stats = _session_overview_stats(records)
     assert stats["turn_count"] == 2
@@ -480,13 +496,18 @@ async def test_dev_overview_aggregates_per_session_and_total():
     hot = _journal_session(
         "hot",
         [
-            {"sequence": 1, "turn_id": "t1", "name": "stage_start", "wall_ns": 1_000_000_000},
+            {
+                "sequence": 1,
+                "turn_id": "t1",
+                "name": "stage_start",
+                "timing": {"wall_ns": 1_000_000_000},
+            },
             {
                 "sequence": 2,
                 "turn_id": "t1",
                 "name": "error",
                 "error": True,
-                "wall_ns": 1_010_000_000,
+                "timing": {"wall_ns": 1_010_000_000},
             },
         ],
     )

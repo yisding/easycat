@@ -11,7 +11,7 @@ import pytest
 
 from easycat.debugger._sources import _run_bundle_source
 
-from ._server_helpers import debugger_client, flat_journal_bundle
+from ._server_helpers import crash_dump_bundle, debugger_client
 
 _AEC_JS = (
     pathlib.Path(__file__).resolve().parent.parent.parent / "src/easycat/debugger/static/aec.js"
@@ -39,15 +39,9 @@ const spans = track.children.map((s) => {
   return { to: s.kids[0], left: Number(m[1]), width: Number(m[2]) };
 });
 const mono = input.records.map((r) => aec._recordMonoNs(r));
-const edge = [
-  aec._recordMonoNs({ timing: { mono_ns: 7 }, mono_ns: 9 }),
-  aec._recordMonoNs({ timing: { mono_ns: true }, mono_ns: 9 }),
-  aec._recordMonoNs({ mono_ns: true }),
-  aec._recordMonoNs({ mono_ns: "5" }),
-  aec._recordMonoNs({ timing: "bad" }),
-  aec._recordMonoNs(null),
-];
-process.stdout.write(JSON.stringify({ spans, mono, edge }));
+const damaged = [{ timing: { mono_ns: true } }, { timing: "bad" }, {}, null].map((r) =>
+  aec._recordMonoNs(r));
+process.stdout.write(JSON.stringify({ spans, mono, damaged }));
 """
 
 
@@ -66,10 +60,9 @@ def _run_swimlane(records, *, wall_ms, width=1000):
     return json.loads(proc.stdout)
 
 
-async def test_aec_js_swimlane_spans_flat_sqlite_records(tmp_path):
-    """Records of a crash journal have ``mono_ns`` beside the other fields, not in ``timing``."""
+async def test_aec_js_draws_the_turn_states_of_a_crash_dump(tmp_path):
     pytest.importorskip("aiohttp")
-    bundle = flat_journal_bundle(
+    bundle = crash_dump_bundle(
         tmp_path,
         [
             (1, "turn_state_changed", 1_000_000_000, {"to": "user_speaking"}, None),
@@ -81,8 +74,6 @@ async def test_aec_js_swimlane_spans_flat_sqlite_records(tmp_path):
         resp = await client.get("/api/records?turn=t1&name=turn_state_changed&limit=500")
         assert resp.status == 200
         records = (await resp.json())["records"]
-    assert len(records) == 2
-    assert all("timing" not in r and isinstance(r["mono_ns"], int) for r in records)
 
     out = _run_swimlane(records, wall_ms=1000, width=1000)
 
@@ -91,33 +82,4 @@ async def test_aec_js_swimlane_spans_flat_sqlite_records(tmp_path):
         {"to": "user_speaking", "left": 0, "width": 500},
         {"to": "bot_speaking", "left": 500, "width": 500},
     ]
-
-
-def test_aec_js_swimlane_flat_and_nested_records_match():
-    """Nested ``timing.mono_ns`` and flat ``mono_ns`` draw identical spans."""
-    nested = [
-        {
-            "name": "turn_state_changed",
-            "data": {"to": "user_speaking"},
-            "timing": {"mono_ns": 2_000_000_000},
-        },
-        {
-            "name": "turn_state_changed",
-            "data": {"to": "bot_speaking"},
-            "timing": {"mono_ns": 2_250_000_000},
-        },
-    ]
-    flat = [
-        {"name": r["name"], "data": r["data"], "mono_ns": r["timing"]["mono_ns"]} for r in nested
-    ]
-
-    nested_out = _run_swimlane(nested, wall_ms=1000)
-    flat_out = _run_swimlane(flat, wall_ms=1000)
-
-    assert nested_out["spans"] == [
-        {"to": "user_speaking", "left": 0, "width": 250},
-        {"to": "bot_speaking", "left": 250, "width": 750},
-    ]
-    assert flat_out["spans"] == nested_out["spans"]
-    # Mirrors the Python ``record_mono_ns`` precedence and type checks.
-    assert flat_out["edge"] == [7, 9, 0, 0, 0, 0]
+    assert out["damaged"] == [0, 0, 0, 0]

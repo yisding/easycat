@@ -2,13 +2,11 @@
 
 from __future__ import annotations
 
-import re
 from dataclasses import dataclass, field
 from typing import Any
 
 FORMAT_VERSION = 1
 _ARTIFACT_SIZE_CAP = 500_000_000
-_SHA256_REF = re.compile(r"^[a-f0-9]{64}$")
 
 
 class BundleError(RuntimeError): ...

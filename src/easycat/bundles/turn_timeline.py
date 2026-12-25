@@ -1,22 +1,12 @@
-"""Shared per-turn timing rollups for the debugger UI and the journal CLI.
+"""When things happened in a turn, read from its journal records.
 
-Extracted from ``debugger/server.py`` so the debugger waterfall and the
-``easycat bundles show`` / ``easycat inspect`` commands compute per-turn
-stage spans from one implementation.  Everything here operates on plain
-journal-record dicts (as yielded by ``RunBundle.records()`` or a live
-``JournalView``), so it works for ZIP bundles, crash-dump SQLite
-journals, and live sessions alike.
+The debugger and the ``easycat`` commands share these functions. They take plain record
+dicts, so they work for a saved bundle, a crash dump and a live session.
 
-Three public entry points:
-
-- :func:`summarise_turns` — per-turn record/stage/error counts
-  (the debugger ``/api/turns`` rollup).
-- :func:`build_timeline` — per-turn, per-stage span timing
-  (the debugger ``/api/timeline`` waterfall).
-- :func:`turn_waterfall` — :func:`build_timeline` plus the milestone
-  deltas (VAD endpoint → STT final → agent request → agent first token
-  → TTS first byte) the CLI surfaces as the ``turns`` array in
-  ``bundles show --json`` / ``inspect --json``.
+- :func:`summarise_turns` counts the records, stages and errors of each turn.
+- :func:`build_timeline` gives the time each stage of a turn took.
+- :func:`turn_waterfall` adds the milestones: how long each step from the end of the
+  caller's sentence to the first sound of the answer took.
 """
 
 from __future__ import annotations
@@ -44,86 +34,74 @@ from easycat.journal.records import (
 
 STAGE_ORDER = ("transport", "audio", "vad", "stt", "agent", "tts", "turn", "telephony")
 
-# Milestone journal-record names.  ``vad_stop_speaking`` marks the VAD
-# endpoint, ``stt_final`` the committed transcript, ``agent_request_started``
-# the moment the agent run is dispatched (request queueing/setup), ``agent_delta``
-# (or ``agent_final`` for non-streaming agents) the first agent token, and
-# ``tts_frame`` / ``tts_audio`` the first synthesized audio bytes.  Splitting at
-# the agent request lets us separate EasyCat's own waiting from raw LLM TTFT.
-_VAD_ENDPOINT = "vad_stop_speaking"
-_STT_FINAL = STT_FINAL_RECORD_NAME
-_AGENT_REQUEST = AGENT_REQUEST_STARTED_RECORD_NAME
-_AGENT_FIRST = (AGENT_DELTA_RECORD_NAME, AGENT_FINAL_RECORD_NAME)
-_TTS_FIRST = (TTS_FRAME_RECORD_NAME, "tts_audio")
+# The records that mark a moment on the way from the caller's sentence to the answer.
+_MOMENTS = {
+    "vad_stop_speaking": "vad_endpoint",
+    STT_FINAL_RECORD_NAME: "stt_final",
+    AGENT_REQUEST_STARTED_RECORD_NAME: "agent_request",
+    AGENT_DELTA_RECORD_NAME: "agent_first",
+    AGENT_FINAL_RECORD_NAME: "agent_first",
+    TTS_FRAME_RECORD_NAME: "tts_first",
+    "tts_audio": "tts_first",
+}
 
-# Barge-in milestone record names.  ``bot_started_speaking`` opens a playback
-# window the user can interrupt; the FIRST ``vad_start_speaking`` at/after that
-# is the user starting to barge in, and the bot actually going quiet after the
-# barge-in is the next ``bot_stopped_speaking`` or drain ``playback_mark_ack``.
-#
-# ``playback_mark_ack`` needs care in BOTH directions.  Transports with playback
-# acknowledgements emit one every ``_playback_mark_bytes_interval`` bytes
-# (~125ms) while audio is still streaming and one more when the outbound queue
-# drains, under the same record name.  So an ack must never CLOSE the window
-# (that would drop every barge-in after the first ack), and only the drain ack —
-# the last of its playback run, see :func:`drain_ack_indices` — is evidence the
-# bot went quiet.  Only ``bot_stopped_speaking`` closes the window.
-#
-# An interrupted reply writes no ``bot_stopped_speaking``.  The session records
-# ``interruption`` once it has flushed the queued audio and cleared the
-# transport, so without a later marker that record is when the bot went quiet.
-_BOT_STARTED = BOT_STARTED_SPEAKING_RECORD_NAME
-_USER_SPEECH_START = VAD_START_SPEAKING_RECORD_NAME
-_BOT_STOPPED = (BOT_STOPPED_SPEAKING_RECORD_NAME, PLAYBACK_MARK_ACK_RECORD_NAME)
-_BOT_WINDOW_CLOSED = BOT_STOPPED_SPEAKING_RECORD_NAME
-_INTERRUPTION = INTERRUPTION_RECORD_NAME
-_PLAYBACK_MARK_ACK = PLAYBACK_MARK_ACK_RECORD_NAME
+# Each milestone is the time between two moments of a turn. The agent request splits what
+# EasyCat waited (``stt_final_to_agent_request_ms``) from what the model took.
+_MILESTONES = {
+    "vad_endpoint_to_stt_final_ms": ("vad_endpoint", "stt_final"),
+    "stt_final_to_agent_request_ms": ("stt_final", "agent_request"),
+    "agent_request_to_first_token_ms": ("agent_request", "agent_first"),
+    "agent_first_token_to_tts_first_byte_ms": ("agent_first", "tts_first"),
+    "vad_endpoint_to_tts_first_byte_ms": ("vad_endpoint", "tts_first"),
+    "user_speech_start_to_bot_stopped_ms": ("user_speech_start", "bot_stopped"),
+}
+
+_BARGE_IN_RECORDS = frozenset(
+    {
+        BOT_STARTED_SPEAKING_RECORD_NAME,
+        VAD_START_SPEAKING_RECORD_NAME,
+        BOT_STOPPED_SPEAKING_RECORD_NAME,
+        PLAYBACK_MARK_ACK_RECORD_NAME,
+        INTERRUPTION_RECORD_NAME,
+    }
+)
 
 
 def drain_ack_indices(names: Sequence[str]) -> frozenset[int]:
-    """Indices of the ``playback_mark_ack`` records that mean playback drained.
+    """Return which ``playback_mark_ack`` records mean that the bot went quiet.
 
-    *names* is the record names of one turn in wall-clock order; the returned
-    indices point into that same sequence.
-
-    A transport that acknowledges playback marks emits an ack every
-    ``_playback_mark_bytes_interval`` bytes (~125ms) while the bot is still
-    streaming, plus a final one when the send queue drains
-    (``easycat.session._audio_router``).  Both carry the same record name, so a
-    single ack is not evidence that the bot stopped talking — an ack with
-    another ack behind it in the same playback run was emitted mid-utterance,
-    with more audio still to come.  Only the LAST ack of a run is a drain ack.
-
-    ``bot_started_speaking`` and ``bot_stopped_speaking`` bound a playback run,
-    so the last ack before either one is a drain ack as well.
+    ``names`` holds the record names of one turn in the order of their time, and the result
+    holds positions in it. A transport that confirms playback writes such a record about
+    every 125 ms while the bot speaks, and one more when everything was played. They have
+    the same name, so only the last one before the bot starts or stops counts.
     """
     drain: set[int] = set()
     ack_follows = False
     for index in range(len(names) - 1, -1, -1):
         name = names[index]
-        if name == _PLAYBACK_MARK_ACK:
+        if name == PLAYBACK_MARK_ACK_RECORD_NAME:
             if not ack_follows:
                 drain.add(index)
             ack_follows = True
-        elif name == _BOT_STARTED or name == _BOT_WINDOW_CLOSED:
+        elif name in (BOT_STARTED_SPEAKING_RECORD_NAME, BOT_STOPPED_SPEAKING_RECORD_NAME):
             ack_follows = False
     return frozenset(drain)
 
 
 def record_wall_ns(record: Mapping[str, Any]) -> int | None:
-    """Read a record's wall-clock timestamp in nanoseconds.
+    """Return the wall-clock time of a record."""
+    return _record_time(record, "wall_ns")
 
-    Exported ZIP bundles keep the ``JournalRecord`` shape with the
-    timestamp nested under ``timing.wall_ns``; crash-dump SQLite
-    journals flatten it to a top-level ``wall_ns``.  Read both.
-    """
+
+def record_mono_ns(record: Mapping[str, Any]) -> int | None:
+    """Return the monotonic time of a record."""
+    return _record_time(record, "mono_ns")
+
+
+def _record_time(record: Mapping[str, Any], clock: str) -> int | None:
     timing = record.get("timing")
-    if isinstance(timing, dict):
-        wall = timing.get("wall_ns")
-        if isinstance(wall, int):
-            return wall
-    wall = record.get("wall_ns")
-    return wall if isinstance(wall, int) else None
+    value = timing.get(clock) if isinstance(timing, dict) else None
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
 
 
 def reply_audio_ns(record: Mapping[str, Any]) -> int:
@@ -136,36 +114,12 @@ def reply_audio_ns(record: Mapping[str, Any]) -> int:
     return max(0, int(duration_ns)) if is_finite_number(duration_ns) else 0
 
 
-def record_mono_ns(record: Mapping[str, Any]) -> int | None:
-    """Read a record's monotonic timestamp in nanoseconds.
-
-    Same two record shapes as :func:`record_wall_ns`: nested
-    ``timing.mono_ns`` (exported bundles) wins over a top-level ``mono_ns``
-    (crash-dump SQLite journals).  Bools are rejected.
-    """
-    timing = record.get("timing")
-    if isinstance(timing, dict):
-        mono = timing.get("mono_ns")
-        if isinstance(mono, int) and not isinstance(mono, bool):
-            return mono
-    mono = record.get("mono_ns")
-    if isinstance(mono, int) and not isinstance(mono, bool):
-        return mono
-    return None
-
-
 def safe_turn_id(value: Any) -> str | None:
-    """Return a valid journal turn id or ``None`` for malformed input.
+    """Return a turn id, or ``None`` for anything else a damaged bundle may hold there.
 
-    Debug bundles can come from untrusted sources and are decoded from raw
-    JSON.  JSON arrays and objects are unhashable in Python, so never use a
-    raw ``turn_id`` value as a dictionary key before validating its shape.
-    Runtime-generated turn ids are non-empty strings; malformed or missing
-    values are ignored by timeline rollups.
+    A list or a dict in its place cannot be a dictionary key and would raise.
     """
-    if isinstance(value, str) and value:
-        return value
-    return None
+    return value if isinstance(value, str) and value else None
 
 
 def _safe_sequence(value: Any) -> int | None:
@@ -176,7 +130,7 @@ def _safe_sequence(value: Any) -> int | None:
 
 
 def summarise_turns(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Roll up per-turn timing for the waterfall view."""
+    """Count the records, stages, audio bytes and errors of each turn."""
     by_turn: dict[str, dict[str, Any]] = {}
     order: list[str] = []
     for r in records:
@@ -219,9 +173,9 @@ def summarise_turns(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
             audio_bytes = data.get("audio_bytes")
             if r.get("name") == TTS_FRAME_RECORD_NAME and isinstance(audio_bytes, int):
                 bucket["tts_audio_bytes"] += audio_bytes
-            if r.get("name") in (STAGE_START_RECORD_NAME, "stt_audio_in"):  # noqa: SIM102 nested branches preserve decision context
-                if isinstance(audio_bytes, int) and stage == "stt":
-                    bucket["stt_audio_bytes"] += audio_bytes
+            is_stt_input = stage == "stt" and r.get("name") == STAGE_START_RECORD_NAME
+            if is_stt_input and isinstance(audio_bytes, int):
+                bucket["stt_audio_bytes"] += audio_bytes
         if r.get("name") == INTERRUPTION_RECORD_NAME:
             bucket["interruption_count"] += 1
         if r.get("error"):
@@ -239,10 +193,8 @@ def summarise_turns(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
 def build_timeline(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Compute per-stage spans per turn from stage_start / stage_complete pairs.
 
-    For each stage in each turn, find the first ``stage_start`` and the
-    last ``stage_complete`` and report wall-clock + offset relative to
-    the turn's earliest record.  This is what the waterfall renders —
-    real timing, not just record counts.
+    A stage lasts from its first ``stage_start`` to its last ``stage_complete``.  Offsets
+    count from the earliest record of the turn.
     """
     by_turn: dict[str, dict[str, Any]] = {}
     for r in records:
@@ -328,127 +280,67 @@ def build_timeline(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 def _delta_ms(start_ns: int | None, end_ns: int | None) -> float | None:
-    """Milestone delta in ms, or ``None`` when it is not a measurable latency.
+    """Return the time between two moments, or ``None`` when it was not measured.
 
-    A backward wall-clock step between two records of the same turn (an NTP
-    correction, a VM or laptop suspend/resume) makes ``end_ns < start_ns``.
-    A negative latency is meaningless, and every consumer already handles
-    ``None`` — ``LatencyPercentileStats.from_values`` drops it, the per-turn
-    table renders it blank — whereas an unclamped negative reached
-    ``from_values`` and aborted the whole ``easycat latency`` summary with a
-    raw ``ValueError`` traceback (gh 1106).
-
-    ``None`` rather than ``build_timeline``'s ``max(0.0, ...)`` clamp on
-    purpose: a visual span needs a number to draw, but a reported measurement
-    should say "not measurable" instead of inventing a zero.
+    The wall clock can step back within a turn (NTP, a suspended laptop). That gives
+    ``None`` too: a negative delay means nothing, and a zero would be invented.
     """
-    if start_ns is None or end_ns is None:
-        return None
-    if end_ns < start_ns:
+    if start_ns is None or end_ns is None or end_ns < start_ns:
         return None
     return (end_ns - start_ns) / 1_000_000
 
 
 def turn_milestones(records: list[dict[str, Any]]) -> dict[str, dict[str, float | None]]:
-    """Compute per-turn milestone deltas from existing journal records.
+    """Return the milestones of each turn, by turn id. See ``docs/latency.md`` for each one.
 
-    The chain is VAD endpoint → STT final → agent request → agent first
-    token → TTS first byte.  The ``stt_final`` → ``agent_request_started``
-    delta is the rest of the end-of-turn wait plus dispatch: with VAD
-    endpointing the transcript is usually ready while the turn is still held
-    open for more speech.  ``agent_request_started`` → first
-    agent token is the raw LLM time-to-first-token (TTFT).  Each delta is
-    ``None`` when either endpoint is missing (text-only turns have no VAD
-    endpoint; failed turns may never reach TTS).  The VAD endpoint is the
-    *last* ``vad_stop_speaking`` before the turn's first ``stt_final``,
-    since brief pauses can emit several VAD stops within one turn.
+    A milestone is ``None`` when the turn never reached one of its ends: a typed turn has no
+    end of speech, and a failed one may have no audio.
     """
-    state: dict[str, dict[str, int | None]] = {}
-    # Per-turn ``(wall_ns, name)`` pairs for the barge-in scan, which depends on
-    # wall-clock ordering rather than the single-pass FSM the response chain
-    # uses.  Records can arrive out of wall order across backends, so we sort
-    # each turn's barge-in markers before walking them.
-    barge_records: dict[str, list[tuple[int, str]]] = {}
+    moments: dict[str, dict[str, int]] = {}
+    barge_in: dict[str, list[tuple[int, str]]] = {}
     for r in records:
         turn_id = safe_turn_id(r.get("turn_id"))
         if turn_id is None:
             continue
+        turn = moments.setdefault(turn_id, {})
         wall = record_wall_ns(r)
+        name = record_name(r)
         if wall is None:
             continue
-        name = r.get("name")
-        slot = state.setdefault(
-            turn_id,
-            {
-                "vad_endpoint": None,
-                "stt_final": None,
-                "agent_request": None,
-                "agent_first": None,
-                "tts_first": None,
-                "user_speech_start": None,
-                "bot_stopped": None,
-            },
-        )
-        if name == _VAD_ENDPOINT and slot["stt_final"] is None:
-            slot["vad_endpoint"] = wall
-        elif name == _STT_FINAL and slot["stt_final"] is None:
-            slot["stt_final"] = wall
-        elif name == _AGENT_REQUEST and slot["agent_request"] is None:
-            slot["agent_request"] = wall
-        elif name in _AGENT_FIRST and slot["agent_first"] is None:
-            slot["agent_first"] = wall
-        elif name in _TTS_FIRST and slot["tts_first"] is None:
-            slot["tts_first"] = wall
-        if name in (_BOT_STARTED, _USER_SPEECH_START, _INTERRUPTION, *_BOT_STOPPED):
-            barge_records.setdefault(turn_id, []).append((wall, name if name else ""))
+        moment = _MOMENTS.get(name)
+        if moment == "vad_endpoint":
+            # A short pause also ends speech, so the last end before the transcript counts.
+            if "stt_final" not in turn:
+                turn[moment] = wall
+        elif moment is not None:
+            turn.setdefault(moment, wall)
+        if name in _BARGE_IN_RECORDS:
+            barge_in.setdefault(turn_id, []).append((wall, name))
 
-    for turn_id, pairs in barge_records.items():
-        slot = state[turn_id]
+    for turn_id, pairs in barge_in.items():
         user_speech_start, bot_stopped = _barge_in_walls(pairs)
-        slot["user_speech_start"] = user_speech_start
-        slot["bot_stopped"] = bot_stopped
+        if user_speech_start is not None:
+            moments[turn_id]["user_speech_start"] = user_speech_start
+        if bot_stopped is not None:
+            moments[turn_id]["bot_stopped"] = bot_stopped
 
-    milestones: dict[str, dict[str, float | None]] = {}
-    for turn_id, slot in state.items():
-        milestones[turn_id] = {
-            "vad_endpoint_to_stt_final_ms": _delta_ms(slot["vad_endpoint"], slot["stt_final"]),
-            "stt_final_to_agent_request_ms": _delta_ms(slot["stt_final"], slot["agent_request"]),
-            "agent_request_to_first_token_ms": _delta_ms(
-                slot["agent_request"], slot["agent_first"]
-            ),
-            "agent_first_token_to_tts_first_byte_ms": _delta_ms(
-                slot["agent_first"], slot["tts_first"]
-            ),
-            "vad_endpoint_to_tts_first_byte_ms": _delta_ms(
-                slot["vad_endpoint"], slot["tts_first"]
-            ),
-            "user_speech_start_to_bot_stopped_ms": _delta_ms(
-                slot["user_speech_start"], slot["bot_stopped"]
-            ),
+    return {
+        turn_id: {
+            key: _delta_ms(turn.get(start), turn.get(end))
+            for key, (start, end) in _MILESTONES.items()
         }
-    return milestones
+        for turn_id, turn in moments.items()
+    }
 
 
 def _barge_in_walls(pairs: list[tuple[int, str]]) -> tuple[int | None, int | None]:
-    """Find the barge-in user-speech-start and bot-stopped walls for one turn.
+    """Return when the caller spoke over the bot in one turn, and when the bot went quiet.
 
-    Pure wall-clock ordering: a playback window is opened by
-    ``bot_started_speaking`` and closed by ``bot_stopped_speaking``.  The FIRST
-    ``vad_start_speaking`` inside an open window is the user starting to barge
-    in, and the first ``bot_stopped_speaking`` or drain ``playback_mark_ack``
-    after that is the bot going quiet.  Returns ``(None, None)`` when the turn
-    never opened a playback window or the user never spoke into one.
-
-    A turn can hold several playback windows (streaming synthesis, gated
-    replay, interleaved hold audio), so a window that ends with no barge-in
-    must close: otherwise later, unrelated speech while the bot is quiet is
-    latched in as "the" barge-in and shadows the real one.  ``playback_mark_ack``
-    is deliberately NOT a window-closing name — it lands repeatedly mid-playback
-    on transports that acknowledge playback marks, and closing on it would drop
-    every barge-in that happens after the first ack.  For the same reason a
-    mid-playback ack is not the cutoff either: the bot is still streaming, so
-    only a drain ack (:func:`drain_ack_indices`) stops the clock.  Without
-    either, the turn's own ``interruption`` does.
+    The first speech while the bot speaks counts. ``bot_stopped_speaking`` ends the time in
+    which it can happen: later speech, before the bot says something else, is no barge-in.
+    ``playback_mark_ack`` does not end it, because it also comes while the bot speaks (see
+    :func:`drain_ack_indices`). An interrupted answer writes no ``bot_stopped_speaking``. Its
+    ``interruption`` record comes after the audio was cleared, so that is when it went quiet.
     """
     ordered = sorted(pairs, key=lambda pair: pair[0])
     drain_acks = drain_ack_indices([name for _wall, name in ordered])
@@ -456,50 +348,36 @@ def _barge_in_walls(pairs: list[tuple[int, str]]) -> tuple[int | None, int | Non
     user_speech_start: int | None = None
     interrupted: int | None = None
     for index, (wall, name) in enumerate(ordered):
-        if name == _BOT_STARTED:
+        if name == BOT_STARTED_SPEAKING_RECORD_NAME:
             bot_speaking = True
-        elif name == _USER_SPEECH_START and bot_speaking and user_speech_start is None:
-            user_speech_start = wall
-        elif name == _INTERRUPTION and user_speech_start is not None and interrupted is None:
-            interrupted = wall
-        elif name in _BOT_STOPPED:
-            quiet = name == _BOT_WINDOW_CLOSED or index in drain_acks
-            if user_speech_start is not None and quiet:
+        elif name == VAD_START_SPEAKING_RECORD_NAME:
+            if bot_speaking and user_speech_start is None:
+                user_speech_start = wall
+        elif name == INTERRUPTION_RECORD_NAME:
+            if user_speech_start is not None and interrupted is None:
+                interrupted = wall
+        else:
+            stopped = name == BOT_STOPPED_SPEAKING_RECORD_NAME
+            if user_speech_start is not None and (stopped or index in drain_acks):
                 return user_speech_start, wall
-            if name == _BOT_WINDOW_CLOSED:
+            if stopped:
                 bot_speaking = False
     return user_speech_start, interrupted
 
 
 def turn_waterfall(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Per-turn waterfall: stage spans plus milestone deltas.
+    """Return the :func:`build_timeline` entry of each turn with its milestones.
 
-    This is the ``turns`` array surfaced by ``easycat bundles show
-    --json`` / ``easycat inspect --json``.  Each entry carries the
-    turn's wall-clock duration, its per-stage spans (offset + duration
-    relative to the turn start), and the milestone deltas answering
-    "where did the time go?" without opening the debugger UI.  Records written
-    outside any turn are left out.
+    Records that were written outside any turn are left out.
     """
     milestones = turn_milestones(records)
-    empty: dict[str, float | None] = {
-        "vad_endpoint_to_stt_final_ms": None,
-        "stt_final_to_agent_request_ms": None,
-        "agent_request_to_first_token_ms": None,
-        "agent_first_token_to_tts_first_byte_ms": None,
-        "vad_endpoint_to_tts_first_byte_ms": None,
-        "user_speech_start_to_bot_stopped_ms": None,
-    }
-    # Per-turn deduped interruption counts ride alongside the milestones as a
-    # TOP-LEVEL turn key (never under ``milestones``): the milestone-key-set
-    # guard inspects only ``turn['milestones']`` and would trip on an extra key.
     interruptions = {
-        turn["turn_id"]: turn.get("interruption_count", 0) for turn in summarise_turns(records)
+        turn["turn_id"]: turn["interruption_count"] for turn in summarise_turns(records)
     }
     turns = [turn for turn in build_timeline(records) if turn["turn_id"] != NO_TURN_ID]
     for turn in turns:
-        turn["milestones"] = milestones.get(turn["turn_id"], dict(empty))
-        turn["interruption_count"] = interruptions.get(turn["turn_id"], 0)
+        turn["milestones"] = milestones[turn["turn_id"]]
+        turn["interruption_count"] = interruptions[turn["turn_id"]]
     return turns
 
 

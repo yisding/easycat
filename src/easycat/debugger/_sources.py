@@ -13,27 +13,19 @@ from easycat.bundles.audio_health import AUDIO_ANALYSIS_BYTE_CAP
 from easycat.bundles.bundle import RunBundle
 from easycat.bundles.replay import ReplayFrame
 from easycat.bundles.serialize import record_to_dict, safe_config_snapshot_from_session
+from easycat.journal.artifacts import is_artifact_ref
 
-_SHA256_REF = re.compile(r"^[a-f0-9]{64}$")
 _TURN_ID_OK = re.compile(r"^[A-Za-z0-9_\-]{1,128}$")
 
-# Hard cap on frames returned in /api/replay so a 50k-record bundle can't
-# blow the response past sane sizes. The cap is generous: typical voice
-# bundles run a few thousand records, and a per-frame `data` dict is
-# small. UI surfaces `frames_truncated` + `total_frames` when this fires.
+# The most frames in one answer of /api/replay. A typical call has a few thousand records.
+# The page says when it does not show all of them.
 _REPLAY_FRAME_LIMIT = 5000
 
 logger = logging.getLogger(__name__)
 
 
 def _safe_ref(ref: str) -> str:
-    """Reject anything that isn't a SHA-256 hex digest before any I/O.
-
-    Without this guard, the ``{ref}`` route matcher would happily accept
-    URL-encoded path traversal sequences and pass them straight to the
-    filesystem artifact store.
-    """
-    if not _SHA256_REF.match(ref):
+    if not is_artifact_ref(ref):
         raise ValueError(f"invalid artifact ref: {ref!r}")
     return ref
 

@@ -198,19 +198,10 @@
     });
   }
 
-  // Read a record's monotonic timestamp in nanoseconds.  Mirrors the
-  // Python ``record_mono_ns`` helper: exported bundles nest it under
-  // ``timing.mono_ns``, while crash-dump SQLite journals served raw by
-  // ``/api/records`` keep it at the top level.  Nested wins; non-numbers
-  // (including booleans) are ignored; a missing timestamp reads as 0.
+  // The monotonic time of a record in nanoseconds, or 0 when it has none.
   function _aecRecordMonoNs(r) {
-    if (!r) return 0;
-    const timing = r.timing;
-    if (timing && typeof timing === "object" && Number.isFinite(timing.mono_ns)) {
-      return timing.mono_ns;
-    }
-    if (Number.isFinite(r.mono_ns)) return r.mono_ns;
-    return 0;
+    const mono = r && r.timing && r.timing.mono_ns;
+    return Number.isFinite(mono) ? mono : 0;
   }
 
   // Build the turn FSM swimlane from ``turn_state_changed`` records, mapping

@@ -1840,9 +1840,7 @@ function renderOverviewView() {
           el("span", null, fmtMs(turn.wall_ms)),
         ]),
         el("div", { class: "meta" },
-          `vad→stt ${fmtMs(milestones.vad_endpoint_to_stt_final_ms)} · ` +
-          `stt→agent ${fmtMs(milestones.stt_final_to_agent_first_token_ms)} · ` +
-          `agent→tts ${fmtMs(milestones.agent_first_token_to_tts_first_byte_ms)}`),
+          CP_SEGMENTS.map((seg) => `${seg.label} ${fmtMs(milestones[seg.key])}`).join(" · ")),
       ]);
       card.addEventListener("click", () => filterRecordsByTurn(turn.turn_id));
       turnList.appendChild(card);
@@ -1871,12 +1869,7 @@ const CP_SEGMENTS = [
   { key: "agent_request_to_first_token_ms", label: "request→token", budget: 2500 },
   { key: "agent_first_token_to_tts_first_byte_ms", label: "token→tts", budget: 1500 },
 ];
-// Per-segment budget thresholds; amber once a segment crosses the warn
-// fraction of its budget, red once it exceeds the budget outright.
-const CP_BUDGETS = {
-  agent_request_to_first_token_ms: 2500,
-  agent_first_token_to_tts_first_byte_ms: 1500,
-};
+// Amber above this fraction of the budget, red above the budget.
 const CP_WARN_FRACTION = 0.8;
 const CP_END_TO_END_KEY = "vad_endpoint_to_tts_first_byte_ms";
 
@@ -1894,7 +1887,7 @@ function renderCriticalPath(turn) {
   const segs = CP_SEGMENTS.map((spec) => ({
     label: spec.label,
     ms: typeof milestones[spec.key] === "number" ? milestones[spec.key] : null,
-    budget: CP_BUDGETS[spec.key] != null ? CP_BUDGETS[spec.key] : null,
+    budget: spec.budget,
   }));
   // Nothing to show if every segment is missing.
   if (!segs.some((s) => s.ms != null)) return null;

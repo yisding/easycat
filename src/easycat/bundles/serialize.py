@@ -50,9 +50,8 @@ def record_to_dict(record: Any) -> dict[str, Any]:
 def safe_config_snapshot_from_session(session: Any) -> dict[str, Any]:
     """Return the allowlisted, secret-redacted config snapshot for *session*.
 
-    A session that EasyCat built keeps the settings it was built from in
-    ``_easycat_config``. One made of ready parts has only ``_config``, whose
-    providers show as ``<object>``.
+    A session of a ``VoiceApp`` has the settings of the app in ``_easycat_config``. One
+    made of ready parts has only ``_config``, whose providers show as ``<object>``.
     """
     config = getattr(session, "_easycat_config", None) or getattr(session, "_config", None)
     if config is None:

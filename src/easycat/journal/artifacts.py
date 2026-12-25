@@ -227,6 +227,11 @@ class InMemoryArtifactStore(_MemoryReads, _CappedStore):
         data = self._store.pop(ref, None)
         return None if data is None else len(data)
 
+    def snapshot(self) -> SnapshotArtifactStore:
+        """Return a copy that outlives this store."""
+        with self._lock:
+            return SnapshotArtifactStore(self._store)
+
     def close(self) -> None:
         with self._lock:
             self._store.clear()

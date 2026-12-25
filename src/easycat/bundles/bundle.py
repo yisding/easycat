@@ -1,15 +1,8 @@
-"""RunBundle: portable debug bundle for replay and sharing.
+"""A recorded call: its journal, its artifacts and a manifest.
 
-An exported bundle packages the execution journal, artifact blobs, and
-manifest metadata into a single ZIP archive (``.zip``, ``.bundle``, or
-``.easycat-bundle``) that :meth:`RunBundle.load` opens for replay or
-sharing with teammates.
-
-A :class:`RunBundle` can also be reconstructed from a raw SQLite journal
-(``.sqlite``) plus its artifact directory via
-:meth:`RunBundle.from_partial_journal`.  Exported bundles and crash-dump
-journals are surfaced by :func:`discover_bundles`, so callers must
-dispatch on the suffix.
+:meth:`RunBundle.load` reads an exported bundle (``.zip``, ``.bundle`` or
+``.easycat-bundle``). :meth:`RunBundle.from_partial_journal` reads the ``.sqlite`` journal that
+a running or crashed session leaves. :func:`discover_bundles` finds both.
 """
 
 from __future__ import annotations
@@ -32,7 +25,6 @@ from easycat.bundles._loader import (
     load_bundle,
 )
 from easycat.bundles._models import (
-    _SHA256_REF,
     FORMAT_VERSION,
     ArtifactEntry,
     BundleError,
@@ -45,6 +37,7 @@ from easycat.bundles._models import (
     Manifest,
     checkpoint_id,
 )
+from easycat.journal.artifacts import is_artifact_ref
 from easycat.journal.codec import (
     _RECORD_COLUMNS,
     JournalVersionError,
@@ -142,20 +135,10 @@ class RunBundle:
         return replay_stt_audio(self, turn_id=turn_id)
 
     def save(self, path: str | Path) -> None:
-        """Write this bundle to ``path`` as a portable ``.zip`` archive.
+        """Write this bundle to ``path`` as a ``.zip`` archive that :meth:`load` reads.
 
-        Mirrors :func:`easycat.bundles.export.export_debug_bundle`'s member
-        layout exactly (``manifest.json``, ``journal.ndjson``,
-        ``artifacts/<sha256>.bin``) so a saved bundle round-trips through
-        :meth:`load` with equal records and artifacts.  Unlike the session
-        exporter, ``save`` is the in-memory writer: it serialises whatever
-        is already on this :class:`RunBundle`.
-
-        Every artifact ref, digest, and aggregate size is validated before a
-        single byte is written, and every archive member name is checked by
-        :func:`_reject_traversal`.  A tampered in-memory bundle therefore
-        cannot emit a traversal path or a non-content-addressed artifact.
-        When the write fails, an older bundle at *path* stays as it was.
+        The bundle is checked first, so a damaged one writes nothing.  When the write
+        fails, an older bundle at *path* stays as it was.
         """
         path = Path(path)
 
@@ -168,8 +151,6 @@ class RunBundle:
             "sharing_banner": self.manifest.sharing_banner or self.sharing_banner,
         }
 
-        # Validate artifact refs and member names before opening the archive
-        # so a malformed in-memory bundle fails fast and writes nothing.
         validated_artifacts = _ArtifactAccumulator()
         for ref, data in self.artifact_blobs.items():
             validated_artifacts.add(ref, data)
@@ -262,7 +243,7 @@ def _read_artifact_directory(artifact_root: str | Path | None) -> _ArtifactAccum
         if f.is_symlink() or not f.is_file():
             continue
         ref = f.stem
-        if f.parent.name != ref[:2] or not _SHA256_REF.fullmatch(ref):
+        if f.parent.name != ref[:2] or not is_artifact_ref(ref):
             continue
         artifacts.ensure_capacity(f.stat().st_size)
         artifacts.add(ref, f.read_bytes())
@@ -310,10 +291,8 @@ def _add_partial_journal_data(record: dict[str, Any], raw_data: Any) -> None:
     try:
         record["data"] = json.loads(raw_data)
     except Exception:  # noqa: BLE001 intentional boundary or best-effort cleanup
-        # Partially-written journal data has historically been retained as raw
-        # evidence. JSON parsing can also raise UnicodeDecodeError, ValueError
-        # (for over-large integer literals), or RecursionError, so keep every
-        # ordinary parser failure on that same recovery path.
+        # Damaged JSON is kept as it is. It can raise more than ValueError: also
+        # RecursionError, for example.
         record["data"] = raw_data
 
 
@@ -342,9 +321,7 @@ def _read_journal_ndjson(conn: sqlite3.Connection, path: Path) -> bytes:
             "session_id": session_id,
             "kind": kind,
             "name": name,
-            "wall_ns": wall_ns,
-            "mono_ns": mono_ns,
-            "cpu_ns": cpu_ns,
+            "timing": {"wall_ns": wall_ns, "mono_ns": mono_ns, "cpu_ns": cpu_ns},
             "turn_id": turn_id,
         }
         _add_partial_journal_data(record, data)
@@ -357,6 +334,9 @@ def _read_journal_ndjson(conn: sqlite3.Connection, path: Path) -> bytes:
             record["output_ref"] = output_ref
         lines.append(_serialize_partial_record(record, sequence=sequence))
     return "\n".join(lines).encode("utf-8")
+
+
+_BUNDLE_SUFFIXES = (".zip", ".bundle", ".easycat-bundle", ".sqlite")
 
 
 def discover_bundles(data_dir: str | None = None) -> list[Path]:
@@ -374,22 +354,9 @@ def discover_bundles(data_dir: str | None = None) -> list[Path]:
         search = data_path / subdir
         if search.exists():
             for f in search.iterdir():
-                if not (
-                    f.suffix
-                    in (
-                        ".zip",
-                        ".bundle",
-                        ".easycat-bundle",
-                        ".sqlite",
-                    )
-                    or f.name.endswith(".easycat-bundle")
-                ):
+                if f.suffix not in _BUNDLE_SUFFIXES:
                     continue
-                # A dangling symlink, or a file the crash sweep promoted
-                # between this ``iterdir`` and the caller's ``stat()``, is not
-                # a bundle anyone can open. Dropping it here keeps every
-                # consumer from crashing on an entry that no longer resolves
-                # (gh 1107).
+                # A link to nothing, or a file that a crash sweep has just moved.
                 if not f.exists():
                     continue
                 bundles.append(f)

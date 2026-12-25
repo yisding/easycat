@@ -13,7 +13,7 @@ def test_bundle_record_summary_uses_timestamp_bounds_for_out_of_order_records() 
             {
                 "session_id": "",
                 "turn_id": [],
-                "wall_ns": 4_000_000_000,
+                "timing": {"wall_ns": 4_000_000_000},
                 "error": "opaque error",
             },
             {
@@ -25,12 +25,12 @@ def test_bundle_record_summary_uses_timestamp_bounds_for_out_of_order_records() 
             {
                 "session_id": "ignored-later-session",
                 "turn_id": "turn-1",
-                "wall_ns": 3_000_000_000,
+                "timing": {"wall_ns": 3_000_000_000},
                 "name": "tool_call_started",
             },
             {
                 "turn_id": "",
-                "wall_ns": "invalid",
+                "timing": {"wall_ns": "invalid"},
                 "name": "tool_call_started",
             },
         ]
@@ -51,10 +51,14 @@ def test_bundle_record_summary_uses_timestamp_bounds_for_out_of_order_records() 
 def test_bundle_record_summary_prefers_call_ended_duration() -> None:
     summary = summarise_bundle_records(
         [
-            {"session_id": "session-1", "wall_ns": 1_000_000_000, "name": "session_started"},
             {
                 "session_id": "session-1",
-                "wall_ns": 9_000_000_000,
+                "timing": {"wall_ns": 1_000_000_000},
+                "name": "session_started",
+            },
+            {
+                "session_id": "session-1",
+                "timing": {"wall_ns": 9_000_000_000},
                 "name": "call_ended",
                 "data": {"call_sid": "CA1", "duration_s": 45.25},
             },
@@ -67,14 +71,14 @@ def test_bundle_record_summary_prefers_call_ended_duration() -> None:
 def test_bundle_record_summary_uses_timestamp_bounds_for_multiple_calls() -> None:
     summary = summarise_bundle_records(
         [
-            {"wall_ns": 1_000_000_000, "name": "session_started"},
+            {"timing": {"wall_ns": 1_000_000_000}, "name": "session_started"},
             {
-                "wall_ns": 3_000_000_000,
+                "timing": {"wall_ns": 3_000_000_000},
                 "name": "call_ended",
                 "data": {"call_sid": "CA1", "duration_s": 1.5},
             },
             {
-                "wall_ns": 9_000_000_000,
+                "timing": {"wall_ns": 9_000_000_000},
                 "name": "call_ended",
                 "data": {"call_sid": "CA2", "duration_s": 5.0},
             },
@@ -88,9 +92,9 @@ def test_bundle_record_summary_uses_timestamp_bounds_for_multiple_calls() -> Non
 def test_bundle_record_summary_ignores_non_finite_call_duration(duration_s: float) -> None:
     summary = summarise_bundle_records(
         [
-            {"wall_ns": 1_000_000_000, "name": "session_started"},
+            {"timing": {"wall_ns": 1_000_000_000}, "name": "session_started"},
             {
-                "wall_ns": 4_000_000_000,
+                "timing": {"wall_ns": 4_000_000_000},
                 "name": "call_ended",
                 "data": {"call_sid": "CA1", "duration_s": duration_s},
             },
@@ -106,14 +110,14 @@ def test_invalid_second_call_duration_still_marks_summary_ambiguous(
 ) -> None:
     summary = summarise_bundle_records(
         [
-            {"wall_ns": 1_000_000_000, "name": "session_started"},
+            {"timing": {"wall_ns": 1_000_000_000}, "name": "session_started"},
             {
-                "wall_ns": 3_000_000_000,
+                "timing": {"wall_ns": 3_000_000_000},
                 "name": "call_ended",
                 "data": {"call_sid": "CA1", "duration_s": 1.5},
             },
             {
-                "wall_ns": 9_000_000_000,
+                "timing": {"wall_ns": 9_000_000_000},
                 "name": "call_ended",
                 "data": {"call_sid": "CA2", "duration_s": duration_s},
             },

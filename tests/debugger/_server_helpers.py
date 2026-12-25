@@ -197,8 +197,8 @@ _SAFE_HEADERS = {
 }
 
 
-def flat_journal_bundle(tmp_path, rows, blobs):
-    """Write ``rows`` into a crash-dump SQLite journal and load it flat."""
+def crash_dump_bundle(tmp_path, rows, blobs):
+    """Write ``rows`` into a SQLite journal, as a crash leaves it, and load that."""
     import hashlib
     import json
     import sqlite3
