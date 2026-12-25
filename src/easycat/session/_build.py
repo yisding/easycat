@@ -387,6 +387,7 @@ def _agent(bot: Resolved) -> Any:
             mcp_servers=bot.mcp_servers,
             agent_model=bot.agent_model,
             remote_agent_api_key=bot.remote_agent_api_key,
+            session_actions=bot.session_actions,
         )
         if bot.wrap_agent:
             _check_agent_shape(agent)

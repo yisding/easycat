@@ -384,8 +384,11 @@ def configure_runtime(
 nothing else. Let it replace the servers that an earlier session set, so that an empty list clears
 them. Never remove the ones that the bridge or its agent was built with.
 
-The method is optional, and for that reason it is not in the `AgentBridge` protocol: EasyCat
-checks bridges with `isinstance`, which would reject every bridge without it.
+A second method, `use_session_actions(self, actions)`, gets the `SessionActions` of the session, or
+`None`. `OpenAIAgentsBridge` hands them to its tools as `ctx.context`.
+
+Both methods are optional, and for that reason they are not in the `AgentBridge` protocol: EasyCat
+checks bridges with `isinstance`, which would reject every bridge without them.
 
 ## Try breaking it
 

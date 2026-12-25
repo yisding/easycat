@@ -104,7 +104,9 @@ class VoiceApp:
     mcp_servers: Sequence[str] = ()
     #: How much of the conversation an agent without a memory of its own gets to see.
     agent_runner: AgentRunnerConfig | None = None
-    #: Lets the agent end or transfer the call. Pass the class to give each call its own.
+    #: Lets the agent end or transfer the call: its tools call ``ctx.context.end_call()``,
+    #: or ``ctx.deps.end_call()`` with PydanticAI. Pass the class ``SessionActions`` itself,
+    #: and each call gets its own.
     session_actions: SessionActions | Callable[[], SessionActions] | None = None
     #: Carry out actions that you defined yourself.
     action_executors: Sequence[SessionActionExecutor] = ()

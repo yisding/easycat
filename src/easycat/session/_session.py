@@ -196,6 +196,7 @@ class Session:
         # Session-wide MCP server list — re-applied to any agent swapped
         # in via ``session.agent = ...`` so tool access survives the swap.
         self._mcp_servers: tuple[str, ...] = tuple(cfg.mcp_servers)
+        self._session_actions = cfg.session_actions
         self._inject_agent_runtime_config(self._agent)
 
         # ── Event bus + provider event-bus attach ────────────────
@@ -268,7 +269,6 @@ class Session:
         self._outbound_queue_name = _OUTBOUND_QUEUE_NAME
 
         # ── Session-owned services ───────────────────────────────
-        self._session_actions = cfg.session_actions
         self._action_executors: list[SessionActionExecutor] = [
             *cfg.action_executors,
             CoreSessionActionExecutor(),
@@ -810,7 +810,7 @@ class Session:
             self._agent.follow_session_timeout(self._timeout_config.agent_timeout)
 
     def _inject_agent_runtime_config(self, agent: Any) -> None:
-        """Apply session MCP servers, remote model, and API key to ``agent``.
+        """Apply session MCP servers, actions, remote model, and API key to ``agent``.
 
         The framework bridges (``OpenAIAgentsBridge``, ``PydanticAIBridge``)
         install MCP tools from ``self._mcp_servers`` at ``invoke()`` time, so
@@ -825,6 +825,7 @@ class Session:
             mcp_servers=self._mcp_servers,
             agent_model=self._agent_model,
             remote_agent_api_key=self._remote_agent_api_key,
+            session_actions=self._session_actions,
         )
 
     @property

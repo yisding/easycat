@@ -121,6 +121,9 @@ class PydanticAIBridge:
 
     Accepts either ``agent=`` (single-agent mode) or ``graph=`` with
     ``state_factory`` and ``initial_node_factory`` (graph mode).
+
+    ``deps`` is what a tool gets as ``ctx.deps``. Without it, a tool gets the
+    ``SessionActions`` of the session, if the session has any.
     """
 
     def __init__(
@@ -187,6 +190,7 @@ class PydanticAIBridge:
             self._active_node = None
 
         self._deps = deps
+        self._session_actions: Any = None
         self._model_settings = model_settings
         self._mcp_servers = mcp_servers
         self._session_mcp_servers: list[Any] = []
@@ -520,6 +524,10 @@ class PydanticAIBridge:
         if mcp_servers is not None:
             self._session_mcp_servers = list(mcp_servers)
 
+    def use_session_actions(self, actions: Any) -> None:
+        """Let the tools reach the session's actions, unless they have deps already."""
+        self._session_actions = actions
+
     # ── History post-processing ───────────────────────────────────
 
     def replace_last_assistant_text(self, text: str) -> None:
@@ -811,7 +819,7 @@ class PydanticAIBridge:
     ) -> dict[str, Any]:
         kwargs: dict[str, Any] = {
             "message_history": self._message_history_for_turn(turn_input.context, history_key),
-            "deps": self._deps,
+            "deps": self._deps_for_run(),
             "model_settings": self._model_settings,
         }
         if _supports_kwarg(call, "toolsets"):
@@ -819,6 +827,9 @@ class PydanticAIBridge:
             if runtime_toolsets is not None:
                 kwargs["toolsets"] = list(runtime_toolsets)
         return kwargs
+
+    def _deps_for_run(self) -> Any:
+        return self._session_actions if self._deps is None else self._deps
 
     def _message_history_for_turn(
         self, context: list[dict[str, str]], history_key: str | None = None
@@ -840,8 +851,9 @@ class PydanticAIBridge:
             raise BridgeConfigurationError("PydanticAIBridge is in agent mode (no graph set)")
         graph_iter = graph.iter
         kwargs: dict[str, Any] = {"state": state}
-        if self._deps is not None and _supports_kwarg(graph_iter, "deps"):
-            kwargs["deps"] = self._deps
+        deps = self._deps_for_run()
+        if deps is not None and _supports_kwarg(graph_iter, "deps"):
+            kwargs["deps"] = deps
         if _supports_kwarg(graph_iter, "inputs"):
             kwargs["inputs"] = initial_input
         elif _supports_kwarg(graph_iter, "input"):

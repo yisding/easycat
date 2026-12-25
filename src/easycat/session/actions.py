@@ -1,10 +1,17 @@
 """Typed session actions and the queue used by agent tools.
 
-Agent tools running inside OpenAI Agents SDK or PydanticAI cannot directly
-access the live :class:`~easycat.session._session.Session`. Instead, tools
-enqueue typed actions on :class:`SessionActions`. The session drains the queue
-after the current turn completes and executes the actions through configured
-executors.
+A tool cannot reach the live :class:`~easycat.session._session.Session`. It puts an
+action in the :class:`SessionActions` of the session instead, and the session carries
+it out after the current turn, with the first executor that knows it.
+
+``VoiceApp(agent, session_actions=SessionActions)`` gives each conversation its own
+queue. A tool of an OpenAI Agents SDK agent finds it in ``ctx.context``, and a PydanticAI
+tool in ``ctx.deps``::
+
+    @function_tool
+    def hang_up(ctx: RunContextWrapper[SessionActions]) -> str:
+        ctx.context.end_call(reason="the caller said goodbye")
+        return "Say goodbye."
 """
 
 from __future__ import annotations

@@ -153,6 +153,9 @@ class OpenAIAgentsBridge:
     the bridge and stays connected until :meth:`aclose`, which the session
     calls when it stops. A server given as an SDK object is only used: connect
     it before the first turn and clean it up yourself, as without EasyCat.
+
+    ``context`` is what a tool gets as ``ctx.context``. Without it, a tool gets the
+    ``SessionActions`` of the session, if the session has any.
     """
 
     def __init__(
@@ -170,6 +173,7 @@ class OpenAIAgentsBridge:
         self._original_agent = agent
         self._run_config = run_config
         self._context = context
+        self._session_actions: Any = None
         self._use_previous_response_id = use_previous_response_id
         self._max_turns = max_turns
         self._hooks = hooks
@@ -573,6 +577,10 @@ class OpenAIAgentsBridge:
         if mcp_servers is not None:
             self._session_mcp_servers, self._session_mcp_specs = parse_mcp_servers(mcp_servers)
 
+    def use_session_actions(self, actions: Any) -> None:
+        """Let the tools reach the session's actions, unless they have a context already."""
+        self._session_actions = actions
+
     # ── History post-processing ───────────────────────────────────
 
     def replace_last_assistant_text(self, text: str) -> None:
@@ -687,8 +695,9 @@ class OpenAIAgentsBridge:
         kwargs: dict[str, Any] = {}
         if self._run_config is not None:
             kwargs["run_config"] = self._run_config
-        if self._context is not None:
-            kwargs["context"] = self._context
+        context = self._session_actions if self._context is None else self._context
+        if context is not None:
+            kwargs["context"] = context
         if self._use_previous_response_id:
             if self._previous_response_id is not None:
                 kwargs["previous_response_id"] = self._previous_response_id
