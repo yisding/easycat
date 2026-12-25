@@ -461,8 +461,6 @@ class _WebTransportLifecycleDriver:
 class TestWebTransportLifecycleScenarios(TransportLifecycleScenarioSuite):
     pytestmark: ClassVar[list[Any]] = [
         pytest.mark.contract,
-        pytest.mark.surface_transport,
-        pytest.mark.provider("webtransport"),
     ]
     driver_factory = _WebTransportLifecycleDriver
     expected_degraded_event = NormalizedDegradedEvent(

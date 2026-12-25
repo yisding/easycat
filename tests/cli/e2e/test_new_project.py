@@ -12,8 +12,6 @@ import pytest
 from easycat.cli.scaffold._templates import TEMPLATES
 from tests.cli._projects import assert_offline, assert_succeeds, offline_env, render, run, write
 
-pytestmark = pytest.mark.integration_local
-
 # Not `python -m pytest`, which puts the working directory on sys.path. `uv run pytest` does
 # not, so the project's own settings have to.
 _PYTEST = [Path(sys.executable).parent / "pytest", "-q", "-rsf", "-p", "no:cacheprovider"]

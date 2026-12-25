@@ -28,12 +28,6 @@ from tests._lifecycle.bridges import (
 )
 from tests.agents._recorder_support import recorder_cursor_ids
 
-pytestmark = [
-    pytest.mark.agent_bridge,
-    pytest.mark.surface_agent,
-    pytest.mark.provider("llama-agents-lifecycle-driver"),
-]
-
 LLAMA_AGENTS_SCENARIOS: frozenset[BridgeLifecycleScenario] = frozenset(
     {
         "recorder_transient_cleanup",

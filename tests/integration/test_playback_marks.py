@@ -4,8 +4,6 @@ from __future__ import annotations
 
 import asyncio
 
-import pytest
-
 from easycat.events import AgentFinal, PlaybackMarkAck
 from easycat.session.turn_manager import TurnTakingConfig
 
@@ -18,8 +16,6 @@ from .harness import (
     make_chunk,
     voice_session,
 )
-
-pytestmark = pytest.mark.integration_local
 
 FAST_TURN = TurnTakingConfig(end_of_turn_silence_ms=1)
 

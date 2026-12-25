@@ -41,7 +41,6 @@ async def test_request_carries_the_settings() -> None:
 
 @pytest.mark.integration_live
 @pytest.mark.provider_openai
-@pytest.mark.surface_tts
 async def test_live_openai_tts() -> None:
     api_key = os.environ.get("OPENAI_API_KEY")
     if not api_key:

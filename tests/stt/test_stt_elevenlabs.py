@@ -681,7 +681,6 @@ async def test_every_kind_of_server_error_is_reported(message_type):
 
 @pytest.mark.integration_live
 @pytest.mark.provider_elevenlabs
-@pytest.mark.surface_stt
 async def test_live_elevenlabs_stt_realtime():
     """Integration test requiring ELEVENLABS_API_KEY env var."""
     import os

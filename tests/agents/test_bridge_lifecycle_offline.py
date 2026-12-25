@@ -7,8 +7,6 @@ import contextlib
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
 
-import pytest
-
 from easycat.agents.base import (
     AgentBridge,
     AgentBridgeEvent,
@@ -30,12 +28,6 @@ from tests._lifecycle.bridges import (
     ToolCancellationObservation,
     UnknownEventObservation,
 )
-
-pytestmark = [
-    pytest.mark.agent_bridge,
-    pytest.mark.surface_agent,
-    pytest.mark.provider("offline-lifecycle-model"),
-]
 
 
 @dataclass(frozen=True)

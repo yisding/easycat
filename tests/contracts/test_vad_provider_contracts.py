@@ -8,7 +8,7 @@ from easycat.audio.format import PCM16_MONO_16K, AudioChunk
 from easycat.events import Event, VADStartSpeaking, VADStopSpeaking
 from easycat.testing import VADProviderContractSuite
 
-pytestmark = [pytest.mark.contract, pytest.mark.surface_vad, pytest.mark.provider("offline-fake")]
+pytestmark = pytest.mark.contract
 
 
 class _ContractVAD:

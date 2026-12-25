@@ -31,12 +31,6 @@ from tests._lifecycle.bridges import (
 )
 from tests.agents._recorder_support import recorder_cursor_ids
 
-pytestmark = [
-    pytest.mark.agent_bridge,
-    pytest.mark.surface_agent,
-    pytest.mark.provider("openai-agents-lifecycle-driver"),
-]
-
 
 @pytest.fixture(autouse=True)
 def _restore_sdk_runner() -> Iterator[None]:

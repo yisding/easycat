@@ -120,12 +120,8 @@ def _restore_easycat_logger_state():
 
 
 @pytest_asyncio.fixture
-async def fail_on_leaked_asyncio_tasks(request: pytest.FixtureRequest):
+async def fail_on_leaked_asyncio_tasks():
     """Fail async tests that leave new pending tasks on the pytest event loop."""
-    if request.node.get_closest_marker("allow_task_leak") is not None:
-        yield
-        return
-
     loop = asyncio.get_running_loop()
     before = set(asyncio.all_tasks(loop))
     yield

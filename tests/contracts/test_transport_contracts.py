@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import AsyncIterator
-from typing import Any, ClassVar
 
 import pytest
 
@@ -10,11 +9,7 @@ from easycat.audio.format import PCM16_MONO_16K, AudioChunk
 from easycat.testing import TransportContractSuite
 from easycat.transports.telnyx import TelnyxConnectionTransport
 
-pytestmark = [
-    pytest.mark.contract,
-    pytest.mark.surface_transport,
-    pytest.mark.provider("offline-fake"),
-]
+pytestmark = pytest.mark.contract
 
 
 class _ContractTransport:
@@ -117,8 +112,6 @@ class TestTelnyxTransportContractSuite(TransportContractSuite):
     listener); no start frame is staged, so sends legally drop and the kit's
     ``expects_send_accepted_after_connect`` override applies.
     """
-
-    pytestmark: ClassVar[list[Any]] = [pytest.mark.provider("telnyx")]
 
     expects_send_accepted_after_connect = False
 

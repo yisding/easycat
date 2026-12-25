@@ -18,7 +18,7 @@ from easycat.tts.input import TTSInput, coerce_tts_input
 from easycat.tts.openai import OpenAITTS, OpenAITTSConfig
 from tests.tts._context_socket import CARTESIA, ELEVENLABS, ContextSocket
 
-pytestmark = [pytest.mark.contract, pytest.mark.surface_tts, pytest.mark.provider("matrix")]
+pytestmark = pytest.mark.contract
 
 _SILENCE = b"\0" * 960
 

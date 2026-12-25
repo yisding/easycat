@@ -9,12 +9,7 @@ from easycat.agents._responses_api_events import translate_sse_event
 from easycat.agents.base import NULL_RECORDER
 from easycat.redaction import contains_unredacted_sensitive_text
 
-pytestmark = [
-    pytest.mark.contract,
-    pytest.mark.provider("cassette"),
-    pytest.mark.agent_bridge,
-    pytest.mark.surface_agent,
-]
+pytestmark = pytest.mark.contract
 
 
 def test_sse_cassette_replays_remote_response_text_delta_and_done() -> None:

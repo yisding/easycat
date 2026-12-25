@@ -10,8 +10,6 @@ from dataclasses import dataclass
 from types import TracebackType
 from typing import Any, Self
 
-import pytest
-
 from easycat.agents.base import (
     AgentBridgeEvent,
     AgentRecorder,
@@ -35,12 +33,6 @@ from tests._lifecycle.bridges import (
     ToolCancellationObservation,
     UnknownEventObservation,
 )
-
-pytestmark = [
-    pytest.mark.agent_bridge,
-    pytest.mark.surface_agent,
-    pytest.mark.provider("credential-free-lifecycle-driver"),
-]
 
 GENERIC_WORKFLOW_SCENARIOS: frozenset[BridgeLifecycleScenario] = frozenset(
     {

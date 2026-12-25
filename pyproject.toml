@@ -248,7 +248,6 @@ extend-immutable-calls = ["typer.Option", "typer.Argument"]
 "asyncio.Task.uncancel" = { msg = "Use easycat._internal.concurrency cancellation accounting instead." }
 
 [tool.ruff.lint.per-file-ignores]
-"__init__.py" = ["F401"]
 # These write to the terminal. Tests also poll and read files, and a long scenario is easier
 # to read in one piece.
 "docs/**/*.py" = ["T201"]
@@ -262,7 +261,7 @@ extend-immutable-calls = ["typer.Option", "typer.Argument"]
 "examples/telnyx_app.py" = ["C901", "PLR0915"]
 # These functions are too long, or have too many branches.
 "src/easycat/bundles/turn_timeline.py" = ["C901", "PLR0912"]
-"src/easycat/debugger/records.py" = ["C901", "PLR0912"]
+"src/easycat/debugger/records.py" = ["C901"]
 "src/easycat/agents/runner.py" = ["B904"]
 "src/easycat/agents/langchain.py" = ["C901"]
 "src/easycat/agents/langgraph.py" = ["C901", "PLR0912"]
@@ -273,13 +272,13 @@ extend-immutable-calls = ["typer.Option", "typer.Argument"]
 "src/easycat/session/_lifecycle.py" = ["C901", "PLR0912", "PLR0915"]
 "src/easycat/session/_session.py" = ["PLR0915"]
 "src/easycat/session/_stt_committer.py" = ["C901", "PLR0912"]
-"src/easycat/smart_turn/onnx.py" = ["C901"]
 "src/easycat/session/_stages/agent.py" = ["C901", "PLR0912", "PLR0915"]
-"src/easycat/stt/openai_realtime.py" = ["C901", "PLR0912"]
+"src/easycat/stt/openai_realtime.py" = ["C901"]
 "src/easycat/text/open_markdown.py" = ["C901", "PLR0912"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
 # A test that calls a provider, needs other software or forks the process runs only when you
 # select it, so a plain `pytest` never costs money.
 #
@@ -294,7 +293,6 @@ timeout = 60
 timeout_method = "thread"
 faulthandler_timeout = 55
 markers = [
-    "integration_local: local integration tests with no live services; may use subprocesses/filesystem",
     "integration_socket: tests requiring localhost socket bind/connect permissions",
     "integration_live: tests requiring live provider/API endpoints, API keys, and optional provider extras",
     "integration_external: tests requiring external local binaries, SDKs, or services without live provider API credentials",
@@ -303,18 +301,10 @@ markers = [
     "contract: provider, protocol, or bridge contract tests",
     "latency: latency measurement or latency SLO tests",
     "stress: load, soak, or high-volume tests",
-    "allow_task_leak: async test intentionally leaves background tasks beyond the test body",
     "provider_openai: OpenAI provider coverage",
     "provider_deepgram: Deepgram provider coverage",
     "provider_elevenlabs: ElevenLabs provider coverage",
     "provider_cartesia: Cartesia provider coverage",
-    "surface_stt: STT surface coverage",
-    "surface_tts: TTS surface coverage",
-    "surface_agent: agent bridge surface coverage",
-    "surface_transport: transport surface coverage",
-    "surface_vad: VAD surface coverage",
-    "agent_bridge: agent bridge contract or live coverage",
-    "provider(name): generic provider metadata for custom provider filtering",
 ]
 
 [tool.mypy]

@@ -204,7 +204,7 @@ def build_live_session(
     ``test_full_stack.py`` has both.
     """
     _require_live()
-    from agents import Agent  # type: ignore[import-untyped]
+    from agents import Agent
 
     from easycat import VoiceApp
 

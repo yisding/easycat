@@ -427,7 +427,6 @@ async def test_a_stream_starts_only_when_the_failed_close_of_the_last_one_has_wo
 
 @pytest.mark.integration_live
 @pytest.mark.provider_openai
-@pytest.mark.surface_stt
 async def test_live_openai_realtime_stt() -> None:
     """A tone is no speech, so this checks only the key and the set-up of the session."""
     api_key = os.environ.get("OPENAI_API_KEY")

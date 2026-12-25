@@ -24,12 +24,6 @@ from easycat.testing import AgentBridgeContractSuite
 from ._recorder_support import make_recorder
 from .mock_responses_server import MockResponsesServer
 
-pytestmark = [
-    pytest.mark.agent_bridge,
-    pytest.mark.surface_agent,
-    pytest.mark.provider("real-sdk-bridge"),
-]
-
 
 def _openai_agents_bridge() -> OpenAIAgentsBridge:
     agents = pytest.importorskip("agents")

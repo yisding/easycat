@@ -19,16 +19,12 @@ pytestmark = [
     pytest.mark.integration_socket,
     pytest.mark.integration_live,
     pytest.mark.provider_openai,
-    pytest.mark.surface_agent,
-    pytest.mark.surface_stt,
-    pytest.mark.surface_transport,
-    pytest.mark.surface_tts,
 ]
 
 
 def _build_full_stack_session(*, transport, instructions, debug="full"):
     """Make a live session that needs the RNNoise, LiveKit and Silero extras."""
-    from agents import Agent  # type: ignore[import-untyped]
+    from agents import Agent
 
     from easycat import VoiceApp
 

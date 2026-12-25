@@ -17,12 +17,7 @@ from easycat.agents.base import (
 from easycat.testing import AgentBridgeContractSuite, RecordingAgentRecorder
 from tests.contracts.provider_surface_matrix import PROVIDER_SURFACE_CONTRACTS
 
-pytestmark = [
-    pytest.mark.contract,
-    pytest.mark.agent_bridge,
-    pytest.mark.surface_agent,
-    pytest.mark.provider("offline-fake"),
-]
+pytestmark = pytest.mark.contract
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 

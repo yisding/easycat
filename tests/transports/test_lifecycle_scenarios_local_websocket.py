@@ -709,8 +709,6 @@ class _WebSocketLifecycleDriver:
 class TestLocalTransportLifecycleScenarios(TransportLifecycleScenarioSuite):
     pytestmark: ClassVar[list[Any]] = [
         pytest.mark.contract,
-        pytest.mark.surface_transport,
-        pytest.mark.provider("local"),
     ]
     driver_factory = _LocalLifecycleDriver
     expected_degraded_event = NormalizedDegradedEvent(
@@ -726,8 +724,6 @@ class TestLocalTransportLifecycleScenarios(TransportLifecycleScenarioSuite):
 class TestWebSocketTransportLifecycleScenarios(TransportLifecycleScenarioSuite):
     pytestmark: ClassVar[list[Any]] = [
         pytest.mark.contract,
-        pytest.mark.surface_transport,
-        pytest.mark.provider("websocket"),
     ]
     driver_factory = _WebSocketLifecycleDriver
     expected_degraded_event = NormalizedDegradedEvent(

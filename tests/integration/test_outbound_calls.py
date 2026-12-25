@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import pytest
-
 from easycat import TelephonyConfig
 from easycat.events import AgentFinal, BotStartedSpeaking, TTSAudio
 from easycat.telephony.call_state import OutboundCallStateMachine
@@ -44,7 +42,6 @@ def test_a_session_has_the_outbound_call_helpers() -> None:
     assert telephony.get(OutboundCallManager) is None
 
 
-@pytest.mark.integration_local
 async def test_gated_audio_is_played_once_a_human_has_answered() -> None:
     transport = QueueTransport()
     stt = ScriptedSTT(["banana"])

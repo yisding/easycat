@@ -35,7 +35,7 @@ Run it explicitly (it places one short call per tone variant)::
     EASYCAT_DTMF_LOOPBACK_FROM=+1555... EASYCAT_DTMF_LOOPBACK_TO=+1555... \\
     EASYCAT_DTMF_LOOPBACK_PUBLIC_URL=https://example.ngrok.app \\
     uv run pytest tests/telephony/test_twilio_inband_dtmf_live.py \\
-        -m "integration_live and provider and surface_transport" -v
+        -m integration_live -v
 
 The live test is skipped when any variable is missing or the ``twilio`` SDK
 is not installed. The offline checks at the end of this module (no marks, no
@@ -324,8 +324,6 @@ async def _loopback_voice_url(client: Any, env: _LoopbackEnv) -> AsyncIterator[N
 
 
 @pytest.mark.integration_live
-@pytest.mark.provider("twilio")
-@pytest.mark.surface_transport
 # One real PSTN loopback call per variant: ringing, answer and two gathers take
 # far longer than the suite's 60 s default.
 @pytest.mark.timeout(240)

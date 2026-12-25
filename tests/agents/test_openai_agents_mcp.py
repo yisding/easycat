@@ -279,7 +279,6 @@ def real_server(tmp_path: Path) -> tuple[str, Callable[[], list[int]]]:
     return _stdio_uri(sys.executable, str(script), str(started)), pids
 
 
-@pytest.mark.integration_local
 async def test_session_calls_a_real_stdio_server_and_stops_it(
     real_server: tuple[str, Callable[[], list[int]]],
 ) -> None:
@@ -302,7 +301,6 @@ async def test_session_calls_a_real_stdio_server_and_stops_it(
     assert pids() == [pid]
 
 
-@pytest.mark.integration_local
 async def test_real_command_that_does_not_start_is_reported() -> None:
     uri = _stdio_uri("/nonexistent/orders-server", "--token=secret")
 

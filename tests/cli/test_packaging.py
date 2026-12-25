@@ -16,8 +16,6 @@ from scripts.check_wheel_size import MAX_WHEEL_BYTES
 from tests._release_artifacts import release_artifact_offenders
 from tests._wheel_build import build_sdist, build_wheel
 
-pytestmark = pytest.mark.integration_local
-
 
 @pytest.fixture(scope="module")
 def built_wheel(tmp_path_factory: pytest.TempPathFactory) -> Path:

@@ -576,7 +576,6 @@ async def test_deepgram_error_message_posted_to_event_bus():
 
 @pytest.mark.integration_live
 @pytest.mark.provider_deepgram
-@pytest.mark.surface_stt
 async def test_live_deepgram_stt():
     """Integration test requiring DEEPGRAM_API_KEY env var."""
     import os

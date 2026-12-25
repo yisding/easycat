@@ -30,8 +30,6 @@ from .harness import (
     voice_session,
 )
 
-pytestmark = pytest.mark.integration_local
-
 FAST_TURN = TurnTakingConfig(end_of_turn_silence_ms=1)
 
 

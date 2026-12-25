@@ -435,8 +435,6 @@ class _TelnyxLifecycleDriver(_PhoneLifecycleDriver):
 class TestTwilioTransportLifecycleScenarios(TransportLifecycleScenarioSuite):
     pytestmark: ClassVar[list[Any]] = [
         pytest.mark.contract,
-        pytest.mark.surface_transport,
-        pytest.mark.provider("twilio"),
     ]
     driver_factory = _TwilioLifecycleDriver
     expected_degraded_event = NormalizedDegradedEvent(
@@ -451,8 +449,6 @@ class TestTwilioTransportLifecycleScenarios(TransportLifecycleScenarioSuite):
 class TestTelnyxTransportLifecycleScenarios(TransportLifecycleScenarioSuite):
     pytestmark: ClassVar[list[Any]] = [
         pytest.mark.contract,
-        pytest.mark.surface_transport,
-        pytest.mark.provider("telnyx"),
     ]
     driver_factory = _TelnyxLifecycleDriver
     expected_degraded_event = NormalizedDegradedEvent(

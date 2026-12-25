@@ -102,7 +102,6 @@ async def test_an_error_goes_to_the_event_bus_and_ends_the_text() -> None:
 
 @pytest.mark.integration_live
 @pytest.mark.provider_cartesia
-@pytest.mark.surface_tts
 async def test_live_cartesia_tts() -> None:
     api_key = os.environ.get("CARTESIA_API_KEY")
     if not api_key:

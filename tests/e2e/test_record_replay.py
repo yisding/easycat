@@ -154,7 +154,6 @@ async def test_audio_that_is_missing_from_a_bundle_is_an_error(tmp_path: Path) -
     not os.environ.get("OPENAI_API_KEY"),
     reason="live OpenAI integration requires OPENAI_API_KEY",
 )
-@pytest.mark.surface_agent
 async def test_a_bundle_holds_every_record_of_a_live_openai_agent(tmp_path: Path) -> None:
     agents = pytest.importorskip("agents")
     agent = agents.Agent(

@@ -46,10 +46,6 @@ pytestmark = [
     pytest.mark.latency,
     pytest.mark.provider_openai,
     pytest.mark.slow,
-    pytest.mark.surface_agent,
-    pytest.mark.surface_stt,
-    pytest.mark.surface_transport,
-    pytest.mark.surface_tts,
 ]
 
 _STT = os.environ.get("EASYCAT_BENCHMARK_STT", "openai-realtime")
@@ -148,7 +144,7 @@ class _Moments:
 
 
 def _make_app(condition: Condition) -> VoiceApp:
-    from agents import Agent, ModelSettings  # type: ignore[import-untyped]
+    from agents import Agent, ModelSettings
     from openai.types.shared import Reasoning
 
     return VoiceApp(

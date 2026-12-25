@@ -7,11 +7,7 @@ import pytest
 
 from easycat.redaction import contains_unredacted_sensitive_text
 
-pytestmark = [
-    pytest.mark.contract,
-    pytest.mark.provider("cassette"),
-    pytest.mark.surface_stt,
-]
+pytestmark = pytest.mark.contract
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 

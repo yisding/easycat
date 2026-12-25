@@ -4,8 +4,6 @@ import asyncio
 import struct
 from collections.abc import AsyncIterator
 
-import pytest
-
 from easycat.agents.base import AgentBridgeEvent
 from easycat.agents.runner import AgentRunner, AgentRunnerConfig
 from easycat.audio.format import PCM16_MONO_16K, AudioChunk
@@ -41,8 +39,6 @@ from .harness import (
     make_chunk,
     voice_session,
 )
-
-pytestmark = pytest.mark.integration_local
 
 FAST_TURN = TurnTakingConfig(end_of_turn_silence_ms=1)
 

@@ -21,7 +21,7 @@ from easycat.stt.openai_realtime import (
 )
 from easycat.testing import STTProviderContractSuite
 
-pytestmark = [pytest.mark.contract, pytest.mark.surface_stt, pytest.mark.provider("matrix")]
+pytestmark = pytest.mark.contract
 
 
 class _ContractSTT:

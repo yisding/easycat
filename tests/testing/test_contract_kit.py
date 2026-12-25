@@ -39,7 +39,7 @@ from easycat.testing import (
     VADProviderContractSuite,
 )
 
-pytestmark = [pytest.mark.contract]
+pytestmark = pytest.mark.contract
 
 
 # ── Minimal conformant fakes ─────────────────────────────────────

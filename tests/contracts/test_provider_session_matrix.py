@@ -36,7 +36,7 @@ from tests.integration.harness import (
     patch_provider_factories,
 )
 
-pytestmark = [pytest.mark.contract, pytest.mark.integration_local]
+pytestmark = pytest.mark.contract
 
 # These end the turn themselves by default. The scripted turn here ends with the VAD.
 _VAD_ENDS_THE_TURN: dict[type, dict[str, Any]] = {

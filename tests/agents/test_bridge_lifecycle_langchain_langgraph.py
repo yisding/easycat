@@ -33,12 +33,7 @@ from tests.agents._recorder_support import recorder_cursor_ids
 from ._langchain_bridge_support import _MockAIMessageChunk
 from ._langgraph_bridge_support import _MockCompiledGraph, _MockMessage, _MockState
 
-pytestmark = [
-    pytest.mark.usefixtures("langchain_messages"),
-    pytest.mark.agent_bridge,
-    pytest.mark.surface_agent,
-    pytest.mark.provider("langchain-family-lifecycle-driver"),
-]
+pytestmark = pytest.mark.usefixtures("langchain_messages")
 
 _Family = Literal["langchain", "langgraph"]
 

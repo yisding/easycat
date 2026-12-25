@@ -187,7 +187,6 @@ async def test_an_error_that_names_no_context_goes_to_the_event_bus() -> None:
 
 @pytest.mark.integration_live
 @pytest.mark.provider_elevenlabs
-@pytest.mark.surface_tts
 @pytest.mark.parametrize("model", ["eleven_flash_v2_5", "eleven_v3"])
 async def test_live_elevenlabs_tts(model: str) -> None:
     api_key = os.environ.get("ELEVENLABS_API_KEY")

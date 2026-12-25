@@ -321,8 +321,6 @@ def test_a_string_that_is_no_address_is_left_alone() -> None:
 
 
 @pytest.mark.integration_live
-@pytest.mark.provider("remote_responses")
-@pytest.mark.surface_agent
 async def test_live_responses_api():
     base_url = os.environ.get("RESPONSES_API_BASE_URL")
     api_key = os.environ.get("RESPONSES_API_KEY") or os.environ.get("EASYCAT_REMOTE_AGENT_API_KEY")

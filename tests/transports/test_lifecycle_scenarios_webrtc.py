@@ -463,8 +463,6 @@ class _WebRTCLifecycleDriver:
 class TestWebRTCTransportLifecycleScenarios(TransportLifecycleScenarioSuite):
     pytestmark: ClassVar[list[Any]] = [
         pytest.mark.contract,
-        pytest.mark.surface_transport,
-        pytest.mark.provider("webrtc"),
     ]
     driver_factory = _WebRTCLifecycleDriver
     expected_degraded_event = NormalizedDegradedEvent(
