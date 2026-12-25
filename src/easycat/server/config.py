@@ -21,6 +21,7 @@ from easycat._internal.auth import (
     BearerTokenAuth,
     auth_for,
 )
+from easycat._internal.credentials import is_example_value
 from easycat._internal.net import is_loopback_host, normalize_auth_token
 from easycat._internal.numeric import is_finite_number
 from easycat._internal.teardown_budgets import (
@@ -127,8 +128,14 @@ class _TokenServerConfig(ServerConfig):
 
     def problems(self) -> Iterator[Problem]:
         """Report what would stop this server from starting."""
-        is_open = self.token() is None and not self.unsafe_allow_no_auth
-        if is_open and not is_loopback_host(self.host):
+        token = self.token()
+        if token is not None and is_example_value(token):
+            yield where_problem(
+                "missing-key",
+                f"{EASYCAT_SERVE_TOKEN_ENV} or serve_token= is still the value from an example. "
+                "No caller gets in with that. Choose a long random password.",
+            )
+        if token is None and not self.unsafe_allow_no_auth and not is_loopback_host(self.host):
             yield where_problem(
                 "unsafe-bind",
                 f"Refusing to listen on {self.host!r} without a token, because anybody could use "

@@ -23,9 +23,10 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
+from easycat._internal.credentials import has_usable_credential
 from easycat._internal.env import is_truthy
 from easycat._internal.extras import is_installed
-from easycat._internal.net import is_loopback_host, normalize_auth_token
+from easycat._internal.net import is_loopback_host
 from easycat._internal.provider_catalog import ProviderCatalog
 from easycat.agents.factory import is_reusable_agent_spec, why_not_an_agent
 from easycat.agents.runner import AgentRunnerConfig
@@ -639,7 +640,7 @@ def _unsafe_bind(where: Any) -> Iterator[Problem]:
     """Report a server that strangers can reach and that asks for no token."""
     host = getattr(where, "host", None)
     has_token = (
-        normalize_auth_token(getattr(where, "auth_token", None)) is not None
+        has_usable_credential(getattr(where, "auth_token", None))
         or getattr(where, "stream_token_validator", None) is not None
     )
     if (

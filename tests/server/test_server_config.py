@@ -81,6 +81,15 @@ def test_the_token_comes_from_the_environment_when_it_is_not_set(
     assert _messages(config(host="0.0.0.0"), "unsafe-bind") == []
 
 
+@pytest.mark.parametrize("config", TOKEN_SERVERS)
+@pytest.mark.parametrize("host", ["127.0.0.1", "0.0.0.0"])
+def test_a_token_from_an_example_is_reported(config: Callable[..., Any], host: str) -> None:
+    """No caller gets in with it, not even with the right one."""
+    (message,) = _messages(config(host=host, serve_token="change-me"), "missing-key")
+
+    assert "still the value from an example" in message
+
+
 def test_a_blank_or_misspelled_variable_does_not_count_as_a_token(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
