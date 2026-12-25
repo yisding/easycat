@@ -145,7 +145,8 @@ Every keyword `EasyConfig(...)` accepts as a real (stored) field:
   `TelephonyConfig.telnyx_actions` configures the session action executor for
   native transfer/send-DTMF/hangup commands and SMS. Outbound calls select the provider via
   `OutboundCallConfig(provider=...)` (`"twilio"` default; `"telnyx"` uses
-  `telnyx_connection_id` / `telnyx_webhook_url`). IVR key presses follow
+  `telnyx_connection_id` / `telnyx_stream_url` / `telnyx_webhook_url`, see
+  [Place a call](telnyx-setup.md#place-a-call)). IVR key presses follow
   `OutboundCallConfig.ivr_dtmf_mode`:
   - `"auto"` (default): a stock Twilio `DTMFDelivery` in `ivr_dtmf_delivery`
     is swapped for a per-session `InBandDTMFDelivery`, which plays the tones

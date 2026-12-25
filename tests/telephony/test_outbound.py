@@ -35,6 +35,7 @@ def _make_bare_manager(**overrides: object) -> OutboundCallManager:
         "_state": OutboundCallManagerState.IDLE,
         "_active_call_sid": None,
         "_owned_call_sids": set(),
+        "_hanging_up": set(),
         "_pending_cleanup_call_sids": set(),
         "_reconciling_call_sids": set(),
         "_terminal_reconciliation_call_sids": set(),

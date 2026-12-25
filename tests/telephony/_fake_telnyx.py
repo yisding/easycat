@@ -8,15 +8,28 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
+from dataclasses import replace
 from typing import Any, Self
 from urllib.parse import urlsplit
 
 import websockets
 from aiohttp import web
 
+from easycat.audio.format import PCM16_MONO_16K, AudioChunk
+from tests._fakes import FakeTTS
+
 CALL = "v3:call-1"
 US, THEM = "+15550001111", "+15552223333"
+
+
+class HalfASecond(FakeTTS):
+    """Speaks half a second for each text."""
+
+    async def synthesize(self, payload: Any) -> AsyncIterator[Any]:
+        async for event in super().synthesize(payload):
+            sound = AudioChunk(data=b"\x01\x02" * 8_000, format=PCM16_MONO_16K)
+            yield replace(event, audio=sound)
 
 
 class FakeTelnyx:
@@ -34,6 +47,7 @@ class FakeTelnyx:
         #: The sound that the other person has heard.
         self.heard = b""
         self.call_is_over = False
+        self.answers_a_command_after_s = 0.0
 
     async def __aenter__(self) -> Self:
         app = web.Application()
@@ -62,6 +76,7 @@ class FakeTelnyx:
         self.commands.append(request.match_info["command"])
         if self.commands[-1] == "hangup":
             await self._end_call()
+        await asyncio.sleep(self.answers_a_command_after_s)
         return web.json_response({"data": {"result": "ok"}})
 
     # ── What the other person does ───────────────────────────────

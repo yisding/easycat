@@ -44,7 +44,9 @@ security model for running EasyCat against Telnyx Call Control v2.
 | `TELNYX_API_KEY` | Yes | Call Control Bearer token for answering/dialing/hanging up. |
 | `TELNYX_PUBLIC_KEY` | Yes* | Ed25519 public key for webhook signature verification. |
 | `TELNYX_STREAM_TOKEN_SECRET` | No | Pins the stream-token signing key across restarts. |
-| `TELNYX_CONNECTION_ID` | Example outbound only | Connection ID read by `examples/telnyx_app.py`; library code instead requires `OutboundCallConfig.telnyx_connection_id`. |
+| `TELNYX_CONNECTION_ID` | To place calls | Read by `examples/telnyx_app.py`. In your own code, set `OutboundCallConfig.telnyx_connection_id`. |
+| `TELNYX_VOICE_FROM` | To place calls | The number to call from. Read by the example only. |
+| `TELNYX_WEBHOOK_URL` | To place calls | Public `https://` address that receives the reports on these calls. Read by the example only. |
 | `TELNYX_START_TIMEOUT_S` | No | Seconds to wait for a valid `start` frame (default: `10`). |
 
 `TELNYX_WS_PORT` (default `8766`) and `TELNYX_MAX_SESSIONS` (default `64`) are
@@ -55,6 +57,57 @@ config. `VoiceApp.run("telnyx")` does not read them — pass
 *\* Required unless you explicitly pass `unsafe_allow_unsigned_webhooks=True`,
 which accepts unauthenticated webhooks and is intended only for local testing.*
 
+## Place a call
+
+In the portal, give the Call Control application an outbound voice profile, and assign the number you
+call from to the application.
+
+A session can place its own call. Telnyx opens the audio stream when somebody answers:
+
+```python
+import os
+
+from easycat import TelephonyConfig, VoiceApp
+from easycat.telephony import OutboundCallConfig, OutboundCallManager
+from easycat.telephony.stream_tokens import StreamTokenStore
+from easycat.transports import TelnyxTransport, TelnyxTransportConfig
+
+
+async def call(agent, number: str) -> None:
+    tokens = StreamTokenStore()
+    app = VoiceApp(
+        agent,
+        telephony=TelephonyConfig(
+            outbound=OutboundCallConfig(
+                provider="telnyx",
+                from_number=os.environ["TELNYX_VOICE_FROM"],
+                telnyx_api_key=os.environ["TELNYX_API_KEY"],
+                telnyx_connection_id=os.environ["TELNYX_CONNECTION_ID"],
+                telnyx_stream_url=lambda: tokens.sign_url(os.environ["TELNYX_STREAM_URL"]),
+            )
+        ),
+    )
+    line = TelnyxTransport(
+        TelnyxTransportConfig(host="0.0.0.0", stream_token_validator=tokens.consume_start)
+    )
+    async with app.session(line) as session:
+        await session.telephony.get(OutboundCallManager).place_call(number)
+        await session.wait_ended()
+```
+
+`TELNYX_STREAM_URL` has to lead to the port of the transport, 8767 by default. This is enough to talk to
+the person who answers. When nobody does, no stream opens and `wait_ended()` goes on waiting. To hear
+about that, and about answering machines, set `telnyx_webhook_url`, pass each webhook that arrives there
+to `emit_telnyx_call_event(envelope, session.event_bus)`, and stop the session on `CallFailed`.
+
+A server that places many calls at once, next to those that come in, looks like
+[`examples/telnyx_app.py`](../../examples/telnyx_app.py).
+
+Before you place calls, read
+[Outbound calling is a policy boundary](../using-easycat/10-telephony/README.md#outbound-calling-is-a-policy-boundary).
+Nobody has tested outbound calls against Telnyx itself yet, only against a stand-in that follows its
+documentation. Call your own phone first.
+
 ## Security model
 
 Telnyx signs webhooks with Ed25519 over `{timestamp}|{raw_body}` using headers
@@ -62,10 +115,10 @@ Telnyx signs webhooks with Ed25519 over `{timestamp}|{raw_body}` using headers
 and rejects anything outside a five-minute replay window.
 
 The media WebSocket handshake carries no signature. Authentication rests on a
-one-time stream token embedded in the answer command's `stream_url`, validated
-at `start` preflight and bound to the call control ID. A replayed or stolen
-token cannot attach to a different call, and each token is consumed exactly
-once.
+one-time stream token in the `stream_url`, which is checked before a session
+starts and accepted once. For a call that comes in, the token is bound to the
+call control ID, so it cannot attach to a different call. A call that you place
+has no ID yet when the token is made.
 
 ## Run it
 

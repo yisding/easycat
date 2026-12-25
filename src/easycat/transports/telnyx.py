@@ -97,6 +97,7 @@ class TelnyxTransportConfig:
     """
 
     reports_call_answered: ClassVar[bool] = True
+    call_outlives_stream: ClassVar[bool] = True
 
     host: str = "127.0.0.1"
     port: int = 8767
@@ -150,6 +151,8 @@ class _TelnyxProtocolMixin(TelephonyProtocolMixin):
     """
 
     _PROVIDER_LABEL = "Telnyx"
+    #: Closing the stream does not end the call. That takes a command to Telnyx.
+    call_outlives_stream: ClassVar[bool] = True
     # Class-level default for introspection; instances shadow this with the
     # codec-derived format from their config (L16@16k by default, 8k PCMU).
     preferred_tts_output_format: AudioFormat = TELNYX_PREFERRED_TTS_OUTPUT_FORMAT

@@ -665,6 +665,20 @@ async def test_the_journal_says_why_the_call_ended(answered: Any) -> None:
     )
 
 
+async def test_a_call_that_comes_in_is_not_cut_off_when_it_is_reported_twice(
+    answered: Any,
+) -> None:
+    call = await answered(answer=False, max_call_duration_s=1)
+    await call.session.event_bus.emit(CallAnswered(call_sid=CALL, direction="inbound"))
+
+    envelope = {"event_type": "call.answered", "payload": {"call_control_id": CALL}}
+    await emit_telnyx_call_event(envelope, call.session.event_bus)
+
+    assert call.state is OutboundCallState.INITIATING
+    await asyncio.sleep(1.2)
+    assert not call.is_over
+
+
 async def test_a_call_that_seems_to_come_in_is_explained(
     answered: Any, caplog: pytest.LogCaptureFixture
 ) -> None:

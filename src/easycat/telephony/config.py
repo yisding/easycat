@@ -184,7 +184,7 @@ class OutboundCallConfig:
     #: What to do when a machine answers: ``"hang_up"``, or
     #: ``LeaveMessage("Hi, this is ...")`` to speak after the greeting and then hang up.
     #: ``None`` lets the agent go on talking, for an app that acts on
-    #: :class:`~easycat.events.VoicemailDetected` itself.
+    #: :class:`~easycat.events.CallStateChanged` to ``OutboundCallState.VOICEMAIL`` itself.
     on_voicemail: Literal["hang_up"] | LeaveMessage | None = field(default="hang_up", kw_only=True)
     # Voicemail / answering-machine detection.  Defaults are Twilio's
     # ``DetectMessageEnd`` posture — wait for the greeting to finish

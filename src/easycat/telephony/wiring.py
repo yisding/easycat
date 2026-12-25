@@ -265,8 +265,14 @@ def _log_late_failure(request: asyncio.Task[None]) -> None:
 class _SessionLine:
     """The call as :class:`~easycat.telephony._voicemail_responder.VoicemailResponder` sees it."""
 
-    def __init__(self, session: Session, manager: OutboundCallManager | None) -> None:
+    def __init__(
+        self,
+        session: Session,
+        machine: OutboundCallStateMachine,
+        manager: OutboundCallManager | None,
+    ) -> None:
         self._session = session
+        self._machine = machine
         self._manager = manager
 
     def hold_agent(self) -> None:
@@ -291,6 +297,8 @@ class _SessionLine:
             request = asyncio.create_task(self._manager.hangup_call(call_sid))
             await asyncio.wait({request}, timeout=_LONGEST_HANG_UP_S)
             if request.done() and request.exception() is None:
+                # The provider's own report comes later, maybe after the next call began.
+                await self._machine.end_call(call_sid)
                 return
             request.add_done_callback(_log_late_failure)
             logger.error("The phone provider did not hang up, so the session ends")
@@ -335,7 +343,7 @@ def wire_outbound_pipeline(
     sm.set_gate_flush_callback(wiring.flush_gated_audio)
     sm.gate.set_hold_audio_callback(wiring.play_hold_audio)
     _bind_in_band_ivr_delivery(session, helpers.ivr_delivery)
-    line = _SessionLine(session, helpers.manager)
+    line = _SessionLine(session, sm, helpers.manager)
     sm.set_max_duration_hangup(lambda call_sid: line.hang_up(call_sid, "max_duration"))
     session_helpers: list[Any] = [wiring]
     outbound = helpers.outbound

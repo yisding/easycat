@@ -62,6 +62,18 @@ class TestGreetingClassifier:
     def test_human_conversational(self) -> None:
         assert classify_greeting("Hi this is John, what's up?") == "human"
 
+    @pytest.mark.parametrize(
+        ("text", "who"),
+        [
+            ("She's not available right now. Can I take a message?", "human"),
+            ("You've reached Smith Dental, how can I help you?", "human"),
+            ("He can't come to the phone. Would you like to leave a message?", "human"),
+            ("Would you like to leave a message? Speak after the tone.", "machine"),
+        ],
+    )
+    def test_a_person_can_say_what_a_machine_says(self, text: str, who: str) -> None:
+        assert classify_greeting(text) == who
+
     def test_ambiguous_short_greeting(self) -> None:
         assert classify_greeting("Hi") == "unknown"
 

@@ -2242,8 +2242,8 @@ class Session:
 
     async def _leave_call(self) -> None:
         """End a phone call that would stay open without this session."""
-        for executor in self._action_executors:
-            leave_call = getattr(executor, "leave_call", None)
+        for part in (*self.telephony.helpers, *self._action_executors):
+            leave_call = getattr(part, "leave_call", None)
             if leave_call is None:
                 continue
             try:

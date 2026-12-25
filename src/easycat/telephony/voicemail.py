@@ -340,6 +340,19 @@ _VOICEMAIL_PHRASES: list[str] = [
     "if you know your party's extension",
 ]
 
+# A recording never asks these. "She's not available right now, can I take a message?"
+_QUESTIONS_TO_A_CALLER: list[str] = [
+    "can i help",
+    "may i help",
+    "can i take a message",
+    "would you like to leave a message",
+    "do you want to leave a message",
+    "who is this",
+    "who's calling",
+    "who is calling",
+]
+_RECORDING_WORDS: list[str] = ["tone", "beep", "mailbox", "voicemail", "press "]
+
 _HUMAN_PHRASES: list[str] = [
     "hello?",
     "what's up",
@@ -369,6 +382,11 @@ def classify_greeting(text: str) -> Literal["human", "machine", "unknown"]:
     # Very short ambiguous greetings.
     if len(lower) <= 3:
         return "unknown"
+
+    if any(question in lower for question in _QUESTIONS_TO_A_CALLER) and not any(
+        word in lower for word in _RECORDING_WORDS
+    ):
+        return "human"
 
     for phrase in _VOICEMAIL_PHRASES:
         if phrase in lower:

@@ -42,6 +42,9 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+# A session that stops waits this long for a request to hang up.
+_HANG_UP_GRACE_S = 3.0
+
 # SIP response codes indicating call blocking (FCC March 2026 mandate).
 _SIP_BLOCK_REASONS: dict[int, str] = {
     603: "declined",
@@ -549,6 +552,7 @@ class OutboundCallManager:
         self._state = OutboundCallManagerState.IDLE
         self._active_call_sid: str | None = None
         self._owned_call_sids: set[str] = set()
+        self._hanging_up: set[asyncio.Task[Any]] = set()
         # Calls created by an invalidated placement whose immediate provider
         # completion failed remain manager-owned across stop/start. Keeping
         # this separate from the live lifecycle's owned calls lets ``stop``
@@ -645,7 +649,13 @@ class OutboundCallManager:
         target_call_sid = call_sid or self._active_call_sid
         if not target_call_sid:
             return
-        error, cancellation = await self._complete_call_owned(target_call_sid)
+        this_task = asyncio.current_task()
+        assert this_task is not None
+        self._hanging_up.add(this_task)
+        try:
+            error, cancellation = await self._complete_call_owned(target_call_sid)
+        finally:
+            self._hanging_up.discard(this_task)
         if error is not None:
             if cancellation is not None:
                 raise cancellation from error
@@ -653,6 +663,11 @@ class OutboundCallManager:
         self._clear_active_call(target_call_sid)
         if cancellation is not None:
             raise cancellation
+
+    async def leave_call(self, _session: Any) -> None:
+        """Let a request to hang up finish when the session stops at the same time."""
+        if self._hanging_up:
+            await asyncio.wait(set(self._hanging_up), timeout=_HANG_UP_GRACE_S)
 
     def owns_call(self, call_sid: str) -> bool:
         """Whether this manager placed the call, and so may end it."""

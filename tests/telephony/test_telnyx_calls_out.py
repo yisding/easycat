@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import AsyncIterator, Callable
 from dataclasses import replace
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -12,16 +13,15 @@ import pytest
 pytest.importorskip("aiohttp")
 
 from easycat import Session, TelephonyConfig
-from easycat.audio.format import PCM16_MONO_16K, AudioChunk
 from easycat.events import CallAnswered, STTFinal
 from easycat.session.actions import TransferCallAction
 from easycat.telephony import LeaveMessage, OutboundCallConfig
 from easycat.telephony.outbound import OutboundCallManager, emit_telnyx_call_event
+from easycat.telephony.session_actions import TelnyxSessionActionConfig
 from easycat.telephony.stream_tokens import StreamTokenContext, StreamTokenStore
 from easycat.transports import TelnyxTransport, TelnyxTransportConfig
-from tests._fakes import FakeTTS
-from tests._sessions import make_session
-from tests.telephony._fake_telnyx import CALL, THEM, US, FakeTelnyx, report
+from tests._sessions import EchoAgent, make_app, make_session
+from tests.telephony._fake_telnyx import CALL, THEM, US, FakeTelnyx, HalfASecond, report
 
 pytestmark = pytest.mark.integration_socket
 
@@ -29,19 +29,15 @@ GREETING = "Hello, this is the clinic."
 MESSAGE = "Hi, this is the clinic. Please call us back."
 
 
-class HalfASecond(FakeTTS):
-    """Speaks half a second for each text."""
-
-    async def synthesize(self, payload: Any) -> AsyncIterator[Any]:
-        async for event in super().synthesize(payload):
-            sound = AudioChunk(data=b"\x01\x02" * 8_000, format=PCM16_MONO_16K)
-            yield replace(event, audio=sound)
-
-
 async def until(condition: Callable[[], object]) -> None:
     async with asyncio.timeout(5):
         while not condition():  # noqa: ASYNC110 - looks at state that has no event
             await asyncio.sleep(0.005)
+
+
+def port_of(transport: TelnyxTransport) -> int:
+    assert transport._server is not None
+    return next(iter(transport._server.sockets)).getsockname()[1]
 
 
 @pytest.fixture
@@ -81,9 +77,7 @@ async def dial(telnyx: FakeTelnyx) -> AsyncIterator[Any]:
         )
         sessions.append(session)
         await session.start()
-        assert transport._server is not None
-        port = next(iter(transport._server.sockets)).getsockname()[1]
-        telnyx.media_ports.append(port)  # type: ignore[attr-defined]
+        telnyx.media_ports.append(port_of(transport))  # type: ignore[attr-defined]
         manager = session.telephony.get(OutboundCallManager)
         assert manager is not None
         assert await manager.place_call(THEM) == CALL
@@ -151,6 +145,23 @@ async def test_the_call_ends_when_the_session_does(telnyx: FakeTelnyx, dial: Any
     assert telnyx.commands == ["hangup"]
 
 
+async def test_stop_waits_for_a_hang_up_that_has_begun(telnyx: FakeTelnyx, dial: Any) -> None:
+    telnyx.answers_a_command_after_s = 0.2
+    session = await dial()
+    await telnyx.person_answers()
+    await until(lambda: session.transport.call_control_id)
+    await emit_telnyx_call_event(
+        report("call.machine.greeting.ended", result="beep_detected"), session.event_bus
+    )
+    await until(lambda: telnyx.call_is_over)
+
+    await session.stop()
+
+    manager = session.telephony.get(OutboundCallManager)
+    assert manager is not None
+    assert not manager.owns_call(CALL)
+
+
 async def test_a_phone_that_still_rings_stops_when_the_session_does(
     telnyx: FakeTelnyx, dial: Any
 ) -> None:
@@ -197,3 +208,46 @@ async def test_the_stream_token_works_once(telnyx: FakeTelnyx, dial: Any) -> Non
     assert not validator(
         StreamTokenContext(token=token, call_sid=CALL, stream_sid="stream-2", parameters={})
     )
+
+
+async def test_the_code_in_the_setup_guide_places_a_call(
+    telnyx: FakeTelnyx, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    guide = (Path(__file__).parents[2] / "docs/reference/telnyx-setup.md").read_text()
+    [_, code] = guide.split("## Place a call")[1].split("```python\n", 1)
+    monkeypatch.setenv("TELNYX_VOICE_FROM", US)
+    monkeypatch.setenv("TELNYX_API_KEY", "KEY")
+    monkeypatch.setenv("TELNYX_CONNECTION_ID", "connection-1")
+    monkeypatch.setenv("TELNYX_STREAM_URL", "wss://voice.example.com")
+    lines: list[TelnyxTransport] = []
+
+    def on_a_free_port(config: TelnyxTransportConfig) -> TelnyxTransport:
+        lines.append(TelnyxTransport(replace(config, host="127.0.0.1", port=0)))
+        return lines[0]
+
+    example: dict[str, Any] = {}
+    exec(code.split("```")[0], example)  # noqa: S102 - our own documentation
+    example |= {"VoiceApp": make_app, "TelnyxTransport": on_a_free_port}
+    calling = asyncio.create_task(example["call"](EchoAgent, THEM))
+    await until(lambda: telnyx.dialled)
+    telnyx.media_ports.append(port_of(lines[0]))  # type: ignore[attr-defined]
+
+    await telnyx.person_answers()
+    await until(lambda: lines[0].call_control_id)
+    assert not calling.done()
+    await telnyx.person_hangs_up()
+
+    async with asyncio.timeout(5):
+        await calling
+
+
+async def test_a_session_that_cannot_hang_up_says_so(caplog: pytest.LogCaptureFixture) -> None:
+    make_session(TelnyxTransport(TelnyxTransportConfig(port=0)))
+    assert "telnyx_actions" in caplog.text
+
+    caplog.clear()
+    make_session(
+        TelnyxTransport(TelnyxTransportConfig(port=0)),
+        telephony=TelephonyConfig(telnyx_actions=TelnyxSessionActionConfig(api_key="KEY")),
+    )
+    assert "telnyx_actions" not in caplog.text

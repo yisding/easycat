@@ -711,6 +711,8 @@ class OutboundCallStateMachine:
             )
             self._incoming_call_sid = event.call_sid
             return
+        if event.call_sid and event.call_sid == self._incoming_call_sid:
+            return  # The phone provider reports it once more, and does not say which way.
         if not self._matches_active_call(event.call_sid):
             return
         if self._state in {OutboundCallState.INITIATING, OutboundCallState.RINGING}:
@@ -746,6 +748,11 @@ class OutboundCallStateMachine:
         if not self._matches_active_call(event.call_sid):
             return
         await self._terminate_call(event.call_sid)
+
+    async def end_call(self, call_sid: str) -> None:
+        """Note that the call is over, before the phone provider reports it."""
+        if self._matches_active_call(call_sid):
+            await self._terminate_call(call_sid)
 
     async def _terminate_call(self, call_sid: str) -> None:
         self._call_sid = call_sid
