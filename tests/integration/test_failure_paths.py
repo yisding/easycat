@@ -6,7 +6,6 @@ import asyncio
 
 import pytest
 
-from easycat.config import create_session
 from easycat.events import (
     AgentFinal,
     BotStartedSpeaking,
@@ -26,8 +25,7 @@ from .harness import (
     ScriptedVAD,
     UpperAgent,
     make_chunk,
-    make_test_config,
-    patch_provider_factories,
+    voice_session,
 )
 
 pytestmark = pytest.mark.integration_local
@@ -59,7 +57,7 @@ class InterruptibleAgent:
 
 
 @pytest.mark.asyncio
-async def test_stt_start_failure_allows_next_turn(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_stt_start_failure_allows_next_turn() -> None:
     """After an STT start failure, replacing the STT provider allows the
     next turn to complete normally."""
     transport = QueueTransport()
@@ -68,10 +66,8 @@ async def test_stt_start_failure_allows_next_turn(monkeypatch: pytest.MonkeyPatc
     # Four VAD actions: start/stop for first turn, start/stop for second turn.
     # Pad with noops between turns so second turn audio triggers events 3 and 4.
     vad = ScriptedVAD(["start", "stop", "noop", "noop", "start", "stop"])
-    patch_provider_factories(monkeypatch, stt=failing_stt, tts=tts, vad=vad)
 
-    config = make_test_config(transport=transport, agent=UpperAgent(), turn_taking=FAST_TURN)
-    session = create_session(config)
+    session = voice_session(transport, UpperAgent(), stt=failing_stt, tts=tts, vad=vad)
     collector = EventCollector(session.event_bus)
     collector.subscribe(Error, AgentFinal, BotStoppedSpeaking)
 
@@ -104,17 +100,15 @@ async def test_stt_start_failure_allows_next_turn(monkeypatch: pytest.MonkeyPatc
 
 
 @pytest.mark.asyncio
-async def test_transport_send_failure_continues(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_transport_send_failure_continues() -> None:
     """When transport.send_audio raises, the turn should still complete
     (AgentFinal fires) and the session should not crash."""
     transport = QueueTransport(fail_on_send=OSError("socket closed"))
     stt = ScriptedSTT(["hello"])
     tts = RecordingTTS(chunk_sizes=(640,))
     vad = ScriptedVAD(["start", "stop"])
-    patch_provider_factories(monkeypatch, stt=stt, tts=tts, vad=vad)
 
-    config = make_test_config(transport=transport, agent=UpperAgent(), turn_taking=FAST_TURN)
-    session = create_session(config)
+    session = voice_session(transport, UpperAgent(), stt=stt, tts=tts, vad=vad)
     collector = EventCollector(session.event_bus)
     collector.subscribe(AgentFinal, Error)
 
@@ -133,7 +127,7 @@ async def test_transport_send_failure_continues(monkeypatch: pytest.MonkeyPatch)
 
 
 @pytest.mark.asyncio
-async def test_noise_reducer_failure_stops_pipeline(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_noise_reducer_failure_stops_pipeline() -> None:
     """When noise reduction raises on the first chunk, the pipeline should
     emit an Error event with context 'pipeline' and the session can be stopped."""
     transport = QueueTransport()
@@ -141,11 +135,10 @@ async def test_noise_reducer_failure_stops_pipeline(monkeypatch: pytest.MonkeyPa
     tts = RecordingTTS(chunk_sizes=(640,))
     vad = ScriptedVAD(["start", "stop"])
     noise_reducer = FailingNoiseReducer(fail_on_chunk=0)
-    patch_provider_factories(monkeypatch, stt=stt, tts=tts, vad=vad, noise_reducer=noise_reducer)
 
-    config = make_test_config(transport=transport, agent=UpperAgent(), turn_taking=FAST_TURN)
-    config.enable_noise_reduction = True
-    session = create_session(config)
+    session = voice_session(
+        transport, UpperAgent(), stt=stt, tts=tts, vad=vad, noise_reduction=noise_reducer
+    )
     collector = EventCollector(session.event_bus)
     collector.subscribe(Error)
 
@@ -164,7 +157,7 @@ async def test_noise_reducer_failure_stops_pipeline(monkeypatch: pytest.MonkeyPa
 
 
 @pytest.mark.asyncio
-async def test_vad_failure_stops_pipeline(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_vad_failure_stops_pipeline() -> None:
     """When VAD raises on the second chunk, the pipeline should emit an
     Error event and the session can be stopped."""
     transport = QueueTransport()
@@ -175,10 +168,8 @@ async def test_vad_failure_stops_pipeline(monkeypatch: pytest.MonkeyPatch) -> No
         fail_on_chunk=1,
         fail_with=RuntimeError("vad crash"),
     )
-    patch_provider_factories(monkeypatch, stt=stt, tts=tts, vad=vad)
 
-    config = make_test_config(transport=transport, agent=UpperAgent(), turn_taking=FAST_TURN)
-    session = create_session(config)
+    session = voice_session(transport, UpperAgent(), stt=stt, tts=tts, vad=vad)
     collector = EventCollector(session.event_bus)
     collector.subscribe(Error)
 
@@ -201,7 +192,7 @@ async def test_vad_failure_stops_pipeline(monkeypatch: pytest.MonkeyPatch) -> No
 
 
 @pytest.mark.asyncio
-async def test_tts_cancel_failure_on_barge_in(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_tts_cancel_failure_on_barge_in() -> None:
     """When TTS.cancel() raises during barge-in, the session should not
     hang and should be stoppable. The TTSSynthesizer.cancel() wraps the
     call in try/except, so the error is swallowed."""
@@ -214,10 +205,8 @@ async def test_tts_cancel_failure_on_barge_in(monkeypatch: pytest.MonkeyPatch) -
     )
     # First turn: start, stop. Then barge-in: start, stop.
     vad = ScriptedVAD(["start", "stop", "start", "stop"])
-    patch_provider_factories(monkeypatch, stt=stt, tts=tts, vad=vad)
 
-    config = make_test_config(transport=transport, agent=UpperAgent(), turn_taking=FAST_TURN)
-    session = create_session(config)
+    session = voice_session(transport, UpperAgent(), stt=stt, tts=tts, vad=vad)
     collector = EventCollector(session.event_bus)
     collector.subscribe(BotStartedSpeaking, Interruption, Error, AgentFinal)
 

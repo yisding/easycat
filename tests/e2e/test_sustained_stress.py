@@ -1,21 +1,4 @@
-"""Plan 2: Sustained multi-turn stress and concurrent-session stress.
-
-Exercises the long-lived state of the journal-based runtime under real
-voice load:
-
-- ``test_fifty_turns_one_session`` — 50 consecutive voice turns on a
-  single WebSocket session using scripted STT/TTS (so it can run without
-  OpenAI credentials and stay under CI time limits). Verifies
-  monotonicity of sequences, per-turn events, no dangling artifacts, no
-  degraded journal, bounded resident set.
-- ``test_concurrent_sessions`` — 10 concurrent WebSocket sessions each
-  running 5 turns in parallel.  Verifies per-session journal isolation
-  (no records leak across session_ids).
-- ``test_ring_buffer_overflow`` — ``InMemoryRingBuffer`` overflow
-  emits a ``BufferOverflow`` sentinel and evicts oldest records.
-- ``test_live_ten_turns_one_session`` — integration_live variant that
-  drives 10 real voice turns via OpenAI Whisper+Agents+TTS.
-"""
+"""Long conversations and many at once: the journal stays complete, and memory bounded."""
 
 from __future__ import annotations
 
@@ -46,11 +29,6 @@ pytestmark = [pytest.mark.asyncio]
 _STRESS_TIMEOUT_S = 300
 
 
-# ---------------------------------------------------------------------------
-# 2c. Ring buffer overflow (cheapest, most deterministic)
-# ---------------------------------------------------------------------------
-
-
 @pytest.mark.stress
 async def test_ring_buffer_overflow_emits_sentinel() -> None:
     """``InMemoryRingBuffer`` must evict oldest records when full and emit
@@ -76,17 +54,11 @@ async def test_ring_buffer_overflow_emits_sentinel() -> None:
     assert not buf.degraded
 
 
-# ---------------------------------------------------------------------------
-# 2a. 50-turn single-session stress with scripted providers
-# ---------------------------------------------------------------------------
-
-
 @pytest.mark.integration_socket
 @pytest.mark.slow
 @pytest.mark.stress
 @pytest.mark.timeout(_STRESS_TIMEOUT_S)
 async def test_fifty_turns_single_session_scripted(
-    monkeypatch: pytest.MonkeyPatch,
     ws_server_factory,
 ) -> None:
     """Drive 50 turns through a WebSocket session with scripted STT/TTS."""
@@ -96,28 +68,22 @@ async def test_fifty_turns_single_session_scripted(
         RecordingTTS,
         ScriptedSTT,
         ScriptedVAD,
-        make_test_config,
-        patch_provider_factories,
+        voice_session,
     )
 
-    # Patch provider factories so create_session gets our fakes.
     stt = ScriptedSTT(transcripts=[f"turn {i}" for i in range(50)])
     tts = RecordingTTS(chunk_sizes=(320,))
     vad = ScriptedVAD(script=[["start", "stop"]] * 50)
-    patch_provider_factories(monkeypatch, stt=stt, tts=tts, vad=vad)
 
     class EchoAgent:
         async def run(self, text: str, **kw):  # type: ignore[no-untyped-def]
             return f"echo: {text}"
 
-    from easycat.config import create_session
     from easycat.transports.websocket import WebSocketConnectionTransport
 
     async def builder(ws):  # type: ignore[no-untyped-def]
         transport = WebSocketConnectionTransport(ws)
-        cfg = make_test_config(transport=transport, agent=EchoAgent())
-        cfg.debug = "full"  # type: ignore[assignment]
-        return create_session(cfg)
+        return voice_session(transport, EchoAgent(), stt=stt, tts=tts, vad=vad, debug="full")
 
     handle = await ws_server_factory(builder)
 
@@ -182,17 +148,11 @@ async def test_fifty_turns_single_session_scripted(
     )
 
 
-# ---------------------------------------------------------------------------
-# 2b. 10 concurrent sessions x 5 turns each
-# ---------------------------------------------------------------------------
-
-
 @pytest.mark.integration_socket
 @pytest.mark.slow
 @pytest.mark.stress
 @pytest.mark.timeout(_STRESS_TIMEOUT_S)
 async def test_concurrent_sessions_journal_isolation(
-    monkeypatch: pytest.MonkeyPatch,
     ws_server_factory,
 ) -> None:
     """10 concurrent sessions, each with its own journal. Verify no
@@ -203,29 +163,24 @@ async def test_concurrent_sessions_journal_isolation(
         RecordingTTS,
         ScriptedSTT,
         ScriptedVAD,
-        make_test_config,
-        patch_provider_factories,
+        voice_session,
     )
 
     stt = ScriptedSTT(transcripts=[f"turn {i}" for i in range(500)])
     tts = RecordingTTS(chunk_sizes=(320,))
     vad = ScriptedVAD(script=[["start", "stop"]] * 500)
-    patch_provider_factories(monkeypatch, stt=stt, tts=tts, vad=vad)
 
     class EchoAgent:
         async def run(self, text: str, **kw):  # type: ignore[no-untyped-def]
             return f"echo: {text}"
 
-    from easycat.config import create_session
     from easycat.transports.websocket import WebSocketConnectionTransport
 
     sessions: list = []
 
     async def builder(ws):  # type: ignore[no-untyped-def]
         transport = WebSocketConnectionTransport(ws)
-        cfg = make_test_config(transport=transport, agent=EchoAgent())
-        cfg.debug = "full"  # type: ignore[assignment]
-        session = create_session(cfg)
+        session = voice_session(transport, EchoAgent(), stt=stt, tts=tts, vad=vad, debug="full")
         sessions.append(session)
         return session
 
@@ -270,11 +225,6 @@ async def test_concurrent_sessions_journal_isolation(
         dropped_frames=sum(session._outbound_queue.drops for session in sessions),
         queue_depth=max((session._outbound_queue.qsize() for session in sessions), default=0),
     )
-
-
-# ---------------------------------------------------------------------------
-# 2d. Live 10-turn smoke test (integration_live)
-# ---------------------------------------------------------------------------
 
 
 @pytest.mark.integration_socket

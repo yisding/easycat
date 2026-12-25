@@ -1,14 +1,4 @@
-"""Plan 5: Record -> Bundle -> Replay with byte-identical voice fidelity.
-
-End-to-end validation of the debug-first promise: a recorded session can
-be exported, transported to another machine, and reproduce exactly the
-outputs the user experienced. Sub-tests cover:
-
-- Happy-path: export + load + record-count parity + artifact resolution
-- Crash recovery via RunBundle.from_partial_journal
-- Reading every record of a real session back in order
-- Byte-identical voice audio replay via ``RunBundle.replay_audio()``
-"""
+"""A recorded session can be exported, read back, and heard again byte for byte."""
 
 from __future__ import annotations
 
@@ -25,7 +15,6 @@ from easycat.bundles.bundle import (
     DebugCaptureDisabledError,
     RunBundle,
 )
-from easycat.config import create_text_session
 from easycat.events import (
     Event,
     STTEvent,
@@ -40,6 +29,7 @@ from easycat.journal.artifacts import InMemoryArtifactStore
 from easycat.session._session import Session
 from easycat.session._types import SessionParts
 from easycat.session.turn_manager import TurnTakingConfig
+from tests._sessions import make_text_session
 
 pytestmark = [pytest.mark.asyncio]
 
@@ -56,14 +46,9 @@ class DeterministicAgent:
         return f"reply-{text}"
 
 
-# ---------------------------------------------------------------------------
-# 5a. Baseline record + export + load parity
-# ---------------------------------------------------------------------------
-
-
 async def test_record_export_load_parity(tmp_path: pathlib.Path) -> None:
     """Multi-turn session -> export bundle -> load -> record count matches."""
-    session = create_text_session(agent=DeterministicAgent(), debug="full", wrap_agent=False)
+    session = make_text_session(DeterministicAgent(), debug="full")
 
     for i in range(3):
         out = await session.send_text(f"t{i}")
@@ -104,27 +89,12 @@ async def test_record_export_load_parity(tmp_path: pathlib.Path) -> None:
 
 async def test_export_with_debug_off_raises(tmp_path: pathlib.Path) -> None:
     """``debug="off"`` sessions cannot export a bundle — they captured nothing."""
-    session = create_text_session(agent=DeterministicAgent(), debug="off", wrap_agent=False)
+    session = make_text_session(DeterministicAgent(), debug="off")
     await session.send_text("hello")
     bundle_path = tmp_path / "should-fail.zip"
     with pytest.raises(DebugCaptureDisabledError):
         session.export_debug_bundle(str(bundle_path))
     await session.stop()
-
-
-# ---------------------------------------------------------------------------
-# 5b. Debug="off" raises on export
-# ---------------------------------------------------------------------------
-
-
-# ---------------------------------------------------------------------------
-# 5c. Overwrite guard
-# ---------------------------------------------------------------------------
-
-
-# ---------------------------------------------------------------------------
-# 5d. Crash recovery from a partial SQLite journal
-# ---------------------------------------------------------------------------
 
 
 async def test_recover_from_partial_journal(tmp_path: pathlib.Path) -> None:
@@ -163,16 +133,6 @@ async def test_recover_from_partial_journal(tmp_path: pathlib.Path) -> None:
     # The bundle should contain at least the three records we wrote.
     records = list(bundle.records())
     assert len(records) >= 3
-
-
-# ---------------------------------------------------------------------------
-# 5e. Every record of a real session is read back
-# ---------------------------------------------------------------------------
-
-
-# ---------------------------------------------------------------------------
-# 5f. Byte-identical voice-audio replay from a full Session recording
-# ---------------------------------------------------------------------------
 
 
 class _FakeTransport:
@@ -472,7 +432,7 @@ async def test_live_openai_text_session_records_and_replays(tmp_path: pathlib.Pa
         instructions="Reply with a single short word.",
         model="gpt-4.1-mini",
     )
-    session = create_text_session(agent=agent, debug="full")
+    session = make_text_session(agent, debug="full")
 
     replies: list[str] = []
     for prompt in ("ping", "again"):

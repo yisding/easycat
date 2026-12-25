@@ -3,7 +3,7 @@ from __future__ import annotations
 import pytest
 
 from easycat import TelephonyConfig
-from easycat.config import OutboundCallConfig, create_session
+from easycat.config import OutboundCallConfig
 from easycat.events import AgentFinal, BotStartedSpeaking, TTSAudio
 from easycat.telephony.call_state import OutboundCallStateMachine
 from easycat.telephony.number_health import CallDispositionTracker, NumberHealthMonitor
@@ -17,31 +17,25 @@ from .harness import (
     ScriptedVAD,
     UpperAgent,
     make_chunk,
-    make_test_config,
-    patch_provider_factories,
+    voice_session,
 )
 
 
-def test_create_session_exposes_outbound_helpers(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_create_session_exposes_outbound_helpers() -> None:
     transport = QueueTransport()
-    patch_provider_factories(
-        monkeypatch,
+
+    session = voice_session(
+        transport,
+        UpperAgent(),
         stt=ScriptedSTT(["unused"]),
         tts=RecordingTTS(chunk_sizes=(640,)),
         vad=ScriptedVAD([]),
-    )
-
-    session = create_session(
-        make_test_config(
-            transport=transport,
-            agent=UpperAgent(),
-            telephony=TelephonyConfig(
-                outbound=OutboundCallConfig(
-                    from_number="+15551234567",
-                    enable_screening_detection=False,
-                ),
+        telephony=TelephonyConfig(
+            outbound=OutboundCallConfig(
+                from_number="+15551234567",
+                enable_screening_detection=False,
             ),
-        )
+        ),
     )
 
     telephony = session.telephony
@@ -53,18 +47,18 @@ def test_create_session_exposes_outbound_helpers(monkeypatch: pytest.MonkeyPatch
 
 @pytest.mark.asyncio
 @pytest.mark.integration_local
-async def test_create_session_replays_gated_audio_after_human_classification(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+async def test_create_session_replays_gated_audio_after_human_classification() -> None:
     transport = QueueTransport()
     stt = ScriptedSTT(["banana"])
     tts = RecordingTTS(chunk_sizes=(640,))
     vad = ScriptedVAD(["start", "stop"])
-    patch_provider_factories(monkeypatch, stt=stt, tts=tts, vad=vad)
 
-    config = make_test_config(
-        transport=transport,
-        agent=UpperAgent(),
+    session = voice_session(
+        transport,
+        UpperAgent(),
+        stt=stt,
+        tts=tts,
+        vad=vad,
         telephony=TelephonyConfig(
             outbound=OutboundCallConfig(
                 from_number="+15551234567",
@@ -74,7 +68,6 @@ async def test_create_session_replays_gated_audio_after_human_classification(
             ),
         ),
     )
-    session = create_session(config)
     collector = EventCollector(session.event_bus)
     collector.subscribe(AgentFinal, BotStartedSpeaking, TTSAudio)
 

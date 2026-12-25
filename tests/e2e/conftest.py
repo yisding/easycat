@@ -19,7 +19,7 @@ import asyncio
 import os
 import pathlib
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any
 
 import pytest
@@ -193,7 +193,7 @@ async def ws_server_factory():
 
         async def build(ws):
             transport = WebSocketConnectionTransport(ws)
-            return create_session(EasyConfig(..., transport=transport))
+            return VoiceApp(...).session(transport)
 
         handle = await ws_server_factory(build)
         # handle.url, handle.session
@@ -224,48 +224,16 @@ def build_live_session(
     debug: str = "full",
     model: str = "gpt-4o-mini",
 ) -> Any:
-    """Build a fully wired live ``Session`` with real OpenAI providers.
+    """Make a live session with the default OpenAI providers.
 
-    Uses the public ``create_session`` API. Noise reduction is disabled
-    via ``enable_noise_reduction=False`` because
-    RNNoise may not be installed in all test environments. LiveKit AEC runs when the
-    extra is present.
+    It has no noise reduction and no echo cancellation, which need extras.
+    ``test_full_stack.py`` has both.
     """
     _require_live()
     from agents import Agent  # type: ignore[import-untyped]
 
-    from easycat.config import EasyConfig, create_session
+    from easycat import VoiceApp
 
-    api_key = os.environ["OPENAI_API_KEY"]
     agent = Agent(name="e2e_assistant", instructions=instructions, model=model)
-    config = EasyConfig(
-        openai_api_key=api_key,
-        transport=transport,
-        agent=agent,
-        debug=debug,  # type: ignore[arg-type]
-        # Plans 1/2/4 exercise the voice pipeline without depending on
-        # noise reduction or AEC being available in the test env. Plan
-        # 6 covers the full-stack case with both enabled.
-        enable_noise_reduction=False,
-        enable_echo_cancellation=False,
-    )
-    return create_session(config)
-
-
-# Back-compat alias for earlier test files
-make_live_openai_config = build_live_session
-
-
-# ---------------------------------------------------------------------------
-# Small helpers
-# ---------------------------------------------------------------------------
-
-
-@dataclass
-class CapturedErrors:
-    items: list[BaseException] = field(default_factory=list)
-
-
-@pytest.fixture
-def captured_errors() -> CapturedErrors:
-    return CapturedErrors()
+    app = VoiceApp(agent, echo_cancellation=False, debug=debug)  # type: ignore[arg-type]
+    return app.session(transport)

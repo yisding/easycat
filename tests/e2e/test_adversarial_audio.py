@@ -1,10 +1,6 @@
-"""Plan 3: Adversarial audio and transport corner cases.
+"""Audio and connections that go wrong: silence, quiet speech, bad frames, lost clients.
 
-The pipeline must degrade gracefully for real-world audio conditions:
-long silence, background noise, quiet speech, sample-rate mismatches,
-disconnects, malformed frames, Twilio track filtering, and provider
-failures. Every corner case must either produce a clean journal trace
-or explicitly skip with a helpful reason.
+None of them may crash the session or leave a hole in the journal.
 """
 
 from __future__ import annotations
@@ -28,21 +24,18 @@ pytestmark = [pytest.mark.asyncio, pytest.mark.integration_socket]
 # ---------------------------------------------------------------------------
 
 
-async def _make_scripted_server(monkeypatch, ws_server_factory, *, transcripts):
-    from easycat.config import create_session
+async def _make_scripted_server(ws_server_factory, *, transcripts):
     from easycat.transports.websocket import WebSocketConnectionTransport
     from tests.integration.harness import (
         RecordingTTS,
         ScriptedSTT,
         ScriptedVAD,
-        make_test_config,
-        patch_provider_factories,
+        voice_session,
     )
 
     stt = ScriptedSTT(transcripts=transcripts)
     tts = RecordingTTS(chunk_sizes=(320,))
     vad = ScriptedVAD(script=[["start", "stop"]] * max(1, len(transcripts)))
-    patch_provider_factories(monkeypatch, stt=stt, tts=tts, vad=vad)
 
     class EchoAgent:
         async def run(self, text: str, **kw):  # type: ignore[no-untyped-def]
@@ -50,28 +43,16 @@ async def _make_scripted_server(monkeypatch, ws_server_factory, *, transcripts):
 
     async def builder(ws):  # type: ignore[no-untyped-def]
         transport = WebSocketConnectionTransport(ws)
-        cfg = make_test_config(transport=transport, agent=EchoAgent())
-        cfg.debug = "full"  # type: ignore[assignment]
-        return create_session(cfg)
+        return voice_session(transport, EchoAgent(), stt=stt, tts=tts, vad=vad, debug="full")
 
     return await ws_server_factory(builder), stt
 
 
-# ---------------------------------------------------------------------------
-# 3a. Long silence: no false turns
-# ---------------------------------------------------------------------------
-
-
-async def test_long_silence_produces_no_turns(
-    monkeypatch: pytest.MonkeyPatch,
-    ws_server_factory,
-) -> None:
+async def test_long_silence_produces_no_turns(ws_server_factory) -> None:
     """Five seconds of pure silence must not trigger a turn_started."""
     from tests.e2e._clients import WSVoiceClient
 
-    handle, _ = await _make_scripted_server(
-        monkeypatch, ws_server_factory, transcripts=["should never fire"]
-    )
+    handle, _ = await _make_scripted_server(ws_server_factory, transcripts=["should never fire"])
 
     async with WSVoiceClient(handle.url) as client:
         await client.wait_for_ready(timeout=5.0)
@@ -89,19 +70,11 @@ async def test_long_silence_produces_no_turns(
     assert not errors, f"errors during silence: {errors}"
 
 
-# ---------------------------------------------------------------------------
-# 3b. Quiet speech (-20 dB)
-# ---------------------------------------------------------------------------
-
-
-async def test_quiet_speech_does_not_crash(
-    monkeypatch: pytest.MonkeyPatch,
-    ws_server_factory,
-) -> None:
+async def test_quiet_speech_does_not_crash(ws_server_factory) -> None:
     """Very quiet speech either transcribes or fails gracefully."""
     from tests.e2e._clients import WSVoiceClient
 
-    handle, _ = await _make_scripted_server(monkeypatch, ws_server_factory, transcripts=["hello"])
+    handle, _ = await _make_scripted_server(ws_server_factory, transcripts=["hello"])
 
     tone = sine_pcm16(duration_s=0.4, sample_rate=16000)
     quiet = scale_pcm16(tone, 0.05)  # -26 dB
@@ -120,21 +93,13 @@ async def test_quiet_speech_does_not_crash(
     assert not errors, f"crash on quiet speech: {errors}"
 
 
-# ---------------------------------------------------------------------------
-# 3c. Sample-rate mismatch (client says 44.1 kHz)
-# ---------------------------------------------------------------------------
-
-
-async def test_sample_rate_mismatch_resamples(
-    monkeypatch: pytest.MonkeyPatch,
-    ws_server_factory,
-) -> None:
+async def test_sample_rate_mismatch_resamples(ws_server_factory) -> None:
     """Client announces 44.1 kHz; pipeline at 16 kHz must accept via
     transport-side resampling."""
     from easycat.audio.convert import resample
     from tests.e2e._clients import WSVoiceClient
 
-    handle, _ = await _make_scripted_server(monkeypatch, ws_server_factory, transcripts=["hello"])
+    handle, _ = await _make_scripted_server(ws_server_factory, transcripts=["hello"])
 
     tone_16k = sine_pcm16(duration_s=0.3, sample_rate=16000)
     tone_44k = resample(tone_16k, 16000, 44100)
@@ -156,21 +121,11 @@ async def test_sample_rate_mismatch_resamples(
     assert not errors, f"resampling errors: {errors}"
 
 
-# ---------------------------------------------------------------------------
-# 3d. Mid-utterance disconnect
-# ---------------------------------------------------------------------------
-
-
-async def test_mid_utterance_disconnect_cleans_up(
-    monkeypatch: pytest.MonkeyPatch,
-    ws_server_factory,
-) -> None:
+async def test_mid_utterance_disconnect_cleans_up(ws_server_factory) -> None:
     """Abruptly close the ws; server must unwind without hanging."""
     from tests.e2e._clients import WSVoiceClient
 
-    handle, _ = await _make_scripted_server(
-        monkeypatch, ws_server_factory, transcripts=["partial"]
-    )
+    handle, _ = await _make_scripted_server(ws_server_factory, transcripts=["partial"])
 
     tone = sine_pcm16(duration_s=0.5, sample_rate=16000)
 
@@ -187,19 +142,11 @@ async def test_mid_utterance_disconnect_cleans_up(
     assert not session.is_running
 
 
-# ---------------------------------------------------------------------------
-# 3e. Malformed frames
-# ---------------------------------------------------------------------------
-
-
-async def test_malformed_frames_do_not_crash(
-    monkeypatch: pytest.MonkeyPatch,
-    ws_server_factory,
-) -> None:
+async def test_malformed_frames_do_not_crash(ws_server_factory) -> None:
     """Zero-byte, giant, and invalid-json frames must be rejected quietly."""
     from tests.e2e._clients import WSVoiceClient
 
-    handle, _ = await _make_scripted_server(monkeypatch, ws_server_factory, transcripts=["ok"])
+    handle, _ = await _make_scripted_server(ws_server_factory, transcripts=["ok"])
 
     async with WSVoiceClient(handle.url) as client:
         await client.wait_for_ready(timeout=5.0)
@@ -234,32 +181,23 @@ async def test_malformed_frames_do_not_crash(
     assert not errors, f"malformed-frame errors: {errors}"
 
 
-# ---------------------------------------------------------------------------
-# 3f. Twilio: outbound_track filter + wrong streamSid
-# ---------------------------------------------------------------------------
-
-
 async def test_twilio_outbound_track_and_wrong_stream_sid_are_ignored(
-    monkeypatch: pytest.MonkeyPatch,
     ws_server_factory,
 ) -> None:
     """TwilioConnectionTransport must drop outbound_track frames and
     mismatched streamSids without affecting STT input."""
-    from easycat.config import create_session
     from easycat.transports.twilio import TwilioConnectionTransport
     from tests.e2e._clients import TwilioVoiceClient
     from tests.integration.harness import (
         RecordingTTS,
         ScriptedSTT,
         ScriptedVAD,
-        make_test_config,
-        patch_provider_factories,
+        voice_session,
     )
 
     stt = ScriptedSTT(transcripts=["ignored"])
     tts = RecordingTTS(chunk_sizes=(320,))
     vad = ScriptedVAD(script=[["start", "stop"]])
-    patch_provider_factories(monkeypatch, stt=stt, tts=tts, vad=vad)
 
     class EchoAgent:
         async def run(self, text: str, **kw):  # type: ignore[no-untyped-def]
@@ -267,9 +205,7 @@ async def test_twilio_outbound_track_and_wrong_stream_sid_are_ignored(
 
     async def builder(ws):  # type: ignore[no-untyped-def]
         transport = TwilioConnectionTransport(ws)
-        cfg = make_test_config(transport=transport, agent=EchoAgent())
-        cfg.debug = "full"  # type: ignore[assignment]
-        return create_session(cfg)
+        return voice_session(transport, EchoAgent(), stt=stt, tts=tts, vad=vad, debug="full")
 
     handle = await ws_server_factory(builder)
 
@@ -325,20 +261,17 @@ async def test_twilio_outbound_track_and_wrong_stream_sid_are_ignored(
 
 
 async def test_stt_provider_failure_is_structured_in_journal(
-    monkeypatch: pytest.MonkeyPatch,
     ws_server_factory,
 ) -> None:
     """When STT raises, the error is recorded with ErrorInfo, session
     doesn't wedge, and subsequent turns work."""
-    from easycat.config import create_session
     from easycat.transports.websocket import WebSocketConnectionTransport
     from tests.e2e._clients import WSVoiceClient
     from tests.integration.harness import (
         RecordingTTS,
         ScriptedSTT,
         ScriptedVAD,
-        make_test_config,
-        patch_provider_factories,
+        voice_session,
     )
 
     class FailingSTT(ScriptedSTT):
@@ -349,7 +282,6 @@ async def test_stt_provider_failure_is_structured_in_journal(
     stt = FailingSTT(transcripts=["will not fire"])
     tts = RecordingTTS(chunk_sizes=(320,))
     vad = ScriptedVAD(script=[["start", "stop"]])
-    patch_provider_factories(monkeypatch, stt=stt, tts=tts, vad=vad)
 
     class EchoAgent:
         async def run(self, text: str, **kw):  # type: ignore[no-untyped-def]
@@ -357,9 +289,7 @@ async def test_stt_provider_failure_is_structured_in_journal(
 
     async def builder(ws):  # type: ignore[no-untyped-def]
         transport = WebSocketConnectionTransport(ws)
-        cfg = make_test_config(transport=transport, agent=EchoAgent())
-        cfg.debug = "full"  # type: ignore[assignment]
-        return create_session(cfg)
+        return voice_session(transport, EchoAgent(), stt=stt, tts=tts, vad=vad, debug="full")
 
     handle = await ws_server_factory(builder)
 

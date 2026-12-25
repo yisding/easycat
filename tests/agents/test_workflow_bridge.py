@@ -17,8 +17,9 @@ from easycat.agents.base import (
 )
 from easycat.agents.recorder import JournalAgentRecorder
 from easycat.agents.workflow import GenericWorkflowBridge
-from easycat.journal import InMemoryRingBuffer
+from easycat.journal import InMemoryRingBuffer, JournalRecordKind
 from easycat.journal.artifacts import InMemoryArtifactStore
+from tests._sessions import make_text_session
 from tests.agents._recorder_support import make_recorder
 
 
@@ -200,6 +201,19 @@ class TestDeepMode:
         names = [r.name for r in records]
         assert "unit_entered" in names  # outer workflow + classifier
         assert "tool_phase_changed" in names
+
+    @pytest.mark.asyncio
+    async def test_the_steps_of_a_workflow_are_in_the_journal_of_its_session(self):
+        session = make_text_session(GenericWorkflowBridge(workflow=_DeepWorkflow()))
+        async with session:
+            assert await session.send_text("hello") == "Deep: hello"
+
+        steps = [
+            (record.name, record.data.get("unit_id"))
+            for record in session.journal.slice(kind=JournalRecordKind.FRAMEWORK_TRANSITION)
+        ]
+        assert ("unit_entered", "classifier") in steps
+        assert ("unit_exited", "classifier") in steps
 
 
 class TestInterruption:

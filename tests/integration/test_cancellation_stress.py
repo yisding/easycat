@@ -6,7 +6,6 @@ import asyncio
 
 import pytest
 
-from easycat.config import create_session
 from easycat.events import (
     Error,
     TurnEnded,
@@ -22,8 +21,7 @@ from .harness import (
     ScriptedVAD,
     UpperAgent,
     make_chunk,
-    make_test_config,
-    patch_provider_factories,
+    voice_session,
 )
 
 pytestmark = pytest.mark.integration_local
@@ -49,7 +47,7 @@ class SlowAgent:
 
 
 @pytest.mark.asyncio
-async def test_rapid_barge_in_stress(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_rapid_barge_in_stress() -> None:
     """Rapid alternating VAD start/stop with slow TTS should not crash the session.
 
     Pushes 20 audio chunks through a VAD script of 20 alternating start/stop
@@ -67,9 +65,7 @@ async def test_rapid_barge_in_stress(monkeypatch: pytest.MonkeyPatch) -> None:
         vad_script.extend(["start", "stop"])
     vad = ScriptedVAD(vad_script)
 
-    patch_provider_factories(monkeypatch, stt=stt, tts=tts, vad=vad)
-    config = make_test_config(transport=transport, agent=UpperAgent(), turn_taking=FAST_TURN)
-    session = create_session(config)
+    session = voice_session(transport, UpperAgent(), stt=stt, tts=tts, vad=vad)
 
     collector = EventCollector(session.event_bus)
     collector.subscribe(Error, TurnStarted)
@@ -94,7 +90,7 @@ async def test_rapid_barge_in_stress(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.mark.asyncio
-async def test_concurrent_cancel_and_new_turn(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_concurrent_cancel_and_new_turn() -> None:
     """Calling cancel_turn() while new audio triggers a VAD start should not corrupt state.
 
     Runs 3 iterations: complete a turn, then race cancel_turn() against a new
@@ -111,9 +107,7 @@ async def test_concurrent_cancel_and_new_turn(monkeypatch: pytest.MonkeyPatch) -
         vad_script.extend(["start", "stop", "start", "stop"])
     vad = ScriptedVAD(vad_script)
 
-    patch_provider_factories(monkeypatch, stt=stt, tts=tts, vad=vad)
-    config = make_test_config(transport=transport, agent=UpperAgent(), turn_taking=FAST_TURN)
-    session = create_session(config)
+    session = voice_session(transport, UpperAgent(), stt=stt, tts=tts, vad=vad)
 
     collector = EventCollector(session.event_bus)
     collector.subscribe(TurnEnded, Error)
@@ -148,18 +142,14 @@ async def test_concurrent_cancel_and_new_turn(monkeypatch: pytest.MonkeyPatch) -
 
 
 @pytest.mark.asyncio
-async def test_shutdown_during_active_turn(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_shutdown_during_active_turn() -> None:
     """Calling session.stop() while an agent is processing should shut down cleanly."""
     transport = QueueTransport()
     stt = ScriptedSTT(["hello"])
     tts = RecordingTTS(chunk_sizes=(640,))
     vad = ScriptedVAD(["start", "stop"])
 
-    patch_provider_factories(monkeypatch, stt=stt, tts=tts, vad=vad)
-    config = make_test_config(
-        transport=transport, agent=SlowAgent(delay=0.5), turn_taking=FAST_TURN
-    )
-    session = create_session(config)
+    session = voice_session(transport, SlowAgent(delay=0.5), stt=stt, tts=tts, vad=vad)
 
     collector = EventCollector(session.event_bus)
     collector.subscribe(TurnStarted)

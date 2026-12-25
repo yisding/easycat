@@ -7,14 +7,11 @@ import json
 from collections.abc import AsyncIterator, Callable, Iterable, Sequence
 from typing import Any
 
+from easycat import Session, TurnTakingConfig, VoiceApp
 from easycat.audio.echo_cancellation import PassthroughAEC
 from easycat.audio.format import PCM16_MONO_16K, AudioChunk
-from easycat.config import EasyConfig, create_session
-from easycat.events import AgentFinal, STTEvent, STTEventType, TTSEvent, TTSEventType
-from easycat.session.turn_manager import TurnTakingConfig
-from easycat.stt.openai import OpenAISTTConfig
+from easycat.events import STTEvent, STTEventType, TTSEvent, TTSEventType
 from easycat.tts.input import TTSInput, coerce_tts_input
-from easycat.tts.openai import OpenAITTSConfig
 
 FAST_TURN_CONFIG = TurnTakingConfig(end_of_turn_silence_ms=1)
 
@@ -285,6 +282,9 @@ class ScriptedSTT:
     async def send_audio(self, chunk: AudioChunk) -> None:
         self.sent_audio.append(chunk)
 
+    async def commit_segment(self) -> bool:
+        return False
+
     async def end_stream(self) -> None:
         self.end_calls += 1
         turn_idx = self.end_calls - 1
@@ -404,43 +404,15 @@ def patch_provider_factories(
     )
 
 
-def make_test_config(
-    *,
-    transport: Any,
-    agent: Any,
-    telephony: Any | None = None,
-    turn_taking: TurnTakingConfig | None = None,
-) -> EasyConfig:
-    return EasyConfig(
-        stt=OpenAISTTConfig(api_key="test-key"),
-        tts=OpenAITTSConfig(api_key="test-key"),
-        transport=transport,
-        agent=agent,
-        telephony=telephony,
-        turn_taking=turn_taking or FAST_TURN_CONFIG,
-    )
+def voice_session(transport: Any, agent: Any, **settings: Any) -> Session:
+    """Make a session of the given fakes, in which a turn ends as soon as the caller is silent."""
+    settings = {"turn_taking": FAST_TURN_CONFIG, **settings}
+    return VoiceApp(agent, **settings).session(transport)
 
 
 class UpperAgent:
     async def run(self, text: str) -> str:
         return text.upper()
-
-
-async def reply_once(transport: Any, reply: asyncio.Future[str]) -> None:
-    """Run an :class:`UpperAgent` session until its first reply, resolving *reply*."""
-    session = create_session(make_test_config(transport=transport, agent=UpperAgent()))
-    collector = EventCollector(session.event_bus)
-    collector.subscribe(AgentFinal)
-    await session.start()
-    try:
-        final = await collector.wait_for(AgentFinal, timeout=3.0)
-        if not reply.done():
-            reply.set_result(final.text)
-    except BaseException as exc:  # noqa: BLE001 intentional boundary or best-effort cleanup
-        if not reply.done():
-            reply.set_exception(exc)
-    finally:
-        await session.stop()
 
 
 def twilio_start_message(stream_sid: str = "MZ123", call_sid: str = "CA456") -> str:

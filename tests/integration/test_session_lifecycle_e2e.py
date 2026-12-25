@@ -14,7 +14,6 @@ import pytest
 import websockets
 
 from easycat.audio.format import PCM16_MONO_16K
-from easycat.config import create_session
 from easycat.transports import WebSocketConnectionTransport, WebSocketTransportConfig
 
 from .harness import (
@@ -23,8 +22,7 @@ from .harness import (
     ScriptedVAD,
     UpperAgent,
     make_chunk,
-    make_test_config,
-    patch_provider_factories,
+    voice_session,
 )
 
 pytestmark = pytest.mark.integration_socket
@@ -70,16 +68,11 @@ class SlowAgent:
 
 
 @pytest.mark.asyncio
-async def test_is_running_becomes_false_after_disconnect(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+async def test_is_running_becomes_false_after_disconnect() -> None:
     """After transport disconnect, is_running should become False automatically."""
     stt = ScriptedSTT(["hello"])
     tts = RecordingTTS(chunk_sizes=(640,))
     vad = ScriptedVAD(["start", "stop"])
-    patch_provider_factories(monkeypatch, stt=stt, tts=tts, vad=vad)
-
-    from easycat.session.turn_manager import TurnTakingConfig
 
     port = _unused_port()
     result_future: asyncio.Future[bool] = asyncio.get_running_loop().create_future()
@@ -88,13 +81,7 @@ async def test_is_running_becomes_false_after_disconnect(
         transport = WebSocketConnectionTransport(
             ws, WebSocketTransportConfig(audio_format=PCM16_MONO_16K)
         )
-        session = create_session(
-            make_test_config(
-                transport=transport,
-                agent=UpperAgent(),
-                turn_taking=TurnTakingConfig(end_of_turn_silence_ms=1),
-            )
-        )
+        session = voice_session(transport, UpperAgent(), stt=stt, tts=tts, vad=vad)
         await session.start()
         assert session.is_running
 
@@ -125,16 +112,11 @@ async def test_is_running_becomes_false_after_disconnect(
 
 
 @pytest.mark.asyncio
-async def test_stop_completes_after_slow_agent_disconnect(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+async def test_stop_completes_after_slow_agent_disconnect() -> None:
     """stop() should complete promptly even if a slow agent was interrupted."""
     stt = ScriptedSTT(["hello"])
     tts = RecordingTTS(chunk_sizes=(640,))
     vad = ScriptedVAD(["start", "stop"])
-    patch_provider_factories(monkeypatch, stt=stt, tts=tts, vad=vad)
-
-    from easycat.session.turn_manager import TurnTakingConfig
 
     port = _unused_port()
     stop_result: asyncio.Future[str] = asyncio.get_running_loop().create_future()
@@ -145,12 +127,8 @@ async def test_stop_completes_after_slow_agent_disconnect(
         transport = WebSocketConnectionTransport(
             ws, WebSocketTransportConfig(audio_format=PCM16_MONO_16K)
         )
-        session = create_session(
-            make_test_config(
-                transport=transport,
-                agent=SlowAgent(started=agent_started),
-                turn_taking=TurnTakingConfig(end_of_turn_silence_ms=1),
-            )
+        session = voice_session(
+            transport, SlowAgent(started=agent_started), stt=stt, tts=tts, vad=vad
         )
         await session.start()
         await ws.wait_closed()

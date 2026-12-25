@@ -1,18 +1,7 @@
-"""Plan 1: Baseline Voice Round-Trip over WebSocket.
+"""One spoken question over a WebSocket, answered by the real OpenAI providers.
 
-One clean voice turn through the complete real stack:
-- Real WebSocket transport on localhost
-- Real OpenAI Whisper STT
-- Real OpenAI Agents SDK agent
-- Real OpenAI TTS
-- Debug=full so the journal captures every stage
-
-The client streams "What is the capital of France?" at 48 kHz (simulating
-a browser that captures at 48 kHz and announces it via the `config`
-control message), collects the outbound PCM audio from the server, and
-re-transcribes it via Whisper. "Paris" must appear in the re-transcribed
-outbound audio. The journal is checked for the full turn lifecycle and
-for real `openai_agents` framework transition records.
+The client says "What is the capital of France?" at 48 kHz, like a browser. The reply is
+transcribed again, and has to contain "Paris".
 """
 
 from __future__ import annotations

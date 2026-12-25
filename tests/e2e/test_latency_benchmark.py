@@ -1,4 +1,4 @@
-"""Plan 7: End-to-end latency benchmark under different configurations.
+"""End-to-end latency benchmark under different configurations.
 
 Measures the single most-important UX metric for a voice bot:
 **time from user stops speaking -> first audio byte the user can hear**.
@@ -79,7 +79,7 @@ hardware or known regressions can loosen them without editing the test.
 
 Run with the usual ``OPENAI_API_KEY`` env var:
 
-    OPENAI_API_KEY=... uv run pytest tests/e2e/test_plan_7_latency_benchmark.py -m latency -s -v
+    OPENAI_API_KEY=... uv run pytest tests/e2e/test_latency_benchmark.py -m latency -s -v
 """
 
 from __future__ import annotations
@@ -358,9 +358,7 @@ def _build_session_with_flags(
     )
     from openai.types.shared import Reasoning
 
-    import easycat.config as config_module
-    from easycat.config import EasyConfig
-    from easycat.smart_turn import SmartTurnConfig
+    from easycat import VoiceApp
     from easycat.stt.elevenlabs import ElevenLabsSTTConfig
     from easycat.stt.openai_realtime import OpenAIRealtimeSTTConfig
     from easycat.tts.elevenlabs import ElevenLabsTTSConfig
@@ -423,18 +421,16 @@ def _build_session_with_flags(
         model=llm_model,
         model_settings=model_settings,
     )
-    config = EasyConfig(
-        openai_api_key=api_key,
-        transport=transport,
-        agent=agent,
+    app = VoiceApp(
+        agent,
         stt=stt_config,
         tts=tts_config,
         debug=debug,  # type: ignore[arg-type]
-        enable_noise_reduction=enable_noise_reduction,
-        enable_echo_cancellation=enable_echo_cancellation,
-        smart_turn=SmartTurnConfig(enabled=enable_smart_turn),
+        noise_reduction=enable_noise_reduction,
+        echo_cancellation=enable_echo_cancellation,
+        smart_turn=enable_smart_turn,
     )
-    return config_module.create_session(config)
+    return app.session(transport)
 
 
 # ---------------------------------------------------------------------------

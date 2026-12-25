@@ -7,7 +7,6 @@ import asyncio
 import pytest
 
 from easycat import Session
-from easycat.config import create_session
 from easycat.events import AgentFinal, PlaybackMarkAck
 from easycat.session._types import SessionParts
 from easycat.session.turn_manager import TurnTakingConfig
@@ -20,8 +19,7 @@ from .harness import (
     ScriptedSTT,
     ScriptedVAD,
     make_chunk,
-    make_test_config,
-    patch_provider_factories,
+    voice_session,
 )
 
 pytestmark = pytest.mark.integration_local
@@ -41,7 +39,7 @@ class UpperAgent:
 
 
 @pytest.mark.asyncio
-async def test_playback_transport_full_turn(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_playback_transport_full_turn() -> None:
     """QueuePlaybackTransport should work as a drop-in transport for a full turn.
 
     Since it extends QueueTransport and adds send_playback_mark, the session
@@ -52,9 +50,7 @@ async def test_playback_transport_full_turn(monkeypatch: pytest.MonkeyPatch) -> 
     tts = RecordingTTS(chunk_sizes=(640, 640))
     vad = ScriptedVAD(["start", "stop"])
 
-    patch_provider_factories(monkeypatch, stt=stt, tts=tts, vad=vad)
-    config = make_test_config(transport=transport, agent=UpperAgent(), turn_taking=FAST_TURN)
-    session = create_session(config)
+    session = voice_session(transport, UpperAgent(), stt=stt, tts=tts, vad=vad)
 
     collector = EventCollector(session.event_bus)
     collector.subscribe(AgentFinal)
@@ -152,16 +148,14 @@ async def test_queue_playback_transport_records_marks() -> None:
 
 
 @pytest.mark.asyncio
-async def test_playback_mark_ack_event_received(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_playback_mark_ack_event_received() -> None:
     """PlaybackMarkAck emitted on the event bus should be processed by the session handler."""
     transport = QueuePlaybackTransport()
     stt = ScriptedSTT(["hello"])
     tts = RecordingTTS(chunk_sizes=(640,))
     vad = ScriptedVAD(["start", "stop"])
 
-    patch_provider_factories(monkeypatch, stt=stt, tts=tts, vad=vad)
-    config = make_test_config(transport=transport, agent=UpperAgent(), turn_taking=FAST_TURN)
-    session = create_session(config)
+    session = voice_session(transport, UpperAgent(), stt=stt, tts=tts, vad=vad)
 
     ack_events: list[PlaybackMarkAck] = []
     session.event_bus.subscribe(PlaybackMarkAck, lambda e: ack_events.append(e))

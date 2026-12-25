@@ -1,15 +1,6 @@
-"""Plan 6: Full-stack voice round-trip with noise reduction AND AEC.
+"""One spoken question with everything switched on: noise reduction, echo cancellation, VAD.
 
-Plan 1 proved the baseline works with the voice bot's default stack.
-Plan 6 goes further: it turns ON every processing stage that the
-framework supports — real RNNoise noise reduction, real LiveKit AEC,
-real Silero VAD, real OpenAI Whisper STT, real OpenAI Agents SDK, real
-OpenAI TTS — and verifies an end-to-end voice turn still works when
-the full pipeline is active.
-
-This is the comprehensive "does the whole stack compose correctly"
-test. It catches integration regressions where a stage transform
-corrupts the audio in a way downstream stages can't recover from.
+It fails when one stage changes the audio in a way that a later stage cannot use.
 """
 
 from __future__ import annotations
@@ -37,33 +28,14 @@ pytestmark = [
 
 
 def _build_full_stack_session(*, transport, instructions, debug="full"):
-    """Build a live session with both noise reduction AND AEC enabled.
-
-    Unlike ``build_live_session`` (which disables NR/AEC for
-    environments where the backends aren't installed), this helper
-    insists on the full stack. Requires:
-
-    - OPENAI_API_KEY for STT/TTS/agent
-    - numpy and onnxruntime (for bundled Silero VAD ONNX)
-    - pyrnnoise (for RNNoise)
-    - livekit (for AEC)
-    """
+    """Make a live session that needs the RNNoise, LiveKit and Silero extras."""
     from agents import Agent  # type: ignore[import-untyped]
 
-    from easycat.config import EasyConfig, create_session
+    from easycat import VoiceApp
 
-    api_key = os.environ["OPENAI_API_KEY"]
     agent = Agent(name="e2e_full_stack", instructions=instructions, model="gpt-4o-mini")
-    return create_session(
-        EasyConfig(
-            openai_api_key=api_key,
-            transport=transport,
-            agent=agent,
-            debug=debug,  # type: ignore[arg-type]
-            enable_noise_reduction=True,
-            enable_echo_cancellation=True,
-        )
-    )
+    app = VoiceApp(agent, noise_reduction=True, echo_cancellation=True, debug=debug)
+    return app.session(transport)
 
 
 async def test_full_stack_nr_and_aec_voice_roundtrip(
