@@ -56,6 +56,7 @@ def twilio_env(agents: None, monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.fixture
 def telnyx_env(agents: None, monkeypatch: pytest.MonkeyPatch) -> None:
+    pytest.importorskip("cryptography")
     monkeypatch.setenv("TELNYX_API_KEY", "telnyx-test-key")
     monkeypatch.setenv("TELNYX_PUBLIC_KEY", "dGVzdC1wdWJsaWMta2V5")
     monkeypatch.setenv("TELNYX_CONNECTION_ID", "connection")

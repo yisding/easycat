@@ -117,7 +117,7 @@ def test_another_format_version_is_refused(
 
 @pytest.mark.parametrize(
     ("offset", "value", "message"),
-    [(8, 1, "encrypted"), (6, 200, "zip file version 20.0"), (10, 99, "compression method")],
+    [(8, 1, "encrypted"), (6, 200, "zip file version 20.0"), (10, 99, "[Cc]ompression method")],
 )
 def test_an_archive_that_python_cannot_read_is_refused(
     tmp_path: Path, offset: int, value: int, message: str

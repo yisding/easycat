@@ -16,7 +16,7 @@ from easycat.session.actions import (
     TransferCallAction,
     TransferPlan,
 )
-from easycat.telephony import decode_client_state, telnyx_client
+from easycat.telephony import decode_client_state
 from easycat.telephony.session_actions import (
     TelnyxSessionActionConfig,
     TelnyxSessionActionExecutor,
@@ -219,6 +219,9 @@ class TestErrorParity:
         assert not executor.supports(AddToDNCAction(number="+15550003333"))
 
     async def test_close_closes_its_own_client_once(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        pytest.importorskip("aiohttp")
+        from easycat.telephony import telnyx_client
+
         client = _FakeTelnyxControlClient()
         monkeypatch.setattr(telnyx_client, "TelnyxCallControlClient", lambda *_a, **_k: client)
         executor = TelnyxSessionActionExecutor(TelnyxSessionActionConfig(api_key="KEY"))
