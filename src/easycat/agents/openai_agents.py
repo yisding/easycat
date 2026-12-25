@@ -204,7 +204,7 @@ class OpenAIAgentsBridge:
                 await self._connect_mcp_servers()
         except TimeoutError:
             logger.info("MCP servers are still connecting; the first turn waits for them")
-        except Exception as exc:  # noqa: BLE001 intentional boundary or best-effort cleanup
+        except Exception as exc:
             logger.warning("%s", exc)
 
     async def _warm_up_model_client(self) -> None:
@@ -228,7 +228,7 @@ class OpenAIAgentsBridge:
                 model_name,
                 timeout=_OPENAI_AGENTS_WARMUP_TIMEOUT_SECONDS,
             )
-        except Exception as exc:  # noqa: BLE001 intentional boundary or best-effort cleanup
+        except Exception as exc:
             logger.debug("OpenAI Agents warmup skipped: %s", exc)
 
     def _warmup_model_name(self, default_model: str) -> str:
@@ -396,7 +396,7 @@ class OpenAIAgentsBridge:
             # This can fail for a run that was cancelled. The unit is closed all the same.
             try:
                 history = result.to_input_list()
-            except Exception:  # noqa: BLE001, S110 intentional boundary or best-effort cleanup
+            except Exception:  # noqa: S110
                 pass
             else:
                 # A cancelled run can have a tool call without its output, which the

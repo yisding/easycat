@@ -87,7 +87,7 @@ async def test_twilio_full_turn_e2e() -> None:
             final = await collector.wait_for(AgentFinal, timeout=3.0)
             if not result_future.done():
                 result_future.set_result({"text": final.text})
-        except BaseException as exc:  # noqa: BLE001 intentional boundary or best-effort cleanup
+        except BaseException as exc:
             if not result_future.done():
                 result_future.set_exception(exc)
         finally:
@@ -153,7 +153,7 @@ async def test_twilio_dtmf_during_session() -> None:
             await collector.wait_for_count(DTMF, 2, timeout=2.0)
             if not result_future.done():
                 result_future.set_result({"text": final.text, "digits": list(dtmf_digits)})
-        except BaseException as exc:  # noqa: BLE001 intentional boundary or best-effort cleanup
+        except BaseException as exc:
             if not result_future.done():
                 result_future.set_exception(exc)
         finally:
@@ -218,7 +218,7 @@ async def test_twilio_barge_in_sends_clear() -> None:
             interruption = await collector.wait_for(Interruption, timeout=5.0)
             if not result_future.done():
                 result_future.set_result(interruption is not None)
-        except BaseException as exc:  # noqa: BLE001 intentional boundary or best-effort cleanup
+        except BaseException as exc:
             if not result_future.done():
                 result_future.set_exception(exc)
         finally:

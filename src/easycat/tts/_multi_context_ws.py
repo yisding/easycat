@@ -503,14 +503,14 @@ class MultiContextWSManager:
         # An error in the decoder must not end the reader, on which every context depends.
         try:
             parsed = self._adapter.parse_frame(frame)
-        except Exception:  # noqa: BLE001 intentional boundary or best-effort cleanup
+        except Exception:
             logger.debug("Multi-context parse_frame raised; ignoring frame")
             return
         if parsed is None:
             return
         try:
             key = self._adapter.route_key(parsed)
-        except Exception:  # noqa: BLE001 intentional boundary or best-effort cleanup
+        except Exception:
             logger.debug("Multi-context route_key raised; treating as global")
             key = None
         ctx = self._contexts.get(key) if key is not None else None

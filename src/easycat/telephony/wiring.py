@@ -186,7 +186,7 @@ class _OutboundPipelineWiring:
                     current_task = asyncio.current_task()
                     if current_task is not None and current_task.cancelling():
                         raise
-                except Exception:  # noqa: BLE001, S110 intentional boundary or best-effort cleanup
+                except Exception:  # noqa: S110
                     pass
                 if self._hold_audio_task is task:
                     self._hold_audio_task = None

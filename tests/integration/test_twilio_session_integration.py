@@ -62,7 +62,7 @@ async def test_a_twilio_call_reports_dtmf_and_played_marks(
                         "transcript": stt_final.text,
                     }
                 )
-        except BaseException as exc:  # noqa: BLE001 intentional boundary or best-effort cleanup
+        except BaseException as exc:
             if not server_result.done():
                 server_result.set_exception(exc)
         finally:

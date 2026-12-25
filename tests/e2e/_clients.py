@@ -51,7 +51,7 @@ class WSVoiceClient:
                 )
                 self._recv_task = asyncio.create_task(self._recv_loop())
                 return
-            except Exception as exc:  # noqa: BLE001
+            except Exception as exc:
                 last_error = exc
                 if attempt >= self.connect_attempts:
                     break
@@ -180,13 +180,13 @@ class WSVoiceClient:
         if self._ws is not None:
             try:
                 await self._ws.close()
-            except Exception:  # noqa: BLE001, S110 intentional boundary or best-effort cleanup
+            except Exception:  # noqa: S110
                 pass
         if self._recv_task is not None:
             self._recv_task.cancel()
             try:
                 await self._recv_task
-            except (asyncio.CancelledError, Exception):  # noqa: BLE001, S110 intentional boundary or best-effort cleanup
+            except (asyncio.CancelledError, Exception):  # noqa: S110
                 pass
 
 
@@ -313,7 +313,7 @@ class TwilioVoiceClient:
         for m in self.outbound_media_frames():
             try:
                 out += base64.b64decode(m["media"]["payload"])
-            except Exception:  # noqa: BLE001, S112 invalid remote item is skipped
+            except Exception:  # noqa: S112 invalid remote item is skipped
                 continue
         return bytes(out)
 
@@ -321,13 +321,13 @@ class TwilioVoiceClient:
         if self._ws is not None:
             try:
                 await self._ws.close()
-            except Exception:  # noqa: BLE001, S110 intentional boundary or best-effort cleanup
+            except Exception:  # noqa: S110
                 pass
         if self._recv_task is not None:
             self._recv_task.cancel()
             try:
                 await self._recv_task
-            except (asyncio.CancelledError, Exception):  # noqa: BLE001, S110 intentional boundary or best-effort cleanup
+            except (asyncio.CancelledError, Exception):  # noqa: S110
                 pass
 
 

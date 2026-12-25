@@ -314,7 +314,7 @@ async def _loopback_voice_url(client: Any, env: _LoopbackEnv) -> AsyncIterator[N
     except BaseException as exc:
         try:
             await restore()
-        except Exception as restore_exc:  # noqa: BLE001 keep the original error primary
+        except Exception as restore_exc:  # keep the original error primary
             exc.add_note(
                 f"Restoring the voice URL of {number.sid} also failed "
                 f"({type(restore_exc).__name__}); restore its voice URL and method by hand."

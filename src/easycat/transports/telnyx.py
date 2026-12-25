@@ -394,7 +394,7 @@ class _TelnyxProtocolMixin(TelephonyProtocolMixin):
 
         try:
             payload = base64.b64decode(payload_text, validate=True)
-        except Exception:  # noqa: BLE001 intentional boundary or best-effort cleanup
+        except Exception:
             logger.warning("Ignoring Telnyx media frame with invalid base64 payload")
             self._emit_degraded(_DEGRADED_TELNYX_ERROR, "invalid base64 media payload")
             return

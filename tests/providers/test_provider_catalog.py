@@ -221,7 +221,7 @@ def test_discovery_is_atomic_across_threads(
             results.append(
                 tuple(domain for spec in catalog.specs.values() for domain in spec.api_domains)
             )
-        except BaseException as exc:  # noqa: BLE001 intentional boundary or best-effort cleanup
+        except BaseException as exc:
             errors.append(exc)
         finally:
             if finished is not None:

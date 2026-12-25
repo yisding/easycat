@@ -327,7 +327,7 @@ class WebTransportServer:
             except asyncio.CancelledError as exc:
                 self._record_handler_cleanup_failure(transport, exc)
                 raise
-            except Exception as exc:  # noqa: BLE001 intentional boundary or best-effort cleanup
+            except Exception as exc:
                 self._record_handler_cleanup_failure(transport, exc)
 
     def _record_handler_cleanup_failure(
@@ -427,7 +427,7 @@ class WebTransportServer:
             if not task.cancelled():
                 try:
                     task.result()
-                except Exception:  # noqa: BLE001, S110 intentional boundary or best-effort cleanup
+                except Exception:  # noqa: S110
                     # The preceding stop already surfaced this listener
                     # failure. It is now safe to make one fresh retry because
                     # the old waiter is complete, not concurrent.

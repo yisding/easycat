@@ -280,7 +280,7 @@ def _add_partial_journal_data(record: dict[str, Any], raw_data: Any) -> None:
         return
     try:
         record["data"] = json.loads(raw_data)
-    except Exception:  # noqa: BLE001 intentional boundary or best-effort cleanup
+    except Exception:
         # Damaged JSON is kept as it is. It can raise more than ValueError: also
         # RecursionError, for example.
         record["data"] = raw_data

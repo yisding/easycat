@@ -236,8 +236,9 @@ extend-select = [
     "PERF403",
     "TID251",
 ]
-# Async functions here take a timeout on purpose.
-ignore = ["ASYNC109"]
+# Async functions here take a timeout on purpose. Code that runs yours, or cleans up, has to
+# catch every exception.
+ignore = ["ASYNC109", "BLE001"]
 
 [tool.ruff.lint.flake8-bugbear]
 # This is how Typer declares a command.

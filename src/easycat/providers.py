@@ -468,7 +468,7 @@ def pending_playout_ms(provider: Any) -> float | None:
         return None
     try:
         return float(hook())
-    except Exception as exc:  # noqa: BLE001 a transport's bug must not silence the bot
+    except Exception as exc:  # a transport's bug must not silence the bot
         _warn_playout_hook_failed(type(provider).__qualname__, repr(exc))
         return None
 

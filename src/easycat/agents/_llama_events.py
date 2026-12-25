@@ -114,7 +114,7 @@ def _event_mapping(event: Any) -> dict[str, Any]:
                 if isinstance(extra, dict):
                     data.update(extra)
                 return data
-        except Exception:  # noqa: BLE001, S110 intentional boundary or best-effort cleanup
+        except Exception:  # noqa: S110
             pass
 
     data = {}
@@ -122,7 +122,7 @@ def _event_mapping(event: Any) -> dict[str, Any]:
         try:
             if hasattr(event, key):
                 data[key] = getattr(event, key)
-        except Exception:  # noqa: BLE001, S112 invalid remote item is skipped
+        except Exception:  # noqa: S112 invalid remote item is skipped
             continue
     return data
 

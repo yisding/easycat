@@ -139,7 +139,7 @@ class PreemptiveReply:
             return _Result(response=response)
         except asyncio.CancelledError:
             raise
-        except Exception as exc:  # noqa: BLE001 intentional boundary or best-effort cleanup
+        except Exception as exc:
             return _Result(error=exc)
 
     async def take(

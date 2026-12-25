@@ -172,7 +172,7 @@ async def test_run_parrot_releases_everything_it_acquired(
             InMemoryRingBuffer(capacity=20),
             provider_errors,
         )
-    except Exception as exc:  # noqa: BLE001 - compare the root cause, whatever wraps it
+    except Exception as exc:  # compare the root cause, whatever wraps it
         seen = _root_message(exc)
 
     assert seen == error

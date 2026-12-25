@@ -91,7 +91,7 @@ class BridgeTemplate:
         """
         try:
             fields = self.snapshot_state().fields
-        except Exception:  # noqa: BLE001 intentional boundary or best-effort cleanup
+        except Exception:
             return b"{}"
         return serialize_framework_state(fields)
 

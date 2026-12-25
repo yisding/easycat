@@ -179,7 +179,7 @@ class GenericWorkflowBridge(BridgeTemplate):
                 ws = self._workflow.snapshot_state()
                 if isinstance(ws, dict):
                     fields["workflow_state"] = ws
-            except Exception:  # noqa: BLE001, S110 intentional boundary or best-effort cleanup
+            except Exception:  # noqa: S110
                 pass
         return FrameworkStateSnapshot(
             fields=fields,
@@ -205,7 +205,7 @@ class GenericWorkflowBridge(BridgeTemplate):
                     ws = self._workflow.snapshot_state()
                     if isinstance(ws, dict):
                         state = ws
-                except Exception:  # noqa: BLE001 intentional boundary or best-effort cleanup
+                except Exception:
                     state = None
             if state is None:
                 raw = getattr(self._workflow, "__dict__", {})
@@ -216,7 +216,7 @@ class GenericWorkflowBridge(BridgeTemplate):
                 else:
                     state = {}
             return serialize_framework_state(state)
-        except Exception:  # noqa: BLE001 intentional boundary or best-effort cleanup
+        except Exception:
             return b"{}"
 
     def apply_interruption(

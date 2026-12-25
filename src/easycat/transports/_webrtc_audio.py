@@ -438,7 +438,7 @@ class OutboundAudioSource:
                 if not task.cancelled():
                     try:
                         task.exception()
-                    except Exception:  # noqa: BLE001, S110  # pragma: no cover - defensive teardown
+                    except Exception:  # noqa: S110  # pragma: no cover - defensive teardown
                         pass
         self._emit_queue.clear()
         await self._event_tasks.release_standalone_if_empty()

@@ -111,7 +111,7 @@ class DeepgramTTS(_WSTTSBase):
                     self._ensure_ws(),
                     timeout=self._config.warmup_timeout_s,
                 )
-            except Exception as exc:  # noqa: BLE001 intentional boundary or best-effort cleanup
+            except Exception as exc:
                 # Not an error: the first utterance connects again.
                 logger.debug("Deepgram TTS warmup skipped: %s", exc)
                 await self._close_ws()

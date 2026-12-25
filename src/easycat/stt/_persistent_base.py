@@ -44,7 +44,7 @@ class PersistentWebSocketSTT(WebSocketSTTBase):
         async with self._public_lifecycle_operation():
             try:
                 await asyncio.wait_for(self._ensure_connection(), self._warmup_timeout_s)
-            except Exception as exc:  # noqa: BLE001 - a session starts without a warm socket too
+            except Exception as exc:  # a session starts without a warm socket too
                 logger.debug("%s STT warmup skipped: %s", self._provider_log_label, exc)
                 try:
                     await self._discard_connection()

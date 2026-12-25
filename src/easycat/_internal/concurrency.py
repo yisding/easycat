@@ -466,7 +466,7 @@ async def shielded_cleanup(  # noqa: C901 - cancellation loop is intentionally e
         except BaseException:
             coroutine.close()
             raise
-    except BaseException as exc:  # noqa: BLE001 - settlement carries cancellation too
+    except BaseException as exc:  # settlement carries cancellation too
         return CleanupSettlement(result=None, error=exc, cancellation_requests=0)
 
     current = asyncio.current_task()
@@ -487,7 +487,7 @@ async def shielded_cleanup(  # noqa: C901 - cancellation loop is intentionally e
                 break
             cancellation_requests += count - last_seen
             last_seen = count
-        except BaseException:  # noqa: BLE001 - inspect the task after the join loop
+        except BaseException:  # inspect the task after the join loop
             break
 
     try:

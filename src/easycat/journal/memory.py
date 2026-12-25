@@ -217,5 +217,5 @@ class InMemoryRingBuffer(WritableJournal):
                     self._decrement_and_evict_refs(evicted_refs)
                     if evicted_sequence == self._overflow_marker_sequence:
                         self._overflow_marker_sequence = None
-        except Exception:  # noqa: BLE001, S110 intentional boundary or best-effort cleanup
+        except Exception:  # noqa: S110
             pass

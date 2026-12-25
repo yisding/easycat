@@ -503,7 +503,7 @@ def main() -> None:
                 raise ValueError("unknown worker command")
             result = asyncio.run(_sample(framework, request))
             _write({"kind": "sample", "framework": framework, **result})
-        except Exception as exc:  # noqa: BLE001 - worker must report adapter failures as JSON
+        except Exception as exc:  # worker must report adapter failures as JSON
             _write(
                 {
                     "kind": "error",

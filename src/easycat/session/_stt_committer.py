@@ -499,7 +499,7 @@ class STTCommitter:
                 )
             except asyncio.CancelledError:
                 raise
-            except Exception as exc:  # noqa: BLE001 - provider ownership boundary
+            except Exception as exc:
                 provider = self._stt_getter()
                 name = resolve_provider_name(provider, "stt")
                 self.resolve_pending(turn, "")

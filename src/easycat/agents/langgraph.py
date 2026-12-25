@@ -848,7 +848,7 @@ def _is_add_messages_reducer(operator: Any) -> bool:
 
         if operator is add_messages:
             return True
-    except Exception:  # noqa: BLE001, S110 intentional boundary or best-effort cleanup
+    except Exception:  # noqa: S110
         pass
     if getattr(operator, "__module__", "") == "langgraph.graph.message":
         return True
@@ -868,7 +868,7 @@ def _pending_interrupts(state: Any) -> tuple[Any, ...]:
             for task in getattr(state, "tasks", None) or ()
             for interrupt in getattr(task, "interrupts", None) or ()
         )
-    except Exception:  # noqa: BLE001 intentional boundary or best-effort cleanup
+    except Exception:
         return ()
 
 

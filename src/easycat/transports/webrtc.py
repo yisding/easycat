@@ -371,7 +371,7 @@ class WebRTCTransport(AudioQueueMixin):
                 self._site = None
         try:
             await self._close_signaling_for_disconnect(cleanup_errors)
-        except BaseException as exc:  # noqa: BLE001 intentional boundary or best-effort cleanup
+        except BaseException as exc:
             retained_error = (
                 exc
                 if isinstance(exc, Exception)
@@ -451,7 +451,7 @@ class WebRTCTransport(AudioQueueMixin):
             offer_task.result()
         except asyncio.CancelledError:
             pass
-        except Exception as exc:  # noqa: BLE001 intentional boundary or best-effort cleanup
+        except Exception as exc:
             self._record_disconnect_cleanup_error(
                 "active WebRTC offer",
                 exc,
@@ -478,7 +478,7 @@ class WebRTCTransport(AudioQueueMixin):
             except asyncio.CancelledError:
                 if current is not None and current.cancelling() > cancellation_count:
                     raise
-            except Exception as exc:  # noqa: BLE001 intentional boundary or best-effort cleanup
+            except Exception as exc:
                 self._record_disconnect_cleanup_error(
                     "inbound audio consumer",
                     exc,
@@ -534,7 +534,7 @@ class WebRTCTransport(AudioQueueMixin):
         """Release the browser-event subscription without blocking later cleanup."""
         try:
             self._close_browser_event_forwarder()
-        except Exception as exc:  # noqa: BLE001 intentional boundary or best-effort cleanup
+        except Exception as exc:
             self._record_disconnect_cleanup_error(
                 "browser event forwarder",
                 exc,
@@ -555,7 +555,7 @@ class WebRTCTransport(AudioQueueMixin):
             outbound_stopped = True
             try:
                 self._outbound.stop()  # no-op by design; track is discarded with the PC
-            except Exception as exc:  # noqa: BLE001 intentional boundary or best-effort cleanup
+            except Exception as exc:
                 outbound_stopped = False
                 self._record_disconnect_cleanup_error(
                     "outbound audio stop",
@@ -634,7 +634,7 @@ class WebRTCTransport(AudioQueueMixin):
     ) -> bool:
         try:
             await awaitable
-        except Exception as exc:  # noqa: BLE001 intentional boundary or best-effort cleanup
+        except Exception as exc:
             self._record_disconnect_cleanup_error(stage, exc, cleanup_errors)
             return False
         return True
@@ -830,7 +830,7 @@ class WebRTCTransport(AudioQueueMixin):
 
         try:
             params = await request.json()
-        except Exception:  # noqa: BLE001 intentional boundary or best-effort cleanup
+        except Exception:
             return signaling.json_response(request, {"error": "Invalid JSON"}, status=400)
 
         # A request-body implementation may swallow Task.cancel(). Avoid
@@ -865,7 +865,7 @@ class WebRTCTransport(AudioQueueMixin):
             await _wait_for_ice_gathering(pc, candidate.ice_gathered)
         except asyncio.CancelledError as cancellation:
             await self._raise_cancelled_offer_after_peer_close(pc, cancellation)
-        except Exception as error:  # noqa: BLE001 whatever failed, the caller gets an answer
+        except Exception as error:  # whatever failed, the caller gets an answer
             return await self._refuse_failed_offer(request, pc, error)
         return await self._commit_negotiated_offer(request, candidate)
 
@@ -1073,7 +1073,7 @@ class WebRTCTransport(AudioQueueMixin):
 
         except StopAsyncIteration:
             logger.info("WebRTC audio track stream ended")
-        except Exception as exc:  # noqa: BLE001 intentional boundary or best-effort cleanup
+        except Exception as exc:
             # aiortc raises MediaStreamError when the track ends.
             aiortc = require_module("aiortc", extra="browser", purpose="WebRTC transport")
             if isinstance(exc, aiortc.MediaStreamError):

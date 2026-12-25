@@ -149,7 +149,7 @@ class WritableJournal:
                     output_ref=output_ref,
                 )
                 sequence = self._do_append(apply_write_filter(record, redaction=self._redaction))
-        except Exception as exc:  # noqa: BLE001 intentional boundary or best-effort cleanup
+        except Exception as exc:
             self._enter_degraded(session_id, exc)
         finally:
             record_histogram(
@@ -231,7 +231,7 @@ async def append_journal_record_async(
                     continue
             try:
                 worker.result()
-            except BaseException:  # noqa: BLE001, S110 intentional boundary or best-effort cleanup
+            except BaseException:  # noqa: S110
                 # We are cancelled. Reading the result keeps asyncio from logging it.
                 pass
             raise

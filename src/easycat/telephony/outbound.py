@@ -468,7 +468,7 @@ class OutboundCallManager:
             call_sid = call.sid
             if not isinstance(call_sid, str) or not call_sid:
                 raise ValueError("The phone provider placed a call and did not say which")
-        except Exception as exc:  # noqa: BLE001 intentional boundary or best-effort cleanup
+        except Exception as exc:
             return None, cancellation, exc, None, None, placement
 
         if call_sid in self._ended_while_dialling:
@@ -641,7 +641,7 @@ class OutboundCallManager:
         self._synthetic_failure_event_ids.add(failure_event_id)
         try:
             await self._event_bus.emit(failure_event)
-        except Exception as exc:  # noqa: BLE001 intentional boundary or best-effort cleanup
+        except Exception as exc:
             dispatch_error = exc
         finally:
             self._synthetic_failure_event_ids.discard(failure_event_id)
@@ -709,7 +709,7 @@ class OutboundCallManager:
                 error=RuntimeError("CallInitiated dispatch was cancelled"),
                 cancellation=exc,
             )
-        except Exception as exc:  # noqa: BLE001 intentional boundary or best-effort cleanup
+        except Exception as exc:
             return await self._finish_dispatch_failed_call(
                 call_sid=call_sid,
                 error=exc,
@@ -774,7 +774,7 @@ class OutboundCallManager:
         secondary_dispatch_error: Exception | None = None
         try:
             await self._event_bus.emit(failure_event)
-        except Exception as exc:  # noqa: BLE001 intentional boundary or best-effort cleanup
+        except Exception as exc:
             secondary_dispatch_error = exc
         finally:
             self._synthetic_failure_event_ids.discard(failure_event_id)

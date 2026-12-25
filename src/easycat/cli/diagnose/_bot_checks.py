@@ -22,7 +22,7 @@ def check_bot(bot: Bot) -> Iterator[CheckResult]:
         check = app.check(bot.where)
     except CommandError:
         raise
-    except (Exception, SystemExit) as error:  # noqa: BLE001 the bot's own code can raise anything
+    except (Exception, SystemExit) as error:  # the bot's own code can raise anything
         yield CheckResult(
             "bot",
             "fail",

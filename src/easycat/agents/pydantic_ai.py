@@ -204,7 +204,7 @@ class PydanticAIBridge:
     async def _warmup_agent(self, agent: Any) -> None:
         try:
             model = self._resolve_warmup_model(agent)
-        except Exception as exc:  # noqa: BLE001 intentional best-effort warmup boundary
+        except Exception as exc:
             logger.debug("PydanticAI agent warmup skipped: %s", exc)
             return
         if not await self._enter_warmup_agent_context(agent):
@@ -236,7 +236,7 @@ class PydanticAIBridge:
             await self._rollback_failed_warmup_entry(exit_, exc)
             logger.debug("PydanticAI agent context warmup timed out")
             return False
-        except Exception as exc:  # noqa: BLE001 intentional best-effort warmup boundary
+        except Exception as exc:
             logger.debug("PydanticAI agent warmup skipped: %s", exc)
             return False
         self._entered_warmup_agents.append(agent)
@@ -254,7 +254,7 @@ class PydanticAIBridge:
                 result = retrieve(model_name)
                 if inspect.isawaitable(result):
                     await result
-        except Exception as exc:  # noqa: BLE001 intentional best-effort warmup boundary
+        except Exception as exc:
             logger.debug("PydanticAI model warmup skipped: %s", exc)
 
     async def _rollback_failed_warmup_entry(self, exit_: Any, exc: BaseException) -> None:

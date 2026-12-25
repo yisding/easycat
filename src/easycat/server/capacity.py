@@ -386,7 +386,7 @@ async def _safe_await(awaitable: Awaitable[object], *, timeout_s: float | None =
     except asyncio.CancelledError:
         if current_task is not None and current_task.cancelling() > cancellation_requests:
             raise
-    except Exception:  # noqa: BLE001, S110  # pragma: no cover - defensive teardown
+    except Exception:  # noqa: S110  # pragma: no cover - defensive teardown
         pass
 
 

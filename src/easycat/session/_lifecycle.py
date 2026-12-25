@@ -179,14 +179,14 @@ class SessionLifecycle:
                 # A second cancel must not strand what start() opened. The first
                 # one is raised again once the cleanup is done.
                 continue
-            except Exception:  # noqa: BLE001 intentional boundary or best-effort cleanup
+            except Exception:
                 # Read below, so that the startup error stays the one raised.
                 break
         try:
             cleanup_task.result()
-        except Exception as exc:  # noqa: BLE001 intentional boundary or best-effort cleanup
+        except Exception as exc:
             return exc
-        except BaseException:  # noqa: BLE001 intentional boundary or best-effort cleanup
+        except BaseException:
             return RuntimeError("Session startup rollback was interrupted")
         return None
 
@@ -205,7 +205,7 @@ class SessionLifecycle:
         if transport_connected:
             try:
                 await session.transport.disconnect()
-            except Exception as exc:  # noqa: BLE001 aggregate independent rollback failures
+            except Exception as exc:  # aggregate independent rollback failures
                 transport_error = exc
 
         try:
@@ -303,7 +303,7 @@ class SessionLifecycle:
                 if done:
                     try:
                         superseded_task.result()
-                    except (asyncio.CancelledError, Exception):  # noqa: BLE001, S110 intentional boundary or best-effort cleanup
+                    except (asyncio.CancelledError, Exception):  # noqa: S110
                         pass
                 else:
                     logger.warning(
@@ -344,7 +344,7 @@ class SessionLifecycle:
                 text_task.cancel()
                 try:
                     await text_task
-                except (asyncio.CancelledError, Exception):  # noqa: BLE001, S110 intentional boundary or best-effort cleanup
+                except (asyncio.CancelledError, Exception):  # noqa: S110
                     pass
             if force and not prompt_is_current:
                 await session._application_turns.cancel_application_prompt()
@@ -385,7 +385,7 @@ class SessionLifecycle:
                 for task in tasks:
                     try:
                         await task
-                    except (asyncio.CancelledError, Exception):  # noqa: BLE001, S110 intentional boundary or best-effort cleanup
+                    except (asyncio.CancelledError, Exception):  # noqa: S110
                         pass
                 stt_cleanup_complete = await session._stt_committer.cancel(turn)
                 # The heartbeat, the greeting, the audio loops and the STT commits
@@ -675,7 +675,7 @@ class SessionLifecycle:
             except asyncio.CancelledError:
                 if current is not None and current.cancelling():
                     raise
-            except Exception:  # noqa: BLE001, S110 a forced stop closes the rest all the same
+            except Exception:  # noqa: S110 a forced stop closes the rest all the same
                 pass
 
     async def _emit_heartbeats(self, interval_s: float = 1.0) -> None:

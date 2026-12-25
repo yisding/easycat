@@ -172,7 +172,7 @@ class CohortDrain:
         member.scope._discard_task(member.task)
         try:
             member.task.result()
-        except BaseException as error:  # noqa: BLE001 - run() raises the first one
+        except BaseException as error:  # run() raises the first one
             cancelled_here = self._policy(member).task_action is RuntimeTaskAction.CANCEL
             if not cancelled_here and member.task not in self._escalated:
                 self._errors.append(error)

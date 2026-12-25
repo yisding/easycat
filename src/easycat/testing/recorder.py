@@ -45,7 +45,7 @@ class RecordingAgentRecorder(TurnCursorMixin):
     def safe_exit_cursor(self, cursor: ExecutionCursor, reason: str | None = "error") -> None:
         try:
             self.record_unit_exited(cursor, reason=reason)
-        except Exception:  # noqa: BLE001, S110 intentional boundary or best-effort cleanup
+        except Exception:  # noqa: S110
             pass
 
     def record_tool_call(

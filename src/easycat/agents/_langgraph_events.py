@@ -56,7 +56,7 @@ def graph_chunk_events(mode_name: str, payload: Any) -> Iterator[AgentBridgeEven
 def paused_graph_error(interrupts: Iterable[Any]) -> BridgeInputError:
     try:
         previews = [repr(getattr(item, "value", item))[:120] for item in interrupts]
-    except Exception:  # noqa: BLE001 intentional boundary or best-effort cleanup
+    except Exception:
         previews = [repr(interrupts)[:200]]
     return BridgeInputError(
         "LangGraph graph paused on interrupt() — voice runtimes cannot "

@@ -193,7 +193,7 @@ class SileroVAD(_VADBase):
             silence = np.zeros(_FRAME_SAMPLES[MODEL_RATE], dtype=np.float32)
             self._model.predict(silence, MODEL_RATE)
             self._model.reset_states()
-        except Exception as exc:  # noqa: BLE001 intentional boundary or best-effort cleanup
+        except Exception as exc:
             logger.debug("Silero VAD warmup skipped: %s", exc)
 
     def reset(self) -> None:

@@ -261,7 +261,7 @@ class WebRTCSignalingHandlers:
         try:
             payload = await request.json()
             snapshot = sanitize_webrtc_stats_snapshot(payload)
-        except Exception as exc:  # noqa: BLE001 intentional boundary or best-effort cleanup
+        except Exception as exc:
             return self.json_response(
                 request, {"error": f"Invalid WebRTC stats payload: {exc}"}, status=400
             )

@@ -113,7 +113,7 @@ def serialize_framework_state(value: Any, *, fallback: bytes = b"{}") -> bytes:
             allow_nan=False,
             sort_keys=True,
         ).encode("utf-8")
-    except Exception:  # noqa: BLE001 intentional best-effort artifact boundary
+    except Exception:
         return fallback
 
 

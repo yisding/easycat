@@ -331,7 +331,7 @@ class TTSScheduler:
             return
         try:
             await task
-        except (asyncio.CancelledError, Exception):  # noqa: BLE001, S110 intentional boundary or best-effort cleanup
+        except (asyncio.CancelledError, Exception):  # noqa: S110
             pass
 
     async def cancel(self) -> None:

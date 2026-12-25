@@ -236,7 +236,7 @@ def _finalizer_result(
         value = task.result()
     except asyncio.CancelledError as exc:
         status, error = RuntimeResultStatus.CANCELLED, exc
-    except BaseException as exc:  # noqa: BLE001 - the caller of the finalizer re-raises it
+    except BaseException as exc:  # the caller of the finalizer re-raises it
         status, error = RuntimeResultStatus.RAISED, exc
     return RuntimeTerminalResult(
         owner_id=node.scope.owner_id, name=node.name, status=status, value=value, error=error
@@ -850,7 +850,7 @@ class RuntimeScope:
                     raise
                 if not cancel and not suppress_errors and pending is None:
                     pending = exc
-            except Exception as exc:  # noqa: BLE001 intentional boundary or best-effort cleanup
+            except Exception as exc:
                 if not cancel and not suppress_errors and pending is None:
                     pending = exc
             finally:
@@ -921,7 +921,7 @@ class RuntimeScope:
             if done:
                 try:
                     superseded.result()
-                except (asyncio.CancelledError, Exception):  # noqa: BLE001, S110
+                except (asyncio.CancelledError, Exception):  # noqa: S110
                     pass
             else:
                 logger.warning(
@@ -969,7 +969,7 @@ class RuntimeScope:
             if controller is not None and controller.cancelling():
                 raise
             return exc
-        except BaseException as exc:  # noqa: BLE001 - settle every close phase first
+        except BaseException as exc:  # settle every close phase first
             return exc
         return None
 
@@ -993,7 +993,7 @@ class RuntimeScope:
                 task.add_done_callback(partial(node.scope._on_detached_finalizer_done, node))
                 raise
             # The finalizer itself was cancelled, not this caller: keep that as its result.
-        except BaseException:  # noqa: BLE001, S110 - retained and re-raised below
+        except BaseException:  # noqa: S110 - retained and re-raised below
             pass
 
         if not task.done():  # pragma: no cover - shield only returns at settlement

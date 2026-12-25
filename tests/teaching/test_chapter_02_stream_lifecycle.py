@@ -161,7 +161,7 @@ async def test_streaming_cleans_up_in_order_whichever_step_fails(fail_at: str | 
             "ch02-lifecycle",
             duration_s=0,
         )
-    except Exception as exc:  # noqa: BLE001 - each case checks the failure it caused
+    except Exception as exc:  # each case checks the failure it caused
         error = _root_message(exc)
 
     assert error == expected_error

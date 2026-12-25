@@ -370,7 +370,7 @@ class WebSocketSessionRuntime(Generic[ConnectionT, SessionT]):
         listener_error: Exception | None = None
         try:
             self.start_draining(server)
-        except Exception as exc:  # noqa: BLE001 intentional boundary or best-effort cleanup
+        except Exception as exc:
             # A raw WebSocket listener close is synchronous, but it can still
             # fail (for example from an event-loop/server implementation
             # error). Its established connections and sessions remain our

@@ -80,7 +80,7 @@ def import_failures(modules: Iterable[str], adapters: Iterable[str]) -> list[str
             imported = importlib.import_module(module)
             if class_name:
                 getattr(imported, class_name)
-        except Exception as error:  # noqa: BLE001 report every failure, not only the first
+        except Exception as error:  # report every failure, not only the first
             failures.append(f"{module} {class_name}: {error!r}")
         else:
             print(f"imported {module} {class_name}")

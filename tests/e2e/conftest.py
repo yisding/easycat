@@ -154,14 +154,14 @@ async def _stop_ws_server(handle: WSServerHandle) -> None:
     for session in sessions:
         try:
             await asyncio.wait_for(session.stop(), timeout=_TEARDOWN_TIMEOUT_S)
-        except Exception:  # noqa: BLE001, S110 intentional boundary or best-effort cleanup
+        except Exception:  # noqa: S110
             pass
     if handle.server is not None:
         handle.server.close()
         try:
             # It waits for every handler, and one that hangs in ``start()`` never returns.
             await asyncio.wait_for(handle.server.wait_closed(), timeout=_TEARDOWN_TIMEOUT_S)
-        except Exception:  # noqa: BLE001, S110 intentional boundary or best-effort cleanup
+        except Exception:  # noqa: S110
             pass
 
 

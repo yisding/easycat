@@ -65,7 +65,7 @@ class SmartTurnONNX:
         """
         try:
             await asyncio.get_running_loop().run_in_executor(None, self._warmup_sync)
-        except Exception as exc:  # noqa: BLE001 intentional boundary or best-effort cleanup
+        except Exception as exc:
             logger.debug("Smart-turn warmup skipped: %s", exc)
 
     def _warmup_sync(self) -> None:

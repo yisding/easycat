@@ -69,11 +69,11 @@ async def collect_stt_events(
         collect_task.cancel()
         try:
             await collect_task
-        except BaseException:  # noqa: BLE001, S110
+        except BaseException:  # noqa: S110
             pass
         try:
             await provider.close()  # type: ignore[union-attr]
-        except BaseException:  # noqa: BLE001, S110
+        except BaseException:  # noqa: S110
             pass
         raise
 

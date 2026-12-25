@@ -212,14 +212,14 @@ def _to_jsonable(value: Any) -> Any:
         except TypeError:
             try:
                 return _coerce_json_native(dump())
-            except Exception:  # noqa: BLE001 intentional boundary or best-effort cleanup
+            except Exception:
                 return value
-        except Exception:  # noqa: BLE001 intentional boundary or best-effort cleanup
+        except Exception:
             return value
     if dataclasses.is_dataclass(value) and not isinstance(value, type):
         try:
             data = dataclasses.asdict(value)
-        except Exception:  # noqa: BLE001 intentional boundary or best-effort cleanup
+        except Exception:
             return value
         action_type = getattr(value, "type", None)
         if action_type is not None:

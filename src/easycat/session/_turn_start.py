@@ -189,7 +189,7 @@ class TurnStart:
                     cancellation = cancellation or exc
                     break
                 continue
-            except Exception:  # noqa: BLE001 - inspect cleanup task result below
+            except Exception:  # inspect cleanup task result below
                 break
 
         if cancellation is not None and not cleanup.done():

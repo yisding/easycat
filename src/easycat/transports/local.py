@@ -278,11 +278,11 @@ class LocalTransport(AudioQueueMixin):
                     if stream is not None:
                         try:
                             stream.stop()
-                        except Exception:  # noqa: BLE001, S110
+                        except Exception:  # noqa: S110
                             pass
                         try:
                             stream.close()
-                        except Exception:  # noqa: BLE001, S110
+                        except Exception:  # noqa: S110
                             pass
                 self._input_stream = None
                 self._output_stream = None

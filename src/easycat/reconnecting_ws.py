@@ -296,7 +296,7 @@ class ReconnectingWebSocket:
             self._retain_connection_for_close(candidate)
             try:
                 await self._close_retained_connection(candidate)
-            except BaseException as close_error:  # noqa: BLE001 intentional boundary or best-effort cleanup
+            except BaseException as close_error:
                 install_error.add_note(f"candidate rollback close failed: {close_error!r}")
             raise
 
@@ -415,7 +415,7 @@ class ReconnectingWebSocket:
             return
         try:
             connection = task.result()
-        except Exception:  # noqa: BLE001 intentional boundary or best-effort cleanup
+        except Exception:
             return
         self._retain_connection_for_close(connection)
         self._background_tasks.create_task(
@@ -602,7 +602,7 @@ class ReconnectingWebSocket:
         try:
             async with self._connect_lock:
                 await self._connect_with_retry(notify_reconnect=True)
-        except Exception:  # noqa: BLE001 intentional boundary or best-effort cleanup
+        except Exception:
             if self._closed:
                 return False
             logger.error("Reconnection failed; ending recv_iter")

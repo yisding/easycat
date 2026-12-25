@@ -256,7 +256,7 @@ class BrowserEventForwarder:
         except asyncio.CancelledError:
             task.cancel()
             raise
-        except Exception:  # noqa: BLE001 intentional boundary or best-effort cleanup
+        except Exception:
             logger.debug("Dropping browser event %s: send failed", payload.get("type"))
 
     async def _call_send_json(self, payload: dict[str, Any]) -> None:

@@ -65,7 +65,7 @@ async def test_a_barge_in_over_a_websocket(
                         "tts_payloads": [payload.text for payload in tts.payloads],
                     }
                 )
-        except BaseException as exc:  # noqa: BLE001 intentional boundary or best-effort cleanup
+        except BaseException as exc:
             if not server_result.done():
                 server_result.set_exception(exc)
         finally:

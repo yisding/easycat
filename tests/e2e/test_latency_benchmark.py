@@ -339,7 +339,7 @@ async def test_latency_benchmark_by_pipeline_flags(
                     attempts=_ATTEMPTS,
                     is_warmup=is_warmup,
                 )
-            except Exception:  # noqa: BLE001, S112 a provider may fail; _sample has kept it
+            except Exception:  # noqa: S112 a provider may fail; _sample has kept it
                 continue
             if not is_warmup:
                 results.setdefault(condition.id, []).append(stages_ms)

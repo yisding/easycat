@@ -82,7 +82,7 @@ class _HTTPTTSBase(ProviderErrorEmitter, TTSBase):
         try:
             async with asyncio.timeout(self._warmup_timeout_s):
                 await self._client.get(self._warmup_path)
-        except Exception as exc:  # noqa: BLE001 intentional boundary or best-effort cleanup
+        except Exception as exc:
             logger.debug("%s TTS warmup skipped: %s", self._provider_log_label, exc)
 
     async def synthesize(self, payload: TTSInput | str) -> AsyncIterator[TTSEvent]:

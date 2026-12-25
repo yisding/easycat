@@ -77,7 +77,7 @@ class LocalSupervisor:
             self.gate.release()
             try:
                 await session.stop(force=True)
-            except BaseException:  # noqa: BLE001, S110 intentional boundary or best-effort cleanup
+            except BaseException:  # noqa: S110
                 pass
             raise
         return "accepted", session

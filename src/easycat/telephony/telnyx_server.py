@@ -153,7 +153,7 @@ async def _command(web: Any, name: str, request: Awaitable[Any]) -> Any:
     """Send a command to Telnyx. When it fails, Telnyx sends the webhook again."""
     try:
         await request
-    except Exception as exc:  # noqa: BLE001 the webhook has to get a response
+    except Exception as exc:  # the webhook has to get a response
         logger.warning("Telnyx did not %s a call: %s", name, exc)
         return web.Response(status=502, text=f"The request to {name} the call failed")
     return web.Response(status=200)

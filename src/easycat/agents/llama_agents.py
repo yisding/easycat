@@ -474,7 +474,7 @@ class LlamaAgentsBridge:
             if task.cancelled() and (caller is None or caller.cancelling() == cancellation_count):
                 return
             raise
-        except Exception:  # noqa: BLE001, S110 intentional boundary or best-effort cleanup
+        except Exception:  # noqa: S110
             pass
         finally:
             await self._cancel_cleanup_task_scope.release_standalone_if_empty()
@@ -497,7 +497,7 @@ class LlamaAgentsBridge:
         if callable(is_done):
             try:
                 cancellation_completed = bool(is_done())
-            except Exception:  # noqa: BLE001 intentional boundary or best-effort cleanup
+            except Exception:
                 cancellation_completed = True
             if not cancellation_completed:
                 # A step that ignores the cancel. Waiting for it would delay the barge-in.
@@ -508,7 +508,7 @@ class LlamaAgentsBridge:
 
         try:
             return await asyncio.wait_for(_await(), timeout=_POST_CANCEL_AWAIT_TIMEOUT)
-        except Exception:  # noqa: BLE001 intentional boundary or best-effort cleanup
+        except Exception:
             return None
 
     # ── Remote WorkflowClient mode ────────────────────────────────
@@ -839,7 +839,7 @@ def _jsonable_context(ctx: Any) -> Any:
     if callable(to_dict):
         try:
             return _scrub_secret_keys(to_dict())
-        except Exception:  # noqa: BLE001 intentional boundary or best-effort cleanup
+        except Exception:
             return type(ctx).__name__
     return _scrub_secret_keys(ctx)
 
