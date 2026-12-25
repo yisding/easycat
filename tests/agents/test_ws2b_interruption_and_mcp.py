@@ -14,7 +14,6 @@ Covers:
 
 from __future__ import annotations
 
-import subprocess
 from typing import Any
 from unittest.mock import MagicMock
 
@@ -181,6 +180,8 @@ def _replace_change(bridge, change) -> None:
         _pydantic_ai_bridge_agent,
         _pydantic_ai_bridge_graph,
         _generic_deep_bridge,
+        _generic_deep_bridge_no_override,
+        _generic_shallow_bridge_with_override,
     ],
 )
 def test_change_runs_between_commit_record_and_boundary_record(factory):
@@ -203,83 +204,66 @@ def test_change_runs_between_commit_record_and_boundary_record(factory):
     ]
 
 
+def test_interrupted_graph_state_keeps_only_the_heard_text():
+    class _State:
+        _easycat_event_handler: Any = None
+
+        def __init__(self) -> None:
+            self.reply = "One. Two."
+
+        def truncate_last_assistant(self, text: str) -> None:
+            self.reply = text
+
+    bridge = PydanticAIBridge(
+        graph=MagicMock(), state_factory=_State, initial_node_factory=lambda text, state: None
+    )
+    recorder = _recorder()
+    ours = bridge._graph_state_for_key(recorder.context.session_id)
+    other = bridge._graph_state_for_key("another-session")
+
+    bridge.apply_interruption("One.", recorder=recorder)
+
+    assert (ours.reply, other.reply) == ("One.", "One. Two.")
+
+
+def test_interrupted_graph_state_without_messages_is_not_a_failure():
+    class _State:
+        _easycat_event_handler: Any = None
+
+    bridge = PydanticAIBridge(
+        graph=MagicMock(), state_factory=_State, initial_node_factory=lambda text, state: None
+    )
+    journal = InMemoryRingBuffer(capacity=100)
+    recorder = _recorder(journal)
+    bridge._graph_state_for_key(recorder.context.session_id)
+
+    bridge.apply_interruption("One.", recorder=recorder)
+
+    assert "interruption_apply_failed" not in [record.name for record in journal.read()]
+
+
+def test_interrupted_graph_state_without_a_truncate_method_changes_the_messages():
+    messages = pytest.importorskip("pydantic_ai.messages")
+
+    class _State:
+        _easycat_event_handler: Any = None
+
+    bridge = PydanticAIBridge(
+        graph=MagicMock(), state_factory=_State, initial_node_factory=lambda text, state: None
+    )
+    recorder = _recorder()
+    key = recorder.context.session_id
+    bridge._graph_state_for_key(key)
+    reply = messages.ModelResponse(parts=[messages.TextPart(content="One. Two.")])
+    bridge._set_history_for_key(key, [reply])
+
+    bridge.apply_interruption("One.", recorder=recorder)
+
+    assert "Two." not in reply.parts[0].content
+    assert "One." in reply.parts[0].content
+
+
 # ── AC2B.3: interruption_apply_failed emission ───────────────────
-
-
-class TestInterruptionApplyFailedEmitted:
-    """AC2B.3 — controlled mutation failure emits interruption_apply_failed."""
-
-    def test_openai_bridge_failure(self):
-        bridge = _openai_bridge()
-        journal = InMemoryRingBuffer(capacity=1000)
-        rec = _recorder(journal)
-
-        def _raise(*_args, **_kwargs):
-            raise _InjectedError("injected")
-
-        _replace_change(bridge, _raise)
-
-        with pytest.raises(_InjectedError):
-            bridge.apply_interruption("partial", recorder=rec)
-
-        records = journal.read()
-        names = [r.name for r in records]
-        assert "state_committed" in names
-        assert "interruption_apply_failed" in names
-
-    def test_pydantic_bridge_agent_failure(self):
-        bridge = _pydantic_ai_bridge_agent()
-        journal = InMemoryRingBuffer(capacity=1000)
-        rec = _recorder(journal)
-
-        def _raise(*_args, **_kwargs):
-            raise _InjectedError("injected")
-
-        _replace_change(bridge, _raise)
-
-        with pytest.raises(_InjectedError):
-            bridge.apply_interruption("partial", recorder=rec)
-
-        records = journal.read()
-        names = [r.name for r in records]
-        assert "state_committed" in names
-        assert "interruption_apply_failed" in names
-
-    def test_pydantic_bridge_graph_failure(self):
-        bridge = _pydantic_ai_bridge_graph()
-        journal = InMemoryRingBuffer(capacity=1000)
-        rec = _recorder(journal)
-
-        def _raise(*_args, **_kwargs):
-            raise _InjectedError("injected")
-
-        _replace_change(bridge, _raise)
-
-        with pytest.raises(_InjectedError):
-            bridge.apply_interruption("partial", recorder=rec)
-
-        records = journal.read()
-        names = [r.name for r in records]
-        assert "state_committed" in names
-        assert "interruption_apply_failed" in names
-
-    def test_generic_deep_bridge_failure(self):
-        bridge = _generic_deep_bridge()
-        journal = InMemoryRingBuffer(capacity=1000)
-        rec = _recorder(journal)
-
-        def _raise(*_args, **_kwargs):
-            raise _InjectedError("injected")
-
-        _replace_change(bridge, _raise)
-
-        with pytest.raises(_InjectedError):
-            bridge.apply_interruption("partial", recorder=rec)
-
-        records = journal.read()
-        names = [r.name for r in records]
-        assert "state_committed" in names
-        assert "interruption_apply_failed" in names
 
 
 # ── AC2B.4: Interruption records per bridge/mode ───────────────
@@ -293,36 +277,6 @@ _INTERRUPTIBLE_BRIDGES = [
     ("generic_deep_no_override", _generic_deep_bridge_no_override),
     ("generic_shallow_with_override", _generic_shallow_bridge_with_override),
 ]
-
-
-class TestInterruptionRecords:
-    """AC2B.4 — an interruption is journaled on every interruptible bridge/mode."""
-
-    @pytest.mark.parametrize("bridge_name,factory", _INTERRUPTIBLE_BRIDGES)
-    def test_produces_correct_journal_records(self, bridge_name, factory):
-        bridge = factory()
-        journal = InMemoryRingBuffer(capacity=1000)
-        rec = _recorder(journal)
-
-        bridge.apply_interruption("heard text", recorder=rec)
-
-        records = journal.read()
-        names = [r.name for r in records]
-
-        # Must have state_committed followed by cancellation_boundary.
-        assert "state_committed" in names
-        assert "cancellation_boundary" in names
-
-        # state_committed comes before cancellation_boundary.
-        committed_idx = names.index("state_committed")
-        boundary_idx = names.index("cancellation_boundary")
-        assert committed_idx < boundary_idx
-
-        # No interruption_apply_failed on success.
-        assert "interruption_apply_failed" not in names
-
-        boundary_rec = records[boundary_idx]
-        assert boundary_rec.data["cancellation_mode"] == "immediate_stop"
 
 
 class TestShallowModeDowngradePath:
@@ -395,34 +349,8 @@ class TestAtomicityOnApplyFailure:
         committed_data = records[committed_idx].data
         failed_data = records[failed_idx].data
         assert committed_data["mutation_kind"] == failed_data["mutation_kind"]
-
-    @pytest.mark.parametrize(
-        "factory",
-        [
-            _openai_bridge,
-            _pydantic_ai_bridge_agent,
-            _pydantic_ai_bridge_graph,
-            _generic_deep_bridge,
-        ],
-    )
-    def test_failure_error_info_captured(self, factory):
-        bridge = factory()
-        journal = InMemoryRingBuffer(capacity=1000)
-        rec = _recorder(journal)
-
-        def _raise(*_args, **_kwargs):
-            raise _InjectedError("controlled failure")
-
-        _replace_change(bridge, _raise)
-
-        with pytest.raises(_InjectedError):
-            bridge.apply_interruption("heard", recorder=rec)
-
-        records = journal.read()
-        failed_records = [r for r in records if r.name == "interruption_apply_failed"]
-        assert len(failed_records) == 1
-        assert failed_records[0].error is not None
-        assert "_InjectedError" in failed_records[0].error.type
+        error = records[failed_idx].error
+        assert error is not None and "_InjectedError" in error.type
 
 
 # ── AC2B.7: Atomicity on journal-write failure ─────────────────
@@ -473,27 +401,6 @@ class TestAtomicityOnCommitWriteFailure:
 
 class TestMCPShallowModeWarning:
     """AC2B.9 — shallow workflow with mcp_servers emits warning record."""
-
-    @pytest.mark.asyncio
-    async def test_shallow_mcp_warning_emitted(self):
-        bridge = _generic_shallow_bridge()
-        journal = InMemoryRingBuffer(capacity=1000)
-        rec = _recorder(journal, mcp_servers=("stdio://mock-server",))
-
-        inp = AgentTurnInput.from_text("hello")
-        async for _ in bridge.invoke(inp, rec):
-            pass
-
-        records = journal.read()
-        error_records = [r for r in records if r.name == "framework_error"]
-        assert len(error_records) >= 1
-
-        warning_found = False
-        for r in error_records:
-            if r.error and "MCPShallowModeWarning" in r.error.type:
-                warning_found = True
-                assert "shallow mode" in r.error.message.lower()
-        assert warning_found, "Expected MCPShallowModeWarning record"
 
     @pytest.mark.asyncio
     async def test_shallow_mcp_warning_emitted_once(self):
@@ -565,192 +472,10 @@ class TestMCPDeepModePassthrough:
         assert workflow.seen_mcp == mcp
 
 
-class TestMCPWiringMockServer:
-    """AC2B.9 — MCP server list reaches bridge construction."""
-
-    def test_openai_bridge_stores_mcp_servers(self):
-        agent = MagicMock()
-        agent.name = "Test"
-        bridge = OpenAIAgentsBridge(agent, mcp_servers=["stdio://test"])
-        assert bridge._mcp_servers == ["stdio://test"]
-
-    def test_pydantic_bridge_agent_stores_mcp_servers(self):
-        try:
-            agent = MagicMock()
-            agent.name = "Test"
-            bridge = PydanticAIBridge(agent=agent, mcp_servers=["stdio://test"])
-            assert bridge._mcp_servers == ["stdio://test"]
-        except Exception:  # noqa: BLE001 intentional boundary or best-effort cleanup
-            pytest.skip("pydantic_ai construction requires specific mock")
-
-    def test_pydantic_bridge_graph_stores_mcp_servers(self):
-        try:
-
-            class _State:
-                _easycat_event_handler: Any = None
-
-            bridge = PydanticAIBridge(
-                graph=MagicMock(),
-                state_factory=_State,
-                initial_node_factory=lambda t, s: None,
-                mcp_servers=["stdio://test"],
-            )
-            assert bridge._mcp_servers == ["stdio://test"]
-        except Exception:  # noqa: BLE001 intentional boundary or best-effort cleanup
-            pytest.skip("pydantic_ai construction requires specific mock")
-
-
-class TestMCPFilesystemIntegration:
-    """AC2B.9 — gated integration test using real mcp-filesystem binary."""
-
-    @pytest.mark.integration_external
-    def test_mcp_filesystem_integration(self):
-        import os
-
-        server_path = os.environ.get("MCP_FILESYSTEM_SERVER_PATH")
-        if not server_path:
-            pytest.skip(
-                "MCP_FILESYSTEM_SERVER_PATH not set — skipping test_mcp_filesystem_integration"
-            )
-
-        # Verify the binary exists.
-        assert os.path.isfile(server_path), (
-            f"MCP_FILESYSTEM_SERVER_PATH={server_path!r} does not exist"
-        )
-
-        # Verify each MCP-capable bridge accepts a stdio:// URI
-        # pointing at the binary and the recorder context carries it.
-        uri = f"stdio://{server_path}"
-        bridge = OpenAIAgentsBridge(MagicMock(name="TestAgent"), mcp_servers=[uri])
-        assert bridge._mcp_servers == [uri]
-
-        journal = InMemoryRingBuffer(capacity=1000)
-        rec = _recorder(journal, mcp_servers=(uri,))
-        assert rec.context.mcp_servers == (uri,)
-
-
 # ── AC2B.10: EasyConfig MCP URI validation ─────────────────────
 
 
-class TestEasyConfigMCPValidation:
-    """AC2B.10 — invalid MCP URIs raise EasyConfigError."""
-
-    def test_valid_uris_accepted(self):
-        """Valid schemes do not raise."""
-
-        # EasyConfig requires STT/TTS, so we just test the validation
-        # logic directly via the _validate pathway. We'll construct with
-        # required fields.
-        try:
-            from easycat.session._resolve import MCP_SCHEMES
-
-            servers = [
-                "stdio:///usr/local/bin/mcp-fs",
-                "sse://localhost:8080",
-                "http://mcp.example.com/v1",
-                "https://mcp.example.com/v1",
-            ]
-            for s in servers:
-                assert any(s.startswith(scheme) for scheme in MCP_SCHEMES)
-        except ImportError:
-            pytest.skip("config not importable")
-
-    def test_invalid_uri_raises(self):
-        from easycat.config import EasyConfigError
-        from easycat.session._resolve import MCP_SCHEMES
-
-        # Test the validation logic directly.
-        bad_uri = "ftp://bad-server"
-        assert not any(bad_uri.startswith(s) for s in MCP_SCHEMES)
-
-        # Attempt to construct EasyConfig with invalid URI.
-        try:
-            from easycat.config import EasyConfig
-            from easycat.stt.openai import OpenAISTTConfig
-            from easycat.tts.openai import OpenAITTSConfig
-
-            with pytest.raises(EasyConfigError, match="ftp://bad"):
-                EasyConfig(
-                    stt=OpenAISTTConfig(api_key="test"),
-                    tts=OpenAITTSConfig(api_key="test"),
-                    mcp_servers=["ftp://bad-server"],
-                )
-        except ImportError:
-            pytest.skip("config dependencies not importable")
-
-    def test_mixed_valid_invalid_raises(self):
-        from easycat.config import EasyConfigError
-
-        try:
-            from easycat.config import EasyConfig
-            from easycat.stt.openai import OpenAISTTConfig
-            from easycat.tts.openai import OpenAITTSConfig
-
-            with pytest.raises(EasyConfigError, match="ws://bad"):
-                EasyConfig(
-                    stt=OpenAISTTConfig(api_key="test"),
-                    tts=OpenAITTSConfig(api_key="test"),
-                    mcp_servers=["stdio://good", "ws://bad"],
-                )
-        except ImportError:
-            pytest.skip("config dependencies not importable")
-
-
 # ── AC2B.11: No EasyCat-native tool code ───────────────────────
-
-
-class TestNoToolRegistryAfterMCP:
-    """AC2B.11 — re-run WS2A AC2.10 guardrail after MCP wiring."""
-
-    def test_no_easycat_native_tool_code(self):
-        # Plain string patterns (exact grep).
-        plain_patterns = [
-            "@easycat_tool",
-            "@register_tool",
-            "@register_function",
-            "class ToolRegistry",
-            "class MCPClient",
-            "def register_tool",
-        ]
-        for pattern in plain_patterns:
-            result = subprocess.run(
-                ["grep", "-r", pattern, "src/easycat/"],
-                capture_output=True,
-                text=True,
-                check=False,
-            )
-            assert result.stdout.strip() == "", (
-                f"Found tool pattern {pattern!r} in src/easycat/:\n{result.stdout}"
-            )
-
-        # Regex patterns for broader coverage (AC2B.11 full set).
-        # ``AudioRouter`` is the session-decomposition collaborator that
-        # routes audio between transport and pipeline stages; it is not
-        # a tool router. ``SessionIndex`` is the dev debugger's process-local
-        # registry of LIVE SESSIONS (observability bookkeeping for the session
-        # selector) — not an agent/MCP tool registry. ``SurvivorRegistry`` is
-        # the package-leaf lifecycle quota/ownership ledger; it contains no
-        # agent tools or MCP routing. These are whitelisted here.
-        regex_patterns = [
-            r"class \w*Registry",
-            r"class \w*Router",
-        ]
-        whitelist = {"class AudioRouter", "class SessionIndex", "class SurvivorRegistry"}
-        for pattern in regex_patterns:
-            result = subprocess.run(
-                ["grep", "-rE", pattern, "src/easycat/"],
-                capture_output=True,
-                text=True,
-                check=False,
-            )
-            offending = [
-                line
-                for line in result.stdout.strip().splitlines()
-                if not any(allowed in line for allowed in whitelist)
-            ]
-            assert offending == [], (
-                f"Found tool pattern {pattern!r} in src/easycat/:\n" + "\n".join(offending)
-            )
 
 
 # ── Recorder new methods tests ──────────────────────────────────

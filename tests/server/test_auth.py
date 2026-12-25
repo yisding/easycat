@@ -414,3 +414,7 @@ def test_websocket_adapter_drives_bearer_auth() -> None:
     auth = BearerTokenAuth(token="sekrit")
     req = from_websocket(_WsHeaders({"Authorization": "Bearer sekrit"}), "/voice")
     assert auth.authorize(req).allowed is True
+
+
+def test_bearer_token_is_not_in_the_repr() -> None:
+    assert "sekrit" not in repr(BearerTokenAuth(token="sekrit"))

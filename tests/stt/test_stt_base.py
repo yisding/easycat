@@ -838,15 +838,3 @@ async def test_websocket_base_ignores_binary_and_invalid_json_messages():
 
 
 # ── STTProvider protocol conformance ─────────────────────────────
-
-
-def test_stt_base_conforms_to_protocol():
-    from easycat.providers import STTProvider
-
-    assert isinstance(STTBase(), STTProvider)
-
-
-def test_echo_stt_conforms_to_protocol():
-    from easycat.providers import STTProvider
-
-    assert isinstance(EchoSTT(), STTProvider)

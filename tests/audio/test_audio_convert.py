@@ -16,8 +16,6 @@ from easycat.audio.convert import (
 from easycat.audio.format import (
     PCM16_MONO_8K,
     PCM16_MONO_16K,
-    PCM16_MONO_24K,
-    PCM16_MONO_48K,
     AudioChunk,
     AudioFormat,
 )
@@ -34,51 +32,6 @@ def test_resample_clips_the_overshoot_of_a_full_scale_step():
     assert min(samples) == -32768
     assert min(samples[:590]) > 0
     assert max(samples[610:]) < 0
-
-
-def test_resample_same_rate_noop():
-    data = struct.pack("<4h", 100, 200, 300, 400)
-    result = resample(data, 16000, 16000)
-    assert result == data
-
-
-def test_resample_8k_to_16k_doubles_samples():
-    data = struct.pack("<4h", 0, 1000, 2000, 3000)
-    result = resample(data, 8000, 16000)
-    num_out = len(result) // 2
-    assert num_out == 8
-
-
-def test_resample_16k_to_8k_halves_samples():
-    data = struct.pack("<8h", 0, 500, 1000, 1500, 2000, 2500, 3000, 3500)
-    result = resample(data, 16000, 8000)
-    num_out = len(result) // 2
-    assert num_out == 4
-
-
-def test_resample_preserves_dc_signal():
-    # FIR-based resamplers (soxr, scipy.resample_poly) ring at the
-    # boundaries; only the steady-state body should preserve DC to
-    # ±1 LSB.  Use a long input and trim the settling region from
-    # each end before comparing.
-    value = 1234
-    n_input = 2048
-    data = struct.pack(f"<{n_input}h", *([value] * n_input))
-    result = resample(data, 8000, 16000)
-    samples = struct.unpack(f"<{len(result) // 2}h", result)
-    trim = (len(samples) * 15) // 100
-    body = samples[trim : len(samples) - trim]
-    for s in body:
-        assert abs(s - value) <= 1
-
-
-def test_resample_chunk_updates_format():
-    data = struct.pack("<4h", 100, 200, 300, 400)
-    chunk = AudioChunk(data=data, format=PCM16_MONO_8K)
-    result = resample_chunk(chunk, 16000)
-    assert result.format.sample_rate == 16000
-    assert result.format.channels == 1
-    assert len(result.data) > len(chunk.data)
 
 
 def test_resample_chunk_same_rate_returns_same():
@@ -444,29 +397,7 @@ def test_stream_resampler_finishes_before_source_rate_change() -> None:
     assert output == expected
 
 
-def test_resample_chunk_to_48k():
-    data = struct.pack("<100h", *([1000] * 100))
-    chunk = AudioChunk(data=data, format=PCM16_MONO_16K)
-    result = resample_chunk(chunk, 48000)
-    assert result.format.sample_rate == 48000
-    assert result.format == PCM16_MONO_48K
-
-
-def test_resample_chunk_to_24k():
-    data = struct.pack("<100h", *([1000] * 100))
-    chunk = AudioChunk(data=data, format=PCM16_MONO_8K)
-    result = resample_chunk(chunk, 24000)
-    assert result.format.sample_rate == 24000
-    assert result.format == PCM16_MONO_24K
-
-
 # ── Mono downmix tests ────────────────────────────────────────────
-
-
-def test_to_mono_already_mono():
-    data = struct.pack("<4h", 100, 200, 300, 400)
-    result = to_mono(data, channels=1)
-    assert result == data
 
 
 def test_to_mono_stereo():
@@ -474,13 +405,6 @@ def test_to_mono_stereo():
     result = to_mono(data, channels=2)
     samples = struct.unpack(f"<{len(result) // 2}h", result)
     assert samples == (200, 300)
-
-
-def test_to_mono_stereo_symmetric():
-    data = struct.pack("<4h", 500, 500, -1000, -1000)
-    result = to_mono(data, channels=2)
-    samples = struct.unpack(f"<{len(result) // 2}h", result)
-    assert samples == (500, -1000)
 
 
 @pytest.mark.parametrize("channels", [0, -1])

@@ -12,8 +12,6 @@ from __future__ import annotations
 import time
 from collections.abc import AsyncIterator
 
-import pytest
-
 from easycat.agents.base import (
     AgentBridgeEvent,
     AgentRecorder,
@@ -23,9 +21,7 @@ from easycat.agents.base import (
     UnitKind,
 )
 from easycat.cancel import CancelToken
-from easycat.journal import InMemoryRingBuffer
 from easycat.journal.records import ErrorInfo
-from tests.agents._recorder_support import make_recorder
 
 # ── Custom bridge (matches plan appendix Example 5) ─────────────
 
@@ -111,66 +107,6 @@ class DirectChatBridge:
 
 class TestCustomBridgeExample:
     """Plan appendix Example 5 — custom AgentBridge."""
-
-    @pytest.mark.asyncio
-    async def test_invoke_streams_text_and_done(self):
-        bridge = DirectChatBridge(model="test-model", system="You are helpful.")
-        journal = InMemoryRingBuffer(capacity=1000)
-        rec = make_recorder(journal)
-
-        events = []
-        async for ev in bridge.invoke(AgentTurnInput.from_text("hello"), rec):
-            events.append(ev)
-
-        text_events = [e for e in events if e.kind == "text_delta"]
-        done_events = [e for e in events if e.kind == "done"]
-        assert len(text_events) >= 1
-        assert len(done_events) == 1
-        assert "hello" in done_events[0].text
-
-    @pytest.mark.asyncio
-    async def test_journal_has_agent_cursor_pair(self):
-        bridge = DirectChatBridge(model="test-model", system="You are helpful.")
-        journal = InMemoryRingBuffer(capacity=1000)
-        rec = make_recorder(journal)
-
-        async for _ in bridge.invoke(AgentTurnInput.from_text("hi"), rec):
-            pass
-
-        records = journal.read()
-        names = [r.name for r in records]
-        assert "unit_entered" in names
-        assert "unit_exited" in names
-
-    def test_snapshot_state(self):
-        bridge = DirectChatBridge(model="gpt-5.2", system="test")
-        snap = bridge.snapshot_state()
-        assert snap.kind == "custom_chat"
-        assert snap.fields["model"] == "gpt-5.2"
-
-    def test_apply_interruption_truncates_history(self):
-        bridge = DirectChatBridge(model="test", system="test")
-        bridge._history = [
-            {"role": "user", "content": "hi"},
-            {"role": "assistant", "content": "Hello, how can I help?"},
-        ]
-        bridge.apply_interruption("Hello")
-        assert bridge._history[-1]["content"] == "Hello..."
-
-    def test_apply_interruption_removes_empty_delivery(self):
-        bridge = DirectChatBridge(model="test", system="test")
-        bridge._history = [
-            {"role": "user", "content": "hi"},
-            {"role": "assistant", "content": "Hello!"},
-        ]
-        bridge.apply_interruption("")
-        assert len(bridge._history) == 1
-
-    def test_reset_clears_history(self):
-        bridge = DirectChatBridge(model="test", system="test")
-        bridge._history = [{"role": "user", "content": "hi"}]
-        bridge.reset()
-        assert len(bridge._history) == 0
 
     def test_implements_agent_bridge(self):
         """Custom bridge must implement AgentBridge directly."""

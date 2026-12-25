@@ -144,18 +144,6 @@ def test_latency_gate_rejects_malformed_metric_stats(stats: dict[str, object]) -
     assert json.loads(result.stdout)["reason"] == "invalid_report"
 
 
-def test_chapter_does_not_route_production_bundles_through_teaching_fixtures() -> None:
-    text = "\n".join(
-        (CHAPTER / name).read_text(encoding="utf-8") for name in ("README.md", "EXERCISES.md")
-    )
-
-    assert "translate.py" not in text
-    assert "translated.ndjson" not in text
-    assert "pipe the output into `evals.py`" not in text
-    assert "easycat latency PATH --json" in text
-    assert "latency_gate.py" in text
-
-
 def test_shell_examples_quote_latency_metric_redirection() -> None:
     for name in ("README.md", "EXERCISES.md", "latency_gate.py"):
         text = (CHAPTER / name).read_text(encoding="utf-8")

@@ -10,7 +10,6 @@ from easycat.audio.format import PCM16_MONO_8K, PCM16_MONO_16K, PCM16_MONO_24K, 
 from easycat.events import TTSEventType
 from easycat.tts.base import TTSBase
 from easycat.tts.input import TTSInput
-from tests.tts._harness import collect_tts_output
 
 # ── Helper: Fake TTS provider for testing ─────────────────────────
 
@@ -378,44 +377,3 @@ class TestTTSBase:
 
 
 # ── FakeTTS synthesize tests ──────────────────────────────────────
-
-
-class TestFakeTTS:
-    async def test_synthesize_yields_events(self):
-        chunks = [_make_pcm16_data(100), _make_pcm16_data(100)]
-        tts = FakeTTS(chunks=chunks)
-
-        events = []
-        async for event in tts.synthesize(TTSInput("hello")):
-            events.append(event)
-
-        assert len(events) == 2
-        for e in events:
-            assert e.type == TTSEventType.AUDIO
-
-    async def test_synthesize_tracks_active_state(self):
-        tts = FakeTTS(chunks=[_make_pcm16_data(10)])
-        assert not tts.is_active
-
-        async for _ in tts.synthesize(TTSInput("hi")):
-            assert tts.is_active
-
-        assert not tts.is_active
-
-    async def test_synthesize_respects_cancel(self):
-        chunks = [_make_pcm16_data(100)] * 10
-        tts = FakeTTS(chunks=chunks)
-
-        events = []
-        async for event in tts.synthesize(TTSInput("long text")):
-            events.append(event)
-            if len(events) == 2:
-                await tts.cancel()
-
-        assert len(events) == 2
-        assert tts.is_cancelled
-
-    async def test_synthesize_empty(self):
-        tts = FakeTTS(chunks=[])
-        events = await collect_tts_output(tts, "hello")
-        assert events == []

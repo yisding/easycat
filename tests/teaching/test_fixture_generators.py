@@ -71,19 +71,6 @@ def test_chapter_12_generator_can_write_an_isolated_chapter_root(tmp_path: Path)
         assert (output_root / labels).read_bytes() == (chapter / labels).read_bytes()
 
 
-def test_fixture_generator_docs_use_ignored_output_roots() -> None:
-    for slug in ("11-journal", "12-evals-and-latency"):
-        chapter = TEACHING / slug
-        readme = (chapter / "README.md").read_text(encoding="utf-8")
-        script = (chapter / "generate_bundles.py").read_text(encoding="utf-8")
-        normalized_readme = " ".join(readme.split())
-        output_root = f"--output-root .easycat/teaching/{slug}"
-
-        assert output_root in readme
-        assert output_root in script
-        assert "omit `--output-root`" in normalized_readme
-
-
 def test_checked_in_teaching_bundles_use_the_current_export_shape() -> None:
     bundles = sorted((TEACHING / "11-journal" / "bundles").glob("*.bundle"))
     bundles.extend(sorted((TEACHING / "12-evals-and-latency" / "bundles").rglob("*.bundle")))

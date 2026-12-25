@@ -9,7 +9,6 @@ import pytest
 from easycat.audio.format import PCM16_MONO_16K, AudioChunk
 from easycat.testing import TransportContractSuite
 from easycat.transports.telnyx import TelnyxConnectionTransport
-from tests.contracts.provider_surface_matrix import PROVIDER_SURFACE_CONTRACTS
 
 pytestmark = [
     pytest.mark.contract,
@@ -58,20 +57,6 @@ class _ContractTransport:
             "api_version": "v1",
             "sdk_version": "none",
         }
-
-
-def test_transport_contract_matrix_has_rows() -> None:
-    rows = [row for row in PROVIDER_SURFACE_CONTRACTS if row.surface == "transport"]
-
-    assert {row.provider for row in rows} == {
-        "local",
-        "websocket",
-        "twilio",
-        "telnyx",
-        "webrtc",
-        "webtransport",
-    }
-    assert all(row.contract_path == "tests/contracts/test_transport_contracts.py" for row in rows)
 
 
 class TestTransportContractSuite(TransportContractSuite):

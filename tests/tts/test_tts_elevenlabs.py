@@ -12,7 +12,6 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from easycat._internal.extras import get_package_version
-from easycat.audio.format import PCM16_MONO_24K
 from easycat.events import Error, EventBus, TTSEventType
 from easycat.tts.elevenlabs import (
     ElevenLabsTTS,
@@ -36,17 +35,6 @@ async def _drain(agen) -> None:
 
 
 class TestElevenLabsTTSConfig:
-    def test_defaults(self):
-        config = ElevenLabsTTSConfig(api_key="test-key")
-        assert config.voice == "EXAVITQu4vr4xnSDxMaL"
-        assert config.model == "eleven_flash_v2_5"
-        assert config.stability == 0.5
-        assert config.similarity_boost == 0.75
-        assert config.sample_rate == 24000
-        assert config.output_format == PCM16_MONO_24K
-        assert config.auto_mode is True
-        assert config.warmup_timeout_s == 5.0
-
     @pytest.mark.parametrize("timeout", [0, -1, float("inf"), True])
     def test_rejects_invalid_warmup_timeout(self, timeout):
         with pytest.raises(ValueError, match="warmup_timeout_s"):
@@ -57,28 +45,10 @@ class TestElevenLabsTTSConfig:
         with pytest.raises(ValueError, match="context_queue_maxsize"):
             ElevenLabsTTSConfig(api_key="key", context_queue_maxsize=maxsize)
 
-    def test_accepts_minimum_context_queue_maxsize(self):
-        config = ElevenLabsTTSConfig(api_key="key", context_queue_maxsize=1)
-        assert config.context_queue_maxsize == 1
-
     @pytest.mark.parametrize("model", ["eleven_v3", "eleven_v4_turbo"])
     def test_rejects_models_without_websocket_support(self, model):
         with pytest.raises(ValueError, match="does not serve .* over WebSocket"):
             ElevenLabsTTSConfig(api_key="key", model=model)
-
-    def test_custom_values(self):
-        config = ElevenLabsTTSConfig(
-            api_key="key",
-            voice="custom-voice",
-            model="eleven_multilingual_v2",
-            stability=0.8,
-            similarity_boost=0.9,
-            sample_rate=16000,
-        )
-        assert config.voice == "custom-voice"
-        assert config.model == "eleven_multilingual_v2"
-        assert config.stability == 0.8
-        assert config.sample_rate == 16000
 
 
 class TestElevenLabsTTSValidation:

@@ -165,25 +165,6 @@ class TestWebRTCTransportConfig:
 
 
 class TestWebRTCTransportConformance:
-    def test_has_protocol_methods(self):
-        t = WebRTCTransport()
-        assert callable(t.connect)
-        assert callable(t.disconnect)
-        assert callable(t.receive_audio)
-        assert callable(t.send_audio)
-        assert callable(t.clear_audio)
-
-    def test_is_transport_protocol(self):
-        from easycat.providers import Transport
-
-        t = WebRTCTransport()
-        assert isinstance(t, Transport)
-
-    def test_initial_state(self):
-        t = WebRTCTransport()
-        assert not t.is_connected
-        assert not t.has_client
-
     def test_echo_cancellation_default_is_on(self):
         # Deliberate flip from the prior implicit ``False`` default: WebRTC is a
         # browser-mic transport and matches WebSocket's EasyCat-side AEC default.

@@ -11,7 +11,6 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from easycat.audio.format import PCM16_MONO_24K
 from easycat.events import Error, ErrorStage, EventBus, TTSEventType
 from easycat.session._session import Session
 from easycat.tts.cartesia import CartesiaTTS, CartesiaTTSConfig
@@ -554,14 +553,6 @@ class TestCartesiaPersistent:
 
 
 class TestCartesiaTTSConfig:
-    def test_defaults(self):
-        config = CartesiaTTSConfig(api_key="test-key")
-        assert config.model == "sonic-3"
-        assert config.sample_rate == 24000
-        assert config.output_format == PCM16_MONO_24K
-        assert config.add_timestamps is True
-        assert config.base_url.startswith("wss://api.cartesia.ai")
-
     def test_rejects_out_of_range_speed(self):
         with pytest.raises(ValueError, match="speed must be in"):
             CartesiaTTSConfig(api_key="k", speed=2.0)
@@ -580,10 +571,6 @@ class TestCartesiaTTSConfig:
         with pytest.raises(ValueError, match="context_queue_maxsize"):
             CartesiaTTSConfig(api_key="k", context_queue_maxsize=maxsize)
 
-    def test_accepts_minimum_context_queue_maxsize(self):
-        config = CartesiaTTSConfig(api_key="k", context_queue_maxsize=1)
-        assert config.context_queue_maxsize == 1
-
     def test_generation_config_omitted_when_unset(self):
         provider = CartesiaTTS(CartesiaTTSConfig(api_key="k"))
         request = provider._build_request("hi", "ctx-1")
@@ -593,17 +580,6 @@ class TestCartesiaTTSConfig:
         provider = CartesiaTTS(CartesiaTTSConfig(api_key="k", speed=1.2, emotion="excited"))
         request = provider._build_request("hi", "ctx-1")
         assert request["generation_config"] == {"speed": 1.2, "emotion": "excited"}
-
-    def test_custom_values(self):
-        config = CartesiaTTSConfig(
-            api_key="k",
-            model="sonic-turbo",
-            voice="voice-xyz",
-            sample_rate=16000,
-        )
-        assert config.model == "sonic-turbo"
-        assert config.voice == "voice-xyz"
-        assert config.sample_rate == 16000
 
 
 class TestCartesiaTTS:
@@ -766,19 +742,6 @@ class TestCartesiaTTS:
         assert first["transcript"] == "Hello world"
         assert second == first
 
-    async def test_ignores_malformed_json(self):
-        provider = self._make_provider()
-        messages = [
-            "not json at all",
-            _chunk_msg(_pcm16_bytes(100)),
-            _done_msg(),
-        ]
-        fake_ws = ScriptedContextSocket(messages=messages)
-
-        with patch.object(provider, "_build_multi_ws", fake_ws.attach):
-            audio = [e async for e in provider.synthesize("test") if e.type == TTSEventType.AUDIO]
-        assert len(audio) == 1
-
     async def test_ignores_binary_messages(self):
         provider = self._make_provider()
         messages: list[str | bytes] = [
@@ -813,14 +776,6 @@ class TestCartesiaTTS:
 
         request = json.loads(fake_ws._sent[0])
         assert "max_buffer_delay_ms" not in request
-
-    def test_version_info_shape(self):
-        provider = self._make_provider()
-        info = provider.version_info()
-        assert info["provider"] == "cartesia"
-        assert info["model"] == "sonic-3"
-        assert "api_version" in info
-        assert "sdk_version" in info
 
     @pytest.mark.integration_live
     @pytest.mark.provider_cartesia

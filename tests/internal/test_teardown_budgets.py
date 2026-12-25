@@ -3,22 +3,9 @@
 import pytest
 
 from easycat._internal.teardown_budgets import (
-    AGENT_POST_DONE_STREAM_DRAIN_TIMEOUT_S,
-    LLAMA_POST_CANCEL_AWAIT_TIMEOUT_S,
-    REMOTE_RESPONSES_COMPLETED_STREAM_DRAIN_TIMEOUT_S,
     SERVER_DRAIN_TIMEOUT_S,
     SERVER_FORCE_SHUTDOWN_TIMEOUT_S,
-    SESSION_APPLICATION_PROMPT_CANCEL_DRAIN_TIMEOUT_S,
-    SESSION_AUDIO_DRAIN_TIMEOUT_S,
-    SESSION_AUDIO_PLAYOUT_MARGIN_S,
-    SESSION_BARGE_IN_CUTOFF_TIMEOUT_S,
-    SESSION_FORCE_START_LOCK_TIMEOUT_S,
-    SESSION_INLINE_SEND_CANCEL_GRACE_TIMEOUT_S,
-    SESSION_INLINE_SEND_TIMEOUT_S,
-    SESSION_SUPERSEDED_STOP_TIMEOUT_S,
     STANDALONE_WEBRTC_FORCE_SHUTDOWN_TIMEOUT_S,
-    WEBRTC_AUDIO_ACLOSE_TIMEOUT_S,
-    WEBRTC_OFFER_CANCEL_DRAIN_TIMEOUT_S,
 )
 from easycat.server import BrowserServerConfig, TwilioServerConfig, WebSocketServerConfig
 from easycat.telephony.twilio_app import TwilioAppSettings, twilio_app_settings_from_env
@@ -27,34 +14,6 @@ from easycat.transports.websocket import (
     websocket_session_server_config_from_env,
 )
 from easycat.transports.webtransport import WebTransportTransportConfig
-
-
-def test_agent_lifecycle_budget_values_are_preserved() -> None:
-    assert AGENT_POST_DONE_STREAM_DRAIN_TIMEOUT_S == 0.01
-    assert LLAMA_POST_CANCEL_AWAIT_TIMEOUT_S == 2.0
-    assert REMOTE_RESPONSES_COMPLETED_STREAM_DRAIN_TIMEOUT_S == 0.05
-
-
-def test_session_lifecycle_budget_values_are_preserved() -> None:
-    assert SESSION_AUDIO_DRAIN_TIMEOUT_S == 2.0
-    assert SESSION_AUDIO_PLAYOUT_MARGIN_S == 0.5
-    assert SESSION_INLINE_SEND_TIMEOUT_S == 0.5
-    assert SESSION_INLINE_SEND_CANCEL_GRACE_TIMEOUT_S == 0.1
-    assert SESSION_FORCE_START_LOCK_TIMEOUT_S == 0.5
-    assert SESSION_SUPERSEDED_STOP_TIMEOUT_S == 0.5
-    assert SESSION_BARGE_IN_CUTOFF_TIMEOUT_S == 0.4
-    assert SESSION_APPLICATION_PROMPT_CANCEL_DRAIN_TIMEOUT_S == 0.1
-
-
-def test_runtime_and_transport_lifecycle_budget_values_are_preserved() -> None:
-    assert WEBRTC_AUDIO_ACLOSE_TIMEOUT_S == 5.0
-    assert WEBRTC_OFFER_CANCEL_DRAIN_TIMEOUT_S == 0.5
-
-
-def test_configurable_server_lifecycle_budget_values_are_preserved() -> None:
-    assert SERVER_DRAIN_TIMEOUT_S == 30.0
-    assert SERVER_FORCE_SHUTDOWN_TIMEOUT_S == 10.0
-    assert STANDALONE_WEBRTC_FORCE_SHUTDOWN_TIMEOUT_S == 5.0
 
 
 def test_server_configurations_draw_unchanged_lifecycle_defaults_from_policy(

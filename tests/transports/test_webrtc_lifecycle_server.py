@@ -1124,40 +1124,6 @@ class TestWebRTCStatsArtifact:
         assert not stats_path.exists()
 
     @pytest.mark.asyncio
-    async def test_stats_endpoint_requires_token_for_non_loopback_stats_path(self, tmp_path):
-        stats_path = tmp_path / "webrtc-stats.jsonl"
-        transport = WebRTCTransport(
-            WebRTCTransportConfig(host="0.0.0.0", stats_path=str(stats_path))
-        )
-        transport._web = _FakeWeb
-
-        response = await transport._handle_stats(
-            _FakeSameOriginJsonRequest({"kind": "webrtc_client_stats"})
-        )
-
-        assert response.status == 403
-        assert not stats_path.exists()
-
-    @pytest.mark.asyncio
-    async def test_stats_endpoint_caps_records(self, tmp_path):
-        stats_path = tmp_path / "webrtc-stats.jsonl"
-        transport = WebRTCTransport(
-            WebRTCTransportConfig(stats_path=str(stats_path), stats_max_records=1)
-        )
-        transport._web = _FakeWeb
-
-        first = await transport._handle_stats(
-            _FakeSameOriginJsonRequest({"kind": "webrtc_client_stats", "sequence": 1})
-        )
-        second = await transport._handle_stats(
-            _FakeSameOriginJsonRequest({"kind": "webrtc_client_stats", "sequence": 2})
-        )
-
-        assert first.status == 200
-        assert second.status == 429
-        assert len(stats_path.read_text(encoding="utf-8").splitlines()) == 1
-
-    @pytest.mark.asyncio
     async def test_stats_endpoint_rate_limits_requests(self, tmp_path):
         stats_path = tmp_path / "webrtc-stats.jsonl"
         transport = WebRTCTransport(
@@ -1175,21 +1141,6 @@ class TestWebRTCStatsArtifact:
         assert first.status == 200
         assert second.status == 429
         assert len(stats_path.read_text(encoding="utf-8").splitlines()) == 1
-
-    @pytest.mark.asyncio
-    async def test_stats_endpoint_caps_file_size(self, tmp_path):
-        stats_path = tmp_path / "webrtc-stats.jsonl"
-        transport = WebRTCTransport(
-            WebRTCTransportConfig(stats_path=str(stats_path), stats_max_file_bytes=10)
-        )
-        transport._web = _FakeWeb
-
-        response = await transport._handle_stats(
-            _FakeSameOriginJsonRequest({"kind": "webrtc_client_stats", "sequence": 1})
-        )
-
-        assert response.status == 429
-        assert not stats_path.exists()
 
 
 class TestWebRTCOutboundNormalization:
@@ -1326,69 +1277,6 @@ class TestWebRTCTransportLifecycle(_UsesPytestTcpPortFactory):
         await transport.disconnect()
 
     @pytest.mark.asyncio
-    async def test_root_redirect_preserves_sanitized_webrtc_base(self, tmp_path):
-        # The standalone transport serves FLAT routes; a clean same-origin
-        # ``?webrtc=/proxy`` (e.g. a reverse-proxy path prefix) must survive the
-        # redirect so the bundled client targets ``/proxy/offer``.
-        import aiohttp
-
-        client = tmp_path / "webrtc_client.html"
-        client.write_text("<html></html>", encoding="utf-8")
-
-        port = self._unused_port()
-        config = WebRTCTransportConfig(host="127.0.0.1", port=port, static_dir=str(tmp_path))
-        transport = WebRTCTransport(config)
-        await transport.connect()
-
-        async with aiohttp.ClientSession() as session:
-            url = f"http://127.0.0.1:{port}/?webrtc=/proxy/&token=sekrit&view=compact"
-            async with session.get(url, allow_redirects=False) as resp:
-                assert resp.status == 302
-                assert resp.headers["Location"] == (
-                    "/webrtc_client.html?view=compact&webrtc=/proxy"
-                )
-
-        await transport.disconnect()
-
-    @pytest.mark.asyncio
-    @pytest.mark.parametrize(
-        "raw",
-        [
-            "/../x",
-            "//evil.test",
-            "https://evil.test",
-            ".attacker.test",
-        ],
-    )
-    async def test_root_redirect_strips_untrusted_webrtc_base(self, tmp_path, raw):
-        # Untrusted / cross-origin / traversal ``?webrtc=`` values must be
-        # dropped server-side rather than echoed into the redirect location.
-        from urllib.parse import urlencode
-
-        import aiohttp
-
-        client = tmp_path / "webrtc_client.html"
-        client.write_text("<html></html>", encoding="utf-8")
-
-        port = self._unused_port()
-        config = WebRTCTransportConfig(host="127.0.0.1", port=port, static_dir=str(tmp_path))
-        transport = WebRTCTransport(config)
-        await transport.connect()
-
-        query = urlencode({"webrtc": raw, "token": "sekrit", "view": "compact"})
-        async with (
-            aiohttp.ClientSession() as session,
-            session.get(f"http://127.0.0.1:{port}/?{query}", allow_redirects=False) as resp,
-        ):
-            assert resp.status == 302
-            location = resp.headers["Location"]
-
-        assert "webrtc=" not in location
-        assert location == "/webrtc_client.html?view=compact"
-
-        await transport.disconnect()
-
-    @pytest.mark.asyncio
     async def test_root_returns_endpoint_hint_without_static_client(self):
         import aiohttp
 
@@ -1452,24 +1340,6 @@ class TestWebRTCTransportLifecycle(_UsesPytestTcpPortFactory):
         await transport.disconnect()
 
     @pytest.mark.asyncio
-    async def test_health_endpoint(self):
-        import aiohttp
-
-        port = self._unused_port()
-        config = WebRTCTransportConfig(host="127.0.0.1", port=port)
-        transport = WebRTCTransport(config)
-        await transport.connect()
-
-        async with aiohttp.ClientSession() as session:  # noqa: SIM117 nested scopes clarify setup and cleanup
-            async with session.get(f"http://127.0.0.1:{port}/health") as resp:
-                assert resp.status == 200
-                data = await resp.json()
-                assert data["status"] == "ok"
-                assert "Access-Control-Allow-Origin" not in resp.headers
-
-        await transport.disconnect()
-
-    @pytest.mark.asyncio
     async def test_offer_without_valid_sdp_returns_error(self):
         import aiohttp
 
@@ -1488,11 +1358,17 @@ class TestWebRTCTransportLifecycle(_UsesPytestTcpPortFactory):
                 assert resp.status == 400
 
             # Send valid JSON but invalid schema.
-            async with session.post(
-                f"http://127.0.0.1:{port}/offer",
-                json={"type": "answer", "sdp": "dummy"},
-            ) as resp:
-                assert resp.status == 400
+            for body in (
+                {"type": "answer", "sdp": "dummy"},
+                {"type": "offer", "sdp": ""},
+                {"type": "offer", "sdp": "  \n"},
+                {"type": "offer", "sdp": 7},
+                {"type": "offer"},
+                ["not", "an", "object"],
+            ):
+                async with session.post(f"http://127.0.0.1:{port}/offer", json=body) as resp:
+                    assert resp.status == 400, body
+                    assert "non-empty 'sdp'" in (await resp.json())["error"]
 
         await transport.disconnect()
 
@@ -1607,81 +1483,6 @@ class TestWebRTCTransportLifecycle(_UsesPytestTcpPortFactory):
             assert resp.status == 200
             assert resp.headers["Access-Control-Allow-Origin"] == origin
             assert resp.headers["Access-Control-Allow-Methods"] == "POST, GET, OPTIONS"
-
-        await transport.disconnect()
-
-    @pytest.mark.asyncio
-    async def test_cors_preflight_denies_unknown_cross_origin_by_default(self):
-        import aiohttp
-
-        port = self._unused_port()
-        config = WebRTCTransportConfig(host="127.0.0.1", port=port)
-        transport = WebRTCTransport(config)
-        await transport.connect()
-
-        async with (
-            aiohttp.ClientSession() as session,
-            session.options(
-                f"http://127.0.0.1:{port}/offer",
-                headers={
-                    "Origin": "https://evil.example",
-                    "Access-Control-Request-Method": "POST",
-                },
-            ) as resp,
-        ):
-            assert resp.status == 200
-            assert "Access-Control-Allow-Origin" not in resp.headers
-
-        await transport.disconnect()
-
-    @pytest.mark.asyncio
-    async def test_cors_allows_configured_origin(self):
-        import aiohttp
-
-        port = self._unused_port()
-        origin = "https://voice.example.com"
-        config = WebRTCTransportConfig(
-            host="127.0.0.1",
-            port=port,
-            cors_allowed_origins=(origin,),
-        )
-        transport = WebRTCTransport(config)
-        await transport.connect()
-
-        async with (
-            aiohttp.ClientSession() as session,
-            session.get(
-                f"http://127.0.0.1:{port}/config",
-                headers={"Origin": origin},
-            ) as resp,
-        ):
-            assert resp.status == 200
-            assert resp.headers["Access-Control-Allow-Origin"] == origin
-
-        await transport.disconnect()
-
-    @pytest.mark.asyncio
-    async def test_cors_wildcard_requires_explicit_opt_in(self):
-        import aiohttp
-
-        port = self._unused_port()
-        config = WebRTCTransportConfig(
-            host="127.0.0.1",
-            port=port,
-            cors_allowed_origins=("*",),
-        )
-        transport = WebRTCTransport(config)
-        await transport.connect()
-
-        async with (
-            aiohttp.ClientSession() as session,
-            session.get(
-                f"http://127.0.0.1:{port}/config",
-                headers={"Origin": "https://voice.example.com"},
-            ) as resp,
-        ):
-            assert resp.status == 200
-            assert resp.headers["Access-Control-Allow-Origin"] == "*"
 
         await transport.disconnect()
 

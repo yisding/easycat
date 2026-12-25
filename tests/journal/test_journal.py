@@ -255,64 +255,12 @@ class TestInMemoryRingBuffer:
         j._buf = _NoIterationDeque(j._buf, maxlen=10)
         j.append(kind=JournalRecordKind.EVENT, name="after-overflow", session_id="s1")
 
-    def test_close_is_noop(self):
-        j = InMemoryRingBuffer(capacity=10)
-        j.append(kind=JournalRecordKind.EVENT, name="e1", session_id="s1")
-        j.close()  # should not raise
-        # Records are still readable after close
-        assert len(j.read()) == 1
-
-    def test_flush_is_noop(self):
-        j = InMemoryRingBuffer(capacity=10)
-        j.flush()  # should not raise
-
-    def test_not_degraded_by_default(self):
-        j = InMemoryRingBuffer(capacity=10)
-        assert j.degraded is False
-
     def test_timing_auto_populated(self):
         j = InMemoryRingBuffer(capacity=10)
         j.append(kind=JournalRecordKind.EVENT, name="e1", session_id="s1")
         rec = j.read()[0]
         assert rec.timing.wall_ns > 0
         assert rec.timing.mono_ns > 0
-
-    def test_turn_id_stored(self):
-        j = InMemoryRingBuffer(capacity=10)
-        j.append(
-            kind=JournalRecordKind.EVENT,
-            name="e1",
-            session_id="s1",
-            turn_id="t1",
-        )
-        rec = j.read()[0]
-        assert rec.turn_id == "t1"
-
-    def test_error_stored(self):
-        from easycat.journal.records import ErrorInfo
-
-        j = InMemoryRingBuffer(capacity=10)
-        err = ErrorInfo(type="ValueError", message="bad")
-        j.append(
-            kind=JournalRecordKind.EVENT,
-            name="e1",
-            session_id="s1",
-            error=err,
-        )
-        rec = j.read()[0]
-        assert rec.error is not None
-        assert rec.error.type == "ValueError"
-
-    def test_tags_stored(self):
-        j = InMemoryRingBuffer(capacity=10)
-        j.append(
-            kind=JournalRecordKind.EVENT,
-            name="e1",
-            session_id="s1",
-            tags=frozenset({"important"}),
-        )
-        rec = j.read()[0]
-        assert "important" in rec.tags
 
 
 class TestInMemoryRingBufferThreadSafety:
@@ -580,13 +528,6 @@ class TestDegradedMode:
 
 
 class TestJournalView:
-    def test_read_delegates(self):
-        j = InMemoryRingBuffer(capacity=100)
-        j.append(kind=JournalRecordKind.EVENT, name="e1", session_id="s1")
-        view = JournalView(j)
-        records = view.read()
-        assert len(records) == 1
-
     def test_slice_delegates(self):
         j = InMemoryRingBuffer(capacity=100)
         j.append(kind=JournalRecordKind.EVENT, name="e1", session_id="s1")

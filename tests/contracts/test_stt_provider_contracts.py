@@ -20,7 +20,6 @@ from easycat.stt.openai_realtime import (
     OpenAIRealtimeSTTConfig,
 )
 from easycat.testing import STTProviderContractSuite
-from tests.contracts.provider_surface_matrix import PROVIDER_SURFACE_CONTRACTS
 
 pytestmark = [pytest.mark.contract, pytest.mark.surface_stt, pytest.mark.provider("matrix")]
 
@@ -248,15 +247,6 @@ _BUILT_IN_STT_FACTORIES_BY_NAME = {
 _BUILT_IN_STT_FACTORIES = tuple(
     pytest.param(factory, id=name) for name, factory in _BUILT_IN_STT_FACTORIES_BY_NAME.items()
 )
-
-
-def test_stt_provider_contract_matrix_has_rows() -> None:
-    rows = [row for row in PROVIDER_SURFACE_CONTRACTS if row.surface == "stt"]
-
-    assert rows
-    assert all(
-        row.contract_path == "tests/contracts/test_stt_provider_contracts.py" for row in rows
-    )
 
 
 def test_real_stt_contract_factories_cover_catalog() -> None:

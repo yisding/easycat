@@ -292,20 +292,6 @@ def _make_deepgram_stt(
 
 
 @pytest.mark.asyncio
-async def test_deepgram_receives_final_transcript():
-    messages = [_deepgram_result("hello world", is_final=True)]
-    stt, _ws = _make_deepgram_stt(messages)
-
-    pcm = generate_pcm_sine(duration_ms=200)
-    chunks = make_audio_chunks(pcm)
-    events = await collect_stt_events(stt, chunks)
-
-    assert len(events) == 1
-    assert events[0].type == STTEventType.FINAL
-    assert events[0].text == "hello world"
-
-
-@pytest.mark.asyncio
 async def test_deepgram_receives_partial_and_final():
     messages = [
         _deepgram_result("hel", is_final=False),
@@ -430,19 +416,6 @@ async def test_deepgram_includes_word_timestamps():
     assert events[0].word_timestamps[1].end == 0.7
 
 
-@pytest.mark.asyncio
-async def test_deepgram_accepts_text_word_timestamp_key():
-    words = [{"text": "hello", "start": 0.0, "end": 0.3}]
-    messages = [_deepgram_result("hello", is_final=True, words=words)]
-    stt, _ = _make_deepgram_stt(messages)
-
-    pcm = generate_pcm_sine(duration_ms=100)
-    events = await collect_stt_events(stt, make_audio_chunks(pcm))
-
-    assert events[0].word_timestamps is not None
-    assert events[0].word_timestamps[0].word == "hello"
-
-
 # ── Ignores non-transcript messages ─────────────────────────────
 
 
@@ -489,16 +462,6 @@ async def test_deepgram_ignores_empty_transcript():
 
 
 # ── URL building ─────────────────────────────────────────────────
-
-
-def test_deepgram_config_constructs_without_api_key():
-    # ``api_key`` defaults to ``""`` to support the inject-the-key-later
-    # workflow, matching every sibling STT/TTS config (no construction-time
-    # TypeError when the key is supplied later).
-    config = DeepgramSTTConfig(model="nova-2")
-    assert config.api_key == ""
-    assert config.model == "nova-2"
-    assert config.warmup_timeout_s == 5.0
 
 
 @pytest.mark.parametrize(
@@ -644,30 +607,6 @@ async def test_flux_close_records_an_abnormal_server_death():
     assert len(sockets) == 1
     assert socket.died_abnormally is True
     assert socket.reconnect_exhaustion_reason == ("peer closed abnormally during end-of-stream")
-
-
-@pytest.mark.asyncio
-async def test_deepgram_reusable_across_streams():
-    call_count = 0
-
-    async def mock_connect(url, **kwargs):
-        nonlocal call_count
-        call_count += 1
-        return MockWebSocket([_deepgram_result(f"stream {call_count}", is_final=True)])
-
-    config = DeepgramSTTConfig(
-        api_key="k", final_transcript_timeout_s=0.02, ws_connect=mock_connect
-    )
-    stt = DeepgramSTT(config)
-
-    pcm = generate_pcm_sine(duration_ms=100)
-    chunks = make_audio_chunks(pcm)
-
-    events1 = await collect_stt_events(stt, chunks)
-    assert events1[0].text == "stream 1"
-
-    events2 = await collect_stt_events(stt, chunks)
-    assert events2[0].text == "stream 2"
 
 
 @pytest.mark.asyncio

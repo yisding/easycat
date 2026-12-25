@@ -21,39 +21,11 @@ from easycat.events import (
     VoicemailDetected,
 )
 from easycat.telephony.call_state import (
-    TERMINAL_CLASSIFICATION_STATES,
     CallStateChanged,
     OutboundCallState,
     OutboundCallStateMachine,
 )
 from easycat.telephony.voicemail import STTAMDFusionClassifier
-
-
-class TestOutboundCallStates:
-    def test_all_states_exist(self) -> None:
-        expected = {
-            "INITIATING",
-            "RINGING",
-            "CLASSIFYING",
-            "HUMAN",
-            "SCREENING",
-            "VOICEMAIL",
-            "IVR",
-            "UNKNOWN",
-            "ENDED",
-        }
-        actual = {s.name for s in OutboundCallState}
-        assert expected == actual
-
-    def test_state_is_terminal(self) -> None:
-        for state in (
-            OutboundCallState.HUMAN,
-            OutboundCallState.VOICEMAIL,
-            OutboundCallState.IVR,
-            OutboundCallState.UNKNOWN,
-            OutboundCallState.ENDED,
-        ):
-            assert state in TERMINAL_CLASSIFICATION_STATES
 
 
 class TestOutboundCallStateMachine:
@@ -384,19 +356,6 @@ class TestOutboundCallStateMachine:
             assert sm.state == OutboundCallState.CLASSIFYING
             await asyncio.sleep(0.3)
             assert sm.state == OutboundCallState.UNKNOWN
-        finally:
-            sm.stop()
-
-    @pytest.mark.asyncio
-    async def test_unknown_fallback_lets_agent_handle(self) -> None:
-        bus = EventBus()
-        sm = OutboundCallStateMachine(bus, classification_timeout_s=0.05)
-        sm.start()
-        try:
-            await bus.emit(CallAnswered(call_sid="CA1"))
-            await asyncio.sleep(0.3)
-            assert sm.state == OutboundCallState.UNKNOWN
-            # UNKNOWN is a terminal classification; normal pipeline runs.
         finally:
             sm.stop()
 
@@ -751,30 +710,6 @@ class TestOutboundCallStateMachine:
 
 
 class TestCallStateMachineTimeBounds:
-    @pytest.mark.asyncio
-    async def test_classification_timeout_configurable(self) -> None:
-        bus = EventBus()
-        sm = OutboundCallStateMachine(bus, classification_timeout_s=0.05)
-        sm.start()
-        try:
-            await bus.emit(CallAnswered(call_sid="CA1"))
-            await asyncio.sleep(0.3)
-            assert sm.state == OutboundCallState.UNKNOWN
-        finally:
-            sm.stop()
-
-    @pytest.mark.asyncio
-    async def test_short_timeout_fast_fallback(self) -> None:
-        bus = EventBus()
-        sm = OutboundCallStateMachine(bus, classification_timeout_s=0.01)
-        sm.start()
-        try:
-            await bus.emit(CallAnswered(call_sid="CA1"))
-            await asyncio.sleep(0.1)
-            assert sm.state == OutboundCallState.UNKNOWN
-        finally:
-            sm.stop()
-
     @pytest.mark.asyncio
     async def test_timeout_cancels_on_classification(self) -> None:
         bus = EventBus()

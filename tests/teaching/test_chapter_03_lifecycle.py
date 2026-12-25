@@ -187,16 +187,3 @@ async def test_run_parrot_releases_everything_it_acquired(
 
     assert seen == error
     assert log == events
-
-
-def test_parrot_carries_chapter_2_lifetime_scopes_forward() -> None:
-    source = (CHAPTER / "main.py").read_text(encoding="utf-8")
-
-    assert "async with AsyncExitStack() as resources" in source
-    assert "async with asyncio.TaskGroup() as streams" in source
-    assert "resources.push_async_callback(transport.disconnect)" in source
-    assert "resources.push_async_callback(close_if_supported, stt)" in source
-    assert "resources.push_async_callback(stt.end_stream)" in source
-    assert "except* ParrotEventStreamEndedError" in source
-    assert "provider_errors.append(event.exception)" in source
-    assert "asyncio.gather(" not in source

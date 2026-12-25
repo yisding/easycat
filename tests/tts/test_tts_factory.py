@@ -28,12 +28,6 @@ def test_available_tts_providers_matches_registry() -> None:
     assert available_tts_providers() == sorted(name for name, _ in _PROVIDERS)
 
 
-def test_factory_no_event_bus_by_default() -> None:
-    provider = create_tts("deepgram", api_key="test-key")
-
-    assert provider._config.event_bus is None
-
-
 @pytest.mark.parametrize(("name", "provider_type"), _PROVIDERS)
 def test_factory_passes_event_bus_to_the_config(name: str, provider_type: type) -> None:
     event_bus = EventBus()

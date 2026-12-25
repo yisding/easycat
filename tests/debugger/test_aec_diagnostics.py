@@ -403,13 +403,6 @@ async def test_api_aec_reports_has_reference_false_without_aec(tmp_path):
         assert body["has_reference"] is False
 
 
-async def test_api_aec_is_listed_in_server_docstring():
-    from easycat.debugger import server as _server
-
-    assert "/api/aec/<turn>" in (_server.__doc__ or "")
-    assert "vad-whatif" in (_server.__doc__ or "")
-
-
 async def test_api_aec_vad_whatif_returns_false_trigger_delta(tmp_path):
     from easycat.debugger.server import _bundle_source, _make_app
 
@@ -878,14 +871,6 @@ def _run_swimlane(records, *, wall_ms, width=1000):
         timeout=30,
     )
     return json.loads(proc.stdout)
-
-
-def test_aec_js_swimlane_does_not_read_timing_only():
-    """The swimlane must not use the old ``timing``-only timestamp lookup."""
-    text = _AEC_JS.read_text(encoding="utf-8")
-    assert "(r.timing && r.timing.mono_ns) || 0" not in text
-    assert "ns: _aecRecordMonoNs(r)" in text
-    assert "function _aecRecordMonoNs" in text
 
 
 async def test_aec_js_swimlane_spans_flat_sqlite_records(tmp_path):

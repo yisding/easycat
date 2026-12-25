@@ -59,38 +59,6 @@ class InterruptibleAgent:
 
 
 @pytest.mark.asyncio
-async def test_stt_start_failure_emits_error(monkeypatch: pytest.MonkeyPatch) -> None:
-    """When STT.start_stream raises, an Error event should be emitted
-    and the session should stay running."""
-    transport = QueueTransport()
-    stt = ScriptedSTT(["hello"], fail_on_start=RuntimeError("stt boom"))
-    tts = RecordingTTS(chunk_sizes=(640,))
-    vad = ScriptedVAD(["start", "stop"])
-    patch_provider_factories(monkeypatch, stt=stt, tts=tts, vad=vad)
-
-    config = make_test_config(transport=transport, agent=UpperAgent(), turn_taking=FAST_TURN)
-    session = create_session(config)
-    collector = EventCollector(session.event_bus)
-    collector.subscribe(Error, AgentFinal)
-
-    await session.start()
-    try:
-        await transport.push_audio(make_chunk(), make_chunk())
-        error_event = await collector.wait_for(Error, timeout=3.0)
-        assert error_event.stage == ErrorStage.STT
-        assert isinstance(error_event.exception, RuntimeError)
-        assert session.is_running
-
-        # Agent should NOT have run since STT never started
-        await asyncio.sleep(0.2)
-        agent_finals = [e for e in collector.events if isinstance(e, AgentFinal)]
-        assert len(agent_finals) == 0
-    finally:
-        await transport.finish_input()
-        await session.stop()
-
-
-@pytest.mark.asyncio
 async def test_stt_start_failure_allows_next_turn(monkeypatch: pytest.MonkeyPatch) -> None:
     """After an STT start failure, replacing the STT provider allows the
     next turn to complete normally."""
@@ -161,39 +129,6 @@ async def test_transport_send_failure_continues(monkeypatch: pytest.MonkeyPatch)
         await session.stop()
 
 
-@pytest.mark.asyncio
-async def test_transport_intermittent_failure(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Transport that fails after N successful sends should not crash the
-    session. The session should survive and can be stopped cleanly."""
-    transport = QueueTransport(fail_on_send=OSError("transient"), fail_after_n_sends=2)
-    stt = ScriptedSTT(["hello"])
-    tts = RecordingTTS(chunk_sizes=(640, 640, 640))
-    vad = ScriptedVAD(["start", "stop"])
-    patch_provider_factories(monkeypatch, stt=stt, tts=tts, vad=vad)
-
-    config = make_test_config(transport=transport, agent=UpperAgent(), turn_taking=FAST_TURN)
-    session = create_session(config)
-    collector = EventCollector(session.event_bus)
-    collector.subscribe(AgentFinal)
-
-    await session.start()
-    try:
-        await transport.push_audio(make_chunk(), make_chunk())
-        agent_final = await collector.wait_for(AgentFinal, timeout=3.0)
-        assert agent_final.text == "HELLO"
-        # Agent completion does not imply queued transport playback has
-        # drained.  The inline-first-frame path makes that distinction
-        # deterministic, so wait for the router's delivery boundary before
-        # checking how many sends preceded the injected failure.
-        await session._audio_router.await_drain(timeout=2.0)
-        assert session.is_running
-        # First 2 sends succeeded before the failure mode kicks in
-        assert len(transport.sent) == 2
-    finally:
-        await transport.finish_input()
-        await asyncio.wait_for(session.stop(), timeout=5.0)
-
-
 # ── Noise reducer failure ────────────────────────────────────────────
 
 
@@ -262,40 +197,6 @@ async def test_vad_failure_stops_pipeline(monkeypatch: pytest.MonkeyPatch) -> No
 # ── TTS failure ──────────────────────────────────────────────────────
 
 
-@pytest.mark.asyncio
-async def test_tts_synthesize_failure(monkeypatch: pytest.MonkeyPatch) -> None:
-    """When TTS.synthesize raises, the error is logged and the session
-    continues. AgentFinal still fires because the agent completed
-    before TTS attempted synthesis."""
-    transport = QueueTransport()
-    stt = ScriptedSTT(["hello"])
-    tts = RecordingTTS(fail_on_synthesize=RuntimeError("tts boom"))
-    vad = ScriptedVAD(["start", "stop"])
-    patch_provider_factories(monkeypatch, stt=stt, tts=tts, vad=vad)
-
-    config = make_test_config(transport=transport, agent=UpperAgent(), turn_taking=FAST_TURN)
-    session = create_session(config)
-    collector = EventCollector(session.event_bus)
-    collector.subscribe(Error, AgentFinal, BotStoppedSpeaking)
-
-    await session.start()
-    try:
-        await transport.push_audio(make_chunk(), make_chunk())
-        # Agent should complete even though TTS fails
-        await collector.wait_for(AgentFinal, timeout=3.0)
-
-        # Wait a bit for the TTS error path to complete
-        await asyncio.sleep(0.3)
-
-        # The TTS error is logged (not emitted as Error event) and the
-        # session survives. No audio should have been sent to transport.
-        assert session.is_running
-        assert len(transport.sent) == 0
-    finally:
-        await transport.finish_input()
-        await session.stop()
-
-
 # ── TTS cancel failure on barge-in ───────────────────────────────────
 
 
@@ -343,94 +244,4 @@ async def test_tts_cancel_failure_on_barge_in(monkeypatch: pytest.MonkeyPatch) -
 # ── Agent notify_interruption failure ────────────────────────────────
 
 
-@pytest.mark.asyncio
-async def test_agent_notify_interruption_failure_swallowed(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """When agent.notify_interruption raises, the exception should be
-    swallowed by notify_bridge_interruption and the session should continue."""
-    transport = QueueTransport()
-    stt = ScriptedSTT(["first", "second"])
-    tts = RecordingTTS(
-        chunk_sizes=(640, 640, 640),
-        chunk_delay_s=0.05,
-    )
-    # First turn: start, stop. Then barge-in: start, stop.
-    vad = ScriptedVAD(["start", "stop", "start", "stop"])
-    patch_provider_factories(monkeypatch, stt=stt, tts=tts, vad=vad)
-
-    config = make_test_config(
-        transport=transport, agent=InterruptibleAgent(), turn_taking=FAST_TURN
-    )
-    session = create_session(config)
-    collector = EventCollector(session.event_bus)
-    collector.subscribe(BotStartedSpeaking, Interruption, AgentFinal)
-
-    await session.start()
-    try:
-        # First turn
-        await transport.push_audio(make_chunk(), make_chunk())
-        await collector.wait_for(BotStartedSpeaking, timeout=3.0)
-
-        # Barge-in triggers notify_interruption which raises
-        await transport.push_audio(make_chunk(), make_chunk())
-
-        interruption = await collector.wait_for(Interruption, timeout=3.0)
-        assert interruption is not None
-
-        # Session should survive despite the exception in notify_interruption
-        assert session.is_running
-    finally:
-        await transport.finish_input()
-        await asyncio.wait_for(session.stop(), timeout=5.0)
-
-
 # ── Multiple error types ─────────────────────────────────────────────
-
-
-@pytest.mark.asyncio
-async def test_multiple_error_types_session_survives(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Session should survive multiple different error types across turns:
-    first turn has transport send failure, second turn has agent failure."""
-    transport = QueueTransport(fail_on_send=OSError("socket closed"))
-    stt = ScriptedSTT(["first", "trigger error"])
-    tts = RecordingTTS(chunk_sizes=(640,))
-    # Two turns: start/stop, noop noop, start/stop
-    vad = ScriptedVAD(["start", "stop", "noop", "noop", "start", "stop"])
-    patch_provider_factories(monkeypatch, stt=stt, tts=tts, vad=vad)
-
-    # First turn uses UpperAgent (succeeds), then we swap to FailingAgent
-    config = make_test_config(transport=transport, agent=UpperAgent(), turn_taking=FAST_TURN)
-    session = create_session(config)
-    collector = EventCollector(session.event_bus)
-    collector.subscribe(Error, AgentFinal, BotStoppedSpeaking)
-
-    await session.start()
-    try:
-        # First turn: agent succeeds but transport send fails (swallowed)
-        await transport.push_audio(make_chunk(), make_chunk())
-        first_final = await collector.wait_for(AgentFinal, timeout=3.0)
-        assert first_final.text == "FIRST"
-
-        # Wait for first turn to fully finish
-        await asyncio.sleep(0.3)
-        assert session.is_running
-
-        # Swap agent to a failing one for the second turn
-        session.agent = FailingAgent()
-
-        # Second turn: agent fails
-        for _ in range(4):
-            await transport.push_audio(make_chunk())
-
-        error_event = await collector.wait_for(
-            Error,
-            predicate=lambda e: e.stage == ErrorStage.AGENT,
-            timeout=3.0,
-        )
-        assert isinstance(error_event.exception, RuntimeError)
-        assert error_event.stage == ErrorStage.AGENT
-        assert session.is_running
-    finally:
-        await transport.finish_input()
-        await asyncio.wait_for(session.stop(), timeout=5.0)

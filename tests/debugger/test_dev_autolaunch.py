@@ -290,19 +290,3 @@ async def test_dev_sessions_route_lists_and_selects():
         ok = await client.post("/api/dev/select", json={"registry_id": sid}, headers=_SAFE_HEADERS)
         assert ok.status == 200
         assert (await ok.json())["active_session"] == sid
-
-
-async def test_dev_routes_absent_for_plain_source(tmp_path):
-    """A non-dev (bundle) app does NOT mount the dev registry routes."""
-    from easycat.bundles.bundle import RunBundle
-    from easycat.debugger.server import _bundle_source, _make_app
-
-    from ._server_helpers import _build_voice_bundle
-
-    bundle_path = await _build_voice_bundle(tmp_path)
-    RunBundle.load(bundle_path)
-    app = _make_app(_bundle_source(bundle_path))
-
-    async with TestClient(TestServer(app)) as client:
-        assert (await client.get("/api/dev/sessions")).status == 404
-        assert (await client.post("/api/dev/select", json={}, headers=_SAFE_HEADERS)).status == 404

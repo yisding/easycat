@@ -11,7 +11,6 @@ from typing import Self
 import pytest
 from packaging.specifiers import SpecifierSet
 from packaging.version import Version
-from websockets.datastructures import Headers
 
 from tests.examples._examples_helpers import (
     REPO_ROOT,
@@ -224,28 +223,6 @@ def test_webtransport_browser_client_forwards_query_token_without_displaying_it(
     assert 'new URLSearchParams(location.search).get("token")' in source
     assert "encodeURIComponent(WT_TOKEN)" in source
     assert '"?token=<redacted>"' in source
-
-
-def test_ws_server_authorizes_bearer_or_query_token():
-    # The WebSocket handshake now authorizes through the UNIFIED
-    # ``BearerTokenAuth``/``from_websocket`` path (the old
-    # ``websocket_server_authorized`` helper was removed). Same contract.
-    from easycat._internal.auth import BearerTokenAuth, from_websocket
-
-    def authorized(headers: Headers, path: str, *, allow_query_token: bool = False) -> bool:
-        auth = BearerTokenAuth(token="expected-token", allow_query_token=allow_query_token)
-        return auth.authorize(from_websocket(headers, path)).allowed
-
-    headers = Headers([("Authorization", "Bearer expected-token")])
-
-    # Bearer-header auth works regardless of allow_query_token.
-    assert authorized(headers, "/")
-    # ?token= query auth is OFF by default (breaking change) and ON only when
-    # allow_query_token=True (the loopback/dev opt-in for the browser client).
-    assert not authorized(Headers(), "/?token=expected-token")
-    assert authorized(Headers(), "/?token=expected-token", allow_query_token=True)
-    assert not authorized(Headers(), "/")
-    assert not authorized(Headers([("Authorization", "Bearer wrong")]), "/")
 
 
 def test_docker_compose_binds_ws_port_to_loopback_and_requires_token():

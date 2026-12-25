@@ -1165,6 +1165,9 @@ class TestWebSocketTransport(_UsesPytestTcpPortFactory):
             )
             assert transport._audio_format.sample_rate == 16000
 
+        transport._handle_control_message(json.dumps({"type": "config"}))
+        assert transport._audio_format.sample_rate == 16000
+
         transport._handle_control_message(json.dumps({"type": "config", "sample_rate": 44100}))
         assert transport._audio_format.sample_rate == 44100
 
@@ -1229,10 +1232,9 @@ class TestWebSocketTransport(_UsesPytestTcpPortFactory):
 
             # Second client should be rejected.
             async with websockets.connect(f"ws://127.0.0.1:{port}") as ws2:
-                try:
+                with pytest.raises(websockets.exceptions.ConnectionClosed) as closed:
                     await asyncio.wait_for(ws2.recv(), timeout=1.0)
-                except websockets.exceptions.ConnectionClosed:
-                    pass  # Expected — server closes with 4000.
+                assert closed.value.rcvd is not None and closed.value.rcvd.code == 4000
 
         await transport.disconnect()
 

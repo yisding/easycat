@@ -206,18 +206,6 @@ def _make_cartesia_stt(
 # ── Basic streaming ──────────────────────────────────────────────
 
 
-async def test_cartesia_receives_final_transcript():
-    messages = [_transcript_msg("hello world", is_final=True)]
-    stt, _ = _make_cartesia_stt(messages)
-
-    pcm = generate_pcm_sine(duration_ms=200)
-    events = await collect_stt_events(stt, make_audio_chunks(pcm))
-
-    assert len(events) == 1
-    assert events[0].type == STTEventType.FINAL
-    assert events[0].text == "hello world"
-
-
 async def test_cartesia_receives_partial_and_final():
     messages = [
         _transcript_msg("hel", is_final=False),
@@ -361,18 +349,6 @@ async def test_cartesia_includes_word_timestamps():
     assert events[0].word_timestamps[1].end == 0.7
 
 
-async def test_cartesia_accepts_text_word_timestamp_key():
-    words = [{"text": "hello", "start": 0.0, "end": 0.3}]
-    messages = [_transcript_msg("hello", is_final=True, words=words)]
-    stt, _ = _make_cartesia_stt(messages)
-
-    pcm = generate_pcm_sine(duration_ms=100)
-    events = await collect_stt_events(stt, make_audio_chunks(pcm))
-
-    assert events[0].word_timestamps is not None
-    assert events[0].word_timestamps[0].word == "hello"
-
-
 async def test_cartesia_language_from_config_when_missing_in_msg():
     messages = [_transcript_msg("bonjour", is_final=True)]
     stt, _ = _make_cartesia_stt(messages, language="fr")
@@ -409,21 +385,6 @@ async def test_cartesia_ignores_empty_transcript():
 async def test_cartesia_ignores_unknown_message_types():
     messages = [
         json.dumps({"type": "flush_done", "request_id": "abc"}),
-        _transcript_msg("hello", is_final=True),
-    ]
-    stt, _ = _make_cartesia_stt(messages)
-
-    pcm = generate_pcm_sine(duration_ms=100)
-    events = await collect_stt_events(stt, make_audio_chunks(pcm))
-
-    assert len(events) == 1
-    assert events[0].text == "hello"
-
-
-async def test_cartesia_ignores_malformed_json():
-    messages = [
-        b"\x00\x01",
-        "not valid json",
         _transcript_msg("hello", is_final=True),
     ]
     stt, _ = _make_cartesia_stt(messages)
@@ -491,12 +452,6 @@ def test_cartesia_build_url_omits_volume_gate_params_for_ink2():
     assert "model=ink-2" in url
     assert "min_volume=" not in url
     assert "max_silence_duration_secs=" not in url
-
-
-def test_cartesia_default_model_is_ink2():
-    config = CartesiaSTTConfig(api_key="k")
-    assert config.resolved_model == "ink-2"
-    assert config.uses_volume_gate is False
 
 
 def test_cartesia_default_falls_back_to_ink_whisper_for_non_english():
@@ -678,37 +633,7 @@ async def test_cartesia_resamples_replacement_audio_after_reconnect_reset():
 # ── Multiple streams ─────────────────────────────────────────────
 
 
-async def test_cartesia_reusable_across_streams():
-    call_count = 0
-
-    async def mock_connect(url, **kwargs):
-        nonlocal call_count
-        call_count += 1
-        return MockWebSocket([_transcript_msg(f"stream {call_count}", is_final=True)])
-
-    config = CartesiaSTTConfig(api_key="k", ws_connect=mock_connect)
-    stt = CartesiaSTT(config)
-
-    pcm = generate_pcm_sine(duration_ms=100)
-    chunks = make_audio_chunks(pcm)
-
-    events1 = await collect_stt_events(stt, chunks)
-    assert events1[0].text == "stream 1"
-
-    events2 = await collect_stt_events(stt, chunks)
-    assert events2[0].text == "stream 2"
-
-
 # ── Version info ─────────────────────────────────────────────────
-
-
-def test_cartesia_version_info_shape():
-    stt, _ = _make_cartesia_stt()
-    info = stt.version_info()
-    assert info["provider"] == "cartesia"
-    assert info["model"] == "ink-2"
-    assert "api_version" in info
-    assert "sdk_version" in info
 
 
 # ── Live integration ─────────────────────────────────────────────

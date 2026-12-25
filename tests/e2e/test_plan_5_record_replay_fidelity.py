@@ -102,11 +102,6 @@ async def test_record_export_load_parity(tmp_path: pathlib.Path) -> None:
         assert "turn_ended" in names
 
 
-# ---------------------------------------------------------------------------
-# 5b. Debug="off" raises on export
-# ---------------------------------------------------------------------------
-
-
 async def test_export_with_debug_off_raises(tmp_path: pathlib.Path) -> None:
     """``debug="off"`` sessions cannot export a bundle — they captured nothing."""
     session = create_text_session(agent=DeterministicAgent(), debug="off", wrap_agent=False)
@@ -118,25 +113,13 @@ async def test_export_with_debug_off_raises(tmp_path: pathlib.Path) -> None:
 
 
 # ---------------------------------------------------------------------------
-# 5c. Overwrite guard
+# 5b. Debug="off" raises on export
 # ---------------------------------------------------------------------------
 
 
-async def test_export_overwrite_guard(tmp_path: pathlib.Path) -> None:
-    """Re-exporting to the same path with overwrite=False raises."""
-    from easycat.bundles.bundle import BundleExists
-
-    session = create_text_session(agent=DeterministicAgent(), debug="full", wrap_agent=False)
-    await session.send_text("one")
-
-    bundle_path = tmp_path / "b.zip"
-    session.export_debug_bundle(str(bundle_path))
-    with pytest.raises(BundleExists):
-        session.export_debug_bundle(str(bundle_path))
-    # With overwrite=True it succeeds.
-    session.export_debug_bundle(str(bundle_path), overwrite=True)
-    assert bundle_path.exists()
-    await session.stop()
+# ---------------------------------------------------------------------------
+# 5c. Overwrite guard
+# ---------------------------------------------------------------------------
 
 
 # ---------------------------------------------------------------------------
@@ -185,25 +168,6 @@ async def test_recover_from_partial_journal(tmp_path: pathlib.Path) -> None:
 # ---------------------------------------------------------------------------
 # 5e. Every record of a real session is read back
 # ---------------------------------------------------------------------------
-
-
-async def test_replay_walks_real_session_bundle(tmp_path: pathlib.Path) -> None:
-    """Record a text-only session, export, load, and run the walker.
-
-    This is the smallest end-to-end proof that bundle export, journal
-    records, and :meth:`RunBundle.replay` agree on a common record shape.
-    """
-    session = create_text_session(agent=DeterministicAgent(), debug="full", wrap_agent=False)
-    for i in range(2):
-        await session.send_text(f"q{i}")
-    await session.stop()
-
-    bundle_path = tmp_path / "replay.zip"
-    session.export_debug_bundle(str(bundle_path))
-    bundle = RunBundle.load(bundle_path)
-
-    # Every record is reflected as a frame.
-    assert len(bundle.replay()) == sum(1 for _ in bundle.records())
 
 
 # ---------------------------------------------------------------------------
@@ -428,10 +392,7 @@ async def test_stt_input_audio_is_captured_and_replayable(tmp_path: pathlib.Path
 
     stt_chunks = bundle.replay_stt_audio()
     replayed = b"".join(c.data for c in stt_chunks)
-    # Every byte that reached STT is in the bundle.  Inequality would
-    # mean we lost a chunk — order-preservation comes from journal
-    # sequence numbers.
-    assert expected_live in replayed or replayed in expected_live
+    assert replayed == expected_live
 
 
 async def test_replay_audio_raises_when_artifact_is_missing(

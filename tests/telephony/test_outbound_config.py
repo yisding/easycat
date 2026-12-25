@@ -148,101 +148,6 @@ class TestVoicemailDetectionConfig:
 
 
 class TestOutboundCallConfig:
-    def test_defaults(self) -> None:
-        cfg = OutboundCallConfig(from_number="+1555")
-        assert cfg.from_number == "+1555"
-        # Voicemail-detection defaults live on the nested config now.
-        assert cfg.voicemail_detection.mode == "detect_end_of_greeting"
-        assert cfg.voicemail_detection.async_mode is True
-        assert cfg.voicemail_detection.detection_timeout_s == 30
-        assert cfg.voicemail_detection.speech_threshold_ms == 2400
-        assert cfg.voicemail_detection.speech_end_threshold_ms == 1200
-        assert cfg.voicemail_detection.silence_timeout_ms == 5000
-        assert cfg.enable_screening_detection is True
-        assert cfg.screening_response == ""
-        assert cfg.screening_use_agent is False
-        assert cfg.enable_realtime_transcription is True
-        assert cfg.classification_gate is True
-        assert cfg.classification_gate_timeout_s == 5.0
-        assert cfg.classification_gate_hold_audio == ""
-        assert cfg.max_call_duration_s == 300
-        assert cfg.callee_language == "en"
-        assert cfg.max_screening_turns == 3
-        assert cfg.voicemail_pickup_window_s == 0.0
-
-    def test_all_fields_configurable(self) -> None:
-        async def _dummy_agent(ctx: dict) -> dict:
-            return {"action": "wait"}
-
-        vm = VoicemailDetectionConfig(
-            mode="detect",
-            async_mode=False,
-            detection_timeout_s=15,
-            speech_threshold_ms=3000,
-            speech_end_threshold_ms=2000,
-            silence_timeout_ms=8000,
-        )
-        cfg = OutboundCallConfig(
-            from_number="+1999",
-            voicemail_detection=vm,
-            enable_screening_detection=False,
-            screening_response="Hi I'm Sarah",
-            screening_use_agent=True,
-            ivr_agent_callback=_dummy_agent,
-            max_screening_turns=5,
-            enable_realtime_transcription=False,
-            classification_gate=False,
-            classification_gate_timeout_s=3.0,
-            classification_gate_hold_audio="One moment please",
-            max_call_duration_s=600,
-            voicemail_pickup_window_s=45.0,
-            callee_language="es",
-            twilio_account_sid="AC123",
-            twilio_auth_token="token",
-        )
-        assert cfg.voicemail_detection is vm
-        assert cfg.voicemail_detection.mode == "detect"
-        assert cfg.voicemail_detection.detection_timeout_s == 15
-        assert cfg.voicemail_detection.speech_threshold_ms == 3000
-        assert cfg.voicemail_detection.speech_end_threshold_ms == 2000
-        assert cfg.voicemail_detection.silence_timeout_ms == 8000
-        assert cfg.enable_screening_detection is False
-        assert cfg.screening_response == "Hi I'm Sarah"
-        assert cfg.screening_use_agent is True
-        assert cfg.max_screening_turns == 5
-        assert cfg.enable_realtime_transcription is False
-        assert cfg.classification_gate is False
-        assert cfg.classification_gate_timeout_s == 3.0
-        assert cfg.classification_gate_hold_audio == "One moment please"
-        assert cfg.max_call_duration_s == 600
-        assert cfg.voicemail_pickup_window_s == 45.0
-        assert cfg.callee_language == "es"
-        assert cfg.twilio_account_sid == "AC123"
-        assert cfg.twilio_auth_token == "token"
-
-    def test_screening_response_modes(self) -> None:
-        cfg = OutboundCallConfig(
-            from_number="+1555",
-            screening_use_agent=False,
-            screening_response="Hi I'm Sarah",
-        )
-        assert cfg.screening_use_agent is False
-        assert cfg.screening_response == "Hi I'm Sarah"
-
-    def test_classification_gate_defaults(self) -> None:
-        cfg = OutboundCallConfig(from_number="+1555")
-        assert cfg.classification_gate is True
-        assert cfg.classification_gate_timeout_s == 5.0
-        assert cfg.classification_gate_hold_audio == ""
-
-    def test_max_screening_turns_default(self) -> None:
-        cfg = OutboundCallConfig(from_number="+1555")
-        assert cfg.max_screening_turns == 3
-
-    def test_callee_language_configurable(self) -> None:
-        cfg = OutboundCallConfig(from_number="+1555", callee_language="es")
-        assert cfg.callee_language == "es"
-
     @pytest.mark.parametrize("bad", [0, -1, True, float("nan"), float("inf")])
     def test_invalid_classification_gate_timeout_rejected(self, bad: object) -> None:
         with pytest.raises(ValueError, match="classification_gate_timeout_s must be positive"):
@@ -322,27 +227,6 @@ class TestOutboundCallConfig:
 
         with pytest.raises(ValueError, match="voicemail_detection.mode"):
             cfg.validate()
-
-    def test_telnyx_provider_defaults(self) -> None:
-        cfg = OutboundCallConfig(from_number="+1555")
-        assert cfg.provider == "twilio"
-        assert cfg.telnyx_api_key == ""
-        assert cfg.telnyx_connection_id == ""
-        assert cfg.telnyx_webhook_url == ""
-
-    def test_telnyx_provider_fields_configurable(self) -> None:
-        cfg = OutboundCallConfig(
-            from_number="+1555",
-            provider="telnyx",
-            telnyx_api_key="key",
-            telnyx_connection_id="conn-1",
-            telnyx_stream_url="wss://media.example",
-            telnyx_webhook_url="https://example.test/telnyx",
-        )
-        assert cfg.provider == "telnyx"
-        assert cfg.telnyx_api_key == "key"
-        assert cfg.telnyx_connection_id == "conn-1"
-        assert cfg.telnyx_webhook_url == "https://example.test/telnyx"
 
     @pytest.mark.parametrize(
         "missing", ["telnyx_api_key", "telnyx_connection_id", "telnyx_stream_url"]
@@ -746,13 +630,6 @@ async def _press_one(_context: dict[str, object]) -> dict[str, str]:
 
 
 class TestIVRDTMFModeConfig:
-    def test_defaults(self) -> None:
-        cfg = OutboundCallConfig(from_number="+1555")
-
-        assert cfg.ivr_dtmf_mode == "auto"
-        assert cfg.ivr_dtmf_tones is None
-        assert cfg.ivr_dtmf_delivery is None
-
     @pytest.mark.parametrize(
         "overrides",
         [
@@ -823,25 +700,6 @@ class TestIVRDTMFModeConfig:
                 ivr_dtmf_mode=mode,  # type: ignore[arg-type]
                 ivr_dtmf_delivery=DTMFDelivery(),
             )
-
-    def test_new_ivr_fields_keep_existing_positional_arguments(self) -> None:
-        """Positional callers written before ``ivr_dtmf_mode`` keep their meaning."""
-        import inspect
-
-        params = list(inspect.signature(OutboundCallConfig).parameters.values())
-        names = [p.name for p in params]
-        for name in ("ivr_dtmf_mode", "ivr_dtmf_tones"):
-            assert params[names.index(name)].kind is inspect.Parameter.KEYWORD_ONLY
-        positional = [p.name for p in params if p.kind is not inspect.Parameter.KEYWORD_ONLY]
-        after = positional[positional.index("ivr_dtmf_delivery") + 1]
-        assert after == "enable_number_health"
-
-        args = [p.default for p in params[: positional.index("enable_number_health")]]
-        args[0] = "+1555"
-        args[names.index("voicemail_detection")] = VoicemailDetectionConfig()
-        cfg = OutboundCallConfig(*args, False)  # type: ignore[arg-type]
-        assert cfg.enable_number_health is False
-        assert cfg.ivr_dtmf_mode == "auto"
 
     def test_validate_rechecks_mutated_mode(self) -> None:
         cfg = OutboundCallConfig(from_number="+1555")

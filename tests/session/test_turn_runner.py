@@ -449,25 +449,6 @@ def _current_turn_log_context() -> str:
 
 
 @pytest.mark.asyncio
-async def test_turn_runner_constructed_with_session() -> None:
-    """Session installs a TurnRunner instance under ``_turn_runner``."""
-    session = Session(_config())
-    assert isinstance(session._turn_runner, TurnRunner)
-    # The lifecycle command handler is reserved ahead of every public observer.
-    handlers = session.event_bus._reserved_handlers.get(TurnStarted, [])
-    bound_names = [getattr(h, "__qualname__", "") for h in handlers]
-    assert any("TurnRunner.on_turn_started" in name for name in bound_names)
-    public_names = [
-        getattr(handler, "__qualname__", "")
-        for handler in session.event_bus._handlers.get(TurnStarted, [])
-    ]
-    assert not any("TurnRunner.on_turn_started" in name for name in public_names)
-    stt_handlers = session.event_bus._handlers.get(STTFinal, [])
-    stt_bound_names = [getattr(h, "__qualname__", "") for h in stt_handlers]
-    assert any("TurnRunner.on_stt_final" in name for name in stt_bound_names)
-
-
-@pytest.mark.asyncio
 async def test_on_turn_started_creates_turn_context() -> None:
     """``on_turn_started`` should install a fresh TurnContext on Session."""
     session = Session(_config())
@@ -1989,21 +1970,6 @@ async def test_on_turn_started_preroll_failure_tears_down_and_closes_stream() ->
 
 
 @pytest.mark.asyncio
-async def test_handle_end_of_speech_empty_transcript_resets() -> None:
-    """An empty transcript should skip agent dispatch and reset the turn."""
-    session = Session(_config(stt=FakeSTT(transcript="")))
-    session._is_running = True
-    runner = session._turn_runner
-    await runner.on_turn_started(TurnStarted(turn_id="t-empty"))
-    turn = session._turn
-    assert turn is not None
-    # Simulate user finished speaking with no transcript.
-    await runner.handle_end_of_speech(turn=turn)
-    # Turn pointer is reset.
-    assert session._turn is None
-
-
-@pytest.mark.asyncio
 async def test_transcript_finalize_rechecks_identity_after_inflight_commit(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -3385,12 +3351,24 @@ async def test_barge_in_cancels_streaming_agent() -> None:
     token = CancelToken()
     session._turn = TurnContext("turn-barge", token)
 
+    seen: list[object] = []
+    session.event_bus.subscribe(AgentDelta, seen.append)
+    session.event_bus.subscribe(AgentFinal, seen.append)
+    before = asyncio.all_tasks()
+
     task = asyncio.create_task(session._turn_runner.run_streaming_agent("hello", token=token))
     # Let the agent stream a bit.
     await asyncio.sleep(0.05)
     token.cancel()
     await task
-    # No exception, and the agent task is no longer pending.
+    heard = len(seen)
+    await asyncio.sleep(0.05)
+
+    # Nothing more is said, and no task of the turn is left behind.
+    assert heard > 0
+    assert len(seen) == heard
+    assert tts.synthesized_texts == ["Hello. "]
+    assert asyncio.all_tasks() - before == set()
 
 
 class _RaisingAgent(_TestBridgeBase):

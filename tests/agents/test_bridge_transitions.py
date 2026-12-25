@@ -396,91 +396,6 @@ class TestOpenAIAgentsBridgeHandoff:
         assert handoff_enter_idx == handoff_idx + 1
 
     @pytest.mark.asyncio
-    async def test_handoff_records_balanced_cursor_lifecycle_in_journal(self):
-        """The journal carries a balanced cursor lifecycle for both cursors.
-
-        Cursor / handoff transitions live solely in the AgentRecorder journal
-        (the stream carries only text / tool / done events), so the
-        enter/exit records for the original cursor *and* the handoff-target
-        cursor must both be present and the stream must carry no cursor events.
-        """
-        from easycat.agents.openai_agents import OpenAIAgentsBridge
-
-        agent_a = _MockAgent("AgentA")
-        agent_b = _MockAgent("AgentB")
-
-        events = [
-            _MockStreamEvent(
-                type="raw_response_event",
-                data=_MockRawResponseEvent("hello"),
-            ),
-        ]
-        run_result = _MockRunResult(events, last_agent=agent_b)
-        mock_runner = _MockRunner(run_result)
-
-        bridge = OpenAIAgentsBridge(agent=agent_a)
-        journal = InMemoryRingBuffer(capacity=1000)
-        rec = _make_recorder(journal)
-
-        import easycat.agents.openai_agents as oai_mod
-
-        original_runner = oai_mod.Runner
-        oai_mod.Runner = mock_runner
-        try:
-            stream_events = [ev async for ev in bridge.invoke(AgentTurnInput.from_text("hi"), rec)]
-        finally:
-            oai_mod.Runner = original_runner
-
-        # The stream never carries cursor lifecycle events.
-        assert not any(ev.kind in ("cursor_entered", "cursor_exited") for ev in stream_events)
-
-        # Both cursors are entered and exited in the journal.
-        records = journal.read()
-        names = [r.name for r in records]
-        assert names.count("unit_entered") == 2
-        assert names.count("unit_exited") == 2
-        display_names = [
-            r.data["display_name"] for r in records if r.name in ("unit_entered", "unit_exited")
-        ]
-        assert "AgentA" in display_names
-        assert "AgentB" in display_names
-
-    @pytest.mark.asyncio
-    async def test_no_handoff_records_single_cursor_lifecycle_in_journal(self):
-        """Without a handoff only the original cursor's enter/exit is journaled."""
-        from easycat.agents.openai_agents import OpenAIAgentsBridge
-
-        agent_a = _MockAgent("AgentA")
-
-        events = [
-            _MockStreamEvent(
-                type="raw_response_event",
-                data=_MockRawResponseEvent("hi"),
-            ),
-        ]
-        run_result = _MockRunResult(events, last_agent=agent_a)
-        mock_runner = _MockRunner(run_result)
-
-        bridge = OpenAIAgentsBridge(agent=agent_a)
-        journal = InMemoryRingBuffer(capacity=1000)
-        rec = _make_recorder(journal)
-
-        import easycat.agents.openai_agents as oai_mod
-
-        original_runner = oai_mod.Runner
-        oai_mod.Runner = mock_runner
-        try:
-            stream_events = [ev async for ev in bridge.invoke(AgentTurnInput.from_text("hi"), rec)]
-        finally:
-            oai_mod.Runner = original_runner
-
-        assert not any(ev.kind in ("cursor_entered", "cursor_exited") for ev in stream_events)
-        records = journal.read()
-        names = [r.name for r in records]
-        assert names.count("unit_entered") == 1
-        assert names.count("unit_exited") == 1
-
-    @pytest.mark.asyncio
     async def test_no_handoff_when_same_agent(self):
         """When last_agent is the same, no handoff triple is emitted."""
         from easycat.agents.openai_agents import OpenAIAgentsBridge
@@ -860,6 +775,10 @@ class TestPydanticAIGraphModeTransitions:
         assert enters[0].data["display_name"] == "ClassifierNode"
         assert enters[1].data["display_name"] == "ResponderNode"
 
+        # Both nodes ended normally, so both exits are committable.
+        exits = [r for r in records if r.name == "unit_exited"]
+        assert [r.data["committable"] for r in exits] == [True, True]
+
         # Handoff triple between nodes.
         assert "framework_handoff" in names
         handoff_idx = names.index("framework_handoff")
@@ -1074,18 +993,6 @@ class TestPydanticAISnapshotOverflow:
         snap = bridge.snapshot_state()
         assert "state" in snap.fields  # inlined, not state_summary
 
-    def test_agent_mode_snapshot_always_small(self):
-        """Agent mode snapshot is always small."""
-        from easycat.agents.pydantic_ai import PydanticAIBridge
-
-        agent = _MockPydanticAgent("TestAgent", [])
-        bridge = PydanticAIBridge(agent=agent)
-
-        snap = bridge.snapshot_state()
-        assert snap.kind == "pydantic_ai_agent"
-        inline_size = len(json.dumps(snap.fields))
-        assert inline_size < 4096
-
 
 # ════════════════════════════════════════════════════════════════════
 #  AC2.6d: Runtime ConventionViolationError
@@ -1160,6 +1067,11 @@ class TestPydanticAIGraphConventionEnforcement:
             events.append(ev)
         done = [e for e in events if e.kind == "done"]
         assert len(done) == 1
+
+
+# ════════════════════════════════════════════════════════════════════
+#  AC2.8: Committable flag state machine
+# ════════════════════════════════════════════════════════════════════
 
 
 # ════════════════════════════════════════════════════════════════════

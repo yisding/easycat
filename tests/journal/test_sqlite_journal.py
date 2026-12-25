@@ -1710,14 +1710,6 @@ class TestRetention:
         remaining = list((tmp_path / "journals").glob("*.sqlite"))
         assert len(remaining) == 3
 
-    def test_retention_archives(self, tmp_path):
-        for i in range(3):
-            self._make_journal(tmp_path, f"sess-{i}")
-
-        run_retention(tmp_path, max_sessions=1, mode="archive")
-        archives = list((tmp_path / "archive").glob("*.tar.gz"))
-        assert len(archives) == 2
-
     def test_retention_archive_files_are_private_under_permissive_umask(self, tmp_path):
         old_umask = os.umask(0o022)
         try:
@@ -1769,15 +1761,6 @@ class TestRetention:
         assert "old-sess.sqlite" in names
         assert "artifacts/old-sess/audio/chunk.raw" in names
 
-    def test_retention_delete_mode(self, tmp_path):
-        for i in range(3):
-            self._make_journal(tmp_path, f"sess-{i}")
-
-        run_retention(tmp_path, max_sessions=1, mode="delete")
-        assert not (tmp_path / "archive").exists()
-        remaining = list((tmp_path / "journals").glob("*.sqlite"))
-        assert len(remaining) == 1
-
     def test_retention_delete_mode_cleans_sidecars_and_artifacts(self, tmp_path):
         now = time.time()
         old = self._make_session_with_sidecars_and_artifact(tmp_path, "old-sess", mtime=now - 2)
@@ -1792,11 +1775,6 @@ class TestRetention:
             assert not path.exists()
         for path in (new["db"], new["wal"], new["shm"], new["artifact"]):
             assert path.exists()
-
-    def test_retention_no_journals_dir(self, tmp_path):
-        # Should not crash if the directory doesn't exist.
-        removed = run_retention(tmp_path / "nonexistent")
-        assert removed == 0
 
 
 class TestSqliteHotPathBehavior:

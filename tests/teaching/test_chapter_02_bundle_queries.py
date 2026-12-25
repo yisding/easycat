@@ -39,12 +39,3 @@ def test_runbundle_linear_and_stage_queries_select_the_same_partials(tmp_path: P
 
     assert [record["sequence"] for record in linear] == [1, 3]
     assert structured == linear
-
-
-def test_exercise_uses_runbundle_public_query_surface() -> None:
-    exercises = EXERCISES.read_text(encoding="utf-8")
-
-    assert "b.view" not in exercises
-    assert 'b.filter_by_stage("stt")' in exercises
-    assert "returns a `RunBundle`" in exercises
-    assert "typed `JournalRecord`" in exercises

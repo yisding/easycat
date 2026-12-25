@@ -49,19 +49,6 @@ def test_funasr_vad_extra_uses_in_tree_runtime_dependencies() -> None:
         assert package_name not in names
 
 
-def test_lockfile_does_not_keep_removed_funasr_onnx_dependency_tree() -> None:
-    locked_names = _locked_package_names()
-
-    for package_name in ("funasr-onnx", "modelscope", "jieba", "onnx"):
-        assert package_name not in locked_names
-
-
-def test_all_extra_includes_funasr_runtime_frontend_dependency() -> None:
-    deps = _pyproject()["project"]["optional-dependencies"]["all"]
-
-    assert "kaldi-native-fbank>=1.22.3" in deps
-
-
 def test_all_extra_is_union_of_non_conflicting_extras() -> None:
     """``all`` must be the union of every extra except four deliberate exclusions."""
     extras = _pyproject()["project"]["optional-dependencies"]

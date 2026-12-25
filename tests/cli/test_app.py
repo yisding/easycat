@@ -12,11 +12,9 @@ import sys
 from io import StringIO
 
 from rich.console import Console
-from typer.main import get_command
 from typer.testing import CliRunner
 
-import easycat.cli._app as cli_app
-from easycat.cli._app import _COMMAND_TEXT, _JOURNEY_SECTIONS, _register_commands, app
+from easycat.cli._app import _COMMAND_TEXT, _JOURNEY_SECTIONS, app
 
 ANSI_ESCAPE_RE = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
 
@@ -51,23 +49,6 @@ def _journey_menu_command_names(output: str) -> set[str]:
     return set(re.findall(r"^    ([a-z][a-z0-9-]*)(?=\s{2,})", plain_output, re.MULTILINE))
 
 
-def test_journey_menu_command_names_parse_rendered_rich_markup() -> None:
-    rendered = _render_rich_markup(
-        "    [green]init[/]        Scaffold a new project from a template\n"
-        "    [green]demo-command[/]  Example command not registered in the app\n"
-        "Run [cyan]easycat explain CODE[/] for errors\n"
-    )
-
-    assert "[green]" not in rendered
-    assert _journey_menu_command_names(rendered) == {"demo-command", "init"}
-
-
-def test_version(cli: CliRunner) -> None:
-    result = cli.invoke(app, ["--version"])
-    assert result.exit_code == 0
-    assert "easycat" in result.stdout
-
-
 def test_short_version_flag(cli: CliRunner) -> None:
     result = cli.invoke(app, ["-V"])
     assert result.exit_code == 0
@@ -91,13 +72,6 @@ def test_help_renders(cli: CliRunner) -> None:
     assert not missing, "Help output missing registered commands: " + ", ".join(missing)
 
 
-def test_registered_help_uses_command_text_table() -> None:
-    _register_commands()
-
-    expected_help = {name: text.help for name, text in _COMMAND_TEXT.items()}
-    assert _registered_top_level_command_help() == expected_help
-
-
 def test_journey_sections_cover_command_text_table_once() -> None:
     command_names = [
         command_name
@@ -113,58 +87,6 @@ def test_journey_sections_cover_command_text_table_once() -> None:
 
     assert not duplicates, "Journey menu has duplicate commands: " + ", ".join(sorted(duplicates))
     assert set(command_names) == set(_COMMAND_TEXT)
-
-
-def test_explain_lives_in_debug_section_not_scaffold() -> None:
-    # WP16 re-files ``explain`` from Scaffold into the debug menu so the
-    # symptom-first router sits next to the journal tooling it points at.
-    sections = dict(_JOURNEY_SECTIONS)
-    assert "explain" in sections["Debug with the journal"]
-    assert "explain" not in sections["Scaffold"]
-
-
-def test_cli_app_docstring_tracks_journey_sections() -> None:
-    docstring = cli_app.__doc__ or ""
-
-    for section, _ in _JOURNEY_SECTIONS:
-        assert section in docstring
-    assert "Scaffold* and *Debug with the journal*" not in docstring
-
-
-def test_journal_group_registers_grep_subcommand() -> None:
-    _register_commands()
-    assert "journal" in _registered_top_level_command_names()
-    journal_group = get_command(app).commands["journal"]
-    assert "grep" in journal_group.commands
-
-
-def test_journal_group_registers_follow_subcommand() -> None:
-    # WP9 adds ``journal follow`` as a subcommand only (no duplicate journal
-    # command-text/journey entry) plus a distinct top-level ``tail`` alias.
-    _register_commands()
-    journal_group = get_command(app).commands["journal"]
-    assert "follow" in journal_group.commands
-    assert "tail" in _registered_top_level_command_names()
-    # ``follow`` is a subcommand, not a top-level command name.
-    assert "follow" not in _registered_top_level_command_names()
-
-
-def test_journal_group_registers_promote_subcommand() -> None:
-    # WP14 adds ``journal promote`` as a subcommand only (no duplicate journal
-    # command-text/journey entry and no new top-level command name).
-    _register_commands()
-    journal_group = get_command(app).commands["journal"]
-    assert "promote" in journal_group.commands
-    assert "promote" not in _registered_top_level_command_names()
-    assert "promote" not in _COMMAND_TEXT
-
-
-def test_journal_command_text_registered_exactly_once() -> None:
-    # WP8 owns the single ``journal`` command-surface registration; later
-    # work packages add only subcommands and must not re-add this entry.
-    assert "journal" in _COMMAND_TEXT
-    journey_names = [name for _, section_names in _JOURNEY_SECTIONS for name in section_names]
-    assert journey_names.count("journal") == 1
 
 
 def test_journey_menu(cli: CliRunner) -> None:

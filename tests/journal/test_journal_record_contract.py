@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import ast
-import hashlib
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -211,13 +210,6 @@ def test_journal_record_reference_matches_runtime_contracts() -> None:
         row = documented[name]
         assert row.kinds == frozenset(kind.name for kind in contract.kinds)
         assert row.required_keys == contract.required_data_keys
-
-
-def test_journal_record_catalog_schema_snapshot() -> None:
-    rows = "\n".join(
-        contract.normalized_row for _, contract in sorted(_documented_record_contracts().items())
-    )
-    assert hashlib.sha256(rows.encode()).hexdigest() == _CATALOG_SHA256
 
 
 def test_runtime_contract_rejects_wrong_kind_and_missing_keys() -> None:

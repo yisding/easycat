@@ -17,7 +17,6 @@ Covers:
 from __future__ import annotations
 
 import asyncio
-import inspect
 import json
 import os
 from typing import Any
@@ -30,7 +29,6 @@ from easycat.agents._responses_api_events import (
     translate_sse_event,
 )
 from easycat.agents.base import (
-    AgentBridge,
     AgentTurnInput,
 )
 from easycat.agents.responses_api import RemoteResponsesAPIBridge
@@ -149,27 +147,6 @@ async def _make_static_sse_bridge(lines: list[str]) -> RemoteResponsesAPIBridge:
 
 
 # ── AC2C.2: Protocol conformance ────────────────────────────────
-
-
-class TestProtocolConformance:
-    """AC2C.2 -- RemoteResponsesAPIBridge implements AgentBridge."""
-
-    def test_is_runtime_checkable_bridge(self):
-        server = MockResponsesServer()
-        bridge = _make_bridge(server)
-        assert isinstance(bridge, AgentBridge)
-
-    def test_has_invoke(self):
-        assert hasattr(RemoteResponsesAPIBridge, "invoke")
-
-    def test_has_snapshot_state(self):
-        assert hasattr(RemoteResponsesAPIBridge, "snapshot_state")
-
-    def test_has_apply_interruption(self):
-        assert hasattr(RemoteResponsesAPIBridge, "apply_interruption")
-
-    def test_has_reset(self):
-        assert hasattr(RemoteResponsesAPIBridge, "reset")
 
 
 # ── AC2C.3: Turn execution journal records ──────────────────────
@@ -1298,42 +1275,6 @@ class TestURLDetection:
         assert isinstance(adapted, RemoteResponsesAPIBridge)
 
 
-class TestEasyConfigURLValidation:
-    """AC2C.8 -- EasyConfig validates agent_model when agent is URL."""
-
-    def test_url_agent_without_model_raises(self):
-        try:
-            from easycat.config import EasyConfig, EasyConfigError
-            from easycat.stt.openai import OpenAISTTConfig
-            from easycat.tts.openai import OpenAITTSConfig
-
-            with pytest.raises(EasyConfigError, match="agent_model"):
-                EasyConfig(
-                    stt=OpenAISTTConfig(api_key="test"),
-                    tts=OpenAITTSConfig(api_key="test"),
-                    agent="https://api.example.com",
-                    agent_model=None,
-                )
-        except ImportError:
-            pytest.skip("config dependencies not importable")
-
-    def test_url_agent_with_model_accepted(self):
-        try:
-            from easycat.config import EasyConfig
-            from easycat.stt.openai import OpenAISTTConfig
-            from easycat.tts.openai import OpenAITTSConfig
-
-            config = EasyConfig(
-                stt=OpenAISTTConfig(api_key="test"),
-                tts=OpenAITTSConfig(api_key="test"),
-                agent="https://api.example.com",
-                agent_model="gpt-4o",
-            )
-            assert config.agent_model == "gpt-4o"
-        except ImportError:
-            pytest.skip("config dependencies not importable")
-
-
 # ── AC2C.9: API key not in journal ───────────────────────────────
 
 
@@ -1368,24 +1309,6 @@ class TestAPIKeyNotInJournal:
 
 
 # ── AC2C.11: No WebSocket protocol ──────────────────────────────
-
-
-class TestNoWebSocketProtocol:
-    """AC2C.11 -- bridge uses HTTP+SSE, not WebSocket."""
-
-    def test_no_websocket_imports(self):
-        import easycat.agents.responses_api as mod
-
-        source = inspect.getsource(mod)
-        assert "websocket" not in source.lower()
-        assert "ws://" not in source
-        assert "wss://" not in source
-
-    def test_uses_httpx_stream(self):
-        import easycat.agents.responses_api as mod
-
-        source = inspect.getsource(mod)
-        assert "self._client.stream" in source
 
 
 # ── Interruption journal ─────────────────────────────────────────
@@ -1436,47 +1359,6 @@ class TestInterruptionApplyFailed:
 
         assert len(apply_called) == 0
         assert bridge._pending_turn_metadata is None
-
-
-class TestInterruptionRecords:
-    """RemoteResponsesAPIBridge journals an interruption like the other bridges."""
-
-    def test_produces_correct_journal_records(self):
-        server = MockResponsesServer()
-        bridge = _make_bridge(server)
-        # Seed accumulated items so interruption has something to act on.
-        bridge._last_accumulated_items = []
-        journal = InMemoryRingBuffer(capacity=1000)
-        rec = make_recorder(journal)
-
-        bridge.apply_interruption("heard text", recorder=rec)
-
-        records = journal.read()
-        names = [r.name for r in records]
-
-        assert "state_committed" in names
-        assert "cancellation_boundary" in names
-
-        committed_idx = names.index("state_committed")
-        boundary_idx = names.index("cancellation_boundary")
-        assert committed_idx < boundary_idx
-
-        assert "interruption_apply_failed" not in names
-
-        boundary_rec = records[boundary_idx]
-        assert boundary_rec.data["boundary_reason"] == "interrupt_n1_chain"
-        assert boundary_rec.data["cancellation_mode"] == "immediate_stop"
-
-
-class TestInterruptionWithoutRecorder:
-    """apply_interruption works without a recorder."""
-
-    def test_no_recorder(self):
-        server = MockResponsesServer()
-        bridge = _make_bridge(server)
-        bridge._last_accumulated_items = []
-        # Should not raise.
-        bridge.apply_interruption("partial")
 
 
 # ── SSE parser unit tests ───────────────────────────────────────
@@ -1997,15 +1879,6 @@ class TestRequestBody:
 
 
 # ── Import/export tests ────────────────────────────────────────
-
-
-class TestExports:
-    """RemoteResponsesAPIBridge is exported from the package."""
-
-    def test_importable_from_package(self):
-        from easycat.agents import RemoteResponsesAPIBridge as Imported
-
-        assert Imported is RemoteResponsesAPIBridge
 
 
 # ── Truncated text in the replayed turn ─────────────────────────

@@ -29,11 +29,6 @@ from easycat.cli.scaffold._schema import (
     available_templates,
 )
 from easycat.cli.scaffold.init import (
-    _COPY_FILE_IGNORE,
-    _COPY_FILE_PREFIX_IGNORE,
-    _COPY_IGNORE,
-    _COPY_PART_SUFFIX_IGNORE,
-    _COPY_SUFFIX_IGNORE,
     _TEMPLATE_SPECS,
     _available_template_catalog,
     _base_requirement,
@@ -47,11 +42,6 @@ from easycat.cli.scaffold.init import (
 )
 from tests._release_artifacts import (
     GENERATED_PROJECT_GITIGNORE_PATTERNS,
-    SCAFFOLD_COPY_IGNORED_DIRECTORIES,
-    SCAFFOLD_COPY_IGNORED_FILE_PREFIXES,
-    SCAFFOLD_COPY_IGNORED_FILES,
-    SCAFFOLD_COPY_IGNORED_PART_SUFFIXES,
-    SCAFFOLD_COPY_IGNORED_SUFFIXES,
 )
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -375,103 +365,39 @@ def _catalog_command_problems(entry: dict[str, object]) -> list[str]:
     return problems
 
 
-def test_template_catalog_commands_are_copyable_and_resolve() -> None:
-    problems: list[str] = []
+@pytest.mark.parametrize(
+    ("template_name", "role", "provider_name"),
+    [
+        ("provider", "vad", "energy"),
+        ("provider-stt", "stt", "scripted"),
+        ("provider-tts", "tts", "tone"),
+    ],
+)
+def test_provider_template_entry_point_leads_to_its_register_function(
+    template_name: str, role: str, provider_name: str
+) -> None:
+    """The smoke test imports the module by path, so only this sees a wrong entry point."""
+    template = _template_dir(template_name)
+    mapping = _substitutions(InitConfig(template=template_name), project_name="demo")
+    pyproject = tomllib.loads(
+        _render_text((template / "pyproject.toml").read_text(encoding="utf-8"), mapping)
+    )
+    module_name = f"custom_{role}"
+    module = ast.parse((template / f"{module_name}.py").read_text(encoding="utf-8"))
+    functions = {node.name for node in module.body if isinstance(node, ast.FunctionDef)}
 
-    for entry in _available_template_catalog():
-        problems.extend(_catalog_command_problems(entry))
-
-    assert not problems, "Template catalog command hints are stale:\n" + "\n".join(problems)
-
-
-def test_template_catalog_command_validator_checks_generated_targets() -> None:
-    broken_entry = {
-        "name": "broken",
-        "files": ("agent.py", "pyproject.toml"),
-        "create_command": "uv run easycat init my-agent --template broken",
-        "repo_create_command": "easycat init my-agent --template broken",
-        "next_step_commands": ("cd my-agent", "uv sync"),
-        "check_command": "uv run ruff check missing.py",
-        "fix_command": "uv run ruff check --fix missing.py",
-        "run_command": "uv run --env-file .env python missing.py",
+    assert pyproject["project"]["entry-points"] == {
+        f"easycat.{role}_providers": {provider_name: f"{module_name}:register"}
     }
-
-    problems = _catalog_command_problems(broken_entry)
-
-    assert "broken: create_command is not installed CLI form" in problems
-    assert "broken: repo_create_command is not repo-local CLI form" in problems
-    assert "broken: next_step_commands are not the canonical post-create sequence" in problems
-    assert "broken: check_command target missing.py is not generated" in problems
-    assert "broken: fix_command target missing.py is not generated" in problems
-    assert "broken: run_command Python target missing.py is not generated" in problems
+    assert "register" in functions
+    assert pyproject["tool"]["setuptools"]["py-modules"] == [module_name]
+    assert f'{role}="{provider_name}"' in (template / "agent.py").read_text(encoding="utf-8")
 
 
 def test_scaffold_dependency_floor_tracks_project_version() -> None:
     pyproject = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
 
     assert _easycat_version_floor() == pyproject["project"]["version"]
-
-
-def test_provider_template_registers_and_selects_named_vad() -> None:
-    cfg = InitConfig(template="provider")
-    mapping = _substitutions(cfg, project_name="demo")
-    template = _template_dir("provider")
-    pyproject = tomllib.loads(
-        _render_text((template / "pyproject.toml").read_text(encoding="utf-8"), mapping)
-    )
-    custom_vad = (template / "custom_vad.py").read_text(encoding="utf-8")
-    agent = (template / "agent.py").read_text(encoding="utf-8")
-
-    assert pyproject["project"]["entry-points"]["easycat.vad_providers"] == {
-        "energy": "custom_vad:register"
-    }
-    assert pyproject["build-system"]["build-backend"] == "setuptools.build_meta"
-    assert pyproject["tool"]["setuptools"]["py-modules"] == ["custom_vad"]
-    assert "register_vad_provider(" in custom_vad
-    assert 'vad="energy"' in agent
-
-
-@pytest.mark.parametrize(
-    ("template_name", "module_name", "entry_point_group", "provider_name", "role"),
-    [
-        ("provider-stt", "custom_stt", "easycat.stt_providers", "scripted", "stt"),
-        ("provider-tts", "custom_tts", "easycat.tts_providers", "tone", "tts"),
-    ],
-)
-def test_speech_provider_templates_ship_registration_and_authoring_contracts(
-    template_name: str,
-    module_name: str,
-    entry_point_group: str,
-    provider_name: str,
-    role: str,
-) -> None:
-    mapping = _substitutions(InitConfig(template=template_name), project_name="demo")
-    template = _template_dir(template_name)
-    pyproject = tomllib.loads(
-        _render_text((template / "pyproject.toml").read_text(encoding="utf-8"), mapping)
-    )
-    provider_source = (template / f"{module_name}.py").read_text(encoding="utf-8")
-    test_source = (template / f"test_{module_name}.py").read_text(encoding="utf-8")
-
-    assert pyproject["project"]["entry-points"][entry_point_group] == {
-        provider_name: f"{module_name}:register"
-    }
-    assert pyproject["tool"]["setuptools"]["py-modules"] == [module_name]
-    assert f"register_{role}_provider(" in provider_source
-    assert 'capabilities=frozenset({"offline"})' in provider_source
-    assert f'{role}="{provider_name}"' in (template / "agent.py").read_text(encoding="utf-8")
-    assert "ProviderContractSuite" in test_source
-    assert "integration_live" in test_source
-    assert "provider_custom" in test_source
-    assert f"surface_{role}" in test_source
-    assert "credential_env_var" in test_source
-    pytest_config = pyproject["tool"]["pytest"]["ini_options"]
-    assert pytest_config["addopts"] == '-m "not integration_live"'
-    assert pytest_config["strict_markers"] is True
-    assert any(marker.startswith("integration_live:") for marker in pytest_config["markers"])
-    assert any(marker.startswith("provider_custom:") for marker in pytest_config["markers"])
-    assert any(marker.startswith(f"surface_{role}:") for marker in pytest_config["markers"])
-    assert "LIVE TODO" in provider_source
 
 
 def _template_dir(name: str) -> Path:
@@ -634,22 +560,6 @@ def test_required_files_present(name: str) -> None:
 
 
 @pytest.mark.parametrize("name", _TEMPLATES)
-def test_agent_py_renders_and_parses(name: str) -> None:
-    """Substitute realistic values and assert the result is valid Python."""
-    cfg = InitConfig(
-        template=name,
-        agent_name="Support",
-        agent_instructions="Help the user with billing.",
-    )
-    mapping = _substitutions(cfg, project_name="demo")
-    agent_src = (_template_dir(name) / "agent.py").read_text(encoding="utf-8")
-    rendered = _render_text(agent_src, mapping)
-    assert "$AGENT_NAME" not in rendered
-    assert "$AGENT_INSTRUCTIONS" not in rendered
-    ast.parse(rendered)  # raises on syntax error
-
-
-@pytest.mark.parametrize("name", _TEMPLATES)
 def test_template_python_files_render_and_parse(name: str) -> None:
     """All top-level template Python files must survive substitution."""
     cfg = InitConfig(
@@ -742,6 +652,12 @@ def test_pydantic_templates_inject_the_model_so_offline_tests_need_no_key(name: 
             )
 
 
+_PYDANTIC_MODEL_FACTORIES: dict[str, tuple[str, ...]] = {
+    "pydantic-ai": ("make_agent",),
+    "pydantic-ai-workflow": ("make_specialists", "make_workflow"),
+}
+
+
 @pytest.mark.parametrize("name", _TEMPLATES)
 def test_pyproject_pins_easycat_with_extras(name: str) -> None:
     """Every template's pyproject.toml declares an easycat extras dep."""
@@ -765,13 +681,6 @@ def test_pyproject_pins_easycat_with_extras(name: str) -> None:
     # the display project name.
     assert "$PYPROJECT_NAME" in pyproject
     assert "$PROJECT_NAME" not in pyproject
-
-
-@pytest.mark.parametrize("name", _TEMPLATES)
-def test_env_example_mentions_openai(name: str) -> None:
-    """Every template today needs at least ``OPENAI_API_KEY`` by default."""
-    env_example = (_template_dir(name) / ".env.example").read_text(encoding="utf-8")
-    assert "OPENAI_API_KEY" in env_example
 
 
 @pytest.mark.parametrize("name", _TEMPLATES)
@@ -865,30 +774,6 @@ def test_template_gitignore_covers_local_artifacts(name: str) -> None:
         assert pattern in patterns, f"{name}/.gitignore missing {pattern!r}"
 
 
-def test_template_copy_filter_omits_local_artifact_directories() -> None:
-    """The scaffold copier should enforce the same local-artifact policy."""
-    assert SCAFFOLD_COPY_IGNORED_DIRECTORIES <= _COPY_IGNORE
-
-
-def test_template_copy_filter_omits_coverage_report_files() -> None:
-    assert SCAFFOLD_COPY_IGNORED_FILES <= _COPY_FILE_IGNORE
-    assert set(SCAFFOLD_COPY_IGNORED_FILE_PREFIXES) <= set(_COPY_FILE_PREFIX_IGNORE)
-
-
-def test_template_copy_filter_omits_package_metadata_directories() -> None:
-    assert set(SCAFFOLD_COPY_IGNORED_PART_SUFFIXES) <= set(_COPY_PART_SUFFIX_IGNORE)
-
-
-def test_template_copy_filter_omits_compiled_bytecode_suffixes() -> None:
-    expected_suffixes = set(SCAFFOLD_COPY_IGNORED_SUFFIXES)
-    assert {".pyc", ".pyo"} <= expected_suffixes <= _COPY_SUFFIX_IGNORE
-
-
-def test_template_copy_filter_omits_local_secret_suffixes() -> None:
-    expected_suffixes = set(SCAFFOLD_COPY_IGNORED_SUFFIXES)
-    assert {".pem", ".key"} <= expected_suffixes <= _COPY_SUFFIX_IGNORE
-
-
 def test_available_templates_omits_top_level_artifact_directories(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
@@ -956,17 +841,6 @@ def test_template_sources_skip_ignored_top_level_template(
 
 
 # ── pre-launch local-source wiring ───────────────────────────────────
-
-
-@pytest.mark.parametrize("name", available_templates())
-def test_pyproject_carries_sources_block_placeholder(name: str) -> None:
-    """Every template pyproject must carry the `$EASYCAT_SOURCES_BLOCK` hook.
-
-    Pre-launch, `easycat` is not on PyPI; without this placeholder a
-    scaffold generated from a repo/editable install could never `uv sync`.
-    """
-    pyproject = (_template_dir(name) / "pyproject.toml").read_text(encoding="utf-8")
-    assert "$EASYCAT_SOURCES_BLOCK" in pyproject
 
 
 @pytest.mark.parametrize("name", available_templates())

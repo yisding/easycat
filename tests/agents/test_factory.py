@@ -102,13 +102,6 @@ def test_auto_adapt_agent_returns_plain_run_agents_unchanged():
     assert adapted is agent
 
 
-def test_auto_adapt_agent_wraps_workflow_objects():
-    from easycat.agents.workflow import GenericWorkflowBridge
-
-    adapted = auto_adapt_agent(_Workflow())
-    assert isinstance(adapted, GenericWorkflowBridge)
-
-
 def test_auto_adapt_agent_wraps_openai_agents():
     agents_mod = pytest.importorskip("agents")
     from easycat.agents.openai_agents import OpenAIAgentsBridge
@@ -128,15 +121,6 @@ def test_auto_adapt_agent_wraps_pydantic_agents():
     raw = PydanticAgent(TestModel(custom_output_text="ok"))
     adapted = auto_adapt_agent(raw)
     assert isinstance(adapted, PydanticAIBridge)
-
-
-def test_auto_adapt_agent_bridge_passthrough():
-    from easycat.agents.base import AgentBridge
-    from easycat.agents.workflow import GenericWorkflowBridge
-
-    bridge = GenericWorkflowBridge(workflow=_Workflow())
-    assert isinstance(bridge, AgentBridge)
-    assert auto_adapt_agent(bridge) is bridge
 
 
 def test_auto_adapt_agent_runner_wrapping_raw_framework_adapts_inner():

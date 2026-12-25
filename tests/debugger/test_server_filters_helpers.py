@@ -274,7 +274,7 @@ def test_serve_bundle_raises_helpful_error_when_aiohttp_missing(monkeypatch, tmp
 
     monkeypatch.setattr(srv, "_make_app", lambda *_a, **_kw: _no_aiohttp())
     with pytest.raises(ImportError):
-        srv.serve_bundle(bundle_path, open_browser=False)
+        srv.serve_bundle(bundle_path, port=0, open_browser=False)
 
 
 def test_debugger_source_session_adapts_live_journal():

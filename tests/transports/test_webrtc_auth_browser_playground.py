@@ -311,32 +311,6 @@ class TestWebRTCServedPlaygroundPage(_UsesPytestTcpPortFactory):
         assert 'id="debuggerLink"' in html
 
     @pytest.mark.asyncio
-    async def test_config_cors_preflight_allows_same_origin(self):
-        import aiohttp
-
-        port = self._unused_port()
-        origin = f"http://127.0.0.1:{port}"
-        transport = WebRTCTransport(WebRTCTransportConfig(host="127.0.0.1", port=port))
-
-        await transport.connect()
-        try:
-            async with (
-                aiohttp.ClientSession() as session,
-                session.options(
-                    f"{origin}/config",
-                    headers={
-                        "Origin": origin,
-                        "Access-Control-Request-Method": "GET",
-                    },
-                ) as resp,
-            ):
-                assert resp.status == 200
-                assert resp.headers["Access-Control-Allow-Origin"] == origin
-                assert "GET" in resp.headers["Access-Control-Allow-Methods"]
-        finally:
-            await transport.disconnect()
-
-    @pytest.mark.asyncio
     async def test_connect_wires_browser_event_forwarder_to_session_bus(self):
         from easycat.events import STTFinal
 

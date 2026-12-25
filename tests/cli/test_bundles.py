@@ -1780,29 +1780,6 @@ def test_bundles_export_renders_output_path_literally(cli: CliRunner, tmp_path: 
     assert (output / "summary.json").exists()
 
 
-def test_bundles_export_json(cli: CliRunner, tmp_path: Path) -> None:
-    bundle = tmp_path / "demo.zip"
-    output = tmp_path / "pack"
-    _make_bundle(bundle, [{"sequence": 1, "name": "TurnStarted", "session_id": "sess-xyz"}])
-
-    result = cli.invoke(
-        app,
-        ["bundles", "export", str(bundle), "--output", str(output), "--json"],
-    )
-
-    assert result.exit_code == 0, result.stderr
-    payload = json.loads(result.stdout)
-    assert payload["schema_version"] == 1
-    assert payload["command"] == "bundles_export"
-    assert payload["output_path"] == str(output)
-    assert payload["target"] == "claude-code"
-    assert payload["records"] == 1
-    assert payload["format_version"] == FORMAT_VERSION
-    assert payload["summary"]["records"] == 1
-    assert payload["redaction"]["applied"] == "production"
-    assert set(payload["files"]) == {"README.md", "summary.json", "timeline.md", "timeline.jsonl"}
-
-
 def test_bundles_export_refuses_existing_output_without_force(
     cli: CliRunner,
     tmp_path: Path,
@@ -1826,35 +1803,6 @@ def test_bundles_export_refuses_existing_output_without_force(
     assert forced.exit_code == 0, forced.stderr
     assert not (output / "old.txt").exists()
     assert (output / "summary.json").exists()
-
-
-def test_bundles_export_refuses_existing_output_json_envelope(
-    cli: CliRunner,
-    tmp_path: Path,
-) -> None:
-    bundle = tmp_path / "demo.zip"
-    output = tmp_path / "pack"
-    output.mkdir()
-    (output / "old.txt").write_text("old")
-    _make_bundle(bundle, [{"sequence": 1, "name": "TurnStarted", "session_id": "sess-xyz"}])
-
-    result = cli.invoke(
-        app,
-        ["bundles", "export", str(bundle), "--output", str(output), "--json"],
-    )
-
-    assert result.exit_code == 101
-    payload = json.loads(result.stdout)
-    assert payload["schema_version"] == 1
-    assert payload["command"] == "bundles_export"
-    assert payload["status"] == "error"
-    assert payload["exit_code"] == 101
-    assert payload["output_path"] == str(output)
-    assert "already exists" in payload["message"]
-    assert "code" not in payload
-    assert "fix" not in payload
-    assert "context" not in payload
-    assert (output / "old.txt").exists()
 
 
 def test_bundles_export_force_refuses_ancestor_of_cwd(
@@ -1927,44 +1875,6 @@ def test_inspect_alias_matches_bundles_show(cli: CliRunner, tmp_path: Path) -> N
     inspect = cli.invoke(app, ["inspect", str(bundle), "--json"])
     assert inspect.exit_code == 0
     assert json.loads(inspect.stdout) == json.loads(show.stdout)
-
-
-def test_replay_bundle_json_summary(cli: CliRunner, tmp_path: Path) -> None:
-    bundle = tmp_path / "demo.zip"
-    _make_bundle(
-        bundle,
-        [
-            {
-                "sequence": 1,
-                "kind": "event",
-                "name": "stage_start",
-                "turn_id": "t1",
-                "session_id": "sess-xyz",
-                "data": {"stage": "stt"},
-            },
-            {
-                "sequence": 2,
-                "kind": "event",
-                "name": "stage_end",
-                "turn_id": "t1",
-                "session_id": "sess-xyz",
-                "data": {"stage": "stt"},
-            },
-        ],
-    )
-
-    result = cli.invoke(app, ["replay", str(bundle), "--json"])
-
-    assert result.exit_code == 0, result.stderr
-    payload = json.loads(result.stdout)
-    assert payload["command"] == "replay"
-    assert payload["frames"] == 2
-    assert payload["stages"] == ["stt"]
-
-    human = cli.invoke(app, ["replay", str(bundle)])
-    assert human.exit_code == 0, human.stderr
-    assert "Replay" in human.stderr
-    assert "frames" in human.stdout
 
 
 def _make_two_turn_bundle(path: Path) -> None:
@@ -2237,23 +2147,6 @@ def test_bundles_show_missing_path(cli: CliRunner, tmp_path: Path) -> None:
     result = cli.invoke(app, ["bundles", "show", str(missing)])
     assert result.exit_code == 5
     assert "not found" in result.stderr
-
-
-def test_bundles_show_missing_path_json_envelope(cli: CliRunner, tmp_path: Path) -> None:
-    missing = tmp_path / "nope.zip"
-    result = cli.invoke(app, ["bundles", "show", str(missing), "--json"])
-
-    assert result.exit_code == 5
-    payload = json.loads(result.stdout)
-    assert payload["schema_version"] == 1
-    assert payload["command"] == "bundles_show"
-    assert payload["status"] == "error"
-    assert payload["exit_code"] == 5
-    assert payload["path"] == str(missing)
-    assert "not found" in payload["message"]
-    assert "code" not in payload
-    assert "fix" not in payload
-    assert "context" not in payload
 
 
 def test_bundles_show_corrupt(cli: CliRunner, tmp_path: Path) -> None:

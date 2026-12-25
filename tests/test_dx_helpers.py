@@ -3,21 +3,16 @@
 from __future__ import annotations
 
 import asyncio
-import inspect
 import logging
 import os
 
 import pytest
 
 from easycat import require_env
-from easycat._internal.logging import _EASYCAT_LOG_LEVELS, _resolve_easycat_log_level
+from easycat._internal.logging import _resolve_easycat_log_level
 from easycat.config import EasyConfig
-from easycat.helpers import _feedback_enabled, run
+from easycat.helpers import _feedback_enabled
 from easycat.session._resolve import describe
-from easycat.stt.openai_realtime import OpenAIRealtimeSTTConfig
-from easycat.transports.local import LocalTransportConfig
-from easycat.transports.twilio import TwilioTransportConfig
-from easycat.transports.webrtc import WebRTCTransportConfig
 
 # ── EASYCAT_LOG_LEVEL ─────────────────────────────────────────────
 
@@ -35,21 +30,6 @@ def test_log_level_unknown_falls_back_to_default(monkeypatch: pytest.MonkeyPatch
 def test_log_level_unset_returns_default(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.delenv("EASYCAT_LOG_LEVEL", raising=False)
     assert _resolve_easycat_log_level(default=logging.ERROR) == logging.ERROR
-
-
-def test_run_docstring_tracks_log_level_env_vocabulary() -> None:
-    doc = run.__doc__ or ""
-    missing = sorted(level for level in _EASYCAT_LOG_LEVELS if level not in doc)
-
-    assert not missing, "run() docstring missing EASYCAT_LOG_LEVEL values: " + ", ".join(missing)
-
-
-def test_run_docstring_tracks_feedback_modes() -> None:
-    doc = run.__doc__ or ""
-
-    assert 'feedback="auto"' in doc
-    assert 'feedback="on"' in doc
-    assert 'feedback="off"' in doc
 
 
 def test_run_feedback_auto_uses_tty_outside_pytest(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -110,12 +90,13 @@ def test_require_env_missing_value_gives_actionable_hint(monkeypatch: pytest.Mon
     assert "uv run easycat doctor --env-file .env" in message
 
 
+@pytest.mark.parametrize("value", [None, "", " \t\r\n "], ids=["unset", "empty", "blank"])
 @pytest.mark.parametrize(
     ("var", "expected"),
     [("OPENAI_API_KEY", "EASYCAT_E203"), ("TWILIO_STREAM_URL", "EASYCAT_E210")],
 )
 def test_require_env_carries_the_shared_code_without_clobbering_the_exit_payload(
-    var: str, expected: str, monkeypatch: pytest.MonkeyPatch
+    var: str, expected: str, value: str | None, monkeypatch: pytest.MonkeyPatch
 ):
     """E-4: the code is attached BESIDE the exit payload, never over it.
 
@@ -124,7 +105,10 @@ def test_require_env_carries_the_shared_code_without_clobbering_the_exit_payload
     here. ``str(exc)`` reads from ``args`` and therefore cannot detect that
     regression — the ``exc.code`` assertions below are the ones that can.
     """
-    monkeypatch.delenv(var, raising=False)
+    if value is None:
+        monkeypatch.delenv(var, raising=False)
+    else:
+        monkeypatch.setenv(var, value)
 
     with pytest.raises(SystemExit) as excinfo:
         require_env(var)
@@ -144,6 +128,12 @@ def test_require_env_carries_the_shared_code_without_clobbering_the_exit_payload
     assert "uv run easycat doctor" in message
     assert "uv run --env-file .env ..." in message
     assert "uv run easycat doctor --env-file .env" in message
+
+
+def test_require_env_returns_the_value_unchanged(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setenv("TWILIO_STREAM_URL", " wss://host.test/x ")
+
+    assert require_env("TWILIO_STREAM_URL") == " wss://host.test/x "
 
 
 def test_require_env_uncaught_prints_the_hint_and_exits_one():
@@ -194,62 +184,6 @@ async def test_create_shutdown_event_wires_signal_handlers(monkeypatch: pytest.M
 
 
 # ── Config factory presets ───────────────────────────────────────
-
-
-def test_mic_preset_uses_local_transport(monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.setenv("OPENAI_API_KEY", "openai-key")
-    cfg = EasyConfig.mic()
-    assert isinstance(cfg.transport, LocalTransportConfig)
-
-
-def test_browser_preset_uses_webrtc_transport_and_aec(
-    monkeypatch: pytest.MonkeyPatch,
-):
-    monkeypatch.setenv("OPENAI_API_KEY", "openai-key")
-    cfg = EasyConfig.browser()
-    assert isinstance(cfg.transport, WebRTCTransportConfig)
-    assert cfg.transport.host == "127.0.0.1"
-    assert cfg.echo_cancellation is not None
-    assert cfg.echo_cancellation.enabled is True
-
-
-def test_phone_preset_uses_twilio_transport(monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.setenv("OPENAI_API_KEY", "openai-key")
-    cfg = EasyConfig.phone()
-    assert isinstance(cfg.transport, TwilioTransportConfig)
-
-
-def test_preset_still_honors_explicit_overrides(monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.setenv("OPENAI_API_KEY", "openai-key")
-    cfg = EasyConfig.mic(stt=OpenAIRealtimeSTTConfig(api_key="override"))
-    # Explicit keyword takes precedence over the preset's transport-only
-    # default — the preset must not clobber other fields.
-    assert isinstance(cfg.stt, OpenAIRealtimeSTTConfig)
-    assert cfg.stt.api_key == "override"
-
-
-def test_session_teardown_surface_has_no_legacy_aliases() -> None:
-    """Session's public teardown surface is ``stop(force=...)`` only.
-
-    Relocated from the now-deleted plan-status test
-    ``test_dx_onramp_plan_marks_lifecycle_idiom_landed_with_current_evidence``:
-    this is the one piece of that test with real (non-prose) signal —
-    everything else there asserted hand-locked wording in README/AGENTS.md/
-    CLAUDE.md/the plan doc, which is not product behavior.
-    """
-    from easycat.session._session import Session
-
-    stop_signature = inspect.signature(Session.stop)
-
-    assert inspect.iscoroutinefunction(Session.__aenter__)
-    assert inspect.iscoroutinefunction(Session.__aexit__)
-    assert inspect.iscoroutinefunction(Session.wait_ended)
-    assert inspect.iscoroutinefunction(Session.stop)
-    assert stop_signature.parameters["force"].kind is inspect.Parameter.KEYWORD_ONLY
-    assert stop_signature.parameters["force"].default is False
-    for removed in ("shutdown", "close", "destroy", "_close", "_destroy"):
-        assert not hasattr(Session, removed)
-    assert callable(Session._finalize_debug_backends)
 
 
 @pytest.mark.parametrize("value", ["0", "false", "off"])

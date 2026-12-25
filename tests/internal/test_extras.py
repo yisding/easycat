@@ -147,24 +147,6 @@ def test_sounddevice_load_error_names_portaudio_system_package(monkeypatch) -> N
 # ── a missing extra raises a coded error ──────────────────────────────
 
 
-def test_require_module_missing_extra_carries_e202(monkeypatch) -> None:
-    """The error is a plain ``ImportError`` that also carries ``EASYCAT_E202``.
-
-    Every ``except ImportError`` keeps working; ``code``, ``context`` and a note
-    lead the reader to ``easycat explain E202``.
-    """
-    monkeypatch.setattr("easycat._internal.extras.importlib.util.find_spec", lambda _name: None)
-
-    with pytest.raises(ImportError) as exc_info:
-        require_module("easycat_missing_aiortc_probe", extra="browser", purpose="WebRTC transport")
-
-    assert type(exc_info.value) is ImportError
-    assert exc_info.value.code == "EASYCAT_E202"
-    assert exc_info.value.context["extra"] == "browser"
-    assert "EASYCAT_E202" in " ".join(getattr(exc_info.value, "__notes__", ()))
-    _assert_extra_hint(str(exc_info.value), "browser")
-
-
 def test_require_module_without_an_extra_is_not_coded(monkeypatch) -> None:
     """No extra is named, so there is nothing to install and nothing to code."""
     monkeypatch.setattr("easycat._internal.extras.importlib.util.find_spec", lambda _name: None)

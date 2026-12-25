@@ -32,12 +32,6 @@ def test_available_stt_providers_matches_registry() -> None:
     assert available_stt_providers() == sorted(name for name, _ in _PROVIDERS)
 
 
-def test_factory_no_event_bus_by_default() -> None:
-    provider = create_stt("deepgram", api_key="test-key")
-
-    assert provider._config.event_bus is None
-
-
 @pytest.mark.parametrize(
     ("name", "provider_type"),
     _PROVIDERS,

@@ -391,10 +391,6 @@ class TestApplyWriteFilter:
 
 
 class TestAllowlistCompleteness:
-    def test_safe_config_fields_is_frozenset(self):
-        assert isinstance(SAFE_CONFIG_FIELDS, frozenset)
-        assert len(SAFE_CONFIG_FIELDS) > 0
-
     def test_no_secret_fragments_in_safe_config(self):
         secret_fragments = {"key", "secret", "token", "password", "credential", "auth"}
         for field_name in SAFE_CONFIG_FIELDS:

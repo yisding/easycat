@@ -9,15 +9,22 @@ from typing import Any
 import pytest
 
 from easycat.events import CallAnswered, EventBus, TransportDegraded
+from easycat.providers import Transport
 from easycat.transports.local import LocalTransport
+from easycat.transports.telnyx import TelnyxTransport
 from easycat.transports.twilio import TwilioConnectionTransport, TwilioTransport
 from easycat.transports.webrtc import WebRTCTransport
 from easycat.transports.websocket import (
     WebSocketConnectionTransport,
     WebSocketTransport,
 )
-from easycat.transports.webtransport import WebTransportConnectionTransport
+from easycat.transports.webtransport import (
+    WebTransportConnectionTransport,
+    WebTransportTransport,
+    WebTransportTransportConfig,
+)
 
+from ._webtransport_helpers import _build_connection_transport
 from .conftest import make_chunk
 
 _make_chunk = make_chunk
@@ -238,44 +245,37 @@ class TestRemoteFirstDisconnect:
         assert ws.close_calls == 1
 
 
-class TestTransportConformance:
-    """Verify all transports satisfy the Transport protocol shape."""
+@pytest.mark.parametrize(
+    "build",
+    [
+        LocalTransport,
+        WebSocketTransport,
+        lambda: WebSocketConnectionTransport(_FakeServerWS()),
+        TwilioTransport,
+        lambda: TwilioConnectionTransport(_FakeServerWS()),
+        TelnyxTransport,
+        WebRTCTransport,
+        lambda: WebTransportTransport(
+            WebTransportTransportConfig(certfile="cert.pem", keyfile="key.pem")
+        ),
+        _build_connection_transport,
+    ],
+    ids=[
+        "local",
+        "websocket",
+        "websocket-connection",
+        "twilio",
+        "twilio-connection",
+        "telnyx",
+        "webrtc",
+        "webtransport",
+        "webtransport-connection",
+    ],
+)
+def test_transport_satisfies_the_protocol_and_starts_disconnected(build) -> None:
+    transport = build()
 
-    def _assert_has_protocol_methods(self, t: Any) -> None:
-        assert callable(t.connect)
-        assert callable(t.disconnect)
-        assert callable(t.receive_audio)
-        assert callable(t.send_audio)
-        assert callable(t.clear_audio)
-
-    def test_local_transport_has_protocol_methods(self):
-        self._assert_has_protocol_methods(LocalTransport())
-
-    def test_websocket_transport_has_protocol_methods(self):
-        self._assert_has_protocol_methods(WebSocketTransport())
-
-    def test_twilio_transport_has_protocol_methods(self):
-        self._assert_has_protocol_methods(TwilioTransport())
-
-    def test_webrtc_transport_has_protocol_methods(self):
-        self._assert_has_protocol_methods(WebRTCTransport())
-
-    def test_local_transport_is_transport(self):
-        from easycat.providers import Transport
-
-        assert isinstance(LocalTransport(), Transport)
-
-    def test_websocket_transport_is_transport(self):
-        from easycat.providers import Transport
-
-        assert isinstance(WebSocketTransport(), Transport)
-
-    def test_twilio_transport_is_transport(self):
-        from easycat.providers import Transport
-
-        assert isinstance(TwilioTransport(), Transport)
-
-    def test_webrtc_transport_is_transport(self):
-        from easycat.providers import Transport
-
-        assert isinstance(WebRTCTransport(), Transport)
+    assert isinstance(transport, Transport)
+    assert transport.is_connected is False
+    if hasattr(type(transport), "has_client"):
+        assert transport.has_client is False

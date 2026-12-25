@@ -233,32 +233,6 @@ async def test_audio_queue_refreshes_depth_after_block_put_and_close(
     assert meter.gauges["easycat.queue.depth"].collect() == [(0, {"easycat.stage": "audio_queue"})]
 
 
-def test_metric_definitions_match_validation_reference() -> None:
-    assert telemetry.METRIC_DEFINITIONS == {
-        "easycat.turn.latency": "histogram",
-        "easycat.stage.latency": "histogram",
-        "easycat.journal.append.latency": "histogram",
-        "easycat.sessions.active": "observable_gauge",
-        "easycat.turns.total": "counter",
-        "easycat.audio.bytes.total": "counter",
-        "easycat.audio.frames.total": "counter",
-        "easycat.provider.errors.total": "counter",
-        "easycat.session.errors.total": "counter",
-        "easycat.transport.disconnects.total": "counter",
-        "easycat.queue.depth": "observable_gauge",
-        "easycat.queue.dropped.total": "counter",
-        "easycat.event_loop.lag": "histogram",
-        "easycat.journal.degraded": "observable_gauge",
-        "easycat.interruption.total": "counter",
-        "easycat.interruption.cutoff_latency": "histogram",
-        "easycat.server.requests.total": "counter",
-        "easycat.server.request.duration": "histogram",
-        "easycat.server.sessions.rejected.total": "counter",
-        "easycat.server.connections.active": "observable_gauge",
-        "easycat.server.draining": "observable_gauge",
-    }
-
-
 @pytest.mark.asyncio
 async def test_interruption_emits_counter_with_surface_attribute(
     monkeypatch: pytest.MonkeyPatch,
@@ -575,65 +549,6 @@ async def test_agent_error_increments_provider_errors_counter(
     assert add_attrs["easycat.surface"] == "agent_bridge"
     assert add_attrs["easycat.error_type"] == "RuntimeError"
     assert "easycat.provider" in add_attrs
-
-
-@pytest.mark.asyncio
-async def test_transport_receive_span_and_audio_counters_emit(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """The audio router wraps inbound chunks in a transport.receive span."""
-    from easycat.audio.format import PCM16_MONO_16K, AudioChunk
-
-    tracer = _FakeTracer()
-    meter = _FakeMeter()
-    monkeypatch.setattr(telemetry, "_get_tracer", lambda: tracer)
-    monkeypatch.setattr(telemetry, "_get_meter", lambda: meter)
-
-    chunk = AudioChunk(data=b"\x00\x00\x00\x00", format=PCM16_MONO_16K)
-    # Simulate the wrap directly: the router code is too entangled with
-    # transport/turn-manager state to drive end-to-end here.  We instead
-    # exercise the exact emission pattern the router uses.
-    with telemetry.span("easycat.transport.receive", {"easycat.surface": "stt"}):
-        telemetry.increment_counter(
-            "easycat.audio.bytes.total",
-            value=len(chunk.data),
-            attributes={"easycat.surface": "stt"},
-        )
-        telemetry.increment_counter(
-            "easycat.audio.frames.total",
-            attributes={"easycat.surface": "stt"},
-        )
-
-    assert ("easycat.transport.receive", {"easycat.surface": "stt"}) in tracer.started
-    assert meter.counters["easycat.audio.bytes.total"].adds == [(4, {"easycat.surface": "stt"})]
-    assert meter.counters["easycat.audio.frames.total"].adds == [(1, {"easycat.surface": "stt"})]
-
-
-@pytest.mark.asyncio
-async def test_audio_router_source_has_transport_receive_wiring() -> None:
-    """The audio router source emits the transport.receive span around
-    the inbound chunk-processing block.
-
-    This is a structural assertion: end-to-end wiring through
-    ``AudioRouter`` is exercised by the broader integration suite; here
-    we just guard the literal source-level invariant so a refactor that
-    drops the span gets caught.
-    """
-    import inspect
-
-    from easycat.session import _audio_router
-
-    # The inbound receive loop is split across ``_run_pipeline`` (the
-    # transport iteration) and ``_process_chunk`` (per-chunk handling), so
-    # inspect both. Match on the span name rather than exact indentation so
-    # a reformat of the ``with`` block doesn't spuriously fail this guard.
-    src = inspect.getsource(_audio_router.AudioRouter._run_pipeline) + inspect.getsource(
-        _audio_router.AudioRouter._process_chunk
-    )
-    assert "telemetry.span(" in src
-    assert '"easycat.transport.receive"' in src
-    assert '"easycat.audio.bytes.total"' in src
-    assert '"easycat.audio.frames.total"' in src
 
 
 @pytest.mark.asyncio

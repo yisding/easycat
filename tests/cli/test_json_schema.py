@@ -68,6 +68,7 @@ def test_explain_list_envelope(cli: CliRunner) -> None:
     assert isinstance(payload["codes"], list)
     assert isinstance(payload["meta"], list)
     assert all("code" in c for c in payload["codes"])
+    assert {"exit-codes", "init-schema", "json-schema"} <= {m["slug"] for m in payload["meta"]}
 
 
 def test_explain_meta_envelope(cli: CliRunner) -> None:
@@ -97,6 +98,7 @@ def test_explain_usage_error_envelope(cli: CliRunner) -> None:
     assert result.exit_code == 2
     payload = json.loads(result.stdout)
     _assert_envelope(payload, "explain", status="error")
+    assert result.stderr == ""
     assert payload["exit_code"] == 2
     assert "Pass an error code" in payload["message"]
     assert "code" not in payload
@@ -268,6 +270,7 @@ def test_init_usage_error_envelope(cli: CliRunner) -> None:
     assert result.exit_code == 2
     payload = json.loads(result.stdout)
     _assert_envelope(payload, "init", status="error")
+    assert result.stderr == ""
     assert payload["exit_code"] == 2
     assert "Missing argument 'NAME'" in payload["message"]
     assert "code" not in payload
@@ -401,6 +404,8 @@ def test_bundles_export_envelope(cli: CliRunner, tmp_path: Path) -> None:
     _assert_envelope(payload, "bundles_export")
     assert payload["output_path"] == str(output)
     assert payload["target"] == "claude-code"
+    assert payload["records"] == payload["summary"]["records"] == 1
+    assert payload["redaction"]["applied"] == "production"
     assert set(payload["files"]) == {"README.md", "summary.json", "timeline.md", "timeline.jsonl"}
 
 
@@ -408,6 +413,7 @@ def test_bundles_export_error_envelope(cli: CliRunner, tmp_path: Path) -> None:
     bundle = tmp_path / "demo.zip"
     output = tmp_path / "pack"
     output.mkdir()
+    (output / "old.txt").write_text("old")
     _make_bundle(bundle, [{"sequence": 1, "name": "TurnStarted", "session_id": "sess-xyz"}])
 
     result = cli.invoke(
@@ -420,6 +426,7 @@ def test_bundles_export_error_envelope(cli: CliRunner, tmp_path: Path) -> None:
     _assert_envelope(payload, "bundles_export", status="error")
     assert payload["output_path"] == str(output)
     assert payload["exit_code"] == 101
+    assert (output / "old.txt").exists()
     assert "already exists" in payload["message"]
     assert "code" not in payload
     assert "fix" not in payload

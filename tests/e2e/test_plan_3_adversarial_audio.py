@@ -184,8 +184,7 @@ async def test_mid_utterance_disconnect_cleans_up(
 
     session = handle.session
     assert session is not None
-    # The session should be flagged as stopped, not wedged.
-    assert not session.is_running or session.journal is not None
+    assert not session.is_running
 
 
 # ---------------------------------------------------------------------------

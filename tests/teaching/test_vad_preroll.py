@@ -243,14 +243,3 @@ def test_chapter_defaults_wait_long_enough_for_a_thinking_pause() -> None:
     assert chapter.PREROLL_FRAMES * 20 >= 250 + 150
     source = (CHAPTER / "main.py").read_text(encoding="utf-8")
     assert "VADConfig(min_silence_duration_ms=args.end_silence_ms)" in source
-
-
-def test_preroll_lesson_does_not_overclaim() -> None:
-    readme = " ".join((CHAPTER / "README.md").read_text(encoding="utf-8").split())
-    exercises = (CHAPTER / "EXERCISES.md").read_text(encoding="utf-8")
-
-    assert "preroll_probe.py" in readme
-    assert "preroll_probe.py" in exercises
-    assert "chop the first ~100 ms" not in exercises
-    assert "Pre-roll repairs the start of a turn and has no effect on where it ends" in readme
-    assert "What the transcript does with that depends on the STT provider" in readme

@@ -147,14 +147,3 @@ def test_recordings_hold_the_evidence_the_solutions_name() -> None:
     assert [record["text_spoken"] for record in told] == ["It is ", "Yes, ten "]
     (providers,) = data("bug_03_ghost_interruption.bundle", "provider_versions")
     assert providers["echo_canceller"]["provider"] == "passthrough"
-
-
-def test_query_lesson_uses_real_public_surfaces() -> None:
-    readme = (CHAPTER / "README.md").read_text(encoding="utf-8")
-    exercises = (CHAPTER / "EXERCISES.md").read_text(encoding="utf-8")
-
-    assert "bundle.view" not in exercises
-    assert "read-only and lazy" not in exercises
-    assert "bytes_sent" not in exercises
-    assert "a RunBundle; records are dictionaries" in readme
-    assert "a JournalView; records are objects" in readme

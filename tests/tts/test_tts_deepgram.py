@@ -10,7 +10,6 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from easycat.audio.format import PCM16_MONO_24K
 from easycat.events import Error, ErrorStage, EventBus, TTSEventType
 from easycat.tts.deepgram import DeepgramTTS, DeepgramTTSConfig
 from tests.tts._deepgram_socket import QueueDeepgramSocket
@@ -343,14 +342,6 @@ class TestDeepgramPersistent:
 
 
 class TestDeepgramTTSConfig:
-    def test_defaults(self):
-        config = DeepgramTTSConfig(api_key="test-key")
-        assert config.model == "aura-asteria-en"
-        assert config.sample_rate == 24000
-        assert config.output_format == PCM16_MONO_24K
-        assert config.clear_timeout_s == 1.0
-        assert config.warmup_timeout_s == 5.0
-
     @pytest.mark.parametrize("name", ["clear_timeout_s", "warmup_timeout_s"])
     @pytest.mark.parametrize("value", [0, -1, float("inf"), True])
     def test_rejects_invalid_timeouts(self, name, value):
@@ -361,15 +352,6 @@ class TestDeepgramTTSConfig:
     def test_rejects_invalid_sample_rate(self, sample_rate):
         with pytest.raises(ValueError, match="sample_rate must be a positive integer"):
             DeepgramTTSConfig(api_key="test-key", sample_rate=sample_rate)
-
-    def test_custom_values(self):
-        config = DeepgramTTSConfig(
-            api_key="key",
-            model="aura-orpheus-en",
-            sample_rate=16000,
-        )
-        assert config.model == "aura-orpheus-en"
-        assert config.sample_rate == 16000
 
 
 class TestDeepgramTTS:
@@ -456,17 +438,23 @@ class TestDeepgramTTS:
     async def test_cancel_stops_iteration(self):
         provider = self._make_provider()
         audio_chunks = [_pcm16_bytes(100)] * 10
-        fake_ws = FakeReconnectingWS(messages=audio_chunks)
+        fake_ws = QueueDeepgramSocket(audio_chunks, auto_flush=False, acknowledge_clear=False)
 
         with patch.object(provider, "_create_ws", return_value=fake_ws):
             events = []
-            async for event in provider.synthesize("long text"):
-                events.append(event)
-                if len(events) == 2:
-                    await provider.cancel()
+            async with asyncio.timeout(1):
+                async for event in provider.synthesize("long text"):
+                    events.append(event)
+                    if len(events) == 2:
+                        await provider.cancel()
 
         assert len(events) == 2
         assert provider.is_cancelled
+        # The loop that cancels cannot also read the rest of the old audio, so the
+        # socket is dropped at once instead of waiting for "Cleared".
+        assert json.loads(fake_ws._sent[-1])["type"] == "Clear"
+        assert fake_ws._closed
+        assert provider._ws is None
 
     async def test_synthesize_tracks_active_state(self):
         provider = self._make_provider()

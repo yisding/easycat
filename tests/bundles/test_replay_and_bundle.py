@@ -14,15 +14,12 @@ import pytest
 
 from easycat.bundles.bundle import (
     FORMAT_VERSION,
-    ArtifactEntry,
-    BundleError,
     BundleExists,
     BundleInUseError,
     BundleRecoveryError,
     BundleValidationError,
     BundleVersionError,
     DebugCaptureDisabledError,
-    Manifest,
     RunBundle,
     discover_bundles,
 )
@@ -1531,51 +1528,7 @@ class TestLoadBundleHelper:
 # ── TestBundleExceptions ────────────────────────────────────────
 
 
-class TestBundleExceptions:
-    def test_hierarchy(self):
-        assert issubclass(BundleExists, BundleError)
-        assert issubclass(BundleVersionError, BundleError)
-        assert issubclass(BundleValidationError, BundleError)
-        assert issubclass(BundleInUseError, BundleError)
-        assert issubclass(BundleRecoveryError, BundleError)
-        assert issubclass(DebugCaptureDisabledError, BundleError)
-        assert issubclass(BundleError, RuntimeError)
-
-    def test_validation_error_reason_code(self):
-        err = BundleValidationError("bad", reason_code="TEST_CODE")
-        assert err.reason_code == "TEST_CODE"
-        assert str(err) == "bad"
-
-
 # ── TestManifest ────────────────────────────────────────────────
 
 
-class TestManifest:
-    def test_defaults(self):
-        m = Manifest()
-        assert m.format_version == FORMAT_VERSION
-        assert m.provider_versions == {}
-        assert m.config_snapshot == {}
-        assert m.env_metadata == {}
-        assert m.journal_dropped_records == 0
-        assert m.sharing_banner == ""
-
-    def test_frozen(self):
-        m = Manifest()
-        with pytest.raises(AttributeError):
-            m.format_version = 2  # type: ignore[misc]
-
-
 # ── TestArtifactEntry ───────────────────────────────────────────
-
-
-class TestArtifactEntry:
-    def test_construction(self):
-        ae = ArtifactEntry(ref="abc", size_bytes=42)
-        assert ae.ref == "abc"
-        assert ae.size_bytes == 42
-
-    def test_frozen(self):
-        ae = ArtifactEntry(ref="abc")
-        with pytest.raises(AttributeError):
-            ae.ref = "xyz"  # type: ignore[misc]

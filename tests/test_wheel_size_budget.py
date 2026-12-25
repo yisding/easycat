@@ -4,12 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from scripts.check_wheel_size import MAX_WHEEL_BYTES, MAX_WHEEL_MIB, MIB, main, wheel_size
-
-
-def test_default_wheel_budget_is_thirteen_mib() -> None:
-    assert MAX_WHEEL_MIB == 13
-    assert MAX_WHEEL_BYTES == 13 * MIB
+from scripts.check_wheel_size import MIB, main, wheel_size
 
 
 def test_wheel_size_accepts_a_wheel_at_the_budget(

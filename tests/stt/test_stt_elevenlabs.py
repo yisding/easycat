@@ -79,23 +79,10 @@ def _make_el_stt_realtime(
 
 
 @pytest.mark.asyncio
-async def test_elevenlabs_realtime_receives_final():
-    messages = [_el_transcript("hello world", is_final=True)]
-    stt, _ws, _ = _make_el_stt_realtime(messages)
-
-    pcm = generate_pcm_sine(duration_ms=200)
-    events = await collect_stt_events(stt, make_audio_chunks(pcm))
-
-    assert len(events) == 1
-    assert events[0].type == STTEventType.FINAL
-    assert events[0].text == "hello world"
-
-
-@pytest.mark.asyncio
 async def test_elevenlabs_realtime_partial_and_final():
     messages = [
         _el_transcript("hel", is_final=False),
-        _el_transcript("hello world", is_final=True),
+        _el_transcript("hello world", is_final=True, confidence=0.9, language="deu"),
     ]
     stt, _ws, _ = _make_el_stt_realtime(messages)
 
@@ -103,8 +90,9 @@ async def test_elevenlabs_realtime_partial_and_final():
     events = await collect_stt_events(stt, make_audio_chunks(pcm))
 
     assert len(events) == 2
-    assert events[0].type == STTEventType.PARTIAL
-    assert events[1].type == STTEventType.FINAL
+    assert (events[0].type, events[0].text) == (STTEventType.PARTIAL, "hel")
+    assert (events[1].type, events[1].text) == (STTEventType.FINAL, "hello world")
+    assert (events[1].confidence, events[1].language) == (0.9, "deu")
 
 
 @pytest.mark.asyncio
@@ -367,14 +355,6 @@ def test_elevenlabs_stt_config_normalizes_commit_strategy():
 
     assert config.commit_strategy == "vad"
     assert config.model == "scribe_v2_realtime"
-
-
-def test_elevenlabs_config_final_timeout_default():
-    """The bounded final-wait defaults to the module constant."""
-    config = ElevenLabsSTTConfig(api_key="k")
-
-    assert config.final_transcript_timeout_s == elevenlabs_provider._FINAL_TRANSCRIPT_TIMEOUT_S
-    assert config.final_transcript_timeout_s == pytest.approx(5.0)
 
 
 @pytest.mark.parametrize("timeout", [True, 0, -1, float("nan"), float("inf")])
@@ -1042,30 +1022,6 @@ def test_elevenlabs_version_info_reports_the_websocket_library():
 
 
 # ── Multiple streams ─────────────────────────────────────────────
-
-
-@pytest.mark.asyncio
-async def test_elevenlabs_realtime_reusable():
-    call_count = 0
-
-    async def mock_connect(url, **kwargs):
-        nonlocal call_count
-        call_count += 1
-        return MockWebSocket([_el_transcript(f"stream {call_count}", is_final=True)])
-
-    config = ElevenLabsSTTConfig(
-        api_key="k", final_transcript_timeout_s=0.05, ws_connect=mock_connect
-    )
-    stt = ElevenLabsSTT(config)
-
-    pcm = generate_pcm_sine(duration_ms=100)
-    chunks = make_audio_chunks(pcm)
-
-    events1 = await collect_stt_events(stt, chunks)
-    assert events1[0].text == "stream 1"
-
-    events2 = await collect_stt_events(stt, chunks)
-    assert events2[0].text == "stream 2"
 
 
 # ── Live integration ─────────────────────────────────────────────

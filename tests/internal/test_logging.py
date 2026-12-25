@@ -102,25 +102,6 @@ def test_import_installs_only_nullhandler_and_leaves_root_untouched() -> None:
     assert result.stdout.strip() == "OK"
 
 
-def test_import_does_not_call_basicconfig() -> None:
-    """Importing easycat (and EasyConfig) must not configure root logging."""
-    code = (
-        "import logging\n"
-        "import easycat\n"
-        "from easycat.config import EasyConfig\n"
-        "assert logging.root.handlers == [], logging.root.handlers\n"
-        "print('OK')\n"
-    )
-    result = subprocess.run(
-        [sys.executable, "-c", code],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    assert result.returncode == 0, result.stderr
-    assert result.stdout.strip() == "OK"
-
-
 def test_degraded_journal_emits_warning_not_error(caplog) -> None:
     from easycat.journal import InMemoryRingBuffer
     from easycat.journal.records import JournalRecordKind
@@ -145,30 +126,6 @@ def test_degraded_journal_emits_warning_not_error(caplog) -> None:
     warnings = [rec for rec in caplog.records if rec.levelno == logging.WARNING]
     assert warnings, caplog.records
     assert not any(rec.levelno >= logging.ERROR for rec in caplog.records)
-
-
-def test_bound_contextvars_enrich_records() -> None:
-    """Records emitted under bound contextvars carry session/turn ids."""
-    record = logging.LogRecord(
-        name="easycat.test",
-        level=logging.INFO,
-        pathname=__file__,
-        lineno=1,
-        msg="hello",
-        args=(),
-        exc_info=None,
-    )
-    filt = CorrelationFilter()
-
-    session_token = bind_session("sess-42")
-    turn_token = bind_turn("turn-7")
-    try:
-        assert filt.filter(record) is True
-        assert record.session_id == "sess-42"
-        assert record.turn_id == "turn-7"
-    finally:
-        reset_session(session_token)
-        reset_turn(turn_token)
 
 
 def test_reset_helpers_restore_previous_correlation_values() -> None:

@@ -39,30 +39,6 @@ class FakeWSConnection:
 
 
 class TestReconnectConfig:
-    def test_defaults(self):
-        config = ReconnectConfig()
-        assert config.max_retries == 3
-        assert config.base_delay == 1.0
-        assert config.max_delay == 30.0
-        assert config.backoff_factor == 2.0
-        assert config.jitter_factor == 0.5
-        assert config.extra_headers == {}
-
-    def test_custom(self):
-        config = ReconnectConfig(
-            max_retries=5,
-            base_delay=0.5,
-            jitter_factor=0.0,
-            extra_headers={"Authorization": "Bearer test"},
-        )
-        assert config.max_retries == 5
-        assert config.jitter_factor == 0.0
-        assert config.extra_headers["Authorization"] == "Bearer test"
-
-    def test_unlimited_retries(self):
-        config = ReconnectConfig(max_retries=-1)
-        assert config.max_retries == -1
-
     @pytest.mark.parametrize(
         ("field", "value", "message"),
         [

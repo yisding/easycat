@@ -9,14 +9,12 @@ import pytest
 from scripts.regen_teaching_chapters import (
     DIFF_RE,
     EXERCISE_COMPLETION_RE,
-    EXERCISE_HINTS_RE,
     EXERCISE_PROTOCOL_RE,
     HINT_DISCLOSURE_RE,
     NAVIGATION_RE,
     OFFLINE_CHECKPOINT_RE,
     PHASE_REVIEW_CRITERION_LABELS,
     PHASE_REVIEWS,
-    PRACTICE_HANDOFF_RE,
     PROGRESS_WORKSHEET,
     ROOT,
     SELF_CHECK_PROTOCOL_RE,
@@ -191,23 +189,6 @@ def test_missing_navigation_is_inserted_immediately_after_h1() -> None:
     assert updated.index("<!-- END auto:navigation -->") < updated.index("Intro text.")
 
 
-def test_teaching_readmes_have_one_generated_navigation_block() -> None:
-    missing_or_duplicated: list[str] = []
-
-    for chapter in discover_chapters():
-        readme = chapter.path / "README.md"
-        text = readme.read_text(encoding="utf-8")
-        if text.count("<!-- BEGIN auto:navigation -->") != 1:
-            missing_or_duplicated.append(chapter.slug)
-        if text.count("<!-- END auto:navigation -->") != 1:
-            missing_or_duplicated.append(chapter.slug)
-
-    assert not missing_or_duplicated, (
-        "Teaching chapter navigation markers are missing or duplicated: "
-        + ", ".join(sorted(set(missing_or_duplicated)))
-    )
-
-
 def test_each_chapter_has_one_current_generated_navigation_block() -> None:
     for chapter in discover_chapters():
         readme = (chapter.path / "README.md").read_text(encoding="utf-8")
@@ -303,23 +284,6 @@ def test_offline_checkpoint_comes_from_the_spine_manifest() -> None:
         assert f"**Look for:** {checkpoint['evidence']}." in normalized
         assert f"**Then explain:** {checkpoint['reflection']}." in normalized
         assert all(len(line) <= 99 for line in rendered.splitlines()), chapter.slug
-
-
-def test_each_chapter_has_one_current_generated_practice_handoff() -> None:
-    for chapter in discover_chapters():
-        readme = (chapter.path / "README.md").read_text(encoding="utf-8")
-        matches = list(PRACTICE_HANDOFF_RE.finditer(readme))
-        closing_heading = re.search(
-            r"^## (?:What's next|The ladder, complete \(really\))$",
-            readme,
-            re.MULTILINE,
-        )
-
-        assert len(matches) == 1, chapter.slug
-        assert matches[0].group("body").strip() == render_practice_handoff()
-        assert matches[0].start() > readme.index("## Try breaking it")
-        assert closing_heading is not None
-        assert matches[0].end() < closing_heading.start()
 
 
 def test_practice_handoff_is_moved_before_the_closing_section() -> None:
@@ -421,30 +385,6 @@ def test_phase_ending_exercises_hand_off_to_their_integration_reviews() -> None:
             assert "[Complete the " not in completion
 
 
-def test_each_exercise_page_has_one_current_generated_navigation_block() -> None:
-    for chapter in discover_chapters():
-        exercises = (chapter.path / "EXERCISES.md").read_text(encoding="utf-8")
-        matches = list(NAVIGATION_RE.finditer(exercises))
-
-        assert len(matches) == 1, chapter.slug
-        assert matches[0].group("body").strip() == render_exercise_navigation(chapter)
-        assert matches[0].start() > exercises.index("# ")
-        assert matches[0].start() < exercises.find("\n## ")
-
-
-def test_each_chapter_workflow_links_the_progress_worksheet() -> None:
-    chapters = discover_chapters()
-    phase_endings = {*PHASE_REVIEWS, len(chapters) - 1}
-    for chapter_number, chapter in enumerate(chapters):
-        readme = (chapter.path / "README.md").read_text(encoding="utf-8")
-        exercises = (chapter.path / "EXERCISES.md").read_text(encoding="utf-8")
-
-        assert readme.count("../PROGRESS.md") == 1, chapter.slug
-        expected_links = 3 if chapter_number in phase_endings else 2
-        assert exercises.count("../PROGRESS.md") == expected_links, chapter.slug
-        assert "[Update the progress worksheet](../PROGRESS.md)" in exercises
-
-
 def test_each_exercise_page_sets_completion_evidence_before_its_first_task() -> None:
     for chapter in discover_chapters():
         exercises = (chapter.path / "EXERCISES.md").read_text(encoding="utf-8")
@@ -457,30 +397,6 @@ def test_each_exercise_page_sets_completion_evidence_before_its_first_task() -> 
         assert navigation is not None
         assert first_task is not None
         assert navigation.end() < matches[0].start() < first_task.start()
-
-
-def test_each_exercise_page_ends_with_current_generated_completion() -> None:
-    for chapter in discover_chapters():
-        exercises = (chapter.path / "EXERCISES.md").read_text(encoding="utf-8")
-        matches = list(EXERCISE_COMPLETION_RE.finditer(exercises))
-
-        assert len(matches) == 1, chapter.slug
-        assert matches[0].group("body").strip() == render_exercise_completion(chapter)
-        assert matches[0].start() > exercises.index("## Self-check")
-        assert exercises.rstrip().endswith("<!-- END auto:exercise-completion -->")
-
-
-def test_each_self_check_starts_with_current_closed_book_retrieval_gate() -> None:
-    for chapter in discover_chapters():
-        exercises = (chapter.path / "EXERCISES.md").read_text(encoding="utf-8")
-        matches = list(SELF_CHECK_PROTOCOL_RE.finditer(exercises))
-        heading = re.search(r"^## Self-check$", exercises, re.MULTILINE)
-
-        assert len(matches) == 1, chapter.slug
-        assert matches[0].group("body").strip() == render_self_check_protocol()
-        assert heading is not None
-        assert not exercises[heading.end() : matches[0].start()].strip()
-        assert matches[0].end() < exercises.index("<!-- BEGIN auto:exercise-completion -->")
 
 
 def test_each_self_check_uses_sequential_answerable_questions() -> None:
@@ -560,52 +476,6 @@ def test_exercise_hint_splitter_preserves_numbered_fence_and_nested_content() ->
     assert "2. Another literal fenced line." in disclosures[0].group("body")
     assert disclosures[1].group("body").strip() == "Second clue."
     assert _ensure_exercise_hints(rendered) == rendered
-
-
-def test_legacy_hint_wrapper_migrates_without_losing_clues() -> None:
-    legacy = (
-        "<!-- BEGIN auto:exercise-hints -->\n"
-        '<details markdown="1">\n'
-        "<summary>Reveal hints after your first attempt</summary>\n\n"
-        "**Hints**\n\n"
-        "1. First clue.\n"
-        "2. Second clue.\n\n"
-        "</details>\n"
-        "<!-- END auto:exercise-hints -->"
-    )
-
-    migrated = _ensure_exercise_hints(legacy)
-
-    assert "First clue." in migrated
-    assert "Second clue." in migrated
-    assert "Reveal hints after your first attempt" not in migrated
-    assert "<summary>Hint 1 of 2</summary>" in migrated
-    assert "<summary>Hint 2 of 2</summary>" in migrated
-    assert _ensure_exercise_hints(migrated) == migrated
-
-
-def test_every_exercise_hint_is_revealed_one_at_a_time_between_attempts() -> None:
-    for chapter in discover_chapters():
-        exercises = (chapter.path / "EXERCISES.md").read_text(encoding="utf-8")
-        matches = list(EXERCISE_HINTS_RE.finditer(exercises))
-
-        assert matches, chapter.slug
-        assert len(matches) == exercises.count("**Hints**"), chapter.slug
-        assert "Reveal hints after your first attempt" not in exercises
-        for match in matches:
-            body = match.group("body").strip()
-            disclosures = list(HINT_DISCLOSURE_RE.finditer(body))
-            assert disclosures, chapter.slug
-            assert "open one hint at a time" in body
-            assert [int(item.group("number")) for item in disclosures] == list(
-                range(1, len(disclosures) + 1)
-            )
-            assert {int(item.group("total")) for item in disclosures} == {len(disclosures)}
-            for disclosure in disclosures:
-                assert disclosure.group("body").strip()
-                assert re.match(r"^\d+\. ", disclosure.group("body").strip()) is None
-            outside_disclosures = HINT_DISCLOSURE_RE.sub("", body)
-            assert re.search(r"^\d+\. ", outside_disclosures, re.MULTILINE) is None
 
 
 def test_exercise_completion_is_moved_after_the_self_check() -> None:

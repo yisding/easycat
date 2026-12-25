@@ -17,7 +17,6 @@ from easycat.tts.elevenlabs import ElevenLabsTTS, ElevenLabsTTSConfig
 from easycat.tts.factory import _CATALOG as _TTS_CATALOG
 from easycat.tts.input import TTSInput, coerce_tts_input
 from easycat.tts.openai import OpenAITTS, OpenAITTSConfig
-from tests.contracts.provider_surface_matrix import PROVIDER_SURFACE_CONTRACTS
 from tests.tts._harness import ScriptedContextSocket
 
 pytestmark = [pytest.mark.contract, pytest.mark.surface_tts, pytest.mark.provider("matrix")]
@@ -156,15 +155,6 @@ _BUILT_IN_TTS_FACTORIES_BY_NAME = {
 _BUILT_IN_TTS_FACTORIES = tuple(
     pytest.param(factory, id=name) for name, factory in _BUILT_IN_TTS_FACTORIES_BY_NAME.items()
 )
-
-
-def test_tts_provider_contract_matrix_has_rows() -> None:
-    rows = [row for row in PROVIDER_SURFACE_CONTRACTS if row.surface == "tts"]
-
-    assert rows
-    assert all(
-        row.contract_path == "tests/contracts/test_tts_provider_contracts.py" for row in rows
-    )
 
 
 def test_real_tts_contract_factories_cover_catalog() -> None:

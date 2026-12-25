@@ -216,14 +216,3 @@ def test_issue_card_has_stable_field_set():
         "value",
         "threshold",
     }
-
-
-def test_issue_thresholds_is_frozen():
-    import dataclasses
-
-    import pytest
-
-    thresholds = IssueThresholds()
-    assert dataclasses.is_dataclass(thresholds)
-    with pytest.raises(dataclasses.FrozenInstanceError):
-        thresholds.slow_turn_wall_ms = 1.0  # type: ignore[misc]

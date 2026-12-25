@@ -7,6 +7,7 @@ from collections.abc import AsyncIterator
 
 import pytest
 
+from easycat._internal import telemetry
 from easycat._internal.concurrency import RuntimeSupervisor
 from easycat._internal.task_scope import RuntimeScope
 from easycat.audio.format import PCM16_MONO_16K, PCM16_MONO_24K, AudioChunk
@@ -18,6 +19,7 @@ from easycat.events import (
     BotStartedSpeaking,
     BotStoppedSpeaking,
     Error,
+    ErrorStage,
     EventBus,
     PlaybackMarkAck,
     TransportAudioDelivered,
@@ -35,6 +37,7 @@ from easycat.session._stages.transport import TransportStage
 from easycat.session._stages.vad import VADStage
 from easycat.session._turn_context import TurnContext
 from easycat.session.turn_manager import TurnManager, TurnManagerState, TurnTakingConfig
+from tests.observability._observability_helpers import _FakeMeter, _FakeTracer
 from tests.session._session_core_helpers import _full_config
 from tests.session._wiring_helpers import make_wiring
 
@@ -1650,3 +1653,67 @@ async def test_await_drain_is_noop_without_playout_hook():
     await router.await_drain(timeout=0.05)
 
     await router.stop_outbound()
+
+
+async def test_send_failure_is_reported_once_and_later_audio_is_still_sent():
+    transport = _FakeTransport()
+    send = transport.send_audio
+    failures = iter([True, True, False])
+
+    async def _flaky_send(chunk):
+        if next(failures):
+            raise ConnectionError("socket write failed")
+        return await send(chunk)
+
+    transport.send_audio = _flaky_send
+    router, state = _make_router(transport=transport)
+    chunks = [_make_chunk(byte_value=i + 1) for i in range(3)]
+
+    router.start_outbound()
+    for chunk in chunks:
+        await state["queue"].put(chunk)
+    async with asyncio.timeout(2):
+        await router.await_drain()
+    await router.stop_outbound()
+
+    errors = [event for event in state["emitted"] if isinstance(event, Error)]
+    assert [(event.stage, str(event.exception)) for event in errors] == [
+        (ErrorStage.TTS, "socket write failed")
+    ]
+    assert transport.sent == chunks[2:]
+
+
+async def test_failing_transport_iterator_is_reported_and_ends_the_input():
+    class _BrokenInput(_FakeTransport):
+        async def receive_audio(self):
+            yield _make_chunk()
+            raise ConnectionError("socket read failed")
+
+    router, state = _make_router(transport=_BrokenInput())
+
+    await router._run_pipeline()
+
+    errors = [event for event in state["emitted"] if isinstance(event, Error)]
+    assert [(event.stage, str(event.exception)) for event in errors] == [
+        (ErrorStage.PIPELINE, "socket read failed")
+    ]
+    assert state["running"] is False
+
+
+async def test_ingress_reports_one_span_and_its_bytes_and_frames(monkeypatch):
+    tracer, meter = _FakeTracer(), _FakeMeter()
+    monkeypatch.setattr(telemetry, "_get_tracer", lambda: tracer)
+    monkeypatch.setattr(telemetry, "_get_meter", lambda: meter)
+    monkeypatch.setattr(telemetry, "_COUNTERS", {})
+    chunks = [_make_chunk(n_samples=160), _make_chunk(n_samples=80)]
+    router, _ = _make_router(transport=_FakeTransport(chunks=chunks), is_stt_active=True)
+
+    await router._run_pipeline()
+
+    spans = [name for name, _ in tracer.started if name == "easycat.transport.receive"]
+    assert len(spans) == 2
+    totals = {
+        name: [value for value, _ in counter.adds] for name, counter in meter.counters.items()
+    }
+    assert totals["easycat.audio.bytes.total"] == [320, 160]
+    assert totals["easycat.audio.frames.total"] == [1, 1]

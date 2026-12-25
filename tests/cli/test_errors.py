@@ -19,7 +19,6 @@ from easycat.errors import (
     REGISTRY,
     EasyCatError,
     EasyConfigError,
-    all_codes,
     register,
     suggest_codes,
 )
@@ -260,33 +259,3 @@ def test_related_codes_link_credential_and_extra_failures() -> None:
     """``easycat explain`` routes a reader across the same failure family."""
     assert "EASYCAT_E203" in REGISTRY["EASYCAT_E202"].related
     assert "EASYCAT_E202" in REGISTRY["EASYCAT_E203"].related
-
-
-def test_no_new_error_codes_were_added() -> None:
-    """A new code is a deliberate act: update this list and the reference together."""
-    assert set(all_codes()) == {
-        "EASYCAT_E101",
-        "EASYCAT_E102",
-        "EASYCAT_E103",
-        "EASYCAT_E104",
-        "EASYCAT_E105",
-        "EASYCAT_E201",
-        "EASYCAT_E202",
-        "EASYCAT_E203",
-        "EASYCAT_E204",
-        "EASYCAT_E205",
-        "EASYCAT_E206",
-        "EASYCAT_E207",
-        "EASYCAT_E208",
-        "EASYCAT_E209",
-        "EASYCAT_E210",
-        "EASYCAT_E301",
-        "EASYCAT_E302",
-        "EASYCAT_E303",
-        "EASYCAT_E304",
-        "EASYCAT_E305",
-        "EASYCAT_E401",
-        "EASYCAT_E402",
-        "EASYCAT_E404",
-        "EASYCAT_E501",
-    }

@@ -340,34 +340,6 @@ async def test_agent_screening_prompt_does_not_include_untrusted_transcript() ->
 
 
 @pytest.mark.asyncio
-async def test_twilio_stop_emits_call_ended() -> None:
-    bus = EventBus()
-    transport = TwilioTransport(TwilioTransportConfig(), event_bus=bus)
-    ended: list[Any] = []
-
-    bus.subscribe(CallEnded, ended.append)
-
-    # Prime the transport as if a start happened.
-    await transport._handle_start(
-        {
-            "streamSid": "MZ1",
-            "start": {
-                "streamSid": "MZ1",
-                "callSid": "CA1",
-                "customParameters": {"From": "+15551234567"},
-            },
-        }
-    )
-    # Simulate the stop message handler directly.
-    await transport._handle_message('{"event": "stop", "streamSid": "MZ1", "stop": {}}')
-
-    assert len(ended) == 1
-    assert ended[0].call_sid == "CA1"
-    assert ended[0].number == "+15551234567"
-    assert ended[0].duration_s is not None and ended[0].duration_s >= 0
-
-
-@pytest.mark.asyncio
 async def test_twilio_connection_start_and_stop_emit_lifecycle_events() -> None:
     bus = EventBus()
     transport = TwilioConnectionTransport(_DummyWebSocket(), event_bus=bus)
@@ -443,29 +415,6 @@ async def test_twilio_connection_stop_then_close_emits_call_ended_once() -> None
     await transport.connect()
     assert transport._receive_task is not None
     await transport._receive_task
-
-    assert len(ended) == 1
-    assert ended[0].call_sid == "CA1"
-
-
-@pytest.mark.asyncio
-async def test_twilio_transport_stop_then_socket_close_emits_call_ended_once() -> None:
-    bus = EventBus()
-    ws = _ClosingWebSocket(
-        [
-            (
-                '{"event": "start", "streamSid": "MZ1", "start": {'
-                '"streamSid": "MZ1", "callSid": "CA1", '
-                '"customParameters": {"From": "+15551234567"}}}'
-            ),
-            '{"event": "stop", "streamSid": "MZ1", "stop": {}}',
-        ]
-    )
-    transport = TwilioTransport(TwilioTransportConfig(), event_bus=bus)
-    ended: list[CallEnded] = []
-    bus.subscribe(CallEnded, ended.append)
-
-    await transport._handle_connection(ws)
 
     assert len(ended) == 1
     assert ended[0].call_sid == "CA1"

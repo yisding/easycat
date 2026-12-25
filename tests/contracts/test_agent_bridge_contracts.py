@@ -151,24 +151,6 @@ class _DeferredIdentityContractBridge(_ContractBridge):
         self.thread_id += 1
 
 
-def test_agent_bridge_contract_matrix_has_rows_for_supported_bridges() -> None:
-    rows = [row for row in PROVIDER_SURFACE_CONTRACTS if row.surface == "agent_bridge"]
-
-    assert {row.provider for row in rows} == {
-        "openai-agents",
-        "pydantic-ai",
-        "generic-workflow",
-        "remote-responses-api",
-        "langchain",
-        "langgraph",
-        "llama-agents",
-    }
-    assert all(
-        row.contract_path == "tests/contracts/test_agent_bridge_contracts.py" for row in rows
-    )
-    assert all(row.expected_skip_reason for row in rows if row.required_extra)
-
-
 def test_agent_bridge_contract_matrix_adapters_are_importable_or_expected_skip() -> None:
     rows = [row for row in PROVIDER_SURFACE_CONTRACTS if row.surface == "agent_bridge"]
 

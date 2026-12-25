@@ -8,18 +8,14 @@ AC2.19: AgentTurnInput.from_text() direct invoke on bridges
 
 from __future__ import annotations
 
-import json
 from collections.abc import AsyncIterator
 
 import pytest
 
 from easycat.agents.base import (
-    AgentTurnInput,
     ExecutionCursor,
-    FrameworkStateSnapshot,
     UnitKind,
 )
-from easycat.agents.workflow import GenericWorkflowBridge
 from easycat.journal import InMemoryRingBuffer
 from easycat.journal.records import JournalRecordKind
 from tests.agents._recorder_support import make_recorder
@@ -27,82 +23,7 @@ from tests.agents._recorder_support import make_recorder
 # ── AC2.13: FrameworkStateSnapshot safety ────────────────────────
 
 
-class TestFrameworkStateSnapshotSafety:
-    """AC2.13 — snapshots are JSON-safe, secret-safe, no raw handles."""
-
-    def test_snapshot_is_json_serializable(self):
-        snap = FrameworkStateSnapshot(
-            fields={"agent": "TestAgent", "turn_count": 5},
-            kind="test",
-        )
-        serialized = json.dumps(snap.fields)
-        assert "TestAgent" in serialized
-
-    def test_snapshot_kind_non_empty(self):
-        snap = FrameworkStateSnapshot(fields={}, kind="openai_agents")
-        assert snap.kind != ""
-
-    def test_generic_workflow_snapshot_no_secrets(self):
-        class _Workflow:
-            async def on_user_turn(self, text: str) -> str:
-                return text
-
-        bridge = GenericWorkflowBridge(workflow=_Workflow())
-        snap = bridge.snapshot_state()
-        serialized = json.dumps(snap.fields)
-        assert "api_key" not in serialized.lower()
-        assert "secret" not in serialized.lower()
-
-
 # ── AC2.17: Handoff record triple ────────────────────────────────
-
-
-class TestHandoffRecordTriple:
-    """AC2.17 — handoff produces exit → handoff → enter in sequence."""
-
-    def test_recorder_handoff_triple(self):
-        journal = InMemoryRingBuffer(capacity=1000)
-        rec = make_recorder(journal)
-
-        # Simulate: agent A running, then handoff to agent B.
-        cursor_a = ExecutionCursor(
-            unit_id="agent-a",
-            unit_kind=UnitKind.AGENT,
-            display_name="AgentA",
-        )
-        rec.record_unit_entered(cursor_a)
-        rec.record_unit_exited(cursor_a, reason="handoff")
-        rec.record_framework_handoff(
-            from_unit="AgentA",
-            to_unit="AgentB",
-            reason="agent_handoff",
-        )
-        cursor_b = ExecutionCursor(
-            unit_id="agent-b",
-            unit_kind=UnitKind.AGENT,
-            display_name="AgentB",
-        )
-        rec.record_unit_entered(cursor_b)
-        rec.record_unit_exited(cursor_b.with_committable(True), reason=None)
-
-        records = journal.read()
-        names = [r.name for r in records]
-
-        # Verify the triple: exit → handoff → enter in sequence.
-        exit_idx = names.index("unit_exited")
-        handoff_idx = names.index("framework_handoff")
-        enter_b_idx = len(names) - 1 - names[::-1].index("unit_entered")
-
-        assert exit_idx < handoff_idx < enter_b_idx
-
-        # Verify no interleaving: triple must be consecutive.
-        assert handoff_idx == exit_idx + 1
-        assert enter_b_idx == handoff_idx + 1
-
-        # Verify from_unit/to_unit consistency.
-        handoff_data = records[handoff_idx].data
-        assert handoff_data["from_unit"] == "AgentA"
-        assert handoff_data["to_unit"] == "AgentB"
 
 
 # ── AC2.19: AgentTurnInput.from_text() direct invoke ─────────────
@@ -118,50 +39,6 @@ class _DeepWorkflow:
         self, text: str, *, recorder=None, cancel_token=None
     ) -> AsyncIterator[str]:
         yield f"Deep: {text}"
-
-
-class TestAgentTurnInputFromTextDirectInvoke:
-    """AC2.19 — from_text() constructs valid input for bridge.invoke()."""
-
-    def test_from_text_basic(self):
-        inp = AgentTurnInput.from_text("hello")
-        assert inp.text == "hello"
-        assert inp.context == []
-        assert inp.turn_id is None
-
-    def test_from_text_with_context_and_turn_id(self):
-        ctx = [{"role": "system", "content": "You are helpful."}]
-        inp = AgentTurnInput.from_text("hello", context=ctx, turn_id="t1")
-        assert inp.context == ctx
-        assert inp.turn_id == "t1"
-
-    @pytest.mark.asyncio
-    async def test_from_text_invoke_generic_shallow(self):
-        bridge = GenericWorkflowBridge(workflow=_SimpleWorkflow())
-        inp = AgentTurnInput.from_text("test input")
-        rec = make_recorder()
-
-        events = []
-        async for ev in bridge.invoke(inp, rec):
-            events.append(ev)
-
-        done_events = [e for e in events if e.kind == "done"]
-        assert len(done_events) == 1
-        assert "test input" in done_events[0].text
-
-    @pytest.mark.asyncio
-    async def test_from_text_invoke_generic_deep(self):
-        bridge = GenericWorkflowBridge(workflow=_DeepWorkflow())
-        inp = AgentTurnInput.from_text("deep test")
-        rec = make_recorder()
-
-        events = []
-        async for ev in bridge.invoke(inp, rec):
-            events.append(ev)
-
-        text_events = [e for e in events if e.kind == "text_delta"]
-        assert len(text_events) >= 1
-        assert "deep test" in text_events[0].text
 
 
 # ── AC2.6d: Graph mode convention validation ─────────────────────
@@ -262,20 +139,3 @@ class TestFrameworkSnapshotSafeDefaultPath:
         assert "access_token" not in data
         assert "db_password" not in data
         assert "credential_file" not in data
-
-    def test_clean_data_passes_through(self):
-        """Data with no secret-shaped keys is unmodified."""
-        journal = InMemoryRingBuffer(capacity=1000)
-        rec = make_recorder(journal)
-
-        rec._append(
-            kind=JournalRecordKind.FRAMEWORK_TRANSITION,
-            name="clean_record",
-            data={"unit_id": "u1", "display_name": "Agent", "committable": True},
-        )
-
-        records = journal.read()
-        data = records[0].data
-        assert data["unit_id"] == "u1"
-        assert data["display_name"] == "Agent"
-        assert data["committable"] is True

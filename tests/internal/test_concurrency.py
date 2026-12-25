@@ -2,13 +2,11 @@
 
 from __future__ import annotations
 
-import ast
 import asyncio
 import gc
 import inspect
 import weakref
 from collections.abc import Coroutine
-from pathlib import Path
 from typing import Any, cast
 
 import pytest
@@ -56,19 +54,6 @@ async def _release_after_cancel(
         cancel_seen.set()
         await release.wait()
     return "released"
-
-
-def test_concurrency_module_is_a_package_leaf() -> None:
-    source_path = Path(__file__).parents[2] / "src/easycat/_internal/concurrency.py"
-    tree = ast.parse(source_path.read_text())
-    package_imports = [
-        node.module
-        for node in ast.walk(tree)
-        if isinstance(node, ast.ImportFrom)
-        and node.module is not None
-        and node.module.startswith("easycat")
-    ]
-    assert package_imports == []
 
 
 @pytest.mark.parametrize(

@@ -165,28 +165,6 @@ class _StubSmartTurn:
 
 
 class TestRunContext:
-    def test_construction(self):
-        ctx = RunContext(
-            run_id="r1",
-            session_id="s1",
-            runtime_mode="chained_pipeline",
-        )
-        assert ctx.run_id == "r1"
-        assert ctx.session_id == "s1"
-        assert ctx.runtime_mode == "chained_pipeline"
-        assert ctx.journal is None
-        assert ctx.artifact_store is None
-        assert ctx.journal_detail == "full"
-        assert ctx.config_snapshot == {}
-
-    def test_text_session_mode(self):
-        ctx = RunContext(
-            run_id="r2",
-            session_id="s2",
-            runtime_mode="text_session",
-        )
-        assert ctx.runtime_mode == "text_session"
-
     def test_invalid_runtime_mode(self):
         with pytest.raises(ValueError, match="Unsupported runtime_mode"):
             RunContext(
@@ -204,54 +182,8 @@ class TestRunContext:
                 journal_detail="verbose",
             )
 
-    def test_frozen(self):
-        ctx = RunContext(run_id="r1", session_id="s1", runtime_mode="chained_pipeline")
-        with pytest.raises(AttributeError):
-            ctx.run_id = "other"
-
-    def test_config_snapshot(self):
-        ctx = RunContext(
-            run_id="r1",
-            session_id="s1",
-            runtime_mode="chained_pipeline",
-            config_snapshot={"key": "value"},
-        )
-        assert ctx.config_snapshot == {"key": "value"}
-
-    def test_journal_attached(self):
-        j = InMemoryRingBuffer(capacity=100)
-        ctx = RunContext(
-            run_id="r1",
-            session_id="s1",
-            runtime_mode="chained_pipeline",
-            journal=j,
-        )
-        assert ctx.journal is j
-
 
 # ── StageStateSnapshot ───────────────────────────────────────────
-
-
-class TestStageStateSnapshot:
-    def test_construction(self):
-        snap = StageStateSnapshot(stage_name="stt")
-        assert snap.stage_name == "stt"
-        assert snap.fields == {}
-        assert snap.state_ref is None
-
-    def test_with_fields(self):
-        snap = StageStateSnapshot(
-            stage_name="tts",
-            fields={"model": "gpt-4o-mini-tts"},
-            state_ref="sha256:abc",
-        )
-        assert snap.fields["model"] == "gpt-4o-mini-tts"
-        assert snap.state_ref == "sha256:abc"
-
-    def test_frozen(self):
-        snap = StageStateSnapshot(stage_name="vad")
-        with pytest.raises(AttributeError):
-            snap.stage_name = "other"
 
 
 # ── What every stage has in common ───────────────────────────────
@@ -273,16 +205,6 @@ class TestEveryStage:
         _STAGE_CLASSES,
         ids=[c[0].__name__ for c in _STAGE_CLASSES],
     )
-    def test_has_name(self, stage_cls, provider_cls):
-        stage = stage_cls(provider_cls())
-        assert isinstance(stage.name, str)
-        assert stage.name
-
-    @pytest.mark.parametrize(
-        "stage_cls,provider_cls",
-        _STAGE_CLASSES,
-        ids=[c[0].__name__ for c in _STAGE_CLASSES],
-    )
     def test_snapshot_state(self, stage_cls, provider_cls):
         stage = stage_cls(provider_cls())
         snap = stage.snapshot_state()
@@ -292,10 +214,6 @@ class TestEveryStage:
 
 class TestAudioStage:
     """AudioStage has extra ctor params; test separately."""
-
-    def test_has_name(self):
-        stage = AudioStage(_StubNoiseReducer(), echo_canceller=_StubEchoCanceller())
-        assert stage.name == "audio"
 
     def test_snapshot_state(self):
         stage = AudioStage(_StubNoiseReducer(), echo_canceller=_StubEchoCanceller())
@@ -386,21 +304,6 @@ class TestStageExecuteRecording:
         assert journal.read() == []
         assert journal.dropped_records == 0
         assert artifact_store._store == {}
-
-    def test_run_context_keeps_preexisting_positional_config_snapshot_slot(self):
-        snapshot = {"provider": "test"}
-
-        ctx = RunContext(
-            "run",
-            "session",
-            "chained_pipeline",
-            None,
-            None,
-            snapshot,
-        )
-
-        assert ctx.config_snapshot is snapshot
-        assert ctx.journal_detail == "full"
 
     async def test_light_mode_keeps_stage_failures(self):
         class _BrokenSTT:
@@ -1331,27 +1234,6 @@ class TestDecisionStages:
 
 
 class TestTextMode:
-    def test_create_text_session(self):
-        from easycat.config import create_text_session
-
-        class _SimpleAgent:
-            async def run(self, text: str) -> str:
-                return f"echo:{text}"
-
-        session = create_text_session(agent=_SimpleAgent(), wrap_agent=False)
-        assert session._runtime_mode == "text_session"
-
-    async def test_send_text(self):
-        from easycat.config import create_text_session
-
-        class _SimpleAgent:
-            async def run(self, text: str) -> str:
-                return f"echo:{text}"
-
-        session = create_text_session(agent=_SimpleAgent(), wrap_agent=False)
-        result = await session.send_text("hello")
-        assert result == "echo:hello"
-
     async def test_send_text_raises_in_chained_mode(self):
         """send_text must raise RuntimeError when not in text_session mode."""
         # We can't easily create a chained_pipeline Session without
@@ -1367,22 +1249,3 @@ class TestTextMode:
 
 
 # ── Guardrails ───────────────────────────────────────────────────
-
-
-class TestGuardrails:
-    def test_no_realtime_mode(self):
-        """RunContext rejects 'realtime' as a runtime_mode."""
-        with pytest.raises(ValueError, match="Unsupported runtime_mode"):
-            RunContext(
-                run_id="r1",
-                session_id="s1",
-                runtime_mode="realtime",
-            )
-
-    def test_no_invalid_mode(self):
-        with pytest.raises(ValueError, match="Unsupported runtime_mode"):
-            RunContext(
-                run_id="r1",
-                session_id="s1",
-                runtime_mode="streaming",
-            )

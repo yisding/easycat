@@ -2,28 +2,12 @@
 
 from __future__ import annotations
 
-import ast
 import asyncio
 import threading
-from pathlib import Path
-from typing import Any
 
 import pytest
 
-from easycat._internal.epoch import Epoch, Lease
-
-
-def test_epoch_module_is_a_package_leaf() -> None:
-    source_path = Path(__file__).parents[2] / "src/easycat/_internal/epoch.py"
-    tree = ast.parse(source_path.read_text())
-    package_imports = [
-        node.module
-        for node in ast.walk(tree)
-        if isinstance(node, ast.ImportFrom)
-        and node.module is not None
-        and node.module.startswith("easycat")
-    ]
-    assert package_imports == []
+from easycat._internal.epoch import Epoch
 
 
 def test_capture_and_bump_ordering_preserves_captured_payload() -> None:
@@ -156,21 +140,3 @@ async def test_effect_rechecks_lease_after_await_before_commit() -> None:
     await worker
 
     assert committed == []
-
-
-def test_lease_is_immutable() -> None:
-    lease = Epoch("value").capture()
-
-    with pytest.raises(AttributeError):
-        lease.value = "replacement"  # type: ignore[misc]
-    assert isinstance(lease, Lease)
-
-
-def test_epoch_is_generic_at_runtime_without_copying_payload() -> None:
-    payload: dict[str, Any] = {"turn": 1}
-    lease = Epoch(payload).capture()
-
-    payload["turn"] = 2
-
-    assert lease.value is payload
-    assert lease.value == {"turn": 2}

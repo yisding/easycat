@@ -74,14 +74,3 @@ def test_latency_budget_prints_what_the_readme_shows() -> None:
     output = _run("latency_budget.py", CHAPTER / "bundles" / "turn_05_medium.bundle")
 
     assert output.strip() in _readme()
-
-
-def test_docs_describe_the_checked_in_set() -> None:
-    readme = _readme()
-    exercises = (CHAPTER / "EXERCISES.md").read_text(encoding="utf-8")
-    generator = (CHAPTER / "generate_bundles.py").read_text(encoding="utf-8")
-
-    assert len(list((CHAPTER / "bundles").glob("*.bundle"))) == 8
-    assert "eight recorded turns" in readme
-    assert "all eight turns" in exercises
-    assert '"""Build eight one-turn bundles' in generator

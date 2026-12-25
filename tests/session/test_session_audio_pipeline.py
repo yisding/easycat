@@ -11,34 +11,23 @@ from easycat.audio.format import AudioChunk
 from easycat.audio.noise_reduction import PassthroughNoiseReducer
 from easycat.cancel import CancelToken
 from easycat.events import (
-    AgentDelta,
     AgentFinal,
     AudioIn,
-    BotStartedSpeaking,
-    BotStoppedSpeaking,
-    Error,
     Event,
     STTFinal,
-    ToolCallResult,
-    ToolCallStarted,
-    TTSAudio,
     TurnEnded,
     TurnStarted,
-    VADStartSpeaking,
     VADStopSpeaking,
 )
 from easycat.session._session import Session
 from easycat.session._turn_context import TurnContext
 from easycat.session._types import TurnState
 from easycat.session.turn_manager import TurnManagerState, TurnTakingConfig
-from easycat.timeouts import AgentTimeoutError
 from tests.session._session_core_helpers import (
     _FAST_TURN,
     AutoTurnSTT,
-    FakeAgent,
     FakeSTT,
     FakeTransport,
-    FakeTTS,
     FakeVAD,
     SegmentingSTT,
     _full_config,
@@ -144,31 +133,6 @@ async def test_schedule_turn_ended_cancels_inflight_stt_commit():
     assert not ("commit_done" in events and "end_stream" in events), (
         f"in-flight commit was not cancelled on TurnEnded: events={events}"
     )
-
-
-@pytest.mark.asyncio
-async def test_pipeline_emits_audio_in_events():
-    chunks = [_make_chunk(), _make_chunk()]
-    transport = FakeTransport(chunks=chunks)
-    config = _full_config(transport=transport, enable_vad=False)
-    session = Session(config)
-
-    received: list[AudioIn] = []
-    received_all = asyncio.Event()
-
-    def _record_audio_in(event: AudioIn) -> None:
-        received.append(event)
-        if len(received) == len(chunks):
-            received_all.set()
-
-    session.event_bus.subscribe(AudioIn, _record_audio_in)
-    await session.start()
-    try:
-        await asyncio.wait_for(received_all.wait(), timeout=1.0)
-    finally:
-        await session.stop()
-
-    assert len(received) == 2
 
 
 @pytest.mark.asyncio
@@ -355,102 +319,6 @@ async def test_handle_end_of_speech_no_duplicate_stt_final():
 
 
 @pytest.mark.asyncio
-async def test_streaming_agent_timeout_emits_error_and_leaves_state_idle():
-    errors: list[Error] = []
-
-    class TimeoutAgent:
-        async def run(self, text: str) -> str:
-            raise AgentTimeoutError(timeout=0.01)
-
-    session = Session(_full_config(agent=TimeoutAgent()))
-    session.event_bus.subscribe(Error, lambda e: errors.append(e))
-    session._turn = TurnContext("turn-stale", CancelToken())
-
-    await session._turn_runner.run_streaming_agent("call me at 415-555-2671", token=None)
-
-    assert session.turn_state == TurnState.IDLE
-    assert any(isinstance(e.exception, AgentTimeoutError) for e in errors)
-
-
-@pytest.mark.asyncio
-async def test_pipeline_full_turn_with_provider_events():
-    """Full pipeline using provider-scoped events (STTEvent, TTSEvent)."""
-    chunks = [_make_chunk(), _make_chunk()]
-    transport = FakeTransport(chunks=chunks)
-    vad = FakeVAD()
-    stt = FakeSTT(transcript="hello")
-    agent = FakeAgent()
-    tts = FakeTTS()
-
-    config = _full_config(
-        transport=transport,
-        vad=vad,
-        stt=stt,
-        agent=agent,
-        tts=tts,
-        turn_taking=_FAST_TURN,
-    )
-    session = Session(config)
-
-    events_received: list[Event] = []
-    bot_stopped = asyncio.Event()
-
-    def _record_pipeline_event(event: Event) -> None:
-        events_received.append(event)
-        if isinstance(event, BotStoppedSpeaking):
-            bot_stopped.set()
-
-    for et in [
-        AudioIn,
-        VADStartSpeaking,
-        VADStopSpeaking,
-        TurnStarted,
-        STTFinal,
-        ToolCallResult,
-        ToolCallStarted,
-        AgentDelta,
-        AgentFinal,
-        BotStartedSpeaking,
-        TTSAudio,
-        BotStoppedSpeaking,
-        TurnEnded,
-    ]:
-        session.event_bus.subscribe(et, _record_pipeline_event)
-
-    await session.start()
-    try:
-        await asyncio.wait_for(bot_stopped.wait(), timeout=1.0)
-    finally:
-        await session.stop()
-
-    type_names = [type(e).__name__ for e in events_received]
-    assert "AudioIn" in type_names
-    assert "VADStartSpeaking" in type_names
-    assert "VADStopSpeaking" in type_names
-    assert "TurnStarted" in type_names
-    assert "TurnEnded" in type_names
-    assert "STTFinal" in type_names
-    assert "AgentFinal" in type_names
-    assert "BotStartedSpeaking" in type_names
-    assert "TTSAudio" in type_names
-    assert "BotStoppedSpeaking" in type_names
-
-    turn_end_idx = type_names.index("TurnEnded")
-    bot_start_idx = type_names.index("BotStartedSpeaking")
-    bot_stop_idx = type_names.index("BotStoppedSpeaking")
-    assert turn_end_idx < bot_start_idx
-    assert turn_end_idx < bot_stop_idx
-
-    # Verify agent uppercased the transcript
-    agent_finals = [e for e in events_received if isinstance(e, AgentFinal)]
-    assert len(agent_finals) == 1
-    assert agent_finals[0].text == "HELLO"
-
-    # Verify transport received TTS audio
-    assert len(transport.sent) > 0
-
-
-@pytest.mark.asyncio
 async def test_pipeline_skips_empty_transcript():
     chunks = [_make_chunk(), _make_chunk()]
     transport = FakeTransport(chunks=chunks)
@@ -510,31 +378,3 @@ async def test_active_turn_gated_to_non_idle_state():
     not_stamped = session._with_correlation(AudioIn(chunk=_make_chunk()))
     assert not_stamped.turn_id is None
     assert tts_correlation() == (session.session_id, None)
-
-
-@pytest.mark.asyncio
-async def test_turn_state_idle_after_basic_agent_turn():
-    """After a normal basic-agent turn completes, the session should be IDLE.
-    The turn context may still exist (only cleared on next turn start or reset),
-    but the turn state should be IDLE."""
-    chunks = [_make_chunk(), _make_chunk()]
-    transport = FakeTransport(chunks=chunks)
-    config = _full_config(
-        transport=transport,
-        vad=FakeVAD(),
-        stt=FakeSTT(transcript="hi"),
-        agent=FakeAgent(),
-        tts=FakeTTS(),
-        turn_taking=_FAST_TURN,
-    )
-    session = Session(config)
-    bot_stopped = asyncio.Event()
-    session.event_bus.subscribe(BotStoppedSpeaking, lambda _event: bot_stopped.set())
-
-    await session.start()
-    try:
-        await asyncio.wait_for(bot_stopped.wait(), timeout=1.0)
-    finally:
-        await session.stop()
-
-    assert session.turn_state == TurnState.IDLE

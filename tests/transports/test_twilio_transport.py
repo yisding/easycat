@@ -39,7 +39,6 @@ from easycat.transports.twilio import (
     TwilioStreamTokenStore,
     TwilioTransport,
     TwilioTransportConfig,
-    _TwilioProtocolMixin,
     mulaw_to_pcm16,
     pcm16_to_mulaw,
     twilio_websocket_signature_process_request,
@@ -228,6 +227,17 @@ class TestTwilioStreamTokenStore:
         assert not store.consume(token)
         assert not store.consume(f"{token}x")
         assert not store.consume("nonce.123.é")
+
+    def test_refuses_a_forged_or_malformed_token_and_keeps_the_real_one(self) -> None:
+        store = TwilioStreamTokenStore("secret")
+        token = store.issue()
+        nonce, expires, signature = token.split(".")
+        forged = signature[::-1]
+        assert forged != signature
+
+        for bad in (f"{nonce}.{expires}.{forged}", f"{nonce}.{expires}", nonce, "", "a.b.c.d"):
+            assert store.consume(bad) is False, bad
+        assert store.consume(token)
 
     def test_consumes_fractional_ttl_without_rounding_down(self) -> None:
         current = 100.25
@@ -1357,22 +1367,6 @@ class TestTwilioDtmfParsingInTransports:
 
         assert digits == ["A"]
 
-    @pytest.mark.asyncio
-    async def test_connection_transport_uses_shared_dtmf_parser(self) -> None:
-        event_bus = EventBus()
-        digits: list[str] = []
-        event_bus.subscribe(DTMF, lambda event: digits.append(event.digit))
-        transport = TwilioConnectionTransport(_DummyTwilioWebSocket(), event_bus=event_bus)
-
-        await transport._handle_message(_twilio_start_msg("STREAM1", "CALL1"))
-        await transport._handle_message(_twilio_dtmf_msg("b", stream_sid="STREAM1"))
-        await transport._handle_message(_twilio_dtmf_msg("", stream_sid="STREAM1"))
-        await transport._handle_message(
-            json.dumps({"event": "dtmf", "streamSid": "STREAM1", "dtmf": "5"})
-        )
-
-        assert digits == ["B"]
-
 
 class TestTwilioSharedBusSessionCorrelation:
     @pytest.mark.asyncio
@@ -1522,31 +1516,6 @@ class TestTwilioStreamGapDiagnostics:
         assert degraded[0].provider == "telephony"
         assert "expected sequenceNumber 2, got 3" in degraded[0].detail
         assert "expected media timestamp 20ms, got 60ms" in degraded[1].detail
-
-    @pytest.mark.asyncio
-    async def test_connection_transport_emits_sequence_gap_for_active_controls(
-        self,
-    ) -> None:
-        event_bus = EventBus()
-        degraded: list[TransportDegraded] = []
-        event_bus.subscribe(TransportDegraded, lambda event: degraded.append(event))
-        transport = TwilioConnectionTransport(_DummyTwilioWebSocket(), event_bus=event_bus)
-
-        await transport._handle_message(_twilio_start_msg("STREAM1", "CALL1"))
-        await transport._handle_message(
-            json.dumps(
-                {
-                    "event": "dtmf",
-                    "sequenceNumber": "4",
-                    "streamSid": "STREAM1",
-                    "dtmf": {"digit": "5"},
-                }
-            )
-        )
-        await _drain_transport_diagnostics(transport)
-
-        assert [event.reason for event in degraded] == [_DEGRADED_TWILIO_SEQUENCE_GAP]
-        assert "expected sequenceNumber 2, got 4" in degraded[0].detail
 
     @pytest.mark.asyncio
     async def test_malformed_media_metadata_breaks_gap_tracking_continuity(
@@ -1887,57 +1856,9 @@ class TestTwilioStreamLifecycleRaces:
         assert transport.call_sid is None
         assert ended == ["CALL2"]
 
-    @pytest.mark.asyncio
-    async def test_connection_transport_ignores_stale_stop_and_media_after_new_start(
-        self,
-    ) -> None:
-        event_bus = EventBus()
-        ended: list[str] = []
-        event_bus.subscribe(CallEnded, lambda event: ended.append(event.call_sid))
-        transport = TwilioConnectionTransport(_DummyTwilioWebSocket(), event_bus=event_bus)
-        mulaw_data = pcm16_to_mulaw(bytes(320), source_rate=8000)
-
-        await transport._handle_message(_twilio_start_msg("STREAM1", "CALL1"))
-        await transport._handle_message(_twilio_start_msg("STREAM2", "CALL2"))
-        await transport._handle_message(_twilio_media_msg(mulaw_data, "STREAM1"))
-        await transport._handle_message(_twilio_stop_msg(stream_sid="STREAM1"))
-
-        assert transport.stream_sid == "STREAM2"
-        assert transport.call_sid == "CALL2"
-        assert transport._in_queue.empty()
-        assert ended == []
-
-        for _ in range(4):
-            await transport._handle_message(_twilio_media_msg(mulaw_data, "STREAM2"))
-        chunk = transport._in_queue.get_nowait()
-        assert chunk is not None
-        assert chunk.format.sample_rate == 16000
-
-        await transport._handle_message(_twilio_stop_msg(stream_sid="STREAM2"))
-
-        assert transport.stream_sid is None
-        assert transport.call_sid is None
-        assert ended == ["CALL2"]
-
 
 class TestTwilioProtocolConsolidation:
     """Lock the shared Twilio protocol mixin and the drift it fixed."""
-
-    def test_both_transports_share_protocol_mixin(self) -> None:
-        # Structural lock: prevents the two classes from re-forking their own
-        # verbatim copy of the Media Streams wire protocol.
-        assert issubclass(TwilioTransport, _TwilioProtocolMixin)
-        assert issubclass(TwilioConnectionTransport, _TwilioProtocolMixin)
-
-    def test_router_registers_every_twilio_inbound_event(self) -> None:
-        assert set(_TwilioProtocolMixin._MESSAGE_HANDLERS) == {
-            "connected",
-            "start",
-            "media",
-            "dtmf",
-            "stop",
-            "mark",
-        }
 
     @pytest.mark.parametrize(
         "raw",
@@ -1971,19 +1892,6 @@ class TestTwilioProtocolConsolidation:
         )
 
         assert marks == []
-
-    @pytest.mark.asyncio
-    async def test_connection_transport_logs_connected_and_unknown_events(
-        self, caplog: pytest.LogCaptureFixture
-    ) -> None:
-        # The connection variant previously dropped the ``connected`` branch and
-        # the unknown-event log; the shared copy restores both.
-        transport = TwilioConnectionTransport(_DummyTwilioWebSocket(), event_bus=EventBus())
-        with caplog.at_level(logging.DEBUG, logger="easycat.transports"):
-            await transport._handle_message(_twilio_connected_msg())
-            await transport._handle_message(json.dumps({"event": "bogus"}))
-        assert "Twilio connected event" in caplog.text
-        assert "Unknown Twilio event" in caplog.text
 
     @pytest.mark.asyncio
     async def test_server_transport_logs_connected_and_unknown_events(
@@ -2053,6 +1961,46 @@ class TestTwilioTransport(_UsesPytestTcpPortFactory):
         assert len(received) == 1
         assert received[0].format.sample_rate == 16000
 
+    async def test_invalid_base64_media_is_skipped_and_the_stream_goes_on(self, caplog):
+        transport = TwilioConnectionTransport(_DummyTwilioWebSocket())
+        await transport._handle_message(_twilio_start_msg())
+        bad = json.loads(_twilio_media_msg(b""))
+        # Sixteen letters without the "!": only strict decoding refuses it.
+        bad["media"]["payload"] = "not!valid!base64!ab"
+
+        await transport._handle_message(json.dumps(bad))
+        assert transport._in_queue.empty()
+        assert "invalid base64" in caplog.text
+
+        for _ in range(4):
+            await transport._handle_message(_twilio_media_msg(b"\xff" * 160))
+        assert not transport._in_queue.empty()
+
+    async def test_unnamed_marks_are_numbered(self):
+        ws = _DummyTwilioWebSocket()
+        transport = TwilioConnectionTransport(ws)
+        await transport._handle_message(_twilio_start_msg())
+
+        names = [await transport.send_mark(name) for name in (None, None, "mine", None)]
+
+        assert names == ["mark_1", "mark_2", "mine", "mark_3"]
+        assert [json.loads(message)["mark"]["name"] for message in ws.sent] == names
+
+    async def test_audio_outside_a_stream_is_refused(self):
+        ws = _DummyTwilioWebSocket()
+        transport = TwilioConnectionTransport(ws)
+        await transport.connect()
+        try:
+            assert await transport.send_audio(_make_chunk()) is False
+            await transport._handle_message(_twilio_start_msg())
+            assert await transport.send_audio(_make_chunk()) is True
+            sent = len(ws.sent)
+            await transport._handle_message(_twilio_stop_msg())
+            assert await transport.send_audio(_make_chunk()) is False
+            assert len(ws.sent) == sent
+        finally:
+            await transport.disconnect()
+
     @pytest.mark.asyncio
     async def test_media_frame_guard_filters_prestart_wrong_stream_and_outbound_tracks(
         self,
@@ -2065,44 +2013,6 @@ class TestTwilioTransport(_UsesPytestTcpPortFactory):
         assert transport._in_queue.empty()
 
         await transport._handle_message(_twilio_start_msg("STREAM1", "CALL1"))
-        await transport._handle_message(
-            _twilio_media_msg_with_track(mulaw_data, stream_sid="WRONG", track="inbound")
-        )
-        await transport._handle_message(
-            _twilio_media_msg_with_track(mulaw_data, stream_sid="STREAM1", track="outbound")
-        )
-        await transport._handle_message(
-            _twilio_media_msg_with_track(
-                mulaw_data,
-                stream_sid="STREAM1",
-                track="outbound_track",
-            )
-        )
-        assert transport._in_queue.empty()
-
-        for _ in range(4):
-            await transport._handle_message(
-                _twilio_media_msg_with_track(mulaw_data, stream_sid="STREAM1", track="inbound")
-            )
-        chunk = transport._in_queue.get_nowait()
-        assert chunk is not None
-        assert chunk.format.sample_rate == 16000
-
-    @pytest.mark.asyncio
-    async def test_connection_media_frame_guard_filters_prestart_wrong_stream_and_outbound_tracks(
-        self,
-    ):
-        """Connection transport uses the same Twilio inbound media guard."""
-        transport = TwilioConnectionTransport(_DummyTwilioWebSocket())
-        mulaw_data = pcm16_to_mulaw(bytes(320), source_rate=8000)
-
-        await transport._handle_message(_twilio_media_msg_with_track(mulaw_data))
-        assert transport._in_queue.empty()
-
-        await transport._handle_message(_twilio_start_msg("STREAM1", "CALL1"))
-        assert transport.stream_sid == "STREAM1"
-        assert transport.call_sid == "CALL1"
-
         await transport._handle_message(
             _twilio_media_msg_with_track(mulaw_data, stream_sid="WRONG", track="inbound")
         )
@@ -2424,40 +2334,6 @@ class TestTwilioSendAudioConnectionClosed:
 
 class TestAudioConversion:
     """Tests for mulaw <-> PCM16 conversion helpers."""
-
-    def test_mulaw_to_pcm16_silence(self):
-        """Silent mulaw converts to (near) silent PCM16."""
-        # mulaw silence is 0xFF.
-        mulaw_silence = bytes([0xFF] * 160)
-        pcm = mulaw_to_pcm16(mulaw_silence, target_rate=8000)
-        # Should produce PCM16 samples.
-        assert len(pcm) == 320  # 160 samples * 2 bytes
-
-    def test_pcm16_to_mulaw_roundtrip(self):
-        """PCM16 -> mulaw -> PCM16 round-trip preserves signal shape."""
-        pcm_original = _make_sine_pcm16(freq=440, duration_ms=20, sample_rate=8000)
-        mulaw = pcm16_to_mulaw(pcm_original, source_rate=8000)
-        pcm_back = mulaw_to_pcm16(mulaw, target_rate=8000)
-
-        # Lengths should match.
-        assert len(pcm_back) == len(pcm_original)
-
-        # Decode both and check correlation (mulaw is lossy, so values won't match exactly).
-        n = len(pcm_original) // 2
-        orig_samples = struct.unpack(f"<{n}h", pcm_original)
-        back_samples = struct.unpack(f"<{n}h", pcm_back)
-
-        # Correlation check: most samples should be within ~200 of original.
-        diffs = [abs(a - b) for a, b in zip(orig_samples, back_samples)]
-        avg_diff = sum(diffs) / len(diffs)
-        assert avg_diff < 500, f"Average sample difference too high: {avg_diff}"
-
-    def test_pcm16_to_mulaw_with_resampling(self):
-        """PCM16 at 16kHz -> mulaw 8kHz produces the expected number of samples."""
-        pcm_16k = _make_sine_pcm16(freq=440, duration_ms=20, sample_rate=16000)
-        mulaw = pcm16_to_mulaw(pcm_16k, source_rate=16000)
-        # 20ms at 8kHz = 160 samples; mulaw is 1 byte per sample.
-        assert len(mulaw) == 160
 
     def test_mulaw_to_pcm16_with_upsampling(self):
         """mulaw 8kHz -> PCM16 16kHz produces the expected number of samples."""

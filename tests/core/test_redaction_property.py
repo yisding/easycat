@@ -548,3 +548,14 @@ def test_secrets_policy_redacts_plural_secret_field_names(key: str) -> None:
 def test_secrets_policy_keeps_plural_non_secret_field_names(key: str) -> None:
     """Usage counts and key-name lists are not credentials (gh 1270)."""
     assert redact_value({key: 7}, policy="secrets") == {key: 7}
+
+
+@pytest.mark.parametrize("container", [list, tuple])
+def test_redact_value_reaches_into_sequences(container: type) -> None:
+    secret = "sk-abcdefghijklmnopqrstuvwx"
+    value = {"items": container([f"key {secret}", {"api_key": "short"}, 7])}
+
+    redacted = redact_value(value, policy="secrets")
+
+    assert secret not in json.dumps(redacted)
+    assert redacted["items"][1:] == [{"api_key": REDACTED_SECRET}, 7]

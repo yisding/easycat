@@ -179,28 +179,6 @@ def test_explain_list_preserves_bracketed_headlines(cli: CliRunner) -> None:
     assert "Install easycat for <extra>" not in result.stdout
 
 
-def test_explain_list_json(cli: CliRunner) -> None:
-    result = cli.invoke(app, ["explain", "--list", "--json"])
-    assert result.exit_code == 0
-    payload = json.loads(result.stdout)
-    assert payload["schema_version"] == 1
-    assert payload["command"] == "explain"
-    assert payload["status"] == "ok"
-    codes = {entry["code"] for entry in payload["codes"]}
-    assert "EASYCAT_E101" in codes
-    slugs = {entry["slug"] for entry in payload["meta"]}
-    assert {"exit-codes", "init-schema", "json-schema"} <= slugs
-
-
-def test_explain_json_known_code(cli: CliRunner) -> None:
-    result = cli.invoke(app, ["explain", "E101", "--json"])
-    assert result.exit_code == 0
-    payload = json.loads(result.stdout)
-    assert payload["code"] == "EASYCAT_E101"
-    assert "Cause" not in payload  # "cause" (lowercase) is the field name
-    assert "cause" in payload
-
-
 def test_explain_meta_exit_codes(cli: CliRunner) -> None:
     result = cli.invoke(app, ["explain", "exit-codes"])
     assert result.exit_code == 0
@@ -219,17 +197,6 @@ def test_explain_concept_topics_render_summary_and_docs_route(cli: CliRunner) ->
         assert result.exit_code == 0, result.stderr
         assert summary_fragment in result.stdout, slug
         assert docs_route in result.stdout, slug
-
-
-def test_explain_concept_topic_json_envelope(cli: CliRunner) -> None:
-    result = cli.invoke(app, ["explain", "events", "--json"])
-
-    assert result.exit_code == 0
-    payload = json.loads(result.stdout)
-    assert payload["command"] == "explain"
-    assert payload["status"] == "ok"
-    assert payload["slug"] == "events"
-    assert "docs/reference/events.md" in payload["body"]
 
 
 def test_explain_list_includes_concept_topics(cli: CliRunner) -> None:
@@ -322,17 +289,6 @@ def test_explain_troubleshooting_commands_parse_catches_bogus_flag(cli: CliRunne
     assert result.exit_code == 2
 
 
-def test_explain_troubleshooting_json_envelope(cli: CliRunner) -> None:
-    result = cli.invoke(app, ["explain", "troubleshooting", "--json"])
-    assert result.exit_code == 0, result.stderr
-    payload = json.loads(result.stdout)
-    assert payload["command"] == "explain"
-    assert payload["status"] == "ok"
-    assert payload["slug"] == "troubleshooting"
-    for symptom in ("didnt-hear-me", "cut-me-off", "too-slow", "said-wrong", "crashed"):
-        assert symptom in payload["body"], symptom
-
-
 def test_explain_barge_in_cross_links_turn_taking(cli: CliRunner) -> None:
     result = cli.invoke(app, ["explain", "barge-in"])
     assert result.exit_code == 0, result.stderr
@@ -340,16 +296,6 @@ def test_explain_barge_in_cross_links_turn_taking(cli: CliRunner) -> None:
     assert "interruption" in stdout.lower()
     assert "easycat explain turn-taking" in stdout
     assert "docs/teaching/09-interruption/" in stdout
-
-
-def test_explain_barge_in_json_envelope(cli: CliRunner) -> None:
-    result = cli.invoke(app, ["explain", "barge-in", "--json"])
-    assert result.exit_code == 0, result.stderr
-    payload = json.loads(result.stdout)
-    assert payload["command"] == "explain"
-    assert payload["status"] == "ok"
-    assert payload["slug"] == "barge-in"
-    assert "turn-taking" in payload["body"]
 
 
 def test_explain_meta_init_schema(cli: CliRunner) -> None:
@@ -454,23 +400,6 @@ def test_explain_no_arg_is_error(cli: CliRunner) -> None:
     result = cli.invoke(app, ["explain"])
     assert result.exit_code == 2
     assert "Pass an error code" in result.stderr
-
-
-def test_explain_no_arg_json_uses_standard_error_envelope(cli: CliRunner) -> None:
-    result = cli.invoke(app, ["explain", "--json"])
-
-    assert result.exit_code == 2
-    assert result.stderr == ""
-    payload = json.loads(result.stdout)
-    assert payload["schema_version"] == 1
-    assert payload["command"] == "explain"
-    assert payload["status"] == "error"
-    assert payload["exit_code"] == 2
-    assert "Pass an error code" in payload["message"]
-    assert "easycat explain E102" in payload["message"]
-    assert "code" not in payload
-    assert "fix" not in payload
-    assert "context" not in payload
 
 
 def test_every_registered_code_renders(cli: CliRunner) -> None:

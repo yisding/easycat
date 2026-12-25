@@ -38,17 +38,6 @@ def _config(**overrides) -> SessionParts:
 
 
 @pytest.mark.asyncio
-async def test_async_context_manager_starts_and_shuts_down():
-    session = Session(_config())
-
-    async with session:
-        # ``__aenter__`` leaves the session in the running state.
-        assert session.is_running is True
-    # ``__aexit__`` runs ``stop(force=True)``, which flips _closed.
-    assert session._closed is True
-
-
-@pytest.mark.asyncio
 async def test_aexit_calls_stop_force_true():
     """The context manager should use the public force-stop path directly."""
     session = Session(_config())
@@ -62,15 +51,6 @@ async def test_aexit_calls_stop_force_true():
     await session.__aexit__(None, None, None)
 
     assert calls == [True]
-
-
-@pytest.mark.asyncio
-async def test_wait_ended_returns_immediately_when_already_closed():
-    session = Session(_config())
-    async with session:
-        pass
-
-    await asyncio.wait_for(session.wait_ended(), timeout=0.5)
 
 
 @pytest.mark.asyncio

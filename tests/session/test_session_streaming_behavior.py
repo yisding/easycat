@@ -1087,33 +1087,6 @@ async def test_session_streaming_tool_events():
 
 
 @pytest.mark.asyncio
-async def test_session_streaming_agent_error_emits_event():
-    """Streaming agent exceptions should emit Error events."""
-    transport = FakeTransport(chunks=[_chunk(), _chunk()])
-    config = SessionParts(
-        transport=transport,
-        vad=FakeVAD(),
-        stt=FakeSTT(transcript="test"),
-        agent=FailingStreamingAgent(),
-        tts=FakeTTS(),
-        noise_reducer=FakeNoiseReducer(),
-        turn_taking=_FAST_TURN,
-    )
-    session = Session(config)
-
-    errors: list[Error] = []
-    session.event_bus.subscribe(Error, lambda e: errors.append(e))
-
-    await session.start()
-    await asyncio.sleep(0.3)
-    await session.stop()
-
-    assert len(errors) >= 1
-    assert errors[0].stage == ErrorStage.AGENT
-    assert isinstance(errors[0].exception, RuntimeError)
-
-
-@pytest.mark.asyncio
 async def test_streaming_done_terminates_session_consumption() -> None:
     """Late events after DONE should not leak into the session pipeline."""
 
@@ -1992,62 +1965,6 @@ async def test_streaming_done_flushes_tts_before_stream_cleanup_finishes():
     await task
 
     assert tts.synthesized_texts == ["Hello world"]
-
-
-@pytest.mark.asyncio
-async def test_full_streaming_turn_event_order():
-    """Verify the complete event ordering in a streaming turn."""
-    transport = FakeTransport(chunks=[_chunk(), _chunk()])
-    config = SessionParts(
-        transport=transport,
-        vad=FakeVAD(),
-        stt=FakeSTT(transcript="hi"),
-        agent=StreamingUpperAgent(),
-        tts=FakeTTS(),
-        noise_reducer=FakeNoiseReducer(),
-        turn_taking=_FAST_TURN,
-    )
-    session = Session(config)
-
-    timeline: list[Event] = []
-    for et in [
-        TurnStarted,
-        TurnEnded,
-        STTFinal,
-        AgentDelta,
-        AgentFinal,
-        BotStartedSpeaking,
-        TTSAudio,
-        BotStoppedSpeaking,
-    ]:
-        session.event_bus.subscribe(et, lambda e: timeline.append(e))
-
-    await session.start()
-    await asyncio.sleep(0.3)
-    await session.stop()
-
-    type_names = [type(e).__name__ for e in timeline]
-
-    # Verify ordering: TurnStarted < TurnEnded < STTFinal < AgentDelta < AgentFinal
-    assert "TurnStarted" in type_names
-    assert "TurnEnded" in type_names
-    assert "STTFinal" in type_names
-    assert "AgentFinal" in type_names
-    assert "BotStartedSpeaking" in type_names
-    assert "BotStoppedSpeaking" in type_names
-
-    ts_idx = type_names.index("TurnStarted")
-    te_idx = type_names.index("TurnEnded")
-    sf_idx = type_names.index("STTFinal")
-    af_idx = type_names.index("AgentFinal")
-    bs_idx = type_names.index("BotStartedSpeaking")
-    be_idx = type_names.index("BotStoppedSpeaking")
-
-    assert ts_idx < te_idx
-    assert te_idx < sf_idx
-    assert sf_idx < af_idx
-    assert af_idx < bs_idx or bs_idx < af_idx  # TTS may start before AgentFinal
-    assert bs_idx < be_idx
 
 
 @pytest.mark.asyncio

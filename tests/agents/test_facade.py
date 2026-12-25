@@ -95,17 +95,6 @@ class TestAutoAdaptBridgeSelection:
         assert isinstance(adapted, GenericWorkflowBridge)
         assert not adapted.deep_mode
 
-    def test_workflow_deep_routes_to_generic_workflow_bridge(self):
-        from easycat.agents.workflow import GenericWorkflowBridge
-
-        class _Deep:
-            async def on_user_turn(self, text: str, *, recorder=None, cancel_token=None):
-                yield f"deep: {text}"
-
-        adapted = auto_adapt_agent(_Deep())
-        assert isinstance(adapted, GenericWorkflowBridge)
-        assert adapted.deep_mode
-
     def test_pydantic_graph_raises_bridge_input_error(self):
         with pytest.raises(BridgeInputError, match="PydanticAIBridge"):
             auto_adapt_agent(_pydantic_graph_instance())

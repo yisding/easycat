@@ -101,16 +101,6 @@ def test_printed_latency_command_accepts_production_journal_shape(tmp_path: Path
     assert payload["percentiles"]["vad->tts"]["p50"] == pytest.approx(300.0)
 
 
-def test_live_single_session_chapters_exit_scope_before_export() -> None:
-    for slug in ("13-swap-providers-and-transports", "14-bring-your-own-agent"):
-        source = (REPO_ROOT / "docs" / "teaching" / slug / "main.py").read_text(encoding="utf-8")
-        scope = source.index("async with session:")
-        export = source.index("export_debug_bundle(session, path, overwrite=True)")
-        assert scope < export, slug
-        assert "await session.start()" not in source, slug
-        assert "await session.stop(force=True)" not in source, slug
-
-
 @pytest.mark.asyncio
 async def test_run_stops_before_export_and_prints_measurement_commands(
     monkeypatch, tmp_path: Path, capsys
@@ -162,45 +152,19 @@ async def test_run_stops_before_export_and_prints_measurement_commands(
     assert f"uv run easycat latency {display_path} --json" in output
 
 
-def test_lesson_distinguishes_pipeline_from_delivery_latency() -> None:
+def test_rate_table_matches_the_transports() -> None:
     from easycat.transports._webrtc_audio import WEBRTC_SAMPLE_RATE
     from easycat.transports.local import LocalTransportConfig
     from easycat.transports.twilio import MULAW_8K
     from easycat.transports.webrtc_config import WebRTCTransportConfig
 
     readme = (CHAPTER / "README.md").read_text(encoding="utf-8")
-    exercises = (CHAPTER / "EXERCISES.md").read_text(encoding="utf-8")
-    normalized_readme = " ".join(readme.split())
+    khz = "{:g} kHz".format
+    local = khz(LocalTransportConfig().audio_format.sample_rate / 1000)
+    webrtc = khz(WebRTCTransportConfig().audio_format.sample_rate / 1000)
+    phone = khz(MULAW_8K.sample_rate / 1000)
 
-    assert "uv run easycat latency PATH" in readme
-    assert "They do not include delivery to the browser or the phone" in normalized_readme
-    assert "uv run easycat latency PATH --json" in exercises
-    assert "`getStats()`" in exercises
-    assert "you will need a small translator" not in readme
-    assert "`evals.py` translator" not in exercises
-    assert "your own STT and TTS on Local" in readme
-    assert LocalTransportConfig().audio_format.sample_rate == 24_000
-    assert WebRTCTransportConfig().audio_format.sample_rate == 16_000
-    assert WEBRTC_SAMPLE_RATE == 48_000
-    assert (MULAW_8K.sample_rate, MULAW_8K.encoding) == (8_000, "mulaw")
-    assert "| Rate on the wire | 24 kHz | 48 kHz | 8 kHz |" in readme
-    assert "| Rate inside the session | 24 kHz | 16 kHz | 16 kHz in, 8 kHz out |" in readme
-
-
-def test_exercises_name_current_provider_and_session_action_contracts() -> None:
-    exercises = (CHAPTER / "EXERCISES.md").read_text(encoding="utf-8")
-
-    assert '{"stt": "cartesia", "tts": "cartesia"}' in exercises
-    assert "CARTESIA_API_KEY" in exercises
-    assert "--extra cartesia" in exercises
-    assert "Cartesia is already registered on both sides" in exercises
-    for name in (
-        "session_action_requested",
-        "session_action_started",
-        "session_action_completed",
-        "session_action_failed",
-    ):
-        assert f"`{name}`" in exercises
-    assert "session_action.dispatched" not in exercises
-    assert "session_action.unhandled" not in exercises
-    assert "silent no-op" in exercises
+    assert MULAW_8K.encoding == "mulaw"
+    wire = khz(WEBRTC_SAMPLE_RATE / 1000)
+    assert f"| Rate on the wire | {local} | {wire} | {phone} |" in readme
+    assert f"| Rate inside the session | {local} | {webrtc} | 16 kHz in, {phone} out |" in readme

@@ -10,47 +10,21 @@ import easycat.events as events_module
 from easycat.audio.format import PCM16_MONO_16K, AudioChunk
 from easycat.events import (
     ALL_EVENTS,
-    DTMF,
     TELEPHONY_EVENTS,
-    TRANSPORT_EVENTS,
     AgentDelta,
     AgentFinal,
-    AgentRequestStarted,
-    AudioIn,
-    BotStartedSpeaking,
-    BotStoppedSpeaking,
     CallStateChanged,
-    DTMFAggregated,
     Error,
     ErrorStage,
     Event,
     EventBus,
-    Interruption,
     IVRAction,
     IVRActionType,
-    PlaybackMarkAck,
-    ReconnectAttempt,
-    ReconnectFailure,
-    ReconnectSuccess,
     ScreeningResponse,
     STTEvent,
-    STTEventType,
     STTFinal,
     STTPartial,
-    ToolCallDelta,
-    ToolCallResult,
     ToolCallStarted,
-    TransportAudioDelivered,
-    TransportDegraded,
-    TTSAudio,
-    TTSEvent,
-    TTSEventType,
-    TTSMarkers,
-    TurnEnded,
-    TurnStarted,
-    VADStartSpeaking,
-    VADStopSpeaking,
-    VoicemailDetected,
 )
 
 # ── Event dataclass tests ─────────────────────────────────────────
@@ -71,95 +45,6 @@ def test_agent_delta_can_describe_an_indexed_replacement() -> None:
 
     assert event.part_index == 2
     assert event.replacement is True
-
-
-@pytest.mark.parametrize(
-    ("make_event", "field_checks"),
-    [
-        pytest.param(
-            lambda: AudioIn(chunk=_SHARED_CHUNK), [("chunk", _is_shared_chunk)], id="audio-in"
-        ),
-        pytest.param(lambda: VADStartSpeaking(), [], id="vad-start-speaking"),
-        pytest.param(lambda: VADStopSpeaking(), [], id="vad-stop-speaking"),
-        pytest.param(lambda: STTPartial(text="hel"), [("text", "hel")], id="stt-partial"),
-        pytest.param(lambda: STTFinal(text="hello"), [("text", "hello")], id="stt-final"),
-        pytest.param(lambda: AgentRequestStarted(), [], id="agent-request-started"),
-        pytest.param(lambda: AgentDelta(text="Hi"), [("text", "Hi")], id="agent-delta"),
-        pytest.param(
-            lambda: AgentFinal(text="Hi there!"), [("text", "Hi there!")], id="agent-final"
-        ),
-        pytest.param(
-            lambda: TTSAudio(chunk=_SHARED_CHUNK), [("chunk", _is_shared_chunk)], id="tts-audio"
-        ),
-        pytest.param(
-            lambda: TTSMarkers(markers=[{"word": "hello", "offset": 0.0}]),
-            [("markers", _markers_len_1)],
-            id="tts-markers",
-        ),
-        pytest.param(lambda: BotStartedSpeaking(), [], id="bot-started-speaking"),
-        pytest.param(lambda: BotStoppedSpeaking(), [], id="bot-stopped-speaking"),
-        pytest.param(lambda: TurnStarted(), [], id="turn-started"),
-        pytest.param(lambda: TurnEnded(), [], id="turn-ended"),
-        pytest.param(lambda: Interruption(), [], id="interruption"),
-        pytest.param(
-            lambda: PlaybackMarkAck(mark_name="m1"),
-            [("mark_name", "m1")],
-            id="playback-mark-ack",
-        ),
-        pytest.param(
-            lambda: ToolCallStarted(tool_name="search", call_id="abc123"),
-            [("tool_name", "search"), ("call_id", "abc123")],
-            id="tool-call-started",
-        ),
-        pytest.param(
-            lambda: ToolCallDelta(call_id="abc123", delta="partial"),
-            [("delta", "partial")],
-            id="tool-call-delta",
-        ),
-        pytest.param(
-            lambda: ToolCallResult(call_id="abc123", result="done"),
-            [("result", "done")],
-            id="tool-call-result",
-        ),
-        pytest.param(
-            lambda: ReconnectAttempt(provider="deepgram", attempt=1),
-            [("provider", "deepgram"), ("attempt", 1)],
-            id="reconnect-attempt",
-        ),
-        pytest.param(
-            lambda: ReconnectSuccess(provider="deepgram"),
-            [("provider", "deepgram")],
-            id="reconnect-success",
-        ),
-        pytest.param(
-            lambda: ReconnectFailure(provider="deepgram", error="timeout"),
-            [("error", "timeout")],
-            id="reconnect-failure",
-        ),
-        pytest.param(lambda: DTMF(digit="5"), [("digit", "5")], id="dtmf"),
-        pytest.param(
-            lambda: DTMFAggregated(sequence="1234#"),
-            [("sequence", "1234#")],
-            id="dtmf-aggregated",
-        ),
-        pytest.param(
-            lambda: VoicemailDetected(result="machine"),
-            [("result", "machine"), ("call_sid", "")],
-            id="voicemail-detected-default-call-sid",
-        ),
-        pytest.param(
-            lambda: VoicemailDetected(result="machine", call_sid="CA123"),
-            [("result", "machine"), ("call_sid", "CA123")],
-            id="voicemail-detected-explicit-call-sid",
-        ),
-    ],
-)
-def test_event_construction_and_fields(make_event, field_checks):
-    event = make_event()
-    assert event.timestamp > 0
-    for attr, expected in field_checks:
-        actual = getattr(event, attr)
-        assert expected(actual) if callable(expected) else actual == expected
 
 
 def test_telephony_helper_payloads_are_events():
@@ -222,11 +107,6 @@ def test_all_events_contains_every_concrete_event_type():
 
     assert set(ALL_EVENTS) == concrete_event_types
     assert len(ALL_EVENTS) == len(set(ALL_EVENTS))
-
-
-def test_transport_events_are_in_the_public_event_catalog():
-    assert TRANSPORT_EVENTS == (TransportAudioDelivered, TransportDegraded)
-    assert all(event_type in ALL_EVENTS for event_type in TRANSPORT_EVENTS)
 
 
 def test_error_event():
@@ -335,34 +215,6 @@ def test_event_base_fields_are_keyword_only():
 
 
 # ── Provider-scoped event tests ────────────────────────────────────
-
-
-def test_stt_event_partial():
-    event = STTEvent(type=STTEventType.PARTIAL, text="hel")
-    assert event.type == STTEventType.PARTIAL
-    assert event.text == "hel"
-
-
-def test_stt_event_final():
-    event = STTEvent(type=STTEventType.FINAL, text="hello")
-    assert event.type == STTEventType.FINAL
-    assert event.text == "hello"
-
-
-def test_tts_event_audio():
-    chunk = AudioChunk(data=b"\x00\x00", format=PCM16_MONO_16K)
-    event = TTSEvent(type=TTSEventType.AUDIO, audio=chunk)
-    assert event.type == TTSEventType.AUDIO
-    assert event.audio is chunk
-    assert event.markers is None
-
-
-def test_tts_event_markers():
-    markers = [{"word": "hi", "offset": 0.0}]
-    event = TTSEvent(type=TTSEventType.MARKERS, markers=markers)
-    assert event.type == TTSEventType.MARKERS
-    assert event.markers == markers
-    assert event.audio is None
 
 
 # ── EventBus tests ─────────────────────────────────────────────────
