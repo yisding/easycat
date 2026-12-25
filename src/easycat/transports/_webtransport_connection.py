@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 
 from easycat._internal.concurrency import LifecycleGate, shielded_cleanup
 from easycat._internal.event_tasks import RuntimeTaskScope
+from easycat._internal.extras import make_version_info
 from easycat._internal.task_scope import RuntimeScope
 from easycat.audio.format import AudioChunk, AudioFormat
 from easycat.transports._webtransport_session import (
@@ -22,7 +23,6 @@ from easycat.transports.base import (
     AudioQueueMixin,
     _put_sentinel,
     _raise_rollback_cancellation,
-    make_version_info,
 )
 from easycat.transports.webtransport_config import WebTransportTransportConfig
 
@@ -320,4 +320,4 @@ class WebTransportConnectionTransport(AudioQueueMixin):
         _put_sentinel(self._out_queue)
 
     def version_info(self) -> dict[str, str]:
-        return make_version_info("webtransport-connection", "aioquic", api_version="h3")
+        return make_version_info("webtransport-connection", package="aioquic", api_version="h3")

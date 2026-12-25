@@ -18,6 +18,7 @@ from websockets.asyncio.server import ServerConnection
 from websockets.datastructures import Headers
 from websockets.http11 import Request, Response
 
+from easycat._internal.extras import make_version_info
 from easycat._internal.numeric import is_finite_number
 from easycat.audio.format import PCM16_MONO_8K, PCM16_MONO_16K, AudioChunk, AudioFormat
 from easycat.audio.g711 import (
@@ -52,9 +53,6 @@ from easycat.transports._twilio_messages import (
     _twilio_start_stream_sid,
     _twilio_stream_token_claims,
     _TwilioStreamDiagnostics,
-)
-from easycat.transports.base import (
-    make_version_info,
 )
 from easycat.transports.limits import DEFAULT_INBOUND_AUDIO_MAX_BYTES
 
@@ -410,7 +408,7 @@ class TwilioTransport(_TwilioProtocolMixin, TelephonyListenerTransportBase):
         super().__init__(config or TwilioTransportConfig(), event_bus)
 
     def version_info(self) -> dict[str, str]:
-        return make_version_info("twilio", "websockets")
+        return make_version_info("twilio", package="websockets")
 
 
 class TwilioConnectionTransport(_TwilioProtocolMixin, TelephonyConnectionTransportBase):
@@ -426,7 +424,7 @@ class TwilioConnectionTransport(_TwilioProtocolMixin, TelephonyConnectionTranspo
         super().__init__(ws, config=config or TwilioTransportConfig(), event_bus=event_bus)
 
     def version_info(self) -> dict[str, str]:
-        return make_version_info("twilio-connection", "websockets")
+        return make_version_info("twilio-connection", package="websockets")
 
 
 # ── TwiML helpers ─────────────────────────────────────────────────

@@ -22,6 +22,7 @@ from typing import Any, ClassVar, Literal
 
 from websockets.asyncio.server import ServerConnection
 
+from easycat._internal.extras import make_version_info
 from easycat._internal.numeric import is_finite_number
 from easycat.audio.convert import resample
 from easycat.audio.format import PCM16_MONO_8K, PCM16_MONO_16K, AudioChunk, AudioFormat
@@ -56,9 +57,6 @@ from easycat.transports._telnyx_messages import (
     _TelnyxOutboundCoalescer,
     _TelnyxStreamDiagnostics,
     handshake_stream_token,
-)
-from easycat.transports.base import (
-    make_version_info,
 )
 from easycat.transports.limits import DEFAULT_INBOUND_AUDIO_MAX_BYTES
 
@@ -507,7 +505,7 @@ class TelnyxTransport(_TelnyxProtocolMixin, TelephonyListenerTransportBase):
         super().__init__(config or TelnyxTransportConfig(), event_bus)
 
     def version_info(self) -> dict[str, str]:
-        return make_version_info("telnyx", "websockets")
+        return make_version_info("telnyx", package="websockets")
 
 
 class TelnyxConnectionTransport(_TelnyxProtocolMixin, TelephonyConnectionTransportBase):
@@ -530,7 +528,7 @@ class TelnyxConnectionTransport(_TelnyxProtocolMixin, TelephonyConnectionTranspo
         super().__init__(ws, config=config or TelnyxTransportConfig(), event_bus=event_bus)
 
     def version_info(self) -> dict[str, str]:
-        return make_version_info("telnyx-connection", "websockets")
+        return make_version_info("telnyx-connection", package="websockets")
 
 
 __all__ = [

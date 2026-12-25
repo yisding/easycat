@@ -20,7 +20,6 @@ from websockets.asyncio.server import Server, ServerConnection
 
 from easycat._internal import telemetry
 from easycat._internal.event_tasks import RuntimeEventTaskScope, RuntimeTaskScope
-from easycat._internal.extras import get_package_version
 from easycat._internal.logging import WEBSOCKET_SERVER_LOGGER
 from easycat._internal.task_scope import RuntimeScope
 from easycat.audio.format import AudioChunk, AudioFormat
@@ -155,18 +154,6 @@ async def _cancel_receive_task(task: asyncio.Task[None] | None, *, transport: st
         logger.debug("%s receive loop failed during disconnect", transport, exc_info=True)
     if current is not None and current.cancelling() > cancellation_count:
         raise asyncio.CancelledError
-
-
-def make_version_info(
-    provider: str, sdk_package: str, *, api_version: str = "unknown"
-) -> dict[str, str]:
-    """Stable-shape transport version dict (provider/model/api_version/sdk_version)."""
-    return {
-        "provider": provider,
-        "model": "unknown",
-        "api_version": api_version,
-        "sdk_version": get_package_version(sdk_package),
-    }
 
 
 # ── Shared queue / receive_audio logic ────────────────────────────

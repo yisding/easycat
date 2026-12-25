@@ -14,11 +14,11 @@ from dataclasses import dataclass, field
 from functools import partial
 from typing import Any, ClassVar
 
-from easycat._internal.extras import require_module
+from easycat._internal.extras import make_version_info, require_module
 from easycat.audio.convert import validate_pcm16_format
 from easycat.audio.format import PCM16_MONO_24K, AudioChunk, AudioFormat
 from easycat.events import EventBus, TransportAudioDelivered
-from easycat.transports.base import AudioQueueMixin, make_version_info
+from easycat.transports.base import AudioQueueMixin
 from easycat.transports.limits import DEFAULT_INBOUND_AUDIO_MAX_BYTES
 
 logger = logging.getLogger(__name__)
@@ -654,4 +654,4 @@ class LocalTransport(AudioQueueMixin):
             pass
 
     def version_info(self) -> dict[str, str]:
-        return make_version_info("local", "sounddevice")
+        return make_version_info("local", package="sounddevice")

@@ -24,7 +24,7 @@ from easycat._internal.auth import (
 from easycat._internal.concurrency import LifecycleGate, shielded_cleanup
 from easycat._internal.epoch import Epoch, Lease
 from easycat._internal.event_tasks import RuntimeTaskScope
-from easycat._internal.extras import require_module
+from easycat._internal.extras import make_version_info, require_module
 from easycat._internal.net import normalize_auth_token
 from easycat._internal.task_scope import RuntimeScope
 from easycat._internal.teardown_budgets import (
@@ -40,7 +40,6 @@ from easycat.transports.base import (
     _DEGRADED_OUTBOUND_QUEUE_FULL,
     AudioQueueMixin,
     _raise_rollback_cancellation,
-    make_version_info,
 )
 from easycat.transports.webrtc_config import (
     ICEServer,
@@ -1114,4 +1113,4 @@ class WebRTCTransport(AudioQueueMixin):
         return self._pc is not None and self._pc.connectionState == "connected"
 
     def version_info(self) -> dict[str, str]:
-        return make_version_info("webrtc", "aiortc")
+        return make_version_info("webrtc", package="aiortc")

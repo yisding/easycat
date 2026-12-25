@@ -18,6 +18,7 @@ from websockets.frames import CloseCode
 
 from easycat._internal.epoch import Epoch, Lease
 from easycat._internal.event_tasks import RuntimeTaskScope
+from easycat._internal.extras import make_version_info
 from easycat._internal.task_scope import BackgroundTaskScope, RuntimeScope
 from easycat.audio.convert import PCM16StreamResampler
 from easycat.audio.format import PCM16_MONO_16K, AudioChunk, AudioFormat
@@ -28,7 +29,6 @@ from easycat.transports.base import (
     AudioQueueMixin,
     ServerTransportBase,
     _cancel_receive_task,
-    make_version_info,
 )
 from easycat.transports.limits import DEFAULT_INBOUND_AUDIO_MAX_BYTES
 
@@ -346,7 +346,7 @@ class WebSocketTransport(_WebSocketProtocolMixin, ServerTransportBase):
             self._finish_websocket(ws)
 
     def version_info(self) -> dict[str, str]:
-        return make_version_info("websocket", "websockets")
+        return make_version_info("websocket", package="websockets")
 
 
 class WebSocketConnectionTransport(_WebSocketProtocolMixin):
@@ -589,4 +589,4 @@ class WebSocketConnectionTransport(_WebSocketProtocolMixin):
         return self._connected and super()._websocket_is_active(ws)
 
     def version_info(self) -> dict[str, str]:
-        return make_version_info("websocket-connection", "websockets")
+        return make_version_info("websocket-connection", package="websockets")
