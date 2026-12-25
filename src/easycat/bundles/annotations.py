@@ -44,12 +44,11 @@ class AnnotationError(ValueError):
 
 @dataclass
 class Annotation:
-    """One reviewer verdict about a single turn.
+    """What a person says about one turn.
 
-    ``passed`` is a tri-state: ``True`` (pass), ``False`` (fail), or
-    ``None`` (no verdict yet).  ``failure_type`` must be one of
-    :data:`FAILURE_TYPES` or ``None``; ``score`` is ``1..5`` or ``None``;
-    ``notes`` is free text capped at 4000 chars.
+    ``passed`` is True, False, or None for no answer yet. ``failure_type`` is one of
+    :data:`FAILURE_TYPES`, ``score`` is 1 to 5, and ``notes`` is any text of up to 4000 characters.
+    All of them may be None.
     """
 
     turn_id: str

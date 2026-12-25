@@ -1,9 +1,4 @@
-"""Stable summary projections for records and annotation sidecars.
-
-These projections operate on plain decoded mappings so bundle inspection,
-export, and future debugger consumers can share the same aggregation rules
-without depending on CLI presentation code.
-"""
+"""The numbers in the overview of a recording, and in that of its annotations."""
 
 from __future__ import annotations
 
@@ -19,7 +14,7 @@ from easycat.journal.records import CALL_ENDED_RECORD_NAME, NO_TURN_ID
 
 @dataclass(frozen=True, slots=True)
 class BundleRecordSummary:
-    """High-signal counts and identifiers projected from journal records."""
+    """How many turns, errors and tool calls a recording has, and how long it took."""
 
     session_id: str
     turn_count: int
@@ -46,7 +41,7 @@ class BundleRecordSummary:
 
 @dataclass(frozen=True, slots=True)
 class AnnotationSummary:
-    """Pass/fail counts and failure categories from an annotation sidecar."""
+    """How many turns a person marked as good or bad, and why."""
 
     annotated: int
     passed: int

@@ -166,12 +166,7 @@ class RunBundle:
 
     @staticmethod
     def load(path: str | Path) -> RunBundle:
-        """Load a bundle from disk.
-
-        Bundles are not tamper-evident: we trust the contents of the
-        ZIP we're handed. Use filesystem ACLs or a signing layer on
-        top if you need integrity guarantees.
-        """
+        """Open a bundle. Nothing in it says whether somebody has changed it."""
         loaded = load_bundle(path)
         return RunBundle(
             format_version=loaded.manifest.format_version,
@@ -335,12 +330,7 @@ _BUNDLE_SUFFIXES = (".zip", ".bundle", ".easycat-bundle", ".sqlite")
 
 
 def discover_bundles(data_dir: str | None = None) -> list[Path]:
-    """Discover bundles in standard directories.
-
-    Scans ``recordings/``, ``crash-dumps/``, and ``journals/`` so live and
-    crashed SQLite journals show up alongside exported ZIP bundles. Callers
-    that need a per-path status use :func:`discover_bundles_with_status`.
-    """
+    """Return the bundles and the journals of sessions below the data folder."""
     if data_dir is None:
         data_dir = os.environ.get("EASYCAT_DATA_DIR", ".easycat")
     data_path = Path(data_dir)
@@ -359,19 +349,12 @@ def discover_bundles(data_dir: str | None = None) -> list[Path]:
 
 
 def discover_bundles_with_status(data_dir: str | None = None) -> list[tuple[Path, str]]:
-    """Discover bundles with a coarse status for each path.
+    """Return what :func:`discover_bundles` finds, with a word for each path.
 
-    Status values:
-
-    - ``"bundle"`` — an exported ZIP bundle under ``recordings/``, or a
-      cleanly-closed ``journals/`` SQLite file (an inspectable recording).
-    - ``"crash-dump"`` — a promoted crash dump under ``crash-dumps/``.
-    - ``"crashed (uncommitted)"`` — a ``journals/`` SQLite file with rows
-      but no ``clean_close`` marker whose owning process is gone (a crash
-      not yet swept to ``crash-dumps/``).
-    - ``"live"`` — a ``journals/`` SQLite file held open by a running
-      session (live ``live_pid`` marker or write-locked), or whose state is
-      otherwise unreadable.
+    - ``"bundle"``: an exported bundle, or the journal of a session that ended as it should.
+    - ``"crash-dump"``: a journal in ``crash-dumps/``.
+    - ``"crashed (uncommitted)"``: the journal of a crashed session that has not been moved there.
+    - ``"live"``: a journal that a session uses, or that cannot be read.
     """
     results: list[tuple[Path, str]] = []
     for path in discover_bundles(data_dir):
@@ -385,8 +368,6 @@ def _bundle_status(path: Path) -> str:
         return "crash-dump"
     if parent != "journals" or path.suffix != ".sqlite":
         return "bundle"
-    # Reuse the crash-sweep classifier so liveness detection (live_pid marker
-    # + write-lock probe) stays a single source of truth.
     from easycat.journal.crash_sweep import _read_only_state
 
     state = _read_only_state(path)
@@ -394,5 +375,4 @@ def _bundle_status(path: Path) -> str:
         return "crashed (uncommitted)"
     if state == "clean":
         return "bundle"
-    # "skip" (live/locked/unreadable) and "empty" (just-opened) -> live.
     return "live"

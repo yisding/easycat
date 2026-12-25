@@ -1,12 +1,8 @@
-"""ExecutionJournal protocol and the read-only JournalView query surface.
+"""What a journal can do (:class:`ExecutionJournal`), and what an app sees of it.
 
-Backend implementations live in sibling modules:
-
-- :mod:`easycat.journal.memory` — ``InMemoryRingBuffer``
-- :mod:`easycat.journal.sqlite` — ``SqliteJournal``
-- :mod:`easycat.journal.views` — ``ReadonlySqliteJournal`` /
-  ``FrozenJournalSnapshot``
-- :mod:`easycat.journal.retention` — ``run_retention``
+An app reads ``Session.journal``, which is a :class:`JournalView`. The journals themselves are
+``InMemoryRingBuffer`` in ``memory``, ``SqliteJournal`` in ``sqlite``, and two that can only be
+read, in ``views``.
 """
 
 from __future__ import annotations
@@ -68,12 +64,9 @@ def _slice_records(
     ]
 
 
-# ── Protocol ──────────────────────────────────────────────────────
-
-
 @runtime_checkable
 class ExecutionJournal(Protocol):
-    """Append-only structured journal for session records."""
+    """Stores the records of a session. A record is never changed once it is stored."""
 
     def append(
         self,
@@ -86,14 +79,11 @@ class ExecutionJournal(Protocol):
         input_ref: str | None = None,
         output_ref: str | None = None,
     ) -> int:
-        """Append a record. Returns the assigned sequence number.
+        """Store a record and return its number.
 
-        *input_ref* / *output_ref* are stable artifact-store refs (SHA-256
-        hex).  The caller must ensure the referenced artifact has been
-        committed **before** calling ``append`` — this is the atomicity
-        contract that guarantees no durable record carries a dangling ref.
-
-        Must never raise — failures trigger degraded mode.
+        Never raises. After a failure, ``degraded`` is True and the number is -1. Write the
+        artifacts that *input_ref* and *output_ref* name first, so that a record never names one
+        that does not exist.
         """
         ...
 
@@ -112,13 +102,9 @@ class ExecutionJournal(Protocol):
     def flush(self) -> None: ...
 
     def finalize(self) -> None:
-        """Mark the session as cleanly closed without closing the backend.
+        """Note that the session has ended as it should, so that it does not count as crashed.
 
-        Writes the ``clean_close`` marker (for backends that support it)
-        so that a subsequent session with the same id is not treated as
-        crash recovery.  The backend remains readable — callers can still
-        query records after this call.  ``close()`` is still required to
-        release the underlying connection.
+        The records can still be read. Call ``close()`` as well.
         """
         ...
 
@@ -213,12 +199,10 @@ async def append_journal_record_async(
     input_ref: str | None = None,
     output_ref: str | None = None,
 ) -> int:
-    """Append without blocking the event loop for disk-backed journals.
+    """Store a record from async code.
 
-    Persistent/custom backends declare ``writes_block = True`` when their
-    synchronous ``append`` path can cross a syscall boundary. Those writes
-    run in the loop's worker pool; in-memory journals stay inline because a
-    thread hop costs more than their lock-and-deque append.
+    A journal with ``writes_block = True`` waits for a disk, so it gets a thread. For one in memory
+    the thread would cost more than the write.
     """
 
     def _append() -> int:
@@ -238,9 +222,8 @@ async def append_journal_record_async(
         try:
             return await asyncio.shield(worker)
         except asyncio.CancelledError:
-            # Cancelling an asyncio wrapper cannot stop a synchronous worker.
-            # Keep ownership until the append is finished so teardown cannot
-            # close the backend while an untracked write is still in flight.
+            # The thread cannot be stopped. Wait for it, or the journal could be closed while
+            # it still writes.
             while not worker.done():
                 try:
                     await asyncio.shield(worker)
@@ -249,18 +232,14 @@ async def append_journal_record_async(
             try:
                 worker.result()
             except BaseException:  # noqa: BLE001, S110 intentional boundary or best-effort cleanup
-                # Cancellation remains the caller-visible outcome; retrieving
-                # the result prevents a detached worker exception warning.
+                # We are cancelled. Reading the result keeps asyncio from logging it.
                 pass
             raise
     return _append()
 
 
-# ── JournalView (read-only surface) ──────────────────────────────
-
-
 class JournalView:
-    """Read-only view exposed as ``Session.journal``."""
+    """What ``Session.journal`` lets you read."""
 
     def __init__(self, journal: ExecutionJournal) -> None:
         self._journal = journal
@@ -286,40 +265,20 @@ class JournalView:
         poll_interval: float = 0.05,
         stop: asyncio.Event | None = None,
     ) -> collections.abc.AsyncIterator[JournalRecord]:
-        """Yield new records as they are appended.
+        """Yield each record as it is written, until *stop* is set or you leave the loop.
 
-        *from_sequence* sets the starting cursor.  ``None`` (default) means
-        start after the current ``latest_sequence`` — i.e. only future records.
-        Pass ``0`` to replay the full history then live-tail.
+        It starts with the next record, or with number *from_sequence*. 0 gives you all of them.
 
-        Polls ``latest_sequence`` on *poll_interval* seconds.
-
-        **Lossiness on bounded buffers:** with the in-memory ring buffer,
-        records can be evicted (``deque`` ``maxlen``) before this loop observes
-        them if appends outpace *poll_interval*.  When the cursor falls behind
-        the oldest retained record, ``follow`` yields a synthetic
-        :class:`BufferOverflow` notice (``data['dropped_from'] == 'follow_gap'``
-        with ``data['gap']`` = number of skipped sequences) so the consumer has
-        an in-band signal that the sequence stream is non-contiguous.  A SQLite
-        journal retains every record, so no gap occurs there.
-
-        **Stopping:** the loop exits when *stop* (an :class:`asyncio.Event`) is
-        set, or when the caller closes the generator (``aclose()`` / breaking
-        out of ``async for``), which raises ``GeneratorExit`` at the next yield.
+        A journal in memory forgets its oldest records. When some are gone before you got them,
+        you get one :class:`BufferOverflow` for them, and its ``data["gap"]`` says how many.
         """
         if from_sequence is not None:
             cursor = from_sequence
         else:
-            # Read latest_sequence and compute cursor atomically — the
-            # property getter holds the backend lock, so no record can
-            # slip in between read and +1.
             cursor = self._journal.latest_sequence + 1
         while True:
             if stop is not None and stop.is_set():
                 return
-            # Fetch records from cursor onward.  read() is lock-protected
-            # in every backend, so we won't miss records that were appended
-            # between the previous iteration's yield and this call.
             records = self._journal.read(start=cursor)
             # The first record has number 1, so a reader that starts at 0 has not missed anything.
             expected = max(cursor, 1)
@@ -335,8 +294,6 @@ class JournalView:
                 )
             for rec in records:
                 yield rec
-                # Advance cursor past the yielded record so we never
-                # re-deliver it, even if the caller suspends mid-batch.
                 cursor = rec.sequence + 1
             if stop is not None and stop.is_set():
                 return
@@ -350,12 +307,7 @@ class JournalView:
 
     @property
     def latest_sequence(self) -> int:
-        """The highest sequence number appended so far (``0`` when empty).
-
-        Re-exposes the backend's O(1) counter so callers can cheaply detect
-        journal growth (e.g. a live-tail loop gating on append) without
-        re-reading or re-serializing the whole journal.
-        """
+        """The number of the last record, or 0. Asking for it is cheap."""
         return self._journal.latest_sequence
 
     @property

@@ -1,16 +1,19 @@
-"""Crash-durability sweep for orphaned journals under ``journals/``.
+"""Move the journals of crashed sessions to ``crash-dumps/``, where ``easycat list`` finds them.
 
-A session whose process died before a clean close leaves its SQLite file in
-``journals/`` with no ``clean_close`` marker. The owning session is gone, so
-the in-session crash-recovery path (which only fires when the *same*
-``session_id`` is reopened — see ``SqliteJournal._reconcile_prior_session``)
-will never promote it.  :func:`sweep_crashed_journals` closes that gap: it
-runs once at every ``SqliteJournal`` open and scans ``journals/`` for
-crashed-but-unswept files, promoting each to ``crash-dumps/`` so it surfaces
-in ``easycat bundles list`` and stops accumulating in the live directory.
+Each journal that opens runs :func:`sweep_crashed_journals` once. A session with the same id finds
+its own old journal in ``SqliteJournal._reconcile_prior_session``.
 
-The sweep is strictly best-effort: it skips locked (live) databases and any
-file it cannot read, and never raises into journal startup.
+A journal has crashed when it was not closed cleanly and nobody uses it. Two things show that
+somebody does:
+
+1. ``live_pid`` in its ``session_state`` names a process that runs, and ``live_pid_start`` says
+   that it is the same process, not a later one with the same number. Between two turns, this is
+   the only sign.
+2. Somebody holds the write lock.
+
+The first is read from a read-only connection. Opening for writing changes a journal, so only one
+that already looks crashed is opened that way. When something cannot be read, the journal counts
+as in use, because a mistake would delete a call.
 """
 
 from __future__ import annotations
@@ -36,7 +39,7 @@ logger = logging.getLogger(__name__)
 
 
 def _boot_id() -> str | None:
-    """Return Linux's stable identifier for the current boot, when available."""
+    """Return what tells one boot of this machine from another, on Linux."""
     try:
         boot_id = Path("/proc/sys/kernel/random/boot_id").read_text(encoding="utf-8").strip()
     except (OSError, UnicodeError):
@@ -45,19 +48,13 @@ def _boot_id() -> str | None:
 
 
 def _process_start_token(pid: int) -> str | None:
-    """Return Linux's stable start-time token for *pid*, when available.
-
-    ``/proc/<pid>/stat`` field 22 is the process start time in clock ticks
-    since boot. Pairing it with the PID distinguishes the original journal
-    owner from a later process that inherited the same numeric PID.
-    """
+    """Return when *pid* started, in clock ticks since boot. Linux only."""
     try:
         stat = Path(f"/proc/{pid}/stat").read_text()
     except (OSError, UnicodeError):
         return None
-    # Field 2 (``comm``) is parenthesized and may itself contain spaces or
-    # parentheses. Split after its final ")" so the remainder starts at
-    # field 3; field 22 is therefore index 19.
+    # The name in field 2 can contain spaces and parentheses, so start after its last ")". The
+    # first field there is number 3, and the start time is number 22.
     closing_paren = stat.rfind(")")
     if closing_paren < 0:
         return None
@@ -68,27 +65,14 @@ def _process_start_token(pid: int) -> str | None:
     return token if token.isdecimal() else None
 
 
-# ``ps`` should answer instantly; the bound exists so a wedged process table
-# cannot stall a journal open.
+# So that ``ps`` can never keep a session from starting.
 _PS_TIMEOUT_S: Final = 2.0
 
 
 def _process_start_wallclock(pid: int) -> str | None:
-    """Return ``ps -o lstart=`` for *pid* on hosts without ``/proc/<pid>/stat``.
+    """Return when *pid* started, as ``ps`` prints it, for macOS and the BSDs.
 
-    macOS and the BSDs expose no ``/proc``, so the Linux start-ticks token is
-    unavailable there.  ``ps -o lstart=`` reports an *absolute* wall-clock
-    start time, which needs no boot scoping to be unambiguous (unlike the
-    boot-relative ticks, which repeat across reboots).
-
-    Its one-second granularity is coarse, but a PID recycled inside the same
-    second as the crash it is compared against is not a case worth engineering
-    for — and the alternative is what this replaces: no identity at all, which
-    reads every recycled PID as the original owner.
-
-    Best-effort throughout: any failure returns ``None``, and the caller then
-    falls back to the conservative "assume live" answer that was the only
-    behaviour available off-Linux before.
+    It is exact to a second, which is enough to notice a number that is used again.
     """
     try:
         result = subprocess.run(
@@ -108,19 +92,10 @@ def _process_start_wallclock(pid: int) -> str | None:
 
 
 def _process_birth_identity(pid: int) -> str | None:
-    """Return a process-birth identity that a recycled PID cannot forge.
+    """Return what tells process *pid* from a later one with the same number, or None.
 
-    Pairing the PID with the owning process's birth is what lets
-    :func:`_has_live_pid` tell "the original owner is still running" from "the
-    OS handed that number to somebody else".  Without one, a stale ``live_pid``
-    left by a crash permanently blocks reopening the same session id once the
-    number is recycled, and the crash sweep classifies the crashed journal as
-    live and never promotes it (gh 1067).
-
-    Linux reads ``/proc/<pid>/stat``'s boot-relative start ticks and scopes
-    them with the boot id.  Everywhere else falls back to ``ps -o lstart=``,
-    an absolute wall-clock start time that is already unambiguous.  The two
-    forms are tagged so they can never be compared across a platform change.
+    The clock ticks of Linux start again at each boot, so the id of the boot is part of it. The
+    time from ``ps`` has its own prefix, so that the two are never equal.
     """
     start_token = _process_start_token(pid)
     if start_token is not None:
@@ -138,11 +113,9 @@ _SELF_BIRTH_IDENTITY: tuple[int, str | None] | None = None
 
 
 def self_birth_identity() -> str | None:
-    """Cached :func:`_process_birth_identity` for the current process.
+    """The same for this process, computed once, because ``ps`` is slow.
 
-    A process's own birth never changes, and the off-Linux path spawns ``ps``,
-    so the answer is computed once instead of on every journal open.  The
-    cache is keyed by PID so a forked child recomputes its own.
+    A forked child has another pid and computes its own.
     """
     global _SELF_BIRTH_IDENTITY
     pid = os.getpid()
@@ -155,13 +128,7 @@ def self_birth_identity() -> str | None:
 
 
 def _pid_alive(pid: int) -> bool:
-    """Best-effort check whether *pid* names a running process.
-
-    ``os.kill(pid, 0)`` raises ``ProcessLookupError`` if no such process
-    exists and ``PermissionError`` if it exists but we may not signal it
-    (still alive).  Treat any other error as "assume alive" so we never
-    promote a journal a live process might still own.
-    """
+    """Whether a process with this number runs. When we may not know, the answer is yes."""
     if pid <= 0:
         return False
     try:
@@ -174,15 +141,9 @@ def _pid_alive(pid: int) -> bool:
 
 
 def _copy_journal_to_crash_dump(db_path: Path, crash_path: Path) -> None:
-    """Checkpoint *db_path* and copy it (plus WAL/SHM sidecars) to *crash_path*.
+    """Copy a journal that nobody has open to *crash_path*.
 
-    The caller must ensure no connection it owns is holding *db_path* open
-    across this call (the in-session promoter closes its live connection
-    first; the sweep operates on orphaned files no one owns).  We open our
-    own short-lived connection to fold any uncheckpointed WAL pages into the
-    main database before the byte copy — even with bounded auto-checkpointing,
-    recent committed records may live only in the WAL and a bare copy would
-    lose them.
+    The last records may be only in the WAL file, so they are moved into the main file first.
     """
     if db_path.is_symlink():
         raise OSError(f"Refusing symlinked journal path: {db_path}")
@@ -193,11 +154,10 @@ def _copy_journal_to_crash_dump(db_path: Path, crash_path: Path) -> None:
         finally:
             conn.close()
     except sqlite3.OperationalError:
-        pass  # Best-effort; copy WAL sidecars below as a fallback.
+        pass
 
     copy_private_file(db_path, crash_path)
-    # Also copy WAL/SHM sidecars if the checkpoint was incomplete (e.g. a
-    # concurrent reader held the file) so no committed page is lost.
+    # When somebody still reads the journal, the WAL file is not empty.
     for suffix in SQLITE_SIDECAR_SUFFIXES:
         sidecar = Path(str(db_path) + suffix)
         crash_sidecar = Path(str(crash_path) + suffix)
@@ -208,18 +168,15 @@ def _copy_journal_to_crash_dump(db_path: Path, crash_path: Path) -> None:
 
 
 def crash_dump_artifact_root(crash_path: Path) -> Path:
-    """Return the dump-owned artifact snapshot path for *crash_path*."""
+    """Return the folder with the artifacts of a crash dump."""
     return crash_path.with_name(f"{crash_path.stem}.artifacts")
 
 
 def reserve_crash_dump_paths(root: Path, session_id: str) -> tuple[Path, Path]:
-    """Reserve collision-free paths for one crash dump and its artifacts.
+    """Return a new path for a crash dump, and the folder for its artifacts.
 
-    Keep the historic ``<session_id>.sqlite`` name for the first dump.  A
-    repeated crash for a reused session id gets a numeric suffix rather than
-    overwriting the previous post-mortem.  Creating the artifact directory
-    acts as an exclusive reservation, so another promoter cannot pick the
-    same name between its existence check and copy.
+    A second crash of the same session gets a number at the end of its name. The folder is created
+    here, so that another process cannot choose the same name.
     """
     crash_dir = root / "crash-dumps"
     mkdir_private(crash_dir)
@@ -245,11 +202,9 @@ def snapshot_crash_dump_artifacts(
     db_path: Path,
     artifact_root: Path,
 ) -> bool:
-    """Copy the artifacts referenced by *db_path* into a reserved snapshot.
+    """Copy the artifacts that *db_path* refers to into *artifact_root*.
 
-    The snapshot is deliberately all-or-nothing.  If a referenced blob is
-    missing or the journal cannot be read, leave the reserved directory empty
-    and return ``False`` so callers retain the source journal and live store.
+    Returns False and copies nothing when one is missing. The caller then keeps the original.
     """
     try:
         unsafe_target = artifact_root.is_symlink() or not artifact_root.is_dir()
@@ -296,7 +251,7 @@ def snapshot_crash_dump_artifacts(
 
 
 def discard_crash_dump(crash_path: Path, artifact_root: Path) -> None:
-    """Best-effort cleanup for a failed dump copy and its reservation."""
+    """Remove a dump that is not complete."""
     for suffix in ("", *SQLITE_SIDECAR_SUFFIXES):
         try:
             Path(str(crash_path) + suffix).unlink()
@@ -310,9 +265,7 @@ def discard_crash_dump(crash_path: Path, artifact_root: Path) -> None:
         else:
             shutil.rmtree(str(artifact_root))
     except OSError:
-        # The reservation can be swapped for a symlink after the first check.
-        # A second lstat-style check lets cleanup remove only that link, never
-        # the directory it targets.
+        # If the folder has become a link in the meantime, remove the link and not its target.
         try:
             if artifact_root.is_symlink():
                 artifact_root.unlink()
@@ -327,7 +280,7 @@ def discard_crash_dump(crash_path: Path, artifact_root: Path) -> None:
 
 
 def _referenced_artifact_refs(db_path: Path) -> set[str] | None:
-    """Read validated artifact refs from a journal without mutating it."""
+    """Return the refs of all artifacts in a journal, or None when it cannot be read."""
     try:
         conn = sqlite3.connect(sqlite_readonly_uri(db_path), uri=True)
     except sqlite3.DatabaseError:
@@ -361,31 +314,7 @@ def _artifact_source_path(source_root: Path, ref: str) -> Path | None:
 
 
 def _crashed_state(db_path: Path) -> str:
-    """Classify *db_path*: ``"crashed"``, ``"clean"``, ``"empty"``, or ``"skip"``.
-
-    ``"skip"`` covers **live** databases (held open by a running session),
-    locked/unreadable files, and missing journal schema — none of which we
-    may promote.
-
-    Classification is done **read-only first** so a cleanly-closed or
-    foreign journal is never opened for writing (a write connection would
-    checkpoint and clobber its WAL sidecar).  Only a file that reads as
-    ``"crashed"`` gets a final ``BEGIN IMMEDIATE`` write-lock probe to rule
-    out an actively-writing session whose ``live_pid`` marker might be stale
-    (PID reuse) — and that file is about to be copied+deleted anyway.
-
-    Liveness is decided two ways, both required because an idle WAL journal
-    between turns holds **no** write lock and a read-only reader does not
-    block on a writer:
-
-    1. A ``live_pid`` owner marker (written on journal open, cleared on
-       clean close). On Linux it pairs the PID with the process start token
-       and boot ID, so PID reuse within or across boots does not create a
-       false owner. A matching owner catches the idle-but-live window a lock
-       probe would miss.
-    2. A ``BEGIN IMMEDIATE`` write-lock probe on a would-be crash, as a
-       backstop for an actively-writing session: if the lock is held, skip.
-    """
+    """Return ``"crashed"``, ``"clean"``, ``"empty"``, or ``"skip"`` when it is not ours."""
     try:
         if db_path.is_symlink():
             return "skip"
@@ -394,8 +323,6 @@ def _crashed_state(db_path: Path) -> str:
     read_state = _read_only_state(db_path)
     if read_state != "crashed":
         return read_state
-    # Looks crashed on a read; confirm no live writer holds the lock before
-    # we promote (and delete) it.
     try:
         conn = sqlite3.connect(str(db_path), isolation_level=None, timeout=0)
     except sqlite3.OperationalError:
@@ -404,7 +331,7 @@ def _crashed_state(db_path: Path) -> str:
         try:
             conn.execute("BEGIN IMMEDIATE")
         except sqlite3.OperationalError:
-            return "skip"  # A live session is writing.
+            return "skip"
         conn.execute("ROLLBACK")
         return "crashed"
     except sqlite3.OperationalError:
@@ -414,7 +341,7 @@ def _crashed_state(db_path: Path) -> str:
 
 
 def _read_only_state(db_path: Path) -> str:
-    """Read-only classification of *db_path* (never opens for writing)."""
+    """Do the part of :func:`_crashed_state` that needs no write access."""
     try:
         conn = sqlite3.connect(sqlite_readonly_uri(db_path), uri=True)
     except sqlite3.DatabaseError:
@@ -443,7 +370,7 @@ def _read_only_state(db_path: Path) -> str:
 
 
 def _has_live_pid(conn: sqlite3.Connection) -> bool:
-    """True if the journal's PID and process-birth markers identify a live owner."""
+    """Whether the process that opened the journal still runs."""
     row = conn.execute("SELECT value FROM session_state WHERE key = 'live_pid'").fetchone()
     if row is None or row[0] in (None, ""):
         return False
@@ -466,34 +393,7 @@ def _has_live_pid(conn: sqlite3.Connection) -> bool:
 
 
 def is_journal_live(db_path: Path) -> bool:
-    """True if *db_path* is currently owned by a running session.
-
-    A "live" journal must never be archived, checkpointed, or removed by a
-    retention sweep (doing so on a shared ``journals/`` directory — e.g.
-    telephony with many concurrent sessions — would corrupt or lose an
-    in-flight recording).  Liveness mirrors the crash-sweep decision and is
-    decided two complementary ways, both required because an idle WAL journal
-    between turns holds **no** write lock yet is still owned:
-
-    1. A ``live_pid`` owner marker (written on journal open, cleared on
-       clean close). On Linux the PID and process start token must both
-       match. This catches idle live journals without confusing them with
-       crashed journals whose numeric PID was later reused.
-    2. A ``BEGIN IMMEDIATE`` write-lock probe as a backstop for an
-       actively-writing session whose ``live_pid`` marker might be stale
-       (PID reuse): if the lock cannot be taken, treat the journal as live.
-
-    Any file we cannot open or read read-only is treated as live (returns
-    ``True``) so retention errs on the side of preservation rather than
-    deleting a database we simply failed to classify.
-
-    Classification is **read-only first** (it never opens a cleanly-closed or
-    foreign journal for writing, which would checkpoint and rewrite its WAL
-    sidecar). Only a journal that lacks both a clean-close marker and a
-    matching owner identity gets the final ``BEGIN IMMEDIATE`` write-lock
-    probe — the same gate the crash sweep uses — so a kept-but-idle valid
-    journal is never mutated.
-    """
+    """Whether a session uses this journal, or may use it. Retention must leave it alone then."""
     try:
         if db_path.is_symlink():
             return True
@@ -502,29 +402,26 @@ def is_journal_live(db_path: Path) -> bool:
     try:
         conn = sqlite3.connect(sqlite_readonly_uri(db_path), uri=True)
     except sqlite3.DatabaseError:
-        return True  # Unreadable -> preserve rather than risk a live DB.
+        return True
     try:
         tables = {
             row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")
         }
         if "session_state" not in tables:
-            return False  # No journal schema -> not one of our live sessions.
+            return False  # Not one of our journals.
         if _has_live_pid(conn):
-            return True  # Marker names a running process -> live.
+            return True
         clean = conn.execute(
             "SELECT value FROM session_state WHERE key = 'clean_close'"
         ).fetchone()
         if clean is not None and clean[0] not in (None, "", "0"):
-            return False  # Cleanly closed -> definitively not live.
+            return False
     except sqlite3.DatabaseError:
         return True
     finally:
         conn.close()
 
-    # No matching owner marker and no clean-close marker: an actively-writing
-    # session may hold the lock with a stale/absent marker. Backstop with a
-    # write-lock probe (only reached for would-be-crashed files, so the WAL
-    # rewrite a write connection causes is harmless).
+    # As in ``_crashed_state``, a held lock is the last sign.
     try:
         probe = sqlite3.connect(str(db_path), isolation_level=None, timeout=0)
     except sqlite3.OperationalError:
@@ -532,26 +429,17 @@ def is_journal_live(db_path: Path) -> bool:
     try:
         probe.execute("BEGIN IMMEDIATE")
         probe.execute("ROLLBACK")
-        return False  # Lock acquired -> no live writer.
+        return False
     except sqlite3.OperationalError:
-        return True  # Lock held by a live writer.
+        return True
     finally:
         probe.close()
 
 
 def sweep_crashed_journals(data_dir: str | Path, *, skip: Path | None = None) -> int:
-    """Promote crashed-but-unswept journals from ``journals/`` to ``crash-dumps/``.
+    """Move every crashed journal below *data_dir* to ``crash-dumps/``, and return how many.
 
-    Scans ``<data_dir>/journals/*.sqlite``.  For each file that is **not**
-    locked by a live session, lacks a ``clean_close`` marker, and has at
-    least one journal row, copy it to ``<data_dir>/crash-dumps/<stem>.sqlite``
-    (checkpointing WAL first) and remove the source.  Returns the number of
-    files promoted.
-
-    *skip* names a path the caller is about to open itself (the live
-    session's own journal) and must never be promoted.  Cleanly-closed,
-    empty, locked, or unreadable databases are left untouched.  Best-effort:
-    individual failures are logged and skipped, never raised.
+    *skip* is the journal that the caller is opening. A failure is logged and never raised.
     """
     root = Path(data_dir)
     _remove_leftover_artifacts(root)
@@ -584,7 +472,7 @@ def sweep_crashed_journals(data_dir: str | Path, *, skip: Path | None = None) ->
 
 
 def _is_skipped(db_path: Path, skip_resolved: Path | None) -> bool:
-    """True if *db_path* is the caller-owned journal we must never promote."""
+    """Whether *db_path* is the journal of the caller, or may be."""
     if skip_resolved is None:
         return False
     try:
@@ -594,7 +482,7 @@ def _is_skipped(db_path: Path, skip_resolved: Path | None) -> bool:
 
 
 def _promote_one(root: Path, db_path: Path) -> bool:
-    """Copy one crashed journal to ``crash-dumps/`` and remove it; True on success."""
+    """Move one crashed journal and its artifacts to ``crash-dumps/``. True when that worked."""
     crash_path: Path | None = None
     artifact_root: Path | None = None
     try:
@@ -611,10 +499,8 @@ def _promote_one(root: Path, db_path: Path) -> bool:
                 remove_session_artifacts(root, db_path.stem)
                 logger.info("Swept crashed journal %s -> %s", db_path, crash_path)
                 return True
-            # If the source database itself remains, this promotion is only a
-            # duplicate snapshot. Discard it so repeated sweeps cannot reserve
-            # unbounded numeric suffixes for one unremovable journal. If only a
-            # sidecar remains, retain the dump because it is the sole DB copy.
+            # The dump is a copy of a journal that we cannot remove, so the next sweep would make
+            # one more. When only a file next to it is left, the dump is all there is.
             if db_path.exists():
                 discard_crash_dump(crash_path, artifact_root)
     except (OSError, sqlite3.DatabaseError):

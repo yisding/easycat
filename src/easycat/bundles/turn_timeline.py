@@ -368,20 +368,11 @@ def turn_waterfall(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 def extract_turn_transcripts(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Pull per-turn user transcripts and agent responses out of the journal.
+    """Return what the caller and the bot said in each turn.
 
-    The debugger transcript panel and the two-source ``easycat diff`` both
-    render this, so the projection lives here (dependency-free) rather than in
-    the aiohttp-optional ``debugger/server.py``.  Sources:
-
-    - User text: ``stt_final`` event records (``data.text`` / ``data.transcript``).
-    - Agent reply: AgentStage ``stage_complete`` records (``data.response``) for
-      the basic path; replayed ``agent_delta`` ``TEXT_DELTA`` / ``TEXT_REPLACE``
-      records for the streaming path; ``agent_final`` ``data.text`` as the
-      non-streaming fallback.
-
-    Each entry keeps the first sequence each side was observed at so callers can
-    deep-link to the originating record.
+    The caller's words come from ``stt_final``. The answer comes from ``stage_complete`` of the
+    agent, or else from the ``agent_delta`` records put together, or from ``agent_final``. The
+    number of the first record of each side comes with it, for a link.
     """
     by_turn: dict[str, dict[str, Any]] = {}
     for r in records:
@@ -440,12 +431,7 @@ def extract_turn_transcripts(records: list[dict[str, Any]]) -> list[dict[str, An
 
 
 def _fold_agent_delta_record(bucket: dict[str, Any], data: dict[str, Any], seq: Any) -> None:
-    """Fold one streamed ``agent_delta`` record into the fallback transcript.
-
-    Mirrors ``AgentTextStream``: an indexed ``TEXT_REPLACE`` overwrites its
-    part, an indexed ``TEXT_DELTA`` appends to its part, and records without
-    ``part_index`` stay flat appends.
-    """
+    """Add one piece of a streamed answer, by the same rules as ``AgentTextStream``."""
     record_type = data.get("type")
     txt = data.get("text")
     if record_type not in ("TEXT_DELTA", "TEXT_REPLACE") or not isinstance(txt, str):

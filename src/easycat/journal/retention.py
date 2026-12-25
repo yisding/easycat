@@ -59,9 +59,6 @@ def run_retention(
         except OSError:
             skip_resolved = skip_path
 
-    # Gather journal files sorted oldest-first by mtime.  A concurrent crash
-    # sweep may unlink a file after globbing but before we stat it; skip that
-    # vanished path instead of failing the close-time retention pass.
     files = _journal_files_oldest_first(journals_dir)
     if not files:
         return 0
@@ -101,9 +98,7 @@ class _RetentionSweep:
                 continue
             self._total_bytes += size
             if self._is_protected(file):
-                # Missing files can present as unreadable/protected if they
-                # vanish between size accounting and liveness classification.
-                # They no longer occupy a session slot, so do not count them.
+                # Another process may have removed it since we asked for its size.
                 if not file.exists():
                     self._total_bytes -= size
                     continue
@@ -171,16 +166,11 @@ class _RetentionSweep:
             return True
         with journal_file_claim(oldest, blocking=False) as claimed:
             if not claimed:
-                # Another retention/crash sweep may be acting on this same
-                # snapshot. Stop this pass instead of treating the transient
-                # contention as one permanently protected session and
-                # deleting a different candidate to satisfy the stale caps.
+                # Another process works on it right now. Stop here, because our numbers are no
+                # longer right, and we would remove one journal too many.
                 self._claim_contended = True
                 _restore()
                 return False
-            # Recheck existence before liveness: a file that vanished under a
-            # concurrent sweep is unreadable, and the liveness probe would
-            # otherwise report it as protected and keep counting its bytes.
             try:
                 unavailable = oldest.is_symlink() or not oldest.exists()
             except OSError:
@@ -209,9 +199,8 @@ class _RetentionSweep:
         if _remove_session(self._root, oldest):
             return True
 
-        # If the source DB remains, the archive is only a duplicate. Remove it
-        # so repeated sweeps cannot reserve unbounded suffixes. Retain it when
-        # only sidecar cleanup failed: it is then the sole durable DB copy.
+        # The archive is a copy of a journal that we cannot remove, so the next sweep would make
+        # one more. When only a file next to the journal is left, the archive is all there is.
         if archive_path is not None and oldest.exists():
             try:
                 archive_path.unlink(missing_ok=True)

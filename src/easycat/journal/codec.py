@@ -231,9 +231,7 @@ def _row_to_record(row: tuple[Any, ...]) -> JournalRecord:
         "input_ref": input_ref,
         "output_ref": output_ref,
     }
-    # Reconstruct typed subclasses so their schema-declared fields are
-    # populated on SQLite round-trip rather than collapsing to the base
-    # JournalRecord.  Subclass-only fields are sourced from ``data``.
+    # Some records have a class of their own, with fields that are stored in ``data``.
     if kind is JournalRecordKind.RECOVERY and name == "recovered_session":
         return RecoveredSessionMarker(
             recovered_record_count=int(data.get("recovered_record_count", 0)),
