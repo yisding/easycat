@@ -1,8 +1,4 @@
-"""Bounded audio queues with configurable drop policies.
-
-Provides BoundedAudioQueue for both inbound (mic -> processing) and
-outbound (TTS -> playback) audio, preventing unbounded memory growth.
-"""
+"""A queue of audio that cannot grow without limit, for both directions of a call."""
 
 from __future__ import annotations
 
@@ -29,12 +25,7 @@ class DropPolicy(enum.Enum):
 
 
 class BoundedAudioQueue:
-    """Bounded queue for audio chunks with configurable overflow policy.
-
-    Used for both inbound (mic -> processing) and outbound (TTS -> playback)
-    audio. Prevents unbounded memory growth during slow consumers or fast
-    producers.
-    """
+    """A queue of audio chunks that drops or waits when it is full (see :class:`DropPolicy`)."""
 
     def __init__(
         self,
@@ -60,10 +51,7 @@ class BoundedAudioQueue:
         self._closed = False
         self._drops = 0
         self._turn_id: int = 0
-        # ``on_drop(name, kind, queue_len, total_drops)`` is called when
-        # a chunk is dropped so Session can journal backpressure events
-        # without polling ``drops`` — useful for bundle readers that
-        # need to correlate audio gaps to queue pressure.
+        # Called as ``on_drop(name, kind, queue_len, total_drops)``. The session records it.
         self._on_drop = on_drop
 
     def _note_drop(self, kind: str) -> None:
@@ -169,9 +157,7 @@ class BoundedAudioQueue:
             except TimeoutError:
                 return self._reject("block_timeout", "block timed out, dropping")
 
-            # A get wakes every producer. Serialize the re-check so only one
-            # claims each newly available slot; a producer that loses this
-            # race waits again for the remainder of its original budget.
+            # Each ``get`` wakes everybody who waits, but there is room for one.
             async with self._put_lock:
                 if self._closed:
                     return False

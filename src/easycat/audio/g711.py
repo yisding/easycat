@@ -89,9 +89,7 @@ def _mulaw_encode_sample(sample: int) -> int:
     return (~(sign | (exponent << 4) | mantissa)) & 0xFF
 
 
-# Table-driven G.711 codec. The tables are precomputed from the reference
-# per-sample formulas above, so table-driven output is byte-identical to the
-# per-sample loops while avoiding per-sample Python work on the hot audio path.
+# Tables of the two formulas above, because a call per sample would be slow.
 _MULAW_DECODE_LUT: tuple[int, ...] = tuple(_mulaw_decode_sample(i) for i in range(256))
 _MULAW_ENCODE_LUT: bytes = bytes(
     _mulaw_encode_sample(s if s < 32768 else s - 65536) for s in range(65536)

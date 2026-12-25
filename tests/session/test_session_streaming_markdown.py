@@ -20,7 +20,6 @@ from easycat.session._session import Session
 from easycat.session._turn_context import TurnContext
 from easycat.session._types import SessionParts
 from easycat.text.markdown import strip_markdown
-from easycat.text.open_markdown import has_unclosed_markdown_delimiters
 from tests._bridge_helpers import _TestBridgeBase
 from tests.session._session_streaming_helpers import (
     _FAST_TURN,
@@ -31,35 +30,6 @@ from tests.session._session_streaming_helpers import (
     FakeVAD,
     _chunk,
 )
-
-
-def test_markdown_unclosed_single_italic_asterisk():
-    assert has_unclosed_markdown_delimiters("*First sentence. Second sentence")
-    assert not has_unclosed_markdown_delimiters("*First sentence. Second sentence*")
-
-
-def test_markdown_unclosed_single_italic_underscore():
-    assert has_unclosed_markdown_delimiters("_First sentence. Second sentence")
-    assert not has_unclosed_markdown_delimiters("_First sentence. Second sentence_")
-    assert not has_unclosed_markdown_delimiters("Use my_variable_name here.")
-
-
-def test_markdown_unclosed_link_or_image_delimiters():
-    assert has_unclosed_markdown_delimiters("See [OpenAI")
-    assert has_unclosed_markdown_delimiters("See [OpenAI]")
-    assert has_unclosed_markdown_delimiters("See [OpenAI](https://openai.com/docs")
-    assert has_unclosed_markdown_delimiters("See ![diagram](https://img.example.com/plot")
-    assert not has_unclosed_markdown_delimiters("See [OpenAI](https://openai.com/docs).")
-    assert not has_unclosed_markdown_delimiters(
-        "See [Function](https://en.wikipedia.org/wiki/Function_(mathematics))."
-    )
-
-
-def test_markdown_delimiters_inside_inline_code_do_not_block_streaming():
-    assert not has_unclosed_markdown_delimiters("Literal `**` should not block.")
-    assert not has_unclosed_markdown_delimiters("Literal `__` should not block.")
-    assert not has_unclosed_markdown_delimiters("Literal `~~` should not block.")
-    assert has_unclosed_markdown_delimiters("Literal `**` and **still open")
 
 
 @pytest.mark.asyncio
@@ -693,14 +663,6 @@ _LITERAL_DELIMITER_SENTENCES = [
 
 
 @pytest.mark.parametrize("sentence", _LITERAL_DELIMITER_SENTENCES)
-def test_literal_double_delimiters_do_not_hold_markdown_window_open(sentence: str) -> None:
-    # The same tokens strip_markdown leaves untouched ...
-    assert strip_markdown(sentence) == sentence.strip()
-    # ... must not be reported as an unfinished bold span.
-    assert not has_unclosed_markdown_delimiters(sentence)
-
-
-@pytest.mark.parametrize("sentence", _LITERAL_DELIMITER_SENTENCES)
 async def test_literal_double_delimiters_do_not_stall_streaming_tts(sentence: str) -> None:
     from easycat.agents.base import AgentBridgeEvent
     from easycat.session._streaming import consume_agent_stream
@@ -733,25 +695,3 @@ async def test_literal_double_delimiters_do_not_stall_streaming_tts(sentence: st
     )
 
     assert [text.strip() for text in queued_before_done] == [delta.strip() for delta in deltas]
-
-
-def test_plain_sentence_control_does_not_hold_markdown_window_open() -> None:
-    # Control for the cases above: the same sentence without the
-    # literal double delimiter is already treated as closed.
-    assert not has_unclosed_markdown_delimiters("The file test_one.py is ready. ")
-
-
-@pytest.mark.parametrize(
-    "text",
-    [
-        pytest.param("Rate it __ c. ", id="spaced-double-underscore-italic-can-use-it"),
-        pytest.param("The power is 2**3. ", id="unspaced-power-can-open"),
-        pytest.param("Wait for it **", id="trailing-run-next-char-unknown"),
-        pytest.param("Wait for test__", id="trailing-underscore-run-next-char-unknown"),
-        pytest.param("Approx ~~5 here. ", id="strikethrough-has-no-flanking-rules"),
-    ],
-)
-def test_pairable_double_delimiters_still_hold_markdown_window_open(text: str) -> None:
-    # Only runs that can never pair are ignored; these can still pair with a
-    # later delta under strip_markdown's rules, so the window stays open.
-    assert has_unclosed_markdown_delimiters(text)

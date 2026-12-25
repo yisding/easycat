@@ -1,13 +1,8 @@
-"""Smart turn-taking endpoint detection.
+"""Decide from the voice whether a pause ends the caller's turn.
 
-A smart-turn provider classifies accumulated turn audio as "complete"
-(user finished their turn) or "incomplete" (user is still talking/thinking).
-This enables faster turn transitions when the model is confident the user
-is done, while falling back to the silence timer for uncertain cases.
-
-:class:`SmartTurnONNX` wraps the smart-turn ONNX model (~8 MB quantized
-Whisper-Tiny classifier), and :func:`create_smart_turn` builds it from a
-:class:`SmartTurnConfig`.
+:class:`SmartTurnConfig` has the settings, and :func:`create_smart_turn` makes a
+:class:`SmartTurnONNX` from it, which runs a small Whisper model (about 8 MB, included). When the
+model says that the caller has finished, the bot answers without waiting for more silence.
 """
 
 from __future__ import annotations
