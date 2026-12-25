@@ -188,7 +188,7 @@ async def test_active_call_fusion_ignores_duplicate_and_overlapping_initiations(
 
         assert built.state_machine.call_sid == "CA-A"
         assert built.state_machine.state == OutboundCallState.CLASSIFYING
-        assert fusion.amd_result == "machine"
+        assert fusion._amd_result == "machine"
 
         await bus.emit(
             STTFinal(text="You've reached Alex, please leave a message", track="inbound")
@@ -203,7 +203,7 @@ async def test_active_call_fusion_ignores_duplicate_and_overlapping_initiations(
         assert built.state_machine.call_sid == "CA-B"
         assert built.state_machine.state == OutboundCallState.INITIATING
         assert fusion._call_sid == "CA-B"
-        assert fusion.amd_result is None
+        assert fusion._amd_result is None
     finally:
         _stop_helpers(built.helpers)
 

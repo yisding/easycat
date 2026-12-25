@@ -5,7 +5,7 @@ import math
 
 import pytest
 
-from easycat.config import EasyConfig, TelephonyConfig, create_session
+from easycat.config import EasyConfig, create_session
 from easycat.errors import EasyCatError, EasyConfigError
 from easycat.session.turn_manager import TurnMode, TurnTakingConfig
 from easycat.smart_turn import SmartTurnConfig
@@ -261,47 +261,6 @@ def test_create_session_endpoint_threshold_overrides_smart_turn(
 
     assert session._turn_manager._config.endpoint_threshold == 0.8
     assert any("endpoint_threshold" in rec.message for rec in caplog.records)
-
-
-def test_create_session_keeps_vad_enabled_for_flux_when_voicemail_detector_enabled(
-    monkeypatch: pytest.MonkeyPatch,
-):
-    create_vad_called = False
-
-    class _VAD:
-        async def process(self, chunk):
-            if False:
-                yield chunk
-
-        def configure(self, **kwargs):
-            pass
-
-    class _NoiseReducer:
-        async def process(self, chunk):
-            return chunk
-
-    def _create_vad(*_args, **_kwargs):
-        nonlocal create_vad_called
-        create_vad_called = True
-        return _VAD()
-
-    monkeypatch.setattr("easycat.session._build.create_vad", _create_vad)
-    monkeypatch.setattr(
-        "easycat.session._build.create_noise_reducer", lambda *_args, **_kwargs: _NoiseReducer()
-    )
-
-    config = EasyConfig(
-        stt=DeepgramSTTConfig(api_key="test-key", model="flux-general-en"),
-        tts=OpenAITTSConfig(api_key="test-key"),
-        telephony=TelephonyConfig(enable_voicemail_detector=True),
-        agent=_DummyAgent(),
-    )
-
-    session = create_session(config)
-
-    assert create_vad_called is True
-    assert session._enable_vad is True
-    assert session._auto_turn_from_stt_final is False
 
 
 # ── Late STT mutation (gh 1027) ──────────────────────────────────

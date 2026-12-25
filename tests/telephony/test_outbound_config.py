@@ -16,15 +16,9 @@ from easycat.config import (
 )
 from easycat.errors import EasyConfigError
 from easycat.events import (
-    CallAnswered,
-    CallEnded,
     CallFailed,
-    CallInitiated,
     EventBus,
     ScreeningResponse,
-    VADStartSpeaking,
-    VADStopSpeaking,
-    VoicemailDetected,
 )
 from easycat.session.media_output import SessionMediaOutput
 from easycat.telephony.call_state import OutboundCallStateMachine
@@ -275,16 +269,9 @@ class TestOutboundCallConfig:
 
 
 class TestTelephonyConfigExtension:
-    @pytest.mark.parametrize(
-        "field_name",
-        [
-            "enable_dtmf_aggregator",
-            "enable_voicemail_detector",
-        ],
-    )
-    def test_enable_flags_require_booleans(self, field_name: str) -> None:
-        with pytest.raises(ValueError, match=rf"{field_name} must be a boolean"):
-            TelephonyConfig(**{field_name: "false"})  # type: ignore[arg-type]
+    def test_a_switch_has_to_be_a_boolean(self) -> None:
+        with pytest.raises(ValueError, match="enable_dtmf_aggregator must be a boolean"):
+            TelephonyConfig(enable_dtmf_aggregator="false")  # type: ignore[arg-type]
 
     def test_outbound_requires_outbound_config(self) -> None:
         with pytest.raises(ValueError, match="telephony.outbound must be an OutboundCallConfig"):
@@ -299,7 +286,6 @@ class TestTelephonyConfigExtension:
     def test_backwards_compatible(self) -> None:
         cfg = TelephonyConfig(enable_dtmf_aggregator=True)
         assert cfg.enable_dtmf_aggregator is True
-        assert cfg.enable_voicemail_detector is False
         assert cfg.outbound is None
 
     def test_outbound_helpers_start_disposition_tracker_before_state_machine(self) -> None:
@@ -338,47 +324,6 @@ class TestTelephonyConfigExtension:
         screening = result.screening_detector
         assert isinstance(screening, CallScreeningDetector)
         assert screening._track_filter == "inbound"
-
-    @pytest.mark.asyncio
-    async def test_vad_voicemail_detector_uses_outbound_call_boundary(self) -> None:
-        bus = EventBus(handler_error_policy="raise")
-        result = create_telephony_helpers(
-            bus,
-            TelephonyConfig(
-                enable_voicemail_detector=True,
-                outbound=OutboundCallConfig(from_number="+15559876543"),
-            ),
-        )
-        detector = result.voicemail_detector
-        assert detector is not None
-        detected: list[VoicemailDetected] = []
-
-        def capture(event: VoicemailDetected) -> None:
-            if event.source == "detector":
-                detected.append(event)
-
-        bus.subscribe(VoicemailDetected, capture)
-        for helper in result.helpers:
-            helper.start()
-        try:
-            await bus.emit(CallInitiated(call_sid="CA-A", to="+15550000001", from_="+15550000002"))
-            await bus.emit(CallAnswered(call_sid="CA-A"))
-            await bus.emit(VADStartSpeaking(timestamp=10.0))
-
-            await bus.emit(CallInitiated(call_sid="CA-A", to="+15550000001", from_="+15550000002"))
-            await bus.emit(CallInitiated(call_sid="CA-B", to="+15550000003", from_="+15550000002"))
-            await bus.emit(VADStopSpeaking(timestamp=20.0))
-
-            assert [(event.call_sid, event.result) for event in detected] == [("CA-A", "machine")]
-
-            await bus.emit(CallEnded(call_sid="CA-A"))
-            await bus.emit(CallInitiated(call_sid="CA-B", to="+15550000003", from_="+15550000002"))
-
-            assert detector._call_sid == "CA-B"
-            assert detector.has_emitted is False
-        finally:
-            for helper in reversed(result.helpers):
-                helper.stop()
 
     @pytest.mark.asyncio
     async def test_outbound_helpers_record_specific_failed_disposition(self) -> None:

@@ -295,10 +295,9 @@ def test_smart_turn_is_on_by_default_only_for_a_microphone(
         ({"stt": "openai-realtime"}, False),
         ({"smart_turn": True}, False),
         ({"turn_taking": TurnTakingConfig(mode=TurnMode.PUSH_TO_TALK)}, False),
-        ({"telephony": TelephonyConfig(enable_voicemail_detector=True)}, False),
         ({"telephony": TelephonyConfig()}, True),
     ],
-    ids=["native", "not-native", "smart-turn", "push-to-talk", "voicemail", "plain-phone"],
+    ids=["native", "not-native", "smart-turn", "push-to-talk", "plain-phone"],
 )
 def test_an_stt_that_can_end_turns_does_so(settings: dict[str, Any], expected: bool) -> None:
     resolved = resolve(_bot(**{"stt": FLUX, **settings}), SOCKET, KEYS)

@@ -10,7 +10,6 @@ from typing import TYPE_CHECKING, Any, Literal
 from easycat._internal.numeric import is_finite_number
 from easycat.errors import EasyConfigError
 from easycat.telephony.dtmf import DTMFAggregatorConfig
-from easycat.telephony.voicemail import VoicemailDetectorConfig
 
 if TYPE_CHECKING:
     from easycat.audio.dtmf_tones import DTMFToneConfig
@@ -398,9 +397,7 @@ class TelephonyConfig:
     """
 
     enable_dtmf_aggregator: bool = False
-    enable_voicemail_detector: bool = False
     dtmf_aggregator: DTMFAggregatorConfig = field(default_factory=DTMFAggregatorConfig)
-    voicemail_detector: VoicemailDetectorConfig = field(default_factory=VoicemailDetectorConfig)
     outbound: OutboundCallConfig | None = None
     twilio_actions: TwilioSessionActionConfig | None = None
     telnyx_actions: TelnyxSessionActionConfig | None = None
@@ -417,8 +414,7 @@ class TelephonyConfig:
                 f"Invalid caller_id_exposure={self.caller_id_exposure!r}. "
                 f"Must be one of {', '.join(repr(e) for e in _VALID_CALLER_ID_EXPOSURES)}."
             )
-        for name in ("enable_dtmf_aggregator", "enable_voicemail_detector"):
-            _require_boolean(name, getattr(self, name))
+        _require_boolean("enable_dtmf_aggregator", self.enable_dtmf_aggregator)
         if self.telnyx_actions is not None:
             from easycat.telephony.session_actions import TelnyxSessionActionConfig
 

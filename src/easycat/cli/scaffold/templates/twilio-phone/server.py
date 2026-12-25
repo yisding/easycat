@@ -85,7 +85,6 @@ def create_app() -> FastAPI:
             transport=transport,
             telephony=TelephonyConfig(
                 enable_dtmf_aggregator=True,
-                enable_voicemail_detector=True,
             ),
             agent=make_agent(),
             **__EASYCAT_CONFIG_EXTRA__,  # noqa: F821

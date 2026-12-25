@@ -42,7 +42,7 @@ _OUTBOUND_HELPERS = {
     "STTAMDFusionClassifier",
     "PostScreeningVoicemailDetector",
 }
-_EVERY_HELPER = {"DTMFAggregator", "VoicemailDetector", "IVRNavigator", *_OUTBOUND_HELPERS}
+_EVERY_HELPER = {"DTMFAggregator", "IVRNavigator", *_OUTBOUND_HELPERS}
 _OUTBOUND = OutboundCallConfig(from_number="+15551234567")
 
 
@@ -51,14 +51,9 @@ _OUTBOUND = OutboundCallConfig(from_number="+15551234567")
     [
         pytest.param(None, set(), id="no-telephony"),
         pytest.param(
-            TelephonyConfig(enable_dtmf_aggregator=True, enable_voicemail_detector=False),
+            TelephonyConfig(enable_dtmf_aggregator=True),
             {"DTMFAggregator"},
             id="keys",
-        ),
-        pytest.param(
-            TelephonyConfig(enable_dtmf_aggregator=False, enable_voicemail_detector=True),
-            {"VoicemailDetector"},
-            id="voicemail",
         ),
         pytest.param(TelephonyConfig(outbound=_OUTBOUND), _OUTBOUND_HELPERS, id="outbound"),
         pytest.param(

@@ -7,7 +7,7 @@ import pytest
 
 from easycat.audio import PCM16_MONO_8K, PCM16_MONO_16K, PCM16_MONO_24K
 from easycat.audio.echo_cancellation import EchoCancellationConfig
-from easycat.config import EasyConfig, EasyConfigError, TelephonyConfig
+from easycat.config import EasyConfig, EasyConfigError
 from easycat.session.turn_manager import TurnMode, TurnTakingConfig
 from easycat.stt.elevenlabs import ElevenLabsSTTConfig
 from easycat.stt.openai_realtime import OpenAIRealtimeSTTConfig
@@ -444,23 +444,6 @@ def test_easycat_warns_about_vad_preroll_when_native_stt_ends_turns(
         debug="off",
         vad=VADConfig(min_speech_duration_ms=400),
         turn_taking=TurnTakingConfig(pre_roll_ms=0),
-    )
-
-    assert "pre_roll_ms=0 is shorter than vad.min_speech_duration_ms=400" in caplog.text
-
-
-def test_easycat_warns_when_voicemail_enables_vad_with_native_stt(
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    caplog.set_level(logging.WARNING, logger="easycat.config")
-
-    EasyConfig(
-        stt=ElevenLabsSTTConfig(api_key="test-key"),
-        tts=OpenAITTSConfig(api_key="test-key"),
-        debug="off",
-        vad=VADConfig(min_speech_duration_ms=400),
-        turn_taking=TurnTakingConfig(pre_roll_ms=0),
-        telephony=TelephonyConfig(enable_voicemail_detector=True),
     )
 
     assert "pre_roll_ms=0 is shorter than vad.min_speech_duration_ms=400" in caplog.text

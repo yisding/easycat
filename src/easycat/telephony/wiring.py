@@ -32,7 +32,6 @@ if TYPE_CHECKING:
     from easycat.telephony.ivr import IVRDTMFSender
     from easycat.telephony.outbound import OutboundCallManager
     from easycat.telephony.screening import CallScreeningDetector
-    from easycat.telephony.voicemail import VoicemailDetector
 
 logger = logging.getLogger(__name__)
 _HOLD_AUDIO_MEMBER = "outbound_hold_audio"
@@ -51,7 +50,6 @@ class TelephonyHelpers:
     helpers: list[Any] = field(default_factory=list)
     state_machine: OutboundCallStateMachine | None = None
     screening_detector: CallScreeningDetector | None = None
-    voicemail_detector: VoicemailDetector | None = None
     ivr_delivery: IVRDTMFSender | None = None
     outbound: OutboundCallConfig | None = None
     #: Places the calls of this session. ``None`` when another part of the app does.
@@ -70,12 +68,6 @@ def create_telephony_helpers(
         from easycat.telephony.dtmf import DTMFAggregator
 
         result.helpers.append(DTMFAggregator(event_bus, config.dtmf_aggregator))
-
-    if config.enable_voicemail_detector:
-        from easycat.telephony.voicemail import VoicemailDetector
-
-        result.voicemail_detector = VoicemailDetector(event_bus, config.voicemail_detector)
-        result.helpers.append(result.voicemail_detector)
 
     if config.outbound is not None:
         _build_outbound_helpers(event_bus, config.outbound, result, dnc_list=config.dnc_list)
@@ -131,10 +123,6 @@ def _build_outbound_helpers(
     result.ivr_delivery = built.ivr_delivery
     result.outbound = oc
     result.manager = built.manager
-    if result.voicemail_detector is not None:
-        result.voicemail_detector.set_call_boundary_acceptor(
-            built.state_machine.accepts_call_initiation
-        )
 
 
 class _OutboundPipelineWiring:

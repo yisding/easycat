@@ -124,8 +124,6 @@ if TYPE_CHECKING:
     from easycat.telephony.twiml import (
         validate_twilio_webhook_signature as validate_twilio_webhook_signature,
     )
-    from easycat.telephony.voicemail import VoicemailDetector as VoicemailDetector
-    from easycat.telephony.voicemail import VoicemailDetectorConfig as VoicemailDetectorConfig
 else:
     __getattr__, __dir__, __all__ = lazy_exports(
         __name__,
@@ -183,8 +181,6 @@ else:
             "TelnyxAppSettings": "easycat.telephony.telnyx_app",
             "telnyx_app_settings_from_env": "easycat.telephony.telnyx_app",
             # Voicemail
-            "VoicemailDetector": "easycat.telephony.voicemail",
-            "VoicemailDetectorConfig": "easycat.telephony.voicemail",
             # Outbound calls
             "OutboundCallManager": "easycat.telephony.outbound",
             "OutboundCallManagerState": "easycat.telephony.outbound",

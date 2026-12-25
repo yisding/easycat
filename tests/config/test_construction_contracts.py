@@ -14,7 +14,7 @@ from dataclasses import replace
 
 import pytest
 
-from easycat.config import EasyConfig, TelephonyConfig
+from easycat.config import EasyConfig
 from easycat.errors import EasyCatError
 from easycat.session.turn_manager import TurnMode, TurnTakingConfig
 from easycat.stt.deepgram import DeepgramSTTConfig
@@ -269,17 +269,12 @@ def _late_smart_turn_sensitivity() -> EasyConfig:
             stt="deepgram/flux-general-en",
             turn_taking=TurnTakingConfig(mode=TurnMode.PUSH_TO_TALK),
         ),
-        lambda: _config(
-            stt="deepgram/flux-general-en",
-            telephony=TelephonyConfig(enable_voicemail_detector=True),
-        ),
         _late_smart_turn,
         _late_smart_turn_sensitivity,
     ],
     ids=[
         "smart-turn",
         "push-to-talk",
-        "voicemail-detector",
         "smart-turn-set-later",
         "sensitivity-set-later",
     ],

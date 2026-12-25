@@ -213,10 +213,9 @@ segment, so your provider stays the only endpointer.
 
 The VAD is best effort there. If its backend is not installed or does not start,
 the session logs a warning and runs, but the caller cannot interrupt the bot.
-Set `smart_turn` or the voicemail detector to take endpointing back: the VAD
-then ends turns.
+Set `smart_turn` to take endpointing back: the VAD then ends turns.
 `turn_taking=TurnTakingConfig(mode=TurnMode.PUSH_TO_TALK)` takes it back too,
-but there your application ends them. In all three cases the VAD extra is
+but there your application ends them. In both cases the VAD extra is
 required.
 
 For a credential-free local provider, omit `env_var`; shortcut parsing then
