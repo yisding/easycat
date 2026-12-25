@@ -5,7 +5,6 @@ from __future__ import annotations
 import os
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from hmac import compare_digest
 from typing import TYPE_CHECKING, cast
 
 from easycat._internal.teardown_budgets import (
@@ -103,31 +102,6 @@ class TwilioAppSettings:
         return manager
 
 
-def bearer_token_matches(header: str | None, token: str) -> bool:
-    """Return whether an Authorization header matches without timing leaks.
-
-    Fails closed on an unconfigured token: with ``token == ""`` — which is what
-    ``TwilioAppSettings.call_api_token`` holds when ``EASYCAT_SERVE_TOKEN``
-    is unset — a bare ``Authorization: Bearer`` header would otherwise compare
-    equal and authenticate every such request. This mirrors
-    :func:`~easycat.telephony.twiml.validate_twilio_webhook_signature`, which
-    already returns ``False`` when its auth token is empty (gh 1105).
-    """
-    if not token:
-        return False
-    scheme, separator, provided = (header or "").partition(" ")
-    if separator != " " or scheme.lower() != "bearer":
-        return False
-    # RFC 9110 / RFC 6750 allow ``1*SP`` between the scheme and the credential.
-    # The provided credential then never starts with SP, so a configured
-    # token's leading SP is skipped too; an all-space token still fails closed.
-    provided = provided.lstrip(" ")
-    token = token.lstrip(" ")
-    if not token:
-        return False
-    return provided.isascii() and token.isascii() and compare_digest(provided, token)
-
-
 def twilio_app_settings_from_env(
     *,
     stream_url: str | None = None,
@@ -187,6 +161,5 @@ def twilio_app_settings_from_env(
 
 __all__ = [
     "TwilioAppSettings",
-    "bearer_token_matches",
     "twilio_app_settings_from_env",
 ]

@@ -25,7 +25,6 @@ if TYPE_CHECKING:
     from easycat._internal.auth import AuthResult as AuthResult
     from easycat._internal.auth import BearerTokenAuth as BearerTokenAuth
     from easycat._internal.auth import authorized_bind as authorized_bind
-    from easycat._internal.auth import bearer_auth_from_env as bearer_auth_from_env
     from easycat._internal.auth import enforce_bind_guard as enforce_bind_guard
     from easycat._internal.concurrency import RuntimeSupervisor as RuntimeSupervisor
     from easycat.config.servers import run_webrtc_config_server as run_webrtc_config_server
@@ -73,7 +72,6 @@ else:
             "WebSocketSessionRuntime": "easycat.server.websocket_runtime",
             "WebTransportServerConfig": "easycat.server.config",
             "authorized_bind": "easycat._internal.auth",
-            "bearer_auth_from_env": "easycat._internal.auth",
             "cancel_handler_tasks": "easycat.server.websocket_runtime",
             "close_websocket_connections": "easycat.server.websocket_runtime",
             "enforce_bind_guard": "easycat._internal.auth",

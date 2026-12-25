@@ -24,6 +24,7 @@ from typing import TYPE_CHECKING
 from easycat._internal.lazy_exports import lazy_exports
 
 if TYPE_CHECKING:
+    from easycat._internal.auth import bearer_token_matches as bearer_token_matches
     from easycat.audio.dtmf_tones import DTMFToneConfig as DTMFToneConfig
     from easycat.audio.dtmf_tones import DTMFTonePlayback as DTMFTonePlayback
     from easycat.audio.dtmf_tones import render_dtmf_mulaw as render_dtmf_mulaw
@@ -91,7 +92,6 @@ if TYPE_CHECKING:
         verify_telnyx_webhook_signature as verify_telnyx_webhook_signature,
     )
     from easycat.telephony.twilio_app import TwilioAppSettings as TwilioAppSettings
-    from easycat.telephony.twilio_app import bearer_token_matches as bearer_token_matches
     from easycat.telephony.twilio_app import (
         twilio_app_settings_from_env as twilio_app_settings_from_env,
     )
@@ -168,7 +168,7 @@ else:
             "validate_twilio_webhook_signature": "easycat.telephony.twiml",
             # Twilio app settings
             "TwilioAppSettings": "easycat.telephony.twilio_app",
-            "bearer_token_matches": "easycat.telephony.twilio_app",
+            "bearer_token_matches": "easycat._internal.auth",
             "twilio_app_settings_from_env": "easycat.telephony.twilio_app",
             # Telnyx protocol helpers
             "build_answer_payload": "easycat.telephony.telnyx_webhooks",

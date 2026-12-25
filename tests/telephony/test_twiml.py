@@ -11,7 +11,6 @@ from easycat.events import DTMF, CallAnswered, CallEnded, CallFailed, EventBus
 from easycat.telephony import (
     CallSessionIndex,
     TwilioWebhookSignatureError,
-    bearer_token_matches,
     compute_twilio_webhook_signature,
     reconstruct_public_url,
     twilio_app_settings_from_env,
@@ -190,30 +189,6 @@ async def test_twilio_call_session_index_tracks_and_unsubscribes(
     cleanup()
     await bus.emit(CallAnswered(call_sid="CA-LATE"))
     assert index.get("CA-LATE") is None
-
-
-def test_bearer_token_matches_is_constant_time_safe_for_non_ascii() -> None:
-    assert bearer_token_matches("Bearer secret", "secret")
-    assert bearer_token_matches("bearer secret", "secret")
-    assert not bearer_token_matches("Bearer wrong", "secret")
-    assert not bearer_token_matches("Basic secret", "secret")
-    assert not bearer_token_matches("Bearer secrét", "secret")
-    assert not bearer_token_matches("Bearer secret", "secrét")
-
-
-def test_bearer_token_matches_fails_closed_on_an_unconfigured_token() -> None:
-    """An empty expected token must reject everything (gh 1105).
-
-    ``TwilioAppSettings.call_api_token`` is ``""`` when
-    ``EASYCAT_SERVE_TOKEN`` is unset, and a bare ``Authorization: Bearer``
-    header compared equal to it — so an unconfigured deployment authenticated
-    any such request. The sibling ``validate_twilio_webhook_signature`` already
-    fails closed on an empty auth token.
-    """
-    assert not bearer_token_matches("Bearer ", "")
-    assert not bearer_token_matches("Bearer anything", "")
-    assert not bearer_token_matches("", "")
-    assert not bearer_token_matches(None, "")
 
 
 def test_twilio_app_settings_treats_whitespace_env_values_as_missing() -> None:

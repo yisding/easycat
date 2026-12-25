@@ -15,7 +15,6 @@ This module imports no server library, so ``import easycat.server`` stays light.
 
 from __future__ import annotations
 
-import os
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any, Literal, Protocol, TypeVar, runtime_checkable
@@ -238,19 +237,10 @@ class BearerTokenAuth:
         return constant_time_strings_equal(credential, self.token)
 
 
-def bearer_auth_from_env(
-    env_var: str = EASYCAT_SERVE_TOKEN_ENV,
-    *,
-    allow_query_token: bool = False,
-) -> BearerTokenAuth | None:
-    """Build a :class:`BearerTokenAuth` from ``EASYCAT_SERVE_TOKEN`` (or another env var).
-
-    Returns ``None``, meaning no policy, when the variable is unset or blank.
-    """
-    token = os.getenv(env_var)
-    if not has_usable_credential(token):
-        return None
-    return BearerTokenAuth(token=token, allow_query_token=allow_query_token)
+def bearer_token_matches(header: str | None, token: str) -> bool:
+    """Whether an ``Authorization`` header carries *token*. A blank *token* matches nothing."""
+    request = _Request(authorization_header=header, query_token=None)
+    return BearerTokenAuth(token).authorize(request).allowed
 
 
 def _policy_has_token(auth: AuthPolicy | None) -> bool:
