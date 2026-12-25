@@ -246,24 +246,11 @@ class SessionActions:
         reason: str = "",
         no_interrupt: bool = False,
     ) -> None:
-        """Queue adding a number to the session Do-Not-Call list.
+        """Put a number on ``session.dnc_list``, the Do-Not-Call list, after this turn.
 
-        Call this from an agent function tool when the caller asks not to be
-        contacted again. ``number`` is optional: when omitted (the common
-        case — the caller just says "stop calling me"), the session resolves
-        it from the live call's caller identity, so the agent does not need to
-        know or repeat the number even under ``caller_id_exposure="off"``.
-
-        The session applies it after the current turn via the
-        :class:`CoreSessionActionExecutor`, which mutates ``session.dnc_list``
-        and emits ``SessionActionStarted`` / ``SessionActionCompleted`` (or
-        ``SessionActionFailed``) events that observers can subscribe to for an
-        audit trail. If no number can be resolved or the session has no
-        ``dnc_list`` configured, the action is a logged no-op. The durable
-        record of who is on the list is the ``dnc_list`` itself (e.g.
-        :class:`~easycat.telephony.compliance.SQLiteDNCList`).
-
-        Example (OpenAI Agents SDK)::
+        Without ``number`` it is the one of the caller, which the agent need not
+        know. If there is no number or no list, a warning is logged and nothing
+        happens. Give the agent a tool for it. Example (OpenAI Agents SDK)::
 
             from agents import RunContextWrapper, function_tool
             from easycat import SessionActions
@@ -283,13 +270,7 @@ class SessionActions:
         reason: str = "",
         no_interrupt: bool = False,
     ) -> None:
-        """Queue removing a number from the session Do-Not-Call list.
-
-        The complement of :meth:`add_to_dnc`, applied the same way (after the
-        turn, via :class:`CoreSessionActionExecutor`, emitting the same
-        auditable ``SessionAction*`` events), and with the same caller-identity
-        fallback when ``number`` is omitted.
-        """
+        """Take a number off ``session.dnc_list``, the way :meth:`add_to_dnc` puts it on."""
         self.enqueue(
             RemoveFromDNCAction(number=number or "", reason=reason, no_interrupt=no_interrupt)
         )
@@ -306,13 +287,8 @@ class SessionActions:
     def drain(self, *, preserve_no_interrupt: bool = False) -> list[SessionAction]:
         """Remove and return all queued actions.
 
-        Parameters
-        ----------
-        preserve_no_interrupt:
-            Keep the interrupt guard active after removing the actions.
-            Session turn finalization uses this while it executes deferred
-            end-call/transfer actions and waits for already-queued outbound
-            audio to drain.
+        ``preserve_no_interrupt`` keeps the caller from interrupting them until
+        :meth:`clear_no_interrupt`.
         """
         with self._lock:
             actions = list(self._queue)
@@ -327,27 +303,16 @@ class SessionActions:
             return self._queue[0] if self._queue else None
 
     def pop_next(self) -> SessionAction | None:
-        """Remove and return the oldest queued action, or ``None`` if empty.
+        """Remove and return the oldest queued action.
 
-        Draining one action at a time keeps the rest *in the queue* while each
-        executor runs.  Popping the whole queue into a local list first meant a
-        cancellation mid-execution silently discarded every action that had not
-        run yet — no execution, no ``SessionActionFailed``, no journal record
-        (gh 1099).  The interrupt guard is untouched: it stays active for the
-        whole drain, exactly as ``drain(preserve_no_interrupt=True)`` does.
+        Take them one by one: the actions of a cancelled turn that are still in
+        the queue are reported as failed, and any that left it would be lost.
         """
         with self._lock:
-            if not self._queue:
-                return None
-            return self._queue.popleft()
+            return self._queue.popleft() if self._queue else None
 
     def clear_no_interrupt(self) -> None:
-        """Clear any drained-action interrupt guard.
-
-        If another thread queued a new no-interrupt action while the drained
-        actions were being handled, keep the guard active for the still-pending
-        action.
-        """
+        """Let the caller interrupt again, unless a queued action forbids it."""
         with self._lock:
             self._no_interrupt = any(action.no_interrupt for action in self._queue)
 
@@ -363,13 +328,7 @@ class SessionActions:
 
 
 def _current_caller_number(session: Any) -> str:
-    """Resolve the live call's caller number, ignoring the exposure policy.
-
-    Reads the *private* caller identity (the raw value that
-    ``caller_id_exposure`` may hide from tools/LLM) so DNC actions can target
-    the current caller even under ``"off"`` exposure — matching the behaviour
-    of the removed opt-out policy.  Returns ``""`` when there is no identity.
-    """
+    """The number of the caller, even if ``caller_id_exposure`` hides it from the agent."""
     caller_id = getattr(session, "_caller_id", None)
     identity = getattr(caller_id, "private_identity", None) if caller_id is not None else None
     return identity.caller_number if identity is not None else ""
@@ -377,12 +336,7 @@ def _current_caller_number(session: Any) -> str:
 
 @dataclass(slots=True)
 class CoreSessionActionExecutor(SessionActionExecutor):
-    """Executor for provider-neutral core session actions.
-
-    Always registered on every session, so :meth:`SessionActions.end_call`,
-    :meth:`SessionActions.add_to_dnc`, and :meth:`SessionActions.remove_from_dnc`
-    work without any extra wiring.
-    """
+    """The actions that need no phone provider. Every session has this executor."""
 
     def supports(self, action: SessionAction) -> bool:
         return isinstance(action, EndCallAction | AddToDNCAction | RemoveFromDNCAction)
@@ -400,21 +354,7 @@ class CoreSessionActionExecutor(SessionActionExecutor):
         session: Any,
         action: AddToDNCAction | RemoveFromDNCAction,
     ) -> SessionActionResult:
-        """Add/remove a number on ``session.dnc_list``.
-
-        The number falls back to the live call's caller identity when the
-        action carries none, so an agent can DNC the current caller without
-        being told the number.  A genuinely-absent number or missing
-        ``dnc_list`` is a logged no-op rather than a failure, so a
-        misconfigured app never crashes a turn.  Store write errors are *not*
-        swallowed — they propagate so the drain loop reports
-        ``SessionActionFailed`` instead of a misleading completed action.
-
-        Native :class:`~easycat.telephony.compliance.AsyncDNCStore`
-        implementations are awaited directly. Sync-only third-party stores
-        are offloaded with :func:`asyncio.to_thread`, so neither path blocks
-        the session event loop.
-        """
+        """Change ``session.dnc_list``. A store that fails makes the action fail."""
         verb = "add" if isinstance(action, AddToDNCAction) else "remove"
         number = action.number or _current_caller_number(session)
         meta: dict[str, Any] = {"dnc": verb, "number": number, "reason": action.reason}

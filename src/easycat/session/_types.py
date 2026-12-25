@@ -125,24 +125,15 @@ class SessionParts:
     timeout_config: TimeoutConfig | None = None
     journal: ExecutionJournal | None = None
     artifact_store: ArtifactStore | None = None
-    # ``light`` omits per-frame Audio/VAD/STT stage spans and artifacts so a
-    # bounded journal retains turn/control history. ``full`` keeps the
-    # replay-heavy frame detail.
+    # ``light`` leaves out the records and artifacts of each audio frame.
     journal_detail: Literal["off", "light", "full"] = "full"
     warmup: bool = True
-    # Auto-export a timestamped debug bundle to this directory during stop().
-    # No-op when the session has no debug journal.
+    # The directory in which stop() saves a bundle, if there is a journal.
     record_to: str | Path | None = None
     session_id: str | None = None
-    # Override the played-back (TTS -> transport) audio queue. The default
-    # Session queue uses ``DropPolicy.DROP_NEWEST`` (max_size 6000): it never
-    # evicts audio already queued, but rejects chunks offered while full, so
-    # sustained backpressure can leave gaps wherever chunks were rejected.
-    # Inject a ``BoundedAudioQueue`` with ``DropPolicy.BLOCK`` here when you
-    # want real backpressure on the synthesizer instead.
-    # ``DropPolicy.DROP_OLDEST`` is unsuitable for played-back speech: it
-    # discards the earliest unsent audio, making the listener hear the
-    # utterance jump forward mid-sentence.
+    # The audio on its way to the caller. By default a full queue refuses new
+    # chunks. ``DropPolicy.BLOCK`` makes the TTS wait instead. ``DROP_OLDEST``
+    # would make the caller hear the reply jump forward.
     outbound_queue: BoundedAudioQueue | None = None
     telephony_helpers: Sequence[SessionHelper] = ()
     audio_gate: Callable[[], bool] | None = None
@@ -152,48 +143,33 @@ class SessionParts:
     enable_vad: bool = True
     # STT finals end the turns; an enabled VAD then only detects barge-in.
     auto_turn_from_stt_final: bool = False
-    # Strictly opt-in: journal the bot's far-end AEC reference frame (one
-    # artifact + journal row per captured frame) when AEC is enabled, so the
-    # debugger can align all three AEC tracks. Off by default because it adds
-    # ~50 writes/sec/session of fsync + journal pressure to the live audio
-    # loop; the router rate-limits captures to roughly one frame per second.
+    # Keep about one frame per second of what the echo canceller subtracts,
+    # so that the debugger can line it up with the microphone.
     capture_aec_reference: bool = False
     strip_markdown: bool = False
     output_processors: Sequence[LLMOutputProcessor] = ()
     on_agent_failure: str | Callable[[Exception], str] | None = None
 
-    # Interruption behaviour.
-    # "truncate" (default): truncate the assistant message to what was
-    #   actually spoken and append "..." — compatible with all models.
-    # "message": append an explicit system/developer message noting the
-    #   interruption — clearer intent but requires model support for
-    #   interleaved system messages.
+    # What the agent learns of an interruption: "truncate" shortens its reply to
+    # what was heard, and works with every model. "message" adds a message about
+    # it, for models that take a system message in the middle.
     interruption_mode: Literal["truncate", "message"] = "truncate"
-    # Latency budget used when estimating the interruption point.  This can
-    # account for transport/network + receiver playback + VAD/ASR detection
-    # lag so we don't overestimate what the user actually heard.
+    # How far what the caller hears is behind what was sent.
     interruption_latency_compensation_ms: int = 0
-    # If the newest playback ack before cutoff is older than this threshold,
-    # treat acks as stale and allow a bounded heuristic tail.
+    # If the last playback mark is older than this, count audio that was sent
+    # after it as heard too, but no more than the cap below.
     interruption_ack_stale_ms: int = 500
-    # Maximum extra playout budget (beyond acked bytes) to allow via timing
-    # heuristic when playback acks are stale.
     interruption_ack_tail_cap_ms: int = 500
 
-    # Agent-initiated session actions.
     session_actions: SessionActions | None = None
     action_executors: Sequence[SessionActionExecutor] = ()
 
-    # Runtime mode for the session.
     runtime_mode: Literal["chained_pipeline", "text_session"] = "chained_pipeline"
 
-    # MCP servers surfaced to the agent stage recorder so bridges can
-    # read them from ``RecorderContext.mcp_servers``.
+    # For the agent, which reads them from ``RecorderContext.mcp_servers``.
     mcp_servers: tuple[str, ...] = ()
 
-    # Do-Not-Call list consulted by outbound telephony pre-dial checks.
-    # When set, :class:`OutboundCallManager` blocks ``place_call``
-    # attempts to numbers already on the list.
+    # The numbers that must not be called.
     dnc_list: DNCStore | None = None
 
     # What the bot says first, once. With ``None`` it speaks only after the
@@ -203,26 +179,9 @@ class SessionParts:
     greeting: str | None = None
     greet_on_start: bool = False
 
-    # Telephony caller / callee identity and exposure policy.
-    #
-    # ``call_identity`` carries the inbound caller's phone number
-    # (and/or the outbound callee's) plus direction + optional carrier
-    # metadata.  Transports populate it: ``TwilioTransport`` reads
-    # ``start.customParameters`` on the ``<Stream>`` event,
-    # ``OutboundCallManager.place_call`` sets direction="outbound"
-    # with the dialed number.
-    #
-    # ``caller_id_exposure`` controls who sees it:
-    #   - "system_message" injects a short system note into the agent's
-    #     per-turn context ("The caller's phone number is +1…"). Good
-    #     when the agent must reason about who's on the line (e.g.
-    #     name checks, greetings by first name).
-    #   - "tools_only" (default) keeps the identity off the LLM prompt
-    #     but available to tool code via ``session.call_identity``.
-    #     Right for PII-sensitive workflows.
-    #   - "off" hides it from both layers.
-    #     Internal telephony policy hooks still retain the private
-    #     identity for DNC handling.
+    # Who is on the phone. A transport or a placed call fills it in.
+    # "system_message" tells the agent the number, "tools_only" only its tools
+    # (``session.call_identity``), and "off" neither.
     call_identity: CallIdentity | None = None
     caller_id_exposure: CallerIdExposure = "tools_only"
 
@@ -230,7 +189,6 @@ class SessionParts:
     journal_redaction: Literal["secrets", "pii"] = "secrets"
 
     def __post_init__(self) -> None:
-        """Reject invalid runtime policies before any Session resources are wired."""
         _validate_policy("journal_detail", self.journal_detail, _JOURNAL_DETAILS)
         _validate_policy("interruption_mode", self.interruption_mode, _INTERRUPTION_MODES)
         _validate_policy("runtime_mode", self.runtime_mode, _RUNTIME_MODES)
@@ -239,7 +197,6 @@ class SessionParts:
         self._validate_required_collaborators()
 
     def _validate_required_collaborators(self) -> None:
-        """Reject incomplete raw session wiring at the config boundary."""
         missing: list[str] = []
         if self.runtime_mode == "chained_pipeline":
             if self.agent is None:
