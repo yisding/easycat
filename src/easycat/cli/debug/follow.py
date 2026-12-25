@@ -15,7 +15,7 @@ from rich.markup import escape
 from easycat.bundles.turn_timeline import safe_turn_id
 from easycat.cli._errors import cli_command
 from easycat.cli._output import emit_command_error, stderr_console, stdout_console
-from easycat.cli.debug._common import _record_detail, _record_stage, redact_free_text_data
+from easycat.cli.debug._common import _record_detail, _record_stage, hide_words
 from easycat.journal.codec import JournalVersionError
 from easycat.redaction import redact_value
 
@@ -305,15 +305,11 @@ def _redact_follow_record(record: Mapping[str, Any]) -> dict[str, Any]:
     Human follow output already renders a narrow, redacted summary.  JSON mode
     intentionally preserves the same record shape for incremental consumers,
     but must pass every projected field through the shared redaction policy
-    before writing newline-delimited records to stdout.  Free-form transcript,
-    model, and tool text is stripped explicitly via
-    :data:`FREE_TEXT_DATA_KEYS`, because those generic ``data`` keys fall
-    outside the shared field-name allowlist.
+    before writing newline-delimited records to stdout.
     """
     redacted = cast(dict[str, Any], redact_value(dict(record)))
-    data = redacted.get("data")
-    if isinstance(data, dict):
-        redact_free_text_data(data)
+    if isinstance(redacted.get("data"), dict):
+        redacted["data"] = hide_words(record["data"])
     return redacted
 
 

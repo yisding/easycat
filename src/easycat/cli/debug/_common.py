@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import typer
 from rich.markup import escape
@@ -28,38 +28,36 @@ from easycat.bundles.summary import summarise_annotations, summarise_bundle_reco
 from easycat.bundles.turn_timeline import turn_waterfall
 from easycat.cli._output import emit_command_error, stdout_console
 from easycat.journal.crash_sweep import crash_dump_artifact_root
-from easycat.redaction import REDACTED_TRANSCRIPT, redact_text
+from easycat.redaction import REDACTED_TRANSCRIPT, redact_text, redact_value
 
-# Free-form STT/agent/tool text that ``SessionJournalSink`` stores under generic
-# ``data`` keys.  None of these names are in ``redact_value``'s field-name
-# allowlist (``UNSAFE_TEXT_FIELDS``), so they would only get pattern-based
-# redaction and otherwise stream verbatim utterances — medical or account
-# details, say.  Every CLI surface that emits a journal ``data`` dict replaces
-# them wholesale with the shared transcript placeholder.
-#
-# They deliberately live here rather than in ``UNSAFE_TEXT_FIELDS``: that
-# allowlist governs redaction everywhere, including bundle export, where
-# ``journal_redaction="secrets"`` keeps this text on purpose so a bundle stays
-# replayable.  This is a *diagnostic-output* suppression list (gh 1102).
-FREE_TEXT_DATA_KEYS: tuple[str, ...] = (
-    "delta",
-    "note",
-    "original_text",
-    "prepared_text",
-    "result",
-    "stripped_text",
-    "text",
-    "text_spoken",
-    "transcript_text",
+# The keys of a record's ``data`` that hold what was said, or what a tool or the
+# agent answered. ``easycat.redaction`` keeps them, because a bundle needs its words
+# to be replayable. Printed output hides them whole.
+WORD_KEYS = frozenset(
+    {
+        "delta",
+        "input",
+        "markers",
+        "note",
+        "original_text",
+        "prepared_text",
+        "response",
+        "result",
+        "stripped_text",
+        "structured_output",
+        "text",
+        "text_spoken",
+        "transcript_text",
+    }
 )
 
 
-def redact_free_text_data(data: dict[str, Any]) -> dict[str, Any]:
-    """Replace every known free-text key in a journal ``data`` dict in place."""
-    for key in FREE_TEXT_DATA_KEYS:
-        if key in data:
-            data[key] = REDACTED_TRANSCRIPT
-    return data
+def hide_words(data: Mapping[str, Any]) -> dict[str, Any]:
+    """Return a record's ``data`` without secrets and without anything that was said."""
+    redacted = cast(dict[str, Any], redact_value(dict(data), "data"))
+    return {
+        key: REDACTED_TRANSCRIPT if key in WORD_KEYS else value for key, value in redacted.items()
+    }
 
 
 def _format_ms(value: object) -> str:

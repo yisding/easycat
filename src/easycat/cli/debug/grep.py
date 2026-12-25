@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Any, cast
+from typing import Any
 
 import typer
 from rich.markup import escape
@@ -23,18 +23,17 @@ from easycat.cli.debug._common import (
     _load_bundle_or_journal,
     _print_wide,
     _record_detail,
-    redact_free_text_data,
+    hide_words,
 )
-from easycat.redaction import redact_text, redact_value
+from easycat.redaction import redact_text
 
 
 def _redact_grep_match(record: Mapping[str, Any]) -> dict[str, Any]:
     """Project a matched record into a small, fully redacted summary row.
 
     Every field that can carry caller text — ``data``, the error
-    type/message, and the matched field list — is routed through
-    :func:`redact_value` / :func:`redact_text` so a phone number or secret in
-    a tool argument never reaches stdout, JSON, or a Rich table.
+    type/message, and the matched field list — is redacted, so a phone number or
+    secret in a tool argument never reaches stdout, JSON, or a Rich table.
     """
     error = record.get("error")
     error_summary: dict[str, Any] | None = None
@@ -48,13 +47,7 @@ def _redact_grep_match(record: Mapping[str, Any]) -> dict[str, Any]:
         "turn_id": redact_text(str(record["turn_id"])) if record.get("turn_id") else None,
         "name": redact_text(str(record.get("name") or "")),
         "match_fields": list(record.get("_match_fields") or []),
-        # ``redact_value`` alone leaves free-form ``data`` keys (``text``,
-        # ``transcript_text``, tool ``result``, …) to pattern matching, so a
-        # matched utterance streamed verbatim from a command whose whole job is
-        # a "fully redacted summary row" (gh 1102).
-        "data": redact_free_text_data(
-            cast(dict[str, Any], redact_value(record.get("data") or {}, "data"))
-        ),
+        "data": hide_words(record.get("data") or {}),
         "error": error_summary,
     }
 
