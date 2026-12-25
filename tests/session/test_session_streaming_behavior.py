@@ -130,7 +130,7 @@ async def test_spoken_prompt_agent_recovers_playback_after_replacement_cutoff():
     try:
         # A replacement conflict suppresses playback for the rest of its turn;
         # the next spoken application turn must speak again.
-        await session._cut_off_tts_for_text_replacement()
+        await session._cancellation.cut_off_tts_for_text_replacement()
         assert session._tts_scheduler.is_playback_suppressed
         response = await session.prompt_agent("Switch to message capture.")
     finally:
@@ -617,9 +617,7 @@ async def test_force_stop_escalates_hung_concurrent_graceful_stop():
 async def test_graceful_stop_cancels_prompt_after_bounded_wait_before_teardown(
     monkeypatch: pytest.MonkeyPatch,
 ):
-    import easycat.session._session as session_module
-
-    monkeypatch.setattr(session_module, "SESSION_GRACEFUL_PROMPT_TIMEOUT_S", 0.05)
+    monkeypatch.setattr("easycat.session._lifecycle.SESSION_GRACEFUL_PROMPT_TIMEOUT_S", 0.05)
     bridge = _CancellationResistantPromptBridge()
     session = _prompt_session(bridge)
     transport = session.transport

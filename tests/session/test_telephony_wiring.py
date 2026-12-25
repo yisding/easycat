@@ -44,7 +44,7 @@ def test_each_provider_can_carry_out_actions_on_the_call() -> None:
 
     session = make_session(telephony=TelephonyConfig(twilio_actions=twilio, telnyx_actions=telnyx))
 
-    kinds = [type(executor) for executor in session._action_executors]
+    kinds = [type(executor) for executor in session._action_runner.executors]
     assert TwilioSessionActionExecutor in kinds
     assert TelnyxSessionActionExecutor in kinds
 

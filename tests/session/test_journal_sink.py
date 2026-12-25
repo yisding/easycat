@@ -605,7 +605,7 @@ def test_session_queue_drop_delegates_to_journal_sink() -> None:
     journal = InMemoryRingBuffer()
     session = Session(SessionParts(runtime_mode="text_session", journal=journal))
 
-    session._on_queue_drop(
+    session._journal_sink.record_queue_drop(
         queue_name="outbound_audio",
         kind="oldest",
         queue_len=200,
@@ -629,7 +629,7 @@ async def test_session_journal_stays_read_only_after_stop() -> None:
     session = Session(SessionParts(runtime_mode="text_session", event_bus=bus, journal=journal))
     view = session.journal
 
-    session._on_queue_drop(
+    session._journal_sink.record_queue_drop(
         queue_name="outbound_audio",
         kind="oldest",
         queue_len=200,

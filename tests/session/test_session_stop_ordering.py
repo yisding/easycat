@@ -249,10 +249,10 @@ async def test_stop_preserves_reviewed_partial_order(  # noqa: C901, PLR0915
         stop_outbound,
     )
 
-    original_helpers_stop = session._stop_helpers
+    original_helpers_stop = session._lifecycle._stop_helpers
     original_queue_close = session._outbound_queue.close
     original_manager_shutdown = session._turn_manager.shutdown
-    original_mark_closed = session._mark_closed
+    original_journal_close = journal.close
 
     def stop_helpers() -> None:
         record("helpers.stop")
@@ -266,18 +266,19 @@ async def test_stop_preserves_reviewed_partial_order(  # noqa: C901, PLR0915
         record("manager.shutdown")
         await original_manager_shutdown()
 
-    def mark_closed() -> None:
-        record("session.closed")
-        original_mark_closed()
+    def close_journal() -> None:
+        assert not session._closed
+        original_journal_close()
 
-    monkeypatch.setattr(session, "_stop_helpers", stop_helpers)
+    monkeypatch.setattr(session._lifecycle, "_stop_helpers", stop_helpers)
     monkeypatch.setattr(session._outbound_queue, "close", close_queue)
     monkeypatch.setattr(session._turn_manager, "shutdown", shutdown_manager)
-    monkeypatch.setattr(session, "_mark_closed", mark_closed)
+    monkeypatch.setattr(journal, "close", close_journal)
     session._turn_lifecycle = _OrderingTurnLifecycle(session._turn_lifecycle, record)  # type: ignore[assignment]
 
     await session.stop(force=force)
 
+    assert session._closed
     branch_edges: tuple[tuple[str, str], ...]
     helper_edges: tuple[tuple[str, str], ...]
     if force:
@@ -308,7 +309,6 @@ async def test_stop_preserves_reviewed_partial_order(  # noqa: C901, PLR0915
         ("manager.shutdown", "agent.close"),
         ("identity.clear", "journal.finalize"),
         ("journal.finalize", "journal.close"),
-        ("journal.close", "session.closed"),
     )
     for first, second in (*branch_edges, *helper_edges, *common_edges):
         _assert_before(events, first, second)

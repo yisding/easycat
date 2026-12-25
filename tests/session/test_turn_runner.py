@@ -1541,7 +1541,7 @@ async def test_stale_activity_during_blocked_stt_start_rejects_and_closes_stream
     assert stt.stream_open is False
     assert stt.end_stream_calls == 1
     assert not session._stt_committer.is_active
-    session._reset_turn_state()
+    session._cancellation.reset_turn_state()
 
 
 @pytest.mark.asyncio
@@ -1685,7 +1685,7 @@ async def test_start_exception_cancelled_during_timed_out_cleanup_rolls_back_man
             await asyncio.gather(owned_end, return_exceptions=True)
         await asyncio.sleep(0)
         await asyncio.sleep(0)
-        session._reset_turn_state()
+        session._cancellation.reset_turn_state()
 
 
 @pytest.mark.asyncio
@@ -1770,7 +1770,7 @@ async def test_cancelled_start_cleanup_timeout_rolls_back_manager_and_keeps_surv
         await session._stt_committer._provider_error_runtime_scope.drain(suppress_errors=True)
         await asyncio.sleep(0)
         await asyncio.sleep(0)
-        session._reset_turn_state()
+        session._cancellation.reset_turn_state()
 
 
 @pytest.mark.asyncio
@@ -1794,7 +1794,7 @@ async def test_partial_second_start_failure_closes_new_provider_stream() -> None
     first = session._turn
     assert first is not None
     assert await session._stt_committer.cancel(first) is True
-    session._reset_turn_state()
+    session._cancellation.reset_turn_state()
     assert stt.end_stream_calls == 1
 
     await session._turn_runner.on_turn_started(TurnStarted(turn_id="second"))
@@ -1953,7 +1953,7 @@ async def test_stt_start_failure_does_not_reset_republished_activity() -> None:
 
     assert session._turn is turn
     assert session._turn_manager.state is TurnManagerState.IDLE
-    session._reset_turn_state()
+    session._cancellation.reset_turn_state()
 
 
 @pytest.mark.asyncio

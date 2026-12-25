@@ -108,9 +108,8 @@ class SessionParts:
     """The live objects and decided values a :class:`Session` is assembled from.
 
     ``stt``, ``tts``, ``transport`` and the rest are built providers, not the
-    names and config objects an app is described with. Applications reach these
-    fields through :meth:`Session.from_providers`, which takes them as keyword
-    arguments.
+    names and config objects an app is described with. ``_build`` makes them from the
+    settings of a :class:`VoiceApp`.
     """
 
     stt: STTProvider | None = None
@@ -251,11 +250,7 @@ class SessionParts:
             if self.enable_vad and self.vad is None:
                 missing.append("vad")
         if missing:
-            remedy = (
-                "Use VoiceApp(agent).session(...) to have them made for you, "
-                "or pass live provider instances to Session.from_providers."
-            )
             raise EasyConfigError(
                 f"A session with runtime_mode={self.runtime_mode!r} requires: "
-                f"{', '.join(missing)}. {remedy}"
+                f"{', '.join(missing)}. Use VoiceApp(agent).session(...), which makes them."
             )

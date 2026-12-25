@@ -1081,7 +1081,7 @@ async def test_raises_after_stop() -> None:
     session = _session(transport)
     await session.start()
     await session.stop()
-    with pytest.raises(RuntimeError, match="stopping or has been stopped"):
+    with pytest.raises(RuntimeError, match="Session has been stopped"):
         await session.play_dtmf_tones("1")
 
 
@@ -1293,18 +1293,18 @@ async def test_stream_replaced_while_rendering_calls_the_burst_off(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The burst binds to the stream active at the call, not after rendering."""
-    from easycat.session import _session as session_module
+    from easycat.session import _dtmf_output
 
     transport = _StreamGuardTransport()
     transport.fence_release.set()
-    original_render = session_module.render_dtmf_pcm16_async
+    original_render = _dtmf_output.render_dtmf_pcm16_async
 
     async def render_across_a_replacement(*args: Any, **kwargs: Any) -> bytes:
         pcm = await original_render(*args, **kwargs)
         transport.stream_id = "MZ-replacement"
         return pcm
 
-    monkeypatch.setattr(session_module, "render_dtmf_pcm16_async", render_across_a_replacement)
+    monkeypatch.setattr(_dtmf_output, "render_dtmf_pcm16_async", render_across_a_replacement)
     async with _session(transport) as session:
         with pytest.raises(DTMFPlaybackCancelled) as excinfo:
             await asyncio.wait_for(session.play_dtmf_tones("7"), _WAIT_S)

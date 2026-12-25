@@ -350,7 +350,7 @@ sequenceDiagram
 ```
 
 The first responsibility is audible cutoff. Model generation and tool cleanup
-can be slower. `Session._begin_barge_in` does the cutoff and emits the
+can be slower. `TurnCancellation.begin_barge_in` does the cutoff and emits the
 `Interruption` event, which the journal records once. `TurnRunner` holds the
 interruption-mode policy: it applies the history change through
 [`session/interruption.py`](../../src/easycat/session/interruption.py) when the

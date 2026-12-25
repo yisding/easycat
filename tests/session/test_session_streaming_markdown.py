@@ -165,7 +165,7 @@ async def test_streaming_strip_markdown_writes_journal_record():
         )
     )
     session._turn = TurnContext("turn-stream-markdown", CancelToken())
-    session._drain_session_actions = AsyncMock(return_value=False)
+    session._action_runner.drain = AsyncMock(return_value=False)
 
     await session._turn_runner.run_streaming_agent("help", token=None)
 

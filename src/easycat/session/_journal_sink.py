@@ -60,6 +60,7 @@ from easycat.journal.record_contracts import validate_builtin_record
 from easycat.journal.records import ErrorInfo, JournalRecordKind
 from easycat.journal.sanitize import truncate_with_count
 from easycat.redaction import RedactionPolicy, redact_value
+from easycat.session.turn_manager import TurnManagerState
 
 logger = logging.getLogger(__name__)
 _JOURNAL_ATTRS = (
@@ -402,6 +403,34 @@ class SessionJournalSink:
             turn_id=self.current_turn_id(turn_id),
             data=data,
             tags=tags,
+        )
+
+    def record_turn_state(
+        self,
+        from_state: TurnManagerState,
+        to_state: TurnManagerState,
+        reason: str,
+        turn_id: str | None,
+    ) -> None:
+        """Journal a change of the turn manager's state."""
+        self.append_record(
+            name="turn_state_changed",
+            turn_id=turn_id,
+            data={"from": from_state.value, "to": to_state.value, "reason": reason},
+        )
+
+    def record_queue_drop(
+        self, queue_name: str, kind: str, queue_len: int, total_drops: int
+    ) -> None:
+        """Journal one chunk that a full audio queue dropped, so that a gap can be explained."""
+        self.append_record(
+            name="audio_queue_drop",
+            data={
+                "queue": queue_name,
+                "kind": kind,
+                "queue_len": queue_len,
+                "total_drops": total_drops,
+            },
         )
 
     def _subscribe(self, event_type: type[Event], handler: EventHandler) -> None:

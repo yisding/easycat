@@ -269,7 +269,7 @@ async def test_drain_session_actions_uses_executor_and_emits_lifecycle_events() 
     session.event_bus.subscribe(SessionActionCompleted, completed.append)
     session.event_bus.subscribe(SessionActionFailed, failed.append)
 
-    should_stop = await session._drain_session_actions()
+    should_stop = await session._action_runner.drain()
 
     assert should_stop is True
     assert len(executor.actions) == 1
@@ -296,7 +296,7 @@ async def test_drain_add_to_dnc_applies_to_session_dnc_list(
     session.event_bus.subscribe(SessionActionFailed, failed.append)
 
     with caplog.at_level(logging.INFO, logger="easycat.session.actions"):
-        should_stop = await session._drain_session_actions()
+        should_stop = await session._action_runner.drain()
 
     # Adding to the DNC list must not end the call.
     assert should_stop is False
@@ -318,7 +318,7 @@ async def test_dnc_session_action_lifecycle_is_written_to_journal() -> None:
     journal = InMemoryRingBuffer(capacity=100)
     session = Session(_config(session_actions=actions, dnc_list=dnc, journal=journal))
 
-    await session._drain_session_actions()
+    await session._action_runner.drain()
 
     records = journal.read()
     by_name = {record.name: record for record in records}
@@ -352,7 +352,7 @@ async def test_drain_remove_from_dnc_applies_to_session_dnc_list() -> None:
     actions.remove_from_dnc("+1 555 123 4567")
     session = Session(_config(session_actions=actions, dnc_list=dnc))
 
-    await session._drain_session_actions()
+    await session._action_runner.drain()
 
     assert not dnc.is_on_dnc("+1 555 123 4567")
 
@@ -376,7 +376,7 @@ async def test_add_to_dnc_falls_back_to_caller_identity() -> None:
     completed: list[SessionActionCompleted] = []
     session.event_bus.subscribe(SessionActionCompleted, completed.append)
 
-    await session._drain_session_actions()
+    await session._action_runner.drain()
 
     assert dnc.is_on_dnc("+15551234567")
     assert completed[0].result.metadata["applied"] is True
@@ -397,7 +397,7 @@ async def test_add_to_dnc_explicit_number_takes_precedence_over_caller_identity(
         )
     )
 
-    await session._drain_session_actions()
+    await session._action_runner.drain()
 
     assert dnc.is_on_dnc("+15559999999")
     assert not dnc.is_on_dnc("+15551234567")
@@ -418,7 +418,7 @@ async def test_remove_from_dnc_falls_back_to_caller_identity() -> None:
         )
     )
 
-    await session._drain_session_actions()
+    await session._action_runner.drain()
 
     assert not dnc.is_on_dnc("+15551234567")
 
@@ -433,7 +433,7 @@ async def test_add_to_dnc_no_number_and_no_identity_is_noop() -> None:
     completed: list[SessionActionCompleted] = []
     session.event_bus.subscribe(SessionActionCompleted, completed.append)
 
-    await session._drain_session_actions()
+    await session._action_runner.drain()
 
     assert len(dnc) == 0
     assert completed[0].result.metadata["applied"] is False
@@ -461,7 +461,7 @@ async def test_dnc_store_write_failure_is_reported_as_failed_action() -> None:
     session.event_bus.subscribe(SessionActionCompleted, completed.append)
     session.event_bus.subscribe(SessionActionFailed, failed.append)
 
-    await session._drain_session_actions()
+    await session._action_runner.drain()
 
     # A real store error surfaces as a failed action, not a misleading completion.
     assert not completed
@@ -479,7 +479,7 @@ async def test_add_to_dnc_persists_through_sqlite_store(tmp_path) -> None:
     actions.add_to_dnc("+15551234567", reason="caller requested")
     session = Session(_config(session_actions=actions, dnc_list=store))
 
-    await session._drain_session_actions()
+    await session._action_runner.drain()
     store.close()
 
     # A fresh store at the same path (i.e. a later call / after restart) sees it.
@@ -499,7 +499,7 @@ async def test_drain_add_to_dnc_without_list_is_graceful_noop() -> None:
     session.event_bus.subscribe(SessionActionCompleted, completed.append)
     session.event_bus.subscribe(SessionActionFailed, failed.append)
 
-    should_stop = await session._drain_session_actions()
+    should_stop = await session._action_runner.drain()
 
     # A missing dnc_list is a logged no-op, not a turn-crashing failure.
     assert should_stop is False
@@ -519,7 +519,7 @@ async def test_dnc_noop_log_omits_full_phone_number(
     session = Session(_config(session_actions=actions))
 
     with caplog.at_level(logging.WARNING, logger="easycat.session.actions"):
-        await session._drain_session_actions()
+        await session._action_runner.drain()
 
     assert phone not in caplog.text
     assert "redacted phone number" in caplog.text.lower()
@@ -534,7 +534,7 @@ async def test_drain_session_actions_emits_failure_when_unsupported() -> None:
     failures: list[SessionActionFailed] = []
     session.event_bus.subscribe(SessionActionFailed, failures.append)
 
-    should_stop = await session._drain_session_actions()
+    should_stop = await session._action_runner.drain()
 
     assert should_stop is False
     assert len(failures) == 1
@@ -558,7 +558,7 @@ class _NamedExecutor(SessionActionExecutor):
 
 
 def _executor_names(session: Session) -> list[str]:
-    return [getattr(e, "name", type(e).__name__) for e in session._action_executors]
+    return [getattr(e, "name", type(e).__name__) for e in session._action_runner.executors]
 
 
 @pytest.mark.asyncio
@@ -572,9 +572,9 @@ async def test_action_executors_dispatch_in_the_order_given() -> None:
 
     assert _executor_names(session) == ["first", "second", "CoreSessionActionExecutor"]
     actions.request("ping")
-    assert session._find_action_executor(CustomAction(name="ping")) is first
+    assert session._action_runner.find_executor(CustomAction(name="ping")) is first
 
-    await session._drain_session_actions()
+    await session._action_runner.drain()
 
     assert handled_by == ["first"]
 
@@ -584,14 +584,14 @@ async def test_core_action_executor_only_handles_unclaimed_actions() -> None:
     """An executor that claims a core action wins over the built-in fallback."""
     handled_by: list[str] = []
     session = Session(_config())
-    core_executor = session._find_action_executor(AddToDNCAction(number="+15551234567"))
+    core_executor = session._action_runner.find_executor(AddToDNCAction(number="+15551234567"))
     assert type(core_executor).__name__ == "CoreSessionActionExecutor"
 
     override = _NamedExecutor("override", handled_by)
     session = Session(_config(action_executors=[override]))
 
-    assert session._find_action_executor(AddToDNCAction(number="+15551234567")) is override
-    assert type(session._action_executors[-1]).__name__ == "CoreSessionActionExecutor"
+    assert session._action_runner.find_executor(AddToDNCAction(number="+15551234567")) is override
+    assert type(session._action_runner.executors[-1]).__name__ == "CoreSessionActionExecutor"
 
 
 @pytest.mark.asyncio
@@ -643,7 +643,7 @@ async def test_cancelled_drain_leaves_the_remainder_queued() -> None:
     executor = _SlowExecutor()
     session = Session(_config(session_actions=actions, action_executors=[executor]))
 
-    drain = asyncio.create_task(session._drain_session_actions())
+    drain = asyncio.create_task(session._action_runner.drain())
     await asyncio.wait_for(executor.entered.wait(), timeout=1)
 
     drain.cancel()
@@ -671,7 +671,7 @@ async def test_fence_drops_queued_actions_with_a_failure_record() -> None:
     failed: list[SessionActionFailed] = []
     session.event_bus.subscribe(SessionActionFailed, failed.append)
 
-    await session._fence_session_actions("turn cancelled")
+    await session._action_runner.fence("turn cancelled")
 
     assert actions.has_pending is False
     assert [event.action.type for event in failed] == ["end_call", "custom"]
@@ -691,7 +691,7 @@ async def test_fence_clears_a_stranded_no_interrupt_guard() -> None:
     session = Session(_config(session_actions=actions, action_executors=[RecordingExecutor()]))
     assert actions.no_interrupt is True
 
-    await session._fence_session_actions("turn cancelled")
+    await session._action_runner.fence("turn cancelled")
 
     assert actions.no_interrupt is False
     assert actions.has_pending is False
@@ -706,11 +706,11 @@ async def test_barge_in_leaves_a_no_interrupt_announcement_playing() -> None:
     session._turn = turn = TurnContext("t-goodbye", CancelToken())
 
     actions.end_call(reason="caller_request")
-    assert await session._begin_barge_in() is False
+    assert await session._cancellation.begin_barge_in() is False
     assert turn.cancel_token.is_cancelled is False
 
     actions.drain()
-    assert await session._begin_barge_in() is True
+    assert await session._cancellation.begin_barge_in() is True
     assert turn.cancel_token.is_cancelled is True
     await session._runtime_scope.drain("barge_in_cleanup")
     assert [event.turn_id for event in interruptions] == ["t-goodbye"]

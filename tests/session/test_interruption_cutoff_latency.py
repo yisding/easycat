@@ -17,7 +17,7 @@ import pytest
 
 from easycat._internal import telemetry
 from easycat.cancel import CancelToken
-from easycat.session import _session as session_module
+from easycat.session import _cancellation
 from easycat.session._session import Session
 from easycat.session._turn_context import TurnContext
 from tests.session._session_core_helpers import _full_config
@@ -83,7 +83,7 @@ async def test_barge_in_records_cutoff_latency(
     session = Session(_full_config())
     session._turn = TurnContext("cutoff-turn", CancelToken())
     monotonic = Mock(side_effect=(100.0, 100.25))
-    monkeypatch.setattr(session_module, "time", SimpleNamespace(monotonic=monotonic))
+    monkeypatch.setattr(_cancellation, "time", SimpleNamespace(monotonic=monotonic))
 
     await session.cancel_turn(barge_in=True)
 

@@ -236,7 +236,7 @@ Classify the change:
 | segment finalization | `STTCommitter` |
 | semantic endpoint scoring | smart-turn provider + `TurnStage` |
 | transcript-to-agent transition | `TurnRunner` |
-| barge-in cutoff | `Session._begin_barge_in` |
+| barge-in cutoff | `TurnCancellation.begin_barge_in` |
 | interruption mode, history application, and journaling | `TurnRunner` via `session/interruption.py` |
 
 ### Required evidence

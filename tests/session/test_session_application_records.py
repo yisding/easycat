@@ -212,7 +212,7 @@ async def test_record_rejects_writes_after_stop() -> None:
     session.record("app.before_stop", data={"phase": "live"})
     await session.stop()
 
-    with pytest.raises(RuntimeError, match="stopping or has been stopped"):
+    with pytest.raises(RuntimeError, match="Session has been stopped"):
         session.record("app.after_stop", data={"phase": "postmortem"})
 
     assert [record.name for record in journal.read()] == ["app.before_stop"]

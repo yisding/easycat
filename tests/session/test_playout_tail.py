@@ -668,7 +668,7 @@ async def test_graceful_stop_notices_a_hang_up_behind_a_backlog_of_audio() -> No
 
 
 async def test_graceful_stop_wait_is_bounded(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr("easycat.session._session.SESSION_GRACEFUL_SPOKEN_TURN_TIMEOUT_S", 0.05)
+    monkeypatch.setattr("easycat.session._lifecycle.SESSION_GRACEFUL_SPOKEN_TURN_TIMEOUT_S", 0.05)
     call = _Call(tts=_TTS(200, pace_s=0.02))
     await call.session.start()
     call.far_end.caller_speaks()

@@ -11,15 +11,17 @@ is the way of one turn, and the module to open for each step:
 4. ``_streaming`` cuts the agent's reply into sentences while it arrives.
    ``_tts_scheduler`` turns each one into audio.
 5. ``_audio_router`` sends that audio to the transport, no faster than it can play.
-6. When the caller speaks over the bot, ``_session`` cancels the turn, and
-   ``interruption`` estimates how much of the reply the caller heard.
+6. When the caller speaks over the bot, ``_cancellation`` silences it and cancels the
+   turn. ``interruption`` estimates how much of the reply the caller heard.
 
 ``_stages`` holds the provider calls, and each one writes to the journal. ``actions``
-is what an agent can ask of the call, such as to end or transfer it.
+is what an agent can ask of the call, such as to end or transfer it, and
+``_action_runner`` does it.
 
 Before the first turn, ``_resolve`` makes every choice the settings leave open and
 ``_build`` constructs the parts. ``_components`` and ``_wiring`` connect them, and
-``_session`` starts and stops the whole.
+``_lifecycle`` starts and stops the whole. ``_session`` is the object an application
+holds: each of its methods hands the work to one of these files.
 """
 
 from __future__ import annotations

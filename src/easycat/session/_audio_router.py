@@ -188,16 +188,7 @@ class AudioRouter:
     single bad frame is logged, surfaced as an :class:`Error`, and
     skipped so one transient backend hiccup never drops a live call.
 
-    Outbound-queue ownership: the single :class:`BoundedAudioQueue`
-    lives on :class:`Session`; the router and the
-    :class:`TTSSynthesizer` both hold the same reference (drain side
-    and write side).  ``Session.start`` is the only place it is
-    rebuilt (after a prior teardown) and pushes the new instance to
-    both via ``replace_outbound_queue``.  Transport reconnect does
-    *not* affect this: e.g. the WebRTC transport resets only its own
-    transport-internal outbound source on reconnect — the router
-    interacts with the transport solely via ``send_audio`` and never
-    holds that internal queue.
+    The :class:`TTSSynthesizer` writes to the outbound queue and this class drains it.
     """
 
     # Number of *consecutive* per-chunk pipeline failures tolerated before
@@ -426,10 +417,6 @@ class AudioRouter:
             self._outbound_idle.clear()
 
     # ── Public API ──────────────────────────────────────────────
-
-    def replace_outbound_queue(self, queue: BoundedAudioQueue) -> None:
-        """Swap the outbound queue (used by Session.start when re-creating it)."""
-        self._outbound_queue = queue
 
     @property
     def pipeline_task(self) -> asyncio.Task[None] | None:

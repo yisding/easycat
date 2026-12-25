@@ -104,8 +104,8 @@ def build_components(session: Session, cfg: SessionParts) -> SessionComponents:
         journal=journal,
         artifact_store=session._artifact_store,
         journal_detail=cfg.journal_detail,
-        audio_capture_enabled=session._is_audio_capture_enabled,
-        audio_capture_epoch=session._audio_capture_epoch_value,
+        audio_capture_enabled=session._capture_consent.is_given,
+        audio_capture_epoch=lambda: session._capture_consent.epoch,
     )
     no_turn = TurnContext(turn_id=NO_TURN_ID, cancel_token=CancelToken())
 
@@ -118,6 +118,7 @@ def build_components(session: Session, cfg: SessionParts) -> SessionComponents:
         subscribe_event=session._subscribe_owned,
     )
     journal_sink.subscribe()
+    session._turn_manager.bind_journal_hook(journal_sink.record_turn_state)
     warmup = WarmupRunner(
         enabled=cfg.warmup,
         journal_sink=journal_sink,
@@ -153,7 +154,7 @@ def build_components(session: Session, cfg: SessionParts) -> SessionComponents:
         max_size=_OUTBOUND_QUEUE_MAX_SIZE,
         policy=_OUTBOUND_QUEUE_POLICY,
         name=_OUTBOUND_QUEUE_NAME,
-        on_drop=session._on_queue_drop,
+        on_drop=journal_sink.record_queue_drop,
     )
 
     # ── Stages: one provider call plus its journal records ───────
@@ -232,7 +233,7 @@ def build_components(session: Session, cfg: SessionParts) -> SessionComponents:
         strip_markdown_enabled=cfg.strip_markdown,
     )
 
-    session._turn_manager.set_cancel_callback(session._begin_barge_in)
+    session._turn_manager.set_cancel_callback(session._cancellation.begin_barge_in)
 
     # ── TurnRunner ───────────────────────────────────────────────
     # The hub: depends on every collaborator above.  Its TurnStarted /
@@ -286,7 +287,7 @@ def build_components(session: Session, cfg: SessionParts) -> SessionComponents:
     )
     session._subscribe_owned(
         VADStartSpeaking if session._auto_turn_from_stt_final else TurnStarted,
-        session._cut_off_greeting,
+        session._cancellation.cut_off_greeting,
     )
 
     return SessionComponents(

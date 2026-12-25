@@ -94,24 +94,24 @@ def test_the_override_must_be_a_bool() -> None:
 
 
 def test_an_answer_that_is_no_bool_records_nothing() -> None:
-    assert _recording(lambda: "yes")._is_audio_capture_enabled() is False
+    assert _recording(lambda: "yes")._capture_consent.is_given() is False
 
 
 def test_a_text_session_has_the_setting_too() -> None:
     session = make_text_session(debug=DebugConfig(capture_audio=False))
 
-    assert session._is_audio_capture_enabled() is False
+    assert session._capture_consent.is_given() is False
 
 
 def test_consent_does_not_cover_what_was_said_before() -> None:
     consent = {"given": False}
     session = _recording(lambda: consent["given"])
-    assert session._is_audio_capture_enabled() is False
+    assert session._capture_consent.is_given() is False
     session._turn_manager.on_audio_frame(AudioChunk(data=b"\x00\x00" * 160, format=PCM16_MONO_16K))
     assert session._turn_manager._pre_roll_buffer
 
     consent["given"] = True
-    assert session._is_audio_capture_enabled() is True
+    assert session._capture_consent.is_given() is True
 
     assert not session._turn_manager._pre_roll_buffer
     assert session._turn_manager.turn_audio == []

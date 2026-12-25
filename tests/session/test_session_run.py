@@ -14,7 +14,6 @@ import time
 import pytest
 
 from easycat.server.session_manager import SessionManager
-from easycat.session import _session as session_module
 from easycat.session.actions import EndCallAction, SessionActions
 from tests._sessions import make_text_session
 from tests.session.test_playout_tail import (
@@ -365,7 +364,7 @@ async def test_manager_run_untracks_and_releases_a_session_that_does_not_start()
 async def test_manager_run_leaves_the_next_session_with_the_same_id_alone(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(session_module, "SESSION_FORCE_START_LOCK_TIMEOUT_S", 0.01)
+    monkeypatch.setattr("easycat.session._lifecycle.SESSION_FORCE_START_LOCK_TIMEOUT_S", 0.01)
     manager: SessionManager[str] = SessionManager()
     stuck, following = (
         _Call(transport=line, session_id="line-1") for line in (_StuckLine(), _BufferingFarEnd())

@@ -303,7 +303,7 @@ async def test_a_transferred_call_goes_on(telnyx: FakeTelnyx, dial: Any) -> None
     await telnyx.person_answers()
     await until(lambda: session.transport.call_control_id)
 
-    await session._execute_session_action(TransferCallAction(target="+15559990000"))
+    await session._action_runner.execute(TransferCallAction(target="+15559990000"))
     await session.stop()
 
     assert telnyx.commands == ["transfer"]

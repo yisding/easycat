@@ -251,7 +251,7 @@ async def test_pipeline_heartbeat_emits_records_at_interval():
     session = Session(_full_config(journal=journal))
     session._is_running = True
 
-    task = asyncio.create_task(session._emit_heartbeats(interval_s=0.05))
+    task = asyncio.create_task(session._lifecycle._emit_heartbeats(interval_s=0.05))
     try:
         await asyncio.sleep(0.25)
     finally:

@@ -209,7 +209,7 @@ async def test_start_preserves_warmup_error_and_blocks_restart_after_failed_roll
     assert transport.connected is True
     assert transport.connect_calls == 1
     assert session._stopping is True
-    assert isinstance(session._lifecycle_cleanup_error, RuntimeError)
+    assert isinstance(session._lifecycle.cleanup_error, RuntimeError)
     assert session._event_subscriptions == []
     assert external.active is True
     assert bus._handlers[TurnStarted] == [observed.append]
@@ -222,7 +222,7 @@ async def test_start_preserves_warmup_error_and_blocks_restart_after_failed_roll
 
     assert session._closed is True
     assert session._stopping is False
-    assert session._lifecycle_cleanup_error is None
+    assert session._lifecycle.cleanup_error is None
     assert transport.disconnect_calls == 2
     assert transport.connected is False
 
@@ -305,15 +305,15 @@ async def test_force_stop_preempts_hung_graceful_stop() -> None:
     assert transport.disconnect_calls == 2
     assert session._closed is True
     assert session._stopping is False
-    assert session._stop_task is None
+    assert session._lifecycle._stop_task is None
 
 
 @pytest.mark.asyncio
 async def test_stop_join_ignores_preexisting_cancellation_count() -> None:
     session = Session(_full_config())
     active_stop = asyncio.create_task(asyncio.Event().wait())
-    session._stop_task = active_stop
-    session._stop_force = False
+    session._lifecycle._stop_task = active_stop
+    session._lifecycle._stop_force = False
     joining = asyncio.Event()
 
     async def join_after_caught_cancellation() -> int:
@@ -336,15 +336,15 @@ async def test_stop_join_ignores_preexisting_cancellation_count() -> None:
     assert await caller == 1
     assert active_stop.cancelled()
     assert session._closed is True
-    assert session._stop_task is None
+    assert session._lifecycle._stop_task is None
 
 
 @pytest.mark.asyncio
 async def test_stop_join_propagates_cancellation_pending_before_entry() -> None:
     session = Session(_full_config())
     active_stop = asyncio.create_task(asyncio.Event().wait())
-    session._stop_task = active_stop
-    session._stop_force = False
+    session._lifecycle._stop_task = active_stop
+    session._lifecycle._stop_force = False
 
     async def join_with_pending_cancellation() -> None:
         current = asyncio.current_task()
@@ -468,7 +468,7 @@ async def test_failed_stop_blocks_restart_until_cleanup_retry() -> None:
 
     assert session._closed is False
     assert session._stopping is True
-    assert isinstance(session._lifecycle_cleanup_error, RuntimeError)
+    assert isinstance(session._lifecycle.cleanup_error, RuntimeError)
     assert transport.connected is True
 
     with pytest.raises(RuntimeError, match="cleanup is incomplete"):
@@ -479,7 +479,7 @@ async def test_failed_stop_blocks_restart_until_cleanup_retry() -> None:
 
     assert session._closed is True
     assert session._stopping is False
-    assert session._lifecycle_cleanup_error is None
+    assert session._lifecycle.cleanup_error is None
     assert transport.disconnect_calls == 2
     assert transport.connected is False
 
@@ -527,7 +527,7 @@ async def test_failed_provider_and_agent_close_keep_stop_retryable() -> None:
 
     assert session._closed is True
     assert session._stopping is False
-    assert session._lifecycle_cleanup_error is None
+    assert session._lifecycle.cleanup_error is None
     assert agent.close_calls == 2
     assert tts.close_calls == 2
 
@@ -565,7 +565,7 @@ async def test_cancelled_stop_blocks_restart_until_cleanup_retry() -> None:
 
     assert session._closed is False
     assert session._stopping is True
-    assert isinstance(session._lifecycle_cleanup_error, RuntimeError)
+    assert isinstance(session._lifecycle.cleanup_error, RuntimeError)
     assert transport.connected is True
 
     with pytest.raises(RuntimeError, match="cleanup is incomplete"):
@@ -576,7 +576,7 @@ async def test_cancelled_stop_blocks_restart_until_cleanup_retry() -> None:
 
     assert session._closed is True
     assert session._stopping is False
-    assert session._lifecycle_cleanup_error is None
+    assert session._lifecycle.cleanup_error is None
     assert transport.disconnect_calls == 2
     assert transport.connected is False
 
@@ -1016,15 +1016,15 @@ async def test_manual_turns_are_rejected_while_session_stop_is_in_progress() -> 
     try:
         assert session._stopping is True
         assert session._turn_manager._shutting_down is True
-        with pytest.raises(RuntimeError, match="stopping or has been stopped"):
+        with pytest.raises(RuntimeError, match="Session is stopping"):
             await session.start_turn()
-        with pytest.raises(RuntimeError, match="stopping or has been stopped"):
+        with pytest.raises(RuntimeError, match="Session is stopping"):
             await session.end_turn()
     finally:
         transport.release_disconnect.set()
         await stopping
 
-    with pytest.raises(RuntimeError, match="stopping or has been stopped"):
+    with pytest.raises(RuntimeError, match="Session has been stopped"):
         await session.start_turn()
 
 
@@ -1237,7 +1237,7 @@ async def test_runtime_barge_in_returns_after_cutoff_before_slow_handlers_finish
 
     session.event_bus.subscribe(Interruption, slow_handler)
 
-    result = await asyncio.wait_for(session._begin_barge_in(), timeout=0.25)
+    result = await asyncio.wait_for(session._cancellation.begin_barge_in(), timeout=0.25)
 
     assert result is True
     assert transport.cleared.is_set()
@@ -1267,7 +1267,7 @@ async def test_graceful_stop_drains_barge_in_cleanup_before_provider_teardown():
         handler_finished.set()
 
     session.event_bus.subscribe(Interruption, slow_handler)
-    assert await session._begin_barge_in() is True
+    assert await session._cancellation.begin_barge_in() is True
     await asyncio.wait_for(handler_started.wait(), timeout=0.25)
 
     stopping = asyncio.create_task(session.stop())
@@ -1333,12 +1333,12 @@ class StuckClearTransport(FakeTransport):
 async def test_runtime_barge_in_bounds_a_stuck_transport_clear(
     monkeypatch: pytest.MonkeyPatch,
 ):
-    monkeypatch.setattr("easycat.session._session._BARGE_IN_CUTOFF_TIMEOUT_S", 0.01)
+    monkeypatch.setattr("easycat.session._cancellation.SESSION_BARGE_IN_CUTOFF_TIMEOUT_S", 0.01)
     transport = StuckClearTransport()
     session = Session(_full_config(transport=transport))
     session._turn = TurnContext("stuck-clear-turn", CancelToken())
 
-    result = await asyncio.wait_for(session._begin_barge_in(), timeout=0.1)
+    result = await asyncio.wait_for(session._cancellation.begin_barge_in(), timeout=0.1)
 
     assert result is True
     assert transport.clear_started.is_set()
@@ -1351,7 +1351,7 @@ async def test_runtime_barge_in_bounds_a_stuck_transport_clear(
 async def test_every_way_to_silence_the_bot_bounds_a_stuck_transport_clear(
     command: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr("easycat.session._session._BARGE_IN_CUTOFF_TIMEOUT_S", 0.01)
+    monkeypatch.setattr("easycat.session._cancellation.SESSION_BARGE_IN_CUTOFF_TIMEOUT_S", 0.01)
     transport = StuckClearTransport()
     session = Session(_full_config(transport=transport))
     session._turn_manager._transition(TurnManagerState.BOT_SPEAKING, reason="test", observe=False)
@@ -1384,7 +1384,7 @@ async def test_text_replacement_cutoff_preserves_agent_turn_state():
     session._turn = turn
     await session._outbound_queue.put(_make_chunk())
 
-    await session._cut_off_tts_for_text_replacement()
+    await session._cancellation.cut_off_tts_for_text_replacement()
 
     assert session.turn_state == TurnState.BOT_SPEAKING
     assert not turn.cancel_token.is_cancelled
