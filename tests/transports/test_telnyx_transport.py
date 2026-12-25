@@ -10,7 +10,7 @@ from typing import Any
 import pytest
 
 from easycat.audio.format import PCM16_MONO_16K, AudioChunk
-from easycat.audio.g711 import _mulaw_encode
+from easycat.audio.g711 import pcm16_to_mulaw
 from easycat.events import (
     DTMF,
     CallAnswered,
@@ -226,7 +226,7 @@ async def test_pcmu_start_media_is_decoded_and_resampled() -> None:
     transport._ws = FakeSocket()
     await transport._handle_message(_start_msg(encoding="PCMU"))
 
-    mulaw = _mulaw_encode(_pcm_silence(20, rate=8000))
+    mulaw = pcm16_to_mulaw(_pcm_silence(20, rate=8000), source_rate=8000)
     await transport._handle_message(_media_msg(mulaw, sequence_number="2"))
 
     chunk = transport._in_queue.get_nowait()

@@ -26,7 +26,7 @@ from easycat._internal.extras import make_version_info
 from easycat._internal.numeric import is_finite_number
 from easycat.audio.convert import resample
 from easycat.audio.format import PCM16_MONO_8K, PCM16_MONO_16K, AudioChunk, AudioFormat
-from easycat.audio.g711 import _mulaw_decode, pcm16_to_mulaw
+from easycat.audio.g711 import mulaw_to_pcm16, pcm16_to_mulaw
 from easycat.events import (
     DTMF,
     EventBus,
@@ -374,7 +374,7 @@ class _TelnyxProtocolMixin(TelephonyProtocolMixin):
     def _decode_inbound_payload(self, payload: bytes) -> bytes | None:
         """Decode one inbound media payload into PCM16 at the negotiated rate."""
         if self._negotiated_encoding == "PCMU":
-            return _mulaw_decode(payload)
+            return mulaw_to_pcm16(payload, target_rate=8000)
         if len(payload) % 2 != 0:
             self._emit_degraded(_DEGRADED_TELNYX_ERROR, "dropped L16 frame with odd byte count")
             return None

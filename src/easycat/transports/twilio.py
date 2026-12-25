@@ -21,13 +21,8 @@ from websockets.http11 import Request, Response
 from easycat._internal.extras import make_version_info
 from easycat._internal.numeric import is_finite_number
 from easycat.audio.format import PCM16_MONO_8K, PCM16_MONO_16K, AudioChunk, AudioFormat
-from easycat.audio.g711 import (
-    _mulaw_decode,
-    pcm16_to_mulaw,
-)
-from easycat.events import (
-    EventBus,
-)
+from easycat.audio.g711 import mulaw_to_pcm16, pcm16_to_mulaw
+from easycat.events import EventBus
 from easycat.telephony.dtmf import parse_twilio_dtmf_message
 from easycat.telephony.stream_tokens import STREAM_TOKEN_PARAMETER
 from easycat.transports._telephony_lifecycle import (
@@ -330,7 +325,8 @@ class _TwilioProtocolMixin(TwilioProtectedPlaybackMixin, TelephonyProtocolMixin)
             stream_sid=self._stream_sid,
             mulaw_data=mulaw_data,
         )
-        self._enqueue_pcm(self._inbound_resampler.process(_mulaw_decode(mulaw_data), 8000))
+        pcm_data = mulaw_to_pcm16(mulaw_data, target_rate=8000)
+        self._enqueue_pcm(self._inbound_resampler.process(pcm_data, 8000))
 
     async def _handle_stop(self, msg: dict[str, Any]) -> None:
         if not _is_active_twilio_stream_event(
