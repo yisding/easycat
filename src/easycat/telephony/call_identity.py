@@ -12,22 +12,13 @@ _CALL_DIRECTIONS = frozenset(get_args(CallDirection))
 
 @dataclass(frozen=True)
 class CallIdentity:
-    """Caller / callee metadata for a telephony session.
+    """Who is on the phone, as ``session.call_identity``.
 
-    Populated from the Twilio ``<Stream>`` ``customParameters`` for
-    inbound calls and from :meth:`OutboundCallManager.place_call` for
-    outbound calls.  Exposed to the agent and to tools via
-    :attr:`Session.call_identity`; visibility to tools and the agent
-    prompt is controlled by ``TelephonyConfig(caller_id_exposure=...)``.
+    ``caller_number`` is always the other person, and ``called_number`` the bot's number. The
+    name and the place are there if the provider passed them on. ``custom_fields`` holds what
+    your app added to the call.
 
-    ``caller_number`` is the far-end (the human), ``called_number`` is
-    the near-end (the bot's DID).  ``display_name`` is the optional
-    caller-ID name if the carrier provided one.  ``city`` / ``state``
-    / ``zip_code`` / ``country`` carry Twilio's geographic metadata
-    (``FromCity`` / ``FromState`` / ``FromZip`` / ``FromCountry`` on
-    the voice webhook) when the inbound TwiML forwards them.
-    ``custom_fields`` carries extra metadata the transport or app
-    attached (e.g. CRM account id, SIP headers).
+    ``TelephonyConfig(caller_id_exposure=...)`` says whether tools and the model may see it.
     """
 
     caller_number: str = ""

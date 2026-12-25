@@ -119,15 +119,11 @@ async def serve_supervisor_websocket(
     subscribe_timeout_s: float = 10.0,
     allow_unauthenticated: bool = False,
 ) -> None:
-    """Serve one passive supervisor WebSocket connection.
+    """Let one supervisor listen to a call, until it ends or they leave.
 
-    The client must send ``{"type": "subscribe", "session_id": "..."}``
-    after the initial hello. The subscribe message must include a ``token``
-    string matching ``expected_token`` unless the caller explicitly opts into
-    unauthenticated mode with ``allow_unauthenticated=True``. Once subscribed, the
-    helper streams serialized audio frames from the requested
-    :class:`SessionAudioBroadcaster` until the caller session closes or the
-    supervisor disconnects.
+    The supervisor first sends ``{"type": "subscribe", "session_id": "...", "token": "..."}``.
+    The token must be ``expected_token``. Without one nobody may listen, unless
+    ``allow_unauthenticated=True`` says so.
     """
     expected_token = normalize_auth_token(expected_token)
     if expected_token is None and not allow_unauthenticated:

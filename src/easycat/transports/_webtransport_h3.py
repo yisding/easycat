@@ -59,12 +59,7 @@ class _H3SessionMixin(QuicConnectionProtocol):
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
         self._h3: Any = None
-        # NOTE: do *not* name this ``self._transport`` — the aioquic
-        # ``QuicConnectionProtocol`` base class already owns that attribute
-        # for the asyncio ``DatagramTransport`` (assigned in
-        # ``connection_made``).  Shadowing it both breaks QUIC sending and
-        # makes the "already have a session" check below always true, so
-        # every CONNECT is rejected with 409.
+        # Not ``self._transport``: aioquic's base class keeps the UDP transport there.
         self._wt_transport: WebTransportConnectionTransport | None = None
         # CONNECT stream id of the one accepted WebTransport session on
         # this QUIC connection.  Stream-data events carry their own
@@ -83,13 +78,8 @@ class _H3SessionMixin(QuicConnectionProtocol):
 
     def quic_event_received(self, event: Any) -> None:
         if isinstance(event, self._quic_events.ConnectionTerminated):
-            # A peer QUIC CONNECTION_CLOSE (or idle timeout) is delivered
-            # here as a QUIC event, NOT as asyncio ``connection_lost()``:
-            # the aioquic server demultiplexes one UDP socket across many
-            # connections, so ``connection_lost()`` is never called per
-            # connection.  Surface it so ``wait_closed()`` unblocks and the
-            # session slot is released instead of lingering until server
-            # shutdown.
+            # The only sign that a client left or timed out. All connections share one
+            # UDP socket, so asyncio does not call ``connection_lost()`` for each.
             self._mark_session_lost()
             return
         if self._h3 is None:
@@ -98,12 +88,10 @@ class _H3SessionMixin(QuicConnectionProtocol):
             self._handle_h3_event(h3_event)
 
     def _mark_session_lost(self) -> None:
-        """Tell the per-session transport its QUIC connection is gone.
+        """Tell the session's transport that its connection is gone. Safe to call twice.
 
-        Idempotent (``_mark_connection_lost`` only sets state / enqueues
-        teardown sentinels), so the multiple termination paths —
-        ``ConnectionTerminated``, the CONNECT-stream FIN, and asyncio
-        ``connection_lost`` — can all funnel through here safely.
+        ``ConnectionTerminated``, the end of the CONNECT stream and ``connection_lost`` can all
+        report the same loss.
         """
         if self._wt_transport is not None:
             self._wt_transport._mark_connection_lost()
@@ -129,13 +117,8 @@ class _H3SessionMixin(QuicConnectionProtocol):
                 return
             self._wt_transport._feed_stream_data(event.stream_id, event.data, event.stream_ended)
         elif isinstance(event, self._h3_events.DataReceived):  # noqa: SIM102 nested branches preserve decision context
-            # A browser ``transport.close()`` closes the WebTransport
-            # session by FINning the CONNECT stream; aioquic surfaces that
-            # as a ``DataReceived`` with ``stream_ended`` on the CONNECT /
-            # session stream id (the same id as the accepted session).
-            # This does not go through ``connection_lost()`` either, so
-            # without handling it here ``wait_closed()`` hangs and the
-            # session slot leaks until the QUIC idle timeout.
+            # ``transport.close()`` in a browser ends the CONNECT stream, and nothing
+            # else. Missed here, the session would keep its slot until the idle timeout.
             if (
                 event.stream_ended
                 and self._accepted_session_id is not None
@@ -183,16 +166,9 @@ class _H3SessionMixin(QuicConnectionProtocol):
             return
 
         if event.stream_ended:
-            # A valid WebTransport CONNECT keeps its stream open for the
-            # lifetime of the session.  If the HEADERS arrive with
-            # END_STREAM set the client has already half-closed the
-            # CONNECT stream, and aioquic surfaces that *only* here (no
-            # later ``DataReceived`` FIN ever fires for an empty
-            # half-closed stream).  Accepting it would create a
-            # transport whose ``wait_closed()`` never unblocks until the
-            # QUIC idle timeout, pinning a session slot and letting a
-            # malformed client exhaust ``max_concurrent_sessions``.
-            # Reject before allocating any session resources.
+            # The client has already closed the stream that a session lives on, and
+            # nothing will report that again. Accepted, it would hold a slot until the
+            # idle timeout, so a few such clients could use up all sessions.
             logger.warning("Rejecting WebTransport CONNECT — HEADERS arrived with END_STREAM")
             self._reject(event.stream_id, b"400")
             return
@@ -203,12 +179,6 @@ class _H3SessionMixin(QuicConnectionProtocol):
             return
 
         if not self._can_accept():
-            # At the concurrent-session cap.  Reject *before* the 200 so
-            # the client sees a clean rejection rather than an accepted
-            # session that is force-closed a moment later.  No transport
-            # is created and ``_on_session`` is not called, so this
-            # connection holds no session resources (only QUIC idle
-            # timeout bounds it).
             logger.warning("Rejecting WebTransport CONNECT — session cap reached")
             self._reject(event.stream_id, b"503")
             return

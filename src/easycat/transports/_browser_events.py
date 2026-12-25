@@ -1,31 +1,9 @@
-"""Server → browser event channel shared by the WebSocket and WebRTC transports.
+"""Tell a browser what the session is doing: transcripts, interruptions and latency.
 
-The bundled browser playground (``transports/static/webrtc_client.html``,
-served by :class:`~easycat.transports.webrtc.WebRTCTransport` and launched by
-``easycat serve``) renders a live transcript, an interruption indicator, and a
-per-turn latency readout. Those widgets are driven by JSON event messages that
-this module forwards from the session :class:`~easycat.events.EventBus` to the
-browser:
-
-- WebSocket transports send them as **text frames** alongside the existing
-  ``ready`` / ``audio_format`` control messages.
-- The WebRTC transport sends them over a client-created **data channel**
-  named ``"events"``.
-
-Wire format (one JSON object per message)::
-
-    {"type": "stt_partial",  "text": str, "turn_id": str | null}
-    {"type": "stt_final",    "text": str, "turn_id": str | null}
-    {"type": "agent_delta",  "text": str, "turn_id": str | null}
-    {"type": "agent_final",  "text": str, "turn_id": str | null}
-    {"type": "turn_started", "turn_id": str | null}
-    {"type": "interruption", "turn_id": str | null}
-    {"type": "turn_latency", "turn_id": str | null, "ms": float}
-
-``turn_latency`` measures the user-perceived response gap: the time from the
-final user transcript (``STTFinal``) to the first bot audio
-(``BotStartedSpeaking``) of the same turn. The maintained reader-facing
-description of this protocol lives in ``docs/browser-playground.md``.
+:class:`BrowserEventForwarder` turns session events into JSON messages. A WebSocket sends
+them as text messages, and WebRTC on the data channel ``"events"``. The messages are
+listed in ``docs/reference/browser-protocol.md``; the page
+``transports/static/webrtc_client.html`` shows them.
 """
 
 from __future__ import annotations
@@ -65,16 +43,11 @@ _BROWSER_EVENT_COHORT = "transport-events"
 
 
 class BrowserEventForwarder:
-    """Forward session events to a connected browser as JSON messages.
+    """Send session events to one browser, with the ``send_json`` of its transport.
 
-    Subscribes to the session :class:`EventBus` on construction and pushes
-    each relevant event through a small bounded writer queue to ``send_json`` —
-    an async best-effort sender supplied by the owning transport (WebSocket text
-    frame or WebRTC data channel). Delivery is observability, never
-    load-bearing: event handlers never await transport I/O, and queue overflow,
-    send timeout, or send failure is logged at debug level and dropped.
-
-    Call :meth:`close` (idempotent) to unsubscribe during transport teardown.
+    Showing what happens must never slow down the conversation, so event handlers do not wait
+    for the network: a message is dropped when the queue is full or a send fails or takes too
+    long. :meth:`close` unsubscribes, and may be called twice.
     """
 
     def __init__(

@@ -124,15 +124,10 @@ def parse_call_direction(raw: str) -> CallDirection:
 
 
 def call_event_direction(call_identity: Any | None) -> Literal["inbound", "outbound"] | None:
-    """Map a parsed ``CallIdentity`` to a call-event ``direction`` marker.
+    """Return the ``direction`` for the ``CallAnswered`` and ``CallEnded`` of a stream.
 
-    The media transports serve whichever leg the carrier handed them, so the
-    marker on :class:`~easycat.events.CallAnswered` / :class:`~easycat.events.CallEnded`
-    follows :attr:`CallIdentity.direction` parsed from the ``start`` frame
-    rather than a literal ``"inbound"``. An ``"unknown"`` direction — and an
-    identity no ``start`` frame has populated yet — maps to ``None``, which
-    :class:`~easycat.telephony.call_state.OutboundCallStateMachine` treats as
-    "not provably inbound" and therefore still adopts (gh 1157).
+    An unknown direction is ``None``. ``OutboundCallStateMachine`` ignores only calls that
+    are marked ``"inbound"``, so it still follows a call of unknown direction.
     """
     direction = getattr(call_identity, "direction", None)
     if direction in ("inbound", "outbound"):
@@ -149,15 +144,9 @@ async def emit_call_ended(
     session_id: str | None,
     direction: Literal["inbound", "outbound"] | None = None,
 ) -> None:
-    """Emit the once-per-call ``CallEnded`` event when a call id is known.
+    """Emit ``CallEnded``, when a call id is known.
 
-    ``direction`` mirrors the marker :class:`CallAnswered` already carries
-    (gh 1098): the inbound media transports call this helper too, "for a
-    consistent inbound + outbound lifecycle", so
-    :class:`~easycat.telephony.call_state.OutboundCallStateMachine` needs it
-    to tell an inbound call's hangup apart from its own (gh 1153). Callers
-    pass :func:`call_event_direction` of the identity they parsed, so an
-    outbound leg on a media stream is marked ``"outbound"`` (gh 1157).
+    *direction* is the :func:`call_event_direction` of the call.
     """
     if event_bus is None or call_id is None:
         return

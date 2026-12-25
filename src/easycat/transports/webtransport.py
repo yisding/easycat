@@ -1,94 +1,32 @@
-"""WebTransport (HTTP/3 over QUIC) transport.
+"""WebTransport: the same conversation as over a WebSocket, on HTTP/3.
 
-Sits between :class:`~easycat.transports.websocket.WebSocketTransport` and
-:class:`~easycat.transports.webrtc.WebRTCTransport`:
+Against a WebSocket, a lost packet of audio does not hold up the control messages, and a
+caller stays connected when their address changes. Against WebRTC, the browser side is
+much smaller, and the audio stays PCM16.
 
-* vs. WebSocket: no cross-stream head-of-line blocking, faster handshake,
-  connection migration when the client's IP changes.
-* vs. WebRTC: a much smaller browser API (no SDP/ICE) and we keep PCM16
-  end-to-end.
+:class:`WebTransportServer` gives each caller a :class:`WebTransportConnectionTransport`.
+:class:`WebTransportTransport` serves one caller, like ``WebSocketTransport``. It needs
+the ``webtransport`` extra.
 
-Public entry points:
+Streams
+-------
+Each side opens two bidirectional QUIC streams of its own and writes on those only. The
+first byte says what a stream carries:
 
-* :class:`WebTransportServer` — multi-client aioquic server.  Pass a
-  ``session_handler`` coroutine and one is invoked per client with a
-  fully-wired :class:`WebTransportConnectionTransport` ready to plug into
-  ``app.session(...)``.  Use this lower-level form when you need custom
-  per-client orchestration beyond the config helper.
-* :class:`WebTransportTransport` — single-client server.  Implements the
-  :class:`~easycat.providers.Transport` protocol directly, mirroring
-  :class:`~easycat.transports.websocket.WebSocketTransport`'s ergonomics for
-  one-shot deployments.  Under the hood it just spins up a
-  :class:`WebTransportServer` with a one-session handler.
-* :class:`WebTransportConnectionTransport` — per-session
-  :class:`~easycat.providers.Transport`.  Yielded by the server to your
-  handler; you normally don't construct this yourself.
+* ``0x01``, audio: ``[4-byte big-endian sample rate][PCM16...]``. Another sample rate
+  takes a new stream. The rate travels with the audio because QUIC does not order one
+  stream against another: in a control message it could arrive after the sound.
+* ``0x02``, control: repeated ``[4-byte big-endian length][UTF-8 JSON]``. The server sends
+  ``{"type": "ready"}``. The client sends ``{"type": "start"}`` and ``{"type": "stop"}``.
 
-Wire protocol
--------------
-Each peer opens its **own** bidirectional QUIC streams; we never share a
-stream's two halves between application directions.  The first byte on every
-stream is a 1-byte tag that identifies its purpose:
+Limits
+------
+``max_concurrent_sessions`` counts accepted sessions. A QUIC connection that never asks
+for a session holds nothing but itself, until ``_IDLE_TIMEOUT_SEC`` ends it.
 
-``0x01`` — **audio stream**
-
-  * server→client: ``[1-byte 0x01][4-byte BE sample-rate][raw PCM16…]``.  The
-    rate is **inline** (not a separate control message) so the client can
-    never play TTS at the wrong rate by racing a cross-stream
-    ``audio_format`` against the audio bytes.  The rate is constant for a
-    stream's lifetime; a TTS sample-rate change FINs the current stream and
-    opens a fresh one whose header carries the new rate.
-  * client→server: ``[1-byte 0x01][4-byte BE sample-rate][raw PCM16…]``.
-    Symmetric with server→client: the mic rate is **inline**, not a separate
-    ``config`` control message, so it can never race the audio bytes on an
-    independent QUIC stream and have early mic PCM wrapped at the wrong rate.
-    The rate is constant for a stream's lifetime; a re-opened audio stream
-    re-reads its own header.
-
-``0x02`` — **control stream** — repeated ``[4-byte BE length][UTF-8 JSON]`` frames.
-
-The client opens two streams (audio + control) and writes mic PCM /
-client-side control messages there.  The server, in turn, opens its own audio
-and control streams via :meth:`H3Connection.create_webtransport_stream` and
-writes TTS audio / server-side control messages there.  The browser
-demultiplexes server-opened streams via ``incomingBidirectionalStreams`` and
-reads the tag byte to dispatch.  Control message shapes mirror
-:class:`~easycat.transports.websocket.WebSocketTransport`:
-
-* server→client: ``{"type":"ready"}`` (the outbound sample rate travels
-  inline on the audio stream, see above — there is no ``audio_format``
-  control message)
-* client→server: ``{"type":"start"}``, ``{"type":"stop"}``
-
-Loss behaviour (v1)
--------------------
-All-reliable streams, no datagrams, no application NACK.  Within a single
-stream, a packet loss costs ~1 RTT to recover (typically 30-100 ms), which is
-what an application-level NACK round-trip would cost anyway.  The win over
-WebSocket is that audio and control are independent QUIC streams: control
-traffic never stalls audio (or vice versa), and each direction of a
-bidirectional stream has independent flow control.  The flip side of
-independent streams is that there is **no cross-stream ordering**, which is
-why the sample rate is carried inline on the audio stream — in *both*
-directions — rather than as a separate control frame.
-
-Connection bounding
--------------------
-``max_concurrent_sessions`` bounds accepted WebTransport *sessions* (each
-backed by a handler task + queues).  A QUIC connection that completes the
-TLS/QUIC handshake but never sends a valid CONNECT (or targets a wrong
-``:path`` and gets a 404/503) holds no session resources and is torn down by
-QUIC's ``idle_timeout`` (``_IDLE_TIMEOUT_SEC``); that timeout is the only
-bound on such lingering connections.
-
-Authentication and bind safety
-------------------------------
-The default bind is loopback-only. A non-loopback bind requires
-``auth_token`` unless ``unsafe_allow_no_auth=True`` is set explicitly.
-Token-bearing servers authorize the HTTP/3 CONNECT request before allocating a
-session. ``Authorization: Bearer`` is the default credential path;
-``?token=`` is accepted only with ``allow_query_token=True`` for browser
-clients that cannot set arbitrary CONNECT headers.
+A server that other computers can reach needs ``auth_token``, which is checked before the
+session is accepted. A browser cannot send the header, so ``allow_query_token=True``
+accepts ``?token=`` as well.
 """
 
 from __future__ import annotations
@@ -172,23 +110,15 @@ _SessionHandler = Callable[["WebTransportConnectionTransport"], Awaitable[None]]
 
 
 class WebTransportServer:
-    """Multi-client WebTransport server.
-
-    Wraps :func:`aioquic.asyncio.serve` and dispatches each accepted
-    WebTransport session to ``session_handler``.  Each handler invocation
-    receives a fresh :class:`WebTransportConnectionTransport` ready to be
-    passed to :meth:`VoiceApp.session <easycat.app.VoiceApp.session>`.
+    """Give each caller a transport, and run ``session_handler`` with it.
 
     Example::
 
         async def handle(transport: WebTransportConnectionTransport) -> None:
-            session = app.session(transport)
-            async with manager.connection(id(transport), session, show_transcript=True):
-                await transport.wait_closed()
+            await manager.run(app.session(transport))
 
         server = WebTransportServer(
-            WebTransportTransportConfig(certfile="cert.pem", keyfile="key.pem"),
-            handle,
+            WebTransportTransportConfig(certfile="cert.pem", keyfile="key.pem"), handle
         )
         await server.start()
         await stop_event.wait()
@@ -606,19 +536,9 @@ class WebTransportServer:
 
 
 class WebTransportTransport(AudioQueueMixin):
-    """Single-client server :class:`~easycat.providers.Transport`.
+    """A WebTransport server for one client at a time.
 
-    Parallels :class:`~easycat.transports.websocket.WebSocketTransport`'s
-    shape: implements the Transport protocol directly, accepts at most one
-    client.  Internally hosts a :class:`WebTransportServer` with a one-shot
-    handler; once a client connects, ``send_audio`` / ``clear_audio`` /
-    ``receive_audio`` delegate straight to the per-session
-    :class:`WebTransportConnectionTransport` — no extra buffering between
-    this outer transport and the inner session.
-
-    For multi-client deployments, prefer ``app.serve("webtransport", ...)``; drop to
-    :class:`WebTransportServer` only when you need custom per-client
-    orchestration.
+    For many callers, use ``app.serve("webtransport", ...)``.
     """
 
     transport_kind = "webtransport"
@@ -704,14 +624,8 @@ class WebTransportTransport(AudioQueueMixin):
                 await transport.wait_closed()
             finally:
                 self._active = None
-                # The client went away while we're still serving. Reset
-                # the "client connected" signal so a later
-                # ``wait_for_client()`` blocks for the *next* client and
-                # ``receive_audio()`` doesn't wake up to a cleared
-                # ``_active`` and return early. Skip this when
-                # ``disconnect()`` is tearing us down: it deliberately
-                # sets the event (with ``_connected`` already False) to
-                # release waiters, and clearing it here would re-block them.
+                # Wait for the next client. ``disconnect()`` clears ``_connected``
+                # and sets this event to release waiters, so leave it set then.
                 if self._connected:
                     self._client_connected.clear()
 

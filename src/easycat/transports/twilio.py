@@ -114,14 +114,11 @@ def twilio_websocket_signature_process_request(
     auth_token: str,
     websocket_url: str,
 ) -> Callable[[ServerConnection, Request], Response | None]:
-    """Build a handshake hook that authenticates Twilio before session setup.
+    """Build a handshake hook that lets in only sockets that Twilio opened.
 
-    Twilio doesn't support query parameters in ``<Stream url>``; custom
-    parameters arrive only after the WebSocket upgrade in the ``start`` frame.
-    Media Streams does sign the initial handshake with ``X-Twilio-Signature``,
-    so validating that header against the exact public ``wss://`` URL is the
-    supported pre-upgrade authentication boundary. The existing one-time
-    start-frame token remains a second, independent check.
+    Twilio signs the handshake with ``X-Twilio-Signature`` for the public ``wss://`` address,
+    so the signature is checked before the socket opens. The one-time token comes later, in
+    the ``start`` message, because Twilio passes on no query parameters.
     """
     from easycat.telephony.twiml import validate_twilio_webhook_signature
 
@@ -233,37 +230,19 @@ class _TwilioProtocolMixin(TwilioProtectedPlaybackMixin, TelephonyProtocolMixin)
 
     def _begin_stream(self, msg: dict[str, Any], start: dict[str, Any], stream_id: str) -> None:
         if self._stream_sid != stream_id:
-            # A replacement stream (gh 1103): the old stream's DTMF guards can
-            # never be acknowledged, and its held audio must not leak here.
+            # Nobody will acknowledge the key tones of the old stream, and the audio
+            # that waits for them must not be heard on this one.
             self._forget_stream()
         self._stream_sid = stream_id
         self._call_sid = start.get("callSid")
         self._diagnostics.start(msg)
 
     def _parse_start_identity(self, start: dict[str, Any]) -> Any:
-        """Read the caller from the ``<Stream>`` parameters.
+        """Read the caller from the ``<Parameter>`` elements inside ``<Stream>``.
 
-        Twilio's Media Streams ``start`` payload carries streamSid /
-        callSid plus anything you pass through as ``<Parameter>``
-        children of the TwiML ``<Stream>``.  The convention — emitted
-        by :func:`twiml_connect_stream` — is to forward actual webhook
-        values for ``Direction``, ``From``, ``To``, ``CallerName`` *and*
-        Twilio's geographic fields (``FromCity``, ``FromState``,
-        ``FromZip``, ``FromCountry``) so the voice pipeline sees who is
-        on the far end without a secondary Lookup API round-trip:
-
-        .. code-block:: xml
-
-            <Stream url="wss://…">
-              <Parameter name="Direction" value="inbound"/>
-              <Parameter name="From" value="+15551234567"/>
-              <Parameter name="To" value="+15557654321"/>
-              <Parameter name="CallerName" value="Alice Example"/>
-              <Parameter name="FromCity" value="SAN FRANCISCO"/>
-              <Parameter name="FromState" value="CA"/>
-              <Parameter name="FromZip" value="94105"/>
-              <Parameter name="FromCountry" value="US"/>
-            </Stream>
+        Twilio itself reports only the call. :func:`twiml_connect_stream` passes on what the
+        webhook knew: ``Direction``, ``From``, ``To``, ``CallerName``, ``FromCity``,
+        ``FromState``, ``FromZip`` and ``FromCountry``.
         """
         return _parse_twilio_start_identity(
             start,
@@ -293,13 +272,10 @@ class _TwilioProtocolMixin(TwilioProtectedPlaybackMixin, TelephonyProtocolMixin)
         return await self._send_frames("send audio", self._media_frame(mulaw_data))
 
     async def send_playback_mark(self, name: str | None = None) -> str:
-        """Send a ``mark`` message so Twilio acknowledges playback position.
+        """Send a ``mark``, which Twilio reports back once it has played everything before it.
 
-        Returns the mark name used (auto-generated if not provided). Names
-        starting with ``easycat_dtmf_`` are reserved for the in-band DTMF
-        fence and completion marks and raise :class:`ValueError`: Twilio
-        echoes only the name, so such a mark could release a clear guard
-        while protected tones are still queued.
+        Returns the name of the mark. Raises :class:`ValueError` for a name that EasyCat uses to
+        protect key tones.
         """
         if isinstance(name, str) and name.startswith(_RESERVED_MARK_PREFIX):
             raise ValueError(
@@ -319,16 +295,10 @@ class _TwilioProtocolMixin(TwilioProtectedPlaybackMixin, TelephonyProtocolMixin)
         return name
 
     async def clear_audio(self) -> None:
-        """Send a ``clear`` message to discard queued outbound audio on Twilio's side.
+        """Throw away the audio that Twilio has not played yet.
 
-        While in-band DTMF tones are protected the clear is deferred until
-        their mark is acknowledged. A guard that expires first releases the
-        deferred clear at its deadline, and that clear also wipes any tones
-        Twilio has not played yet.
-
-        The request is bound to the stream that was active when it began: if
-        that stream ends or is replaced while an earlier deferred clear is
-        written, the request is dropped instead of clearing the new stream.
+        While key tones are playing, the ``clear`` waits until they have been played or their
+        time is up. It is dropped if another call takes over the stream by then.
         """
         stream_sid = self._stream_sid
         if await self._defer_clear_if_protected():
@@ -428,22 +398,7 @@ class _TwilioProtocolMixin(TwilioProtectedPlaybackMixin, TelephonyProtocolMixin)
 
 
 class TwilioTransport(_TwilioProtocolMixin, TelephonyListenerTransportBase):
-    """Transport for Twilio Media Streams bidirectional WebSocket.
-
-    Implements the ``Transport`` protocol from :mod:`easycat.providers`.
-
-    Twilio message types handled:
-      - ``connected`` — initial connection acknowledgement
-      - ``start``     — stream metadata (streamSid, callSid, tracks, etc.)
-      - ``media``     — base64-encoded mulaw 8 kHz audio
-      - ``stop``      — stream ended
-      - ``mark``      — playback mark acknowledgement
-      - ``dtmf``      — DTMF digit pressed by caller
-
-    DTMF digits are emitted into the provided ``EventBus`` so downstream
-    consumers can handle them.  Audio is converted from mulaw 8 kHz to the internal PCM16
-    format (default 16 kHz) on ingest, and back on egress.
-    """
+    """A media server for one Twilio call at a time. Key presses become ``DTMF`` events."""
 
     _transport_name = "Twilio"
 

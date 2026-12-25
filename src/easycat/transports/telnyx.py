@@ -80,14 +80,10 @@ _PCMU_ENCODINGS = {"PCMU", "G711U", "MULAW"}
 
 @dataclass
 class TelnyxTransportConfig:
-    """Configuration for :class:`TelnyxTransport`.
+    """Settings for :class:`TelnyxTransport`.
 
-    The configured bidirectional codec defaults to L16 @ 16 kHz, which matches
-    EasyCat's internal ``PCM16_MONO_16K`` bus exactly — no companding, no
-    resampling. PCMU @ 8 kHz is a supported fallback. The ``start.media_format``
-    frame is authoritative and re-negotiates the decode path per call;
-    :attr:`preferred_tts_output_format` is derived per instance from this
-    config so TTS output needs only a trivial encode on send.
+    16 kHz PCM is what EasyCat uses inside, so the default codec needs no conversion. PCMU at
+    8 kHz works too. The ``start`` message of each call says what Telnyx really sends.
     """
 
     reports_call_answered: ClassVar[bool] = True
@@ -441,13 +437,10 @@ class _TelnyxProtocolMixin(TelephonyProtocolMixin):
         await self._emit_mark_ack(mark_name)
 
     async def _expire_pending_marks(self) -> None:
-        """Retire outstanding marks locally after a clear/stop/close.
+        """Give up on the marks that are still on their way.
 
-        Telnyx under-documents whether queued marks echo after ``clear``;
-        playback bookkeeping must not depend on it. Expiring locally keeps
-        barge-in tracking correct even if acks never arrive. Each expired mark
-        is emitted with ``retired=True``: no far-end response proves the audio
-        before it was played.
+        Telnyx does not say whether it reports marks after a ``clear``. ``retired=True`` tells the
+        session that nobody confirmed the audio before the mark.
         """
         if not self._pending_marks:
             return
@@ -498,23 +491,10 @@ class _TelnyxProtocolMixin(TelephonyProtocolMixin):
 
 
 class TelnyxTransport(_TelnyxProtocolMixin, TelephonyListenerTransportBase):
-    """Transport for Telnyx Call Control bidirectional media streaming.
+    """A media server for one Telnyx call at a time.
 
-    Implements the ``Transport`` protocol from :mod:`easycat.providers`.
-
-    Telnyx message types handled:
-      - ``connected`` — initial connection acknowledgement
-      - ``start``     — stream metadata (stream_id, call_control_id,
-                        authoritative ``media_format``, numbers, client_state)
-      - ``media``     — base64-encoded L16 / PCMU audio frames
-      - ``stop``      — stream ended
-      - ``mark``      — playback mark acknowledgement
-      - ``dtmf``      — DTMF digit pressed by caller
-      - ``error``     — protocol error (rate limiting is non-fatal)
-
-    A non-loopback bind requires a ``stream_token_validator`` (the one-time
-    token minted into the answer / dial ``stream_url``) unless
-    ``unsafe_allow_no_auth`` is set explicitly.
+    A server that other computers can reach needs a ``stream_token_validator``, or
+    ``unsafe_allow_no_auth=True``.
     """
 
     _transport_name = "Telnyx"

@@ -37,18 +37,7 @@ def is_valid_dtmf_output(value: object) -> TypeGuard[str]:
 
 
 def parse_twilio_dtmf_message(message: str | dict[str, Any]) -> DTMF | None:
-    """Parse a Twilio Media Streams WebSocket message for DTMF events.
-
-    Twilio sends DTMF events as JSON messages on the Media Streams WebSocket
-    with ``"event": "dtmf"`` and a nested ``"dtmf": {"digit": "5"}`` payload.
-
-    Args:
-        message: Raw WebSocket message string or pre-parsed dict.
-
-    Returns:
-        A ``DTMF`` event if the message contains a valid DTMF digit,
-        otherwise ``None``.
-    """
+    """Return the key press in a Twilio Media Streams message, or ``None``."""
     data = message if isinstance(message, dict) else decode_json_object(message)
     if data is None:
         return None

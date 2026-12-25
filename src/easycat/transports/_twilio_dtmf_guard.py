@@ -24,17 +24,16 @@ logger = logging.getLogger(__name__)
 # ``easycat.providers.ProtectedPlayback``).
 _DTMF_FENCE_MARK_PREFIX = "easycat_dtmf_fence_"
 _DTMF_GUARD_MARK_PREFIX = "easycat_dtmf_"
-# Twilio echoes only the mark name, so a caller-supplied mark in this
-# namespace could resolve a fence or guard; ``send_playback_mark`` rejects it.
+# Twilio echoes only the name of a mark, so ``send_playback_mark`` refuses these
+# prefixes: an application's mark could otherwise end a fence or a guard.
 _RESERVED_MARK_PREFIX = _DTMF_GUARD_MARK_PREFIX
 
 
 class _ProtectedGuard:
-    """One armed protected-playback (in-band DTMF) clear guard.
+    """Keeps a barge-in from cutting off key tones that are playing.
 
-    The guard is the opaque token returned by ``begin_protected_playback``.
-    It is keyed by the ``streamSid`` it was armed on, so stream teardown and a
-    replacement ``start`` (gh 1103) only ever resolve their own guards.
+    ``begin_protected_playback`` returns it as an opaque token. It names the stream it was
+    armed on, because another call can start on the same transport.
     """
 
     __slots__ = ("deadline", "future", "mark_name", "owner", "stream_sid", "timer")
@@ -72,12 +71,8 @@ def _dtmf_clock() -> float:
 class TwilioProtectedPlaybackMixin:
     """Implements :class:`~easycat.providers.ProtectedPlayback` for Twilio.
 
-    While a guard is armed, ``clear_audio`` is deferred (so a barge-in cannot
-    cut a key sequence in half on the wire) and untagged outbound audio is
-    held behind the deferred clear. When the guard's mark is acknowledged the
-    deferred ``clear`` is written first, then held audio flows. Guards
-    self-expire at their deadline and are aborted on stream teardown, keyed by
-    ``streamSid`` so a replacement stream is never touched.
+    While a guard is armed, ``clear_audio`` and all other audio wait. Once Twilio reports the
+    guard's mark, or its time is up, the ``clear`` goes out first and then the audio.
     """
 
     # Provided by the Twilio protocol mixin.
@@ -103,27 +98,17 @@ class TwilioProtectedPlaybackMixin:
     def protected_playback_stream_id(self) -> str | None:
         """Return the ``streamSid`` of the active stream, or ``None``.
 
-        The session binds an in-band DTMF burst to this identity when the
-        burst is submitted, and calls the burst off before any fence or tone
-        if a replacement stream became active while it waited.
+        The session asks before and after a burst of key tones waits its turn, so that the keys
+        of one call are never pressed on the next.
         """
         return self._stream_sid
 
     async def wait_playout_fence(self, *, timeout_s: float) -> bool:
-        """Send a fence mark and wait for Twilio to echo it.
+        """Wait until Twilio has played, or thrown away, everything sent so far.
 
-        Returns ``True`` once everything queued before the fence has left
-        Twilio's buffer, either played or discarded by a ``clear``: the echo
-        proves the audio is no longer queued, not that it was heard. Returns
-        ``False`` on timeout, when no stream is active, or when the stream
-        stopped or was replaced (gh 1103) during the wait. Clears issued
-        during the fence are not deferred, and Twilio echoes pending marks on
-        ``clear``, so a barge-in ends the wait promptly.
-
-        The stream active when the fence starts is recorded before any early
-        return; :meth:`begin_protected_playback` refuses to arm a guard on a
-        different stream, so a fence that ended because the stream was
-        replaced never protects tones on the replacement.
+        Returns ``False`` on timeout, when no stream is active, and when the stream ends
+        during the wait. ``clear`` is not deferred here and makes Twilio echo pending marks,
+        so a barge-in ends the wait at once.
         """
         if not is_finite_number(timeout_s) or timeout_s <= 0:
             raise ValueError("timeout_s must be a positive finite number")
@@ -131,8 +116,8 @@ class TwilioProtectedPlaybackMixin:
         self._dtmf_fence_stream_sid = stream_sid
         if stream_sid is None:
             return False
-        # A deferred clear left behind by an aborted guard is flushed first so
-        # it cannot be carried into (and delayed by) the next guard.
+        # ``begin_protected_playback`` checks this id, so a fence on a stream that was
+        # replaced protects nothing on the new one.
         await self._flush_stale_deferred_clear()
         if self._stream_sid != stream_sid:
             return False
@@ -267,13 +252,10 @@ class TwilioProtectedPlaybackMixin:
             self._open_hold_unless_releasing()
 
     def _open_hold_unless_releasing(self) -> None:
-        """Wake held audio unless a deferred clear is being written.
+        """Let held audio go, unless a deferred ``clear`` is being written.
 
-        While :meth:`_release_guards` writes a clear it owns the hold: it loops
-        over any clear deferred meanwhile and opens the hold only after the
-        last one is on the wire. Opening it here instead would let held sends
-        overtake that clear, and leave them polling an already-set event that
-        never yields to the task finishing the write.
+        :meth:`_release_guards` opens the hold itself after the last ``clear``. Opened earlier,
+        the audio would overtake that ``clear`` and be thrown away by it.
         """
         if not self._dtmf_releasing:
             self._hold_released.set()
@@ -337,11 +319,9 @@ class TwilioProtectedPlaybackMixin:
                 self._hold_released.set()
 
     def _abort_guards(self, stream_sid: str | None) -> None:
-        """Resolve *stream_sid*'s guards and fences as ``"disconnected"``.
+        """Resolve *stream_sid*'s guards and fences as ``"disconnected"``; ``None`` means all.
 
-        Used on stream teardown, so the deferred clear is dropped without being
-        written. Keyed by ``streamSid``: a replacement stream's state is never
-        touched (gh 1103). ``None`` aborts every guard.
+        A deferred clear is dropped, because the stream it was for has ended.
         """
         for fence_stream_sid, waiter in self._dtmf_fence_waiters.values():
             if (stream_sid is None or fence_stream_sid == stream_sid) and not waiter.done():
@@ -387,13 +367,10 @@ class TwilioProtectedPlaybackMixin:
         return any(guard is token for guard in self._dtmf_guards)
 
     def _dead_guard_may_send(self, guard: _ProtectedGuard) -> bool:
-        """Whether a frame of a no-longer-live guard may still go out unprotected.
+        """Whether a frame may still go out after its guard has ended.
 
-        A guard that ended normally (acknowledged or expired) on the
-        still-current stream qualifies; its frames are then treated like
-        ordinary audio. A guard that ended ``"disconnected"`` (stream stop,
-        replacement ``start``, abort) or belongs to another stream rejects
-        them.
+        Yes, as ordinary audio, if the guard was acknowledged or ran out of time on the stream
+        that is still current. No, if the burst was called off.
         """
         if guard.stream_sid != self._stream_sid or not guard.future.done():
             return False
@@ -402,23 +379,16 @@ class TwilioProtectedPlaybackMixin:
         return guard.future.result() != "disconnected"
 
     async def _await_protected_hold(self, chunk: AudioChunk) -> bool:
-        """Hold untagged outbound audio behind a deferred clear.
+        """Hold untagged outbound audio until a deferred clear is written.
 
-        Returns False when the stream ended or was replaced while held, so the
-        held chunk is neither sent on a dead stream nor leaked onto a
-        replacement call (gh 1103). Frames tagged with a live guard token are
-        never held; frames tagged with an aborted guard's token are rejected
-        so the rest of an interrupted key sequence is never sent.
+        Returns ``False`` for audio that must not be sent: its stream ended or was replaced
+        while it waited, or it belongs to a burst of key tones that was called off.
         """
         token = getattr(chunk, PROTECTED_PLAYBACK_CHUNK_ATTR, None)
         if isinstance(token, _ProtectedGuard) and token.owner is self:
             if self._is_live_guard_token(token):
                 return token.stream_sid == self._stream_sid
             if not self._dead_guard_may_send(token):
-                # The burst's guard was aborted (stream stop, replacement
-                # ``start``, forced session stop): reject the rest of the
-                # burst so a partial key sequence never reaches another
-                # stream (gh 1103) and the router stops sending.
                 return False
         stream_sid = self._stream_sid
         while not self._hold_released.is_set() or self._clear_deferred:

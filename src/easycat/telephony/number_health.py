@@ -107,11 +107,9 @@ class NumberHealthMonitor:
         self._touch_number(number, now)
 
     def _touch_number(self, number: str, now: float) -> None:
-        """Record activity for *number* and move it to the newest end.
+        """Record activity of *number*, and move it to the end of the dict.
 
-        Re-assigning an existing dict key keeps its original position, so pop
-        first: ``_ensure_number_capacity`` relies on ``_last_call_time`` being
-        ordered least-recently-active first.
+        ``_ensure_number_capacity`` drops the numbers at the front first.
         """
         self._last_call_time.pop(number, None)
         self._last_call_time[number] = now
@@ -188,13 +186,7 @@ class NumberHealthMonitor:
         return not len(recent) + in_flight >= self._max_calls_per_minute
 
     def is_reputation_healthy(self, number: str) -> bool:
-        """Return ``False`` when the number breaches a reputation threshold.
-
-        Both checks use only records within ``record_ttl_s``. The block count
-        must stay below ``block_count_threshold``; the answer rate must stay at
-        or above ``answer_rate_threshold``, judged only once at least
-        ``answer_rate_min_calls`` calls are on record.
-        """
+        """Whether the number stays within the limits for blocks and unanswered calls."""
         if self.block_count(number) >= self._block_count_threshold:
             return False
         too_few_to_judge = len(self._active_records(number)) < self._answer_rate_min_calls
@@ -211,15 +203,10 @@ class NumberHealthMonitor:
         return active
 
     def _resolve_number(self, call_sid: str, event_number: str | None) -> str | None:
-        """Resolve the outbound caller ID for a call.
+        """Return the number that placed the call, or ``None``.
 
-        Prefer the number tracked from ``CallInitiated`` for this ``call_sid``
-        so terminal callbacks with callee-oriented fields cannot decrement a
-        different bucket than the one incremented at call start. Fall back to
-        the terminal event's number for events that have no tracked SID.
-        Returns ``None`` when neither is available so callers can skip recording
-        rather than filing analytics under an empty or SID-shaped phantom key
-        (e.g. placement failures emit an empty SID).
+        The one from ``CallInitiated`` comes first: a later event can name the number that was
+        called instead.
         """
         tracked_number = self._call_sid_to_number.get(call_sid)
         if tracked_number:

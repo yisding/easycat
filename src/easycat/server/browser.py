@@ -258,12 +258,8 @@ class WebRTCRoutes:
             # aiohttp runner cleanup) past the server shutdown deadline.
             await self._manager.remove(key, force=True)
             return False
-        # ``manager.add`` already STARTED the session. ``handle_offer``'s except
-        # only runs its unregister when ``session_started`` is True, and that flag
-        # is set by the caller AFTER this method returns — so any failure wiring up
-        # the remaining bookkeeping below (forwarder / cleanup task) would otherwise
-        # leave the started session registered forever (never stopped) with its gate
-        # slot orphaned. Unwind it here so a partial registration cannot leak.
+        # The session runs already, but ``handle_offer`` counts it as started only when
+        # this method returns. So a failure here must stop it, or it would never end.
         try:
             self._gate.track(key)
             if self._active_session_objs is not None:

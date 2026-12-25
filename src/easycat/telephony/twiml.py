@@ -51,22 +51,11 @@ def validate_twilio_webhook_signature(
     params: Mapping[str, Any] | Sequence[tuple[str, Any]],
     signature: str | None,
 ) -> bool:
-    """Validate Twilio's ``X-Twilio-Signature`` webhook header.
+    """Whether Twilio sent this webhook: *signature* is its ``X-Twilio-Signature`` header.
 
-    ``url`` must be the exact public URL Twilio requested, including query
-    string.  Apps behind a TLS-terminating proxy/load balancer should
-    reconstruct that public URL with :func:`reconstruct_public_url` (or pass a
-    list of candidate URLs) so a rewritten scheme/host does not silently break
-    validation.
-
-    Args:
-        auth_token: The Twilio auth token used to sign the request.
-        url: The exact public URL (string) Twilio requested, or an iterable of
-            candidate URLs to try (validation succeeds if any candidate
-            matches).  Candidate lists are useful behind proxies where the
-            reconstructed scheme/host is ambiguous.
-        params: The POST form parameters from the webhook request.
-        signature: The value of the ``X-Twilio-Signature`` header.
+    *url* must be the public address that Twilio asked for, with its query string. Behind a
+    proxy the app sees another one, so use :func:`reconstruct_public_url`, or pass several
+    candidates. *params* are the form fields of the request.
     """
     if not auth_token or not signature:
         return False
@@ -96,29 +85,14 @@ def reconstruct_public_url(
     trust_proxy: bool = False,
     default_scheme: str = "https",
 ) -> str:
-    """Reconstruct the public URL Twilio requested from request headers.
+    """Return the public URL of a request, which is the one that Twilio signed.
 
-    Behind a TLS-terminating load balancer the request the app sees (``http``,
-    internal host) differs from the public URL Twilio signed (``https``, public
-    host), which is the most common cause of silent signature-validation
-    failures.  This helper rebuilds that public URL.
+    Behind a proxy that ends TLS, the app sees ``http`` and an internal host. With
+    *trust_proxy* the URL comes from ``X-Forwarded-Proto`` and ``X-Forwarded-Host``. Clients
+    can set these headers too, so trust them only behind a proxy that overwrites them.
+    Without it, the URL is *default_scheme* and the ``Host`` header.
 
-    Header lookups are case-insensitive.  ``X-Forwarded-Proto`` and
-    ``X-Forwarded-Host`` are only honored when *trust_proxy* is ``True`` — these
-    headers are client-controllable and must only be trusted when the app sits
-    behind a proxy that overwrites them.  When *trust_proxy* is ``False`` the
-    scheme falls back to *default_scheme* and the host comes from the ``Host``
-    header.
-
-    Args:
-        headers: The request headers (any case-insensitive mapping).
-        path: The request path including any query string (e.g. ``"/twiml?x=1"``).
-        trust_proxy: Honor ``X-Forwarded-*`` headers when ``True``.
-        default_scheme: Scheme to assume when no trusted proxy scheme is found.
-
-    Returns:
-        The reconstructed absolute public URL, or the bare *path* if no host
-        header is available.
+    *path* includes the query string. Without any host header, *path* itself is returned.
     """
     lookup = {str(key).lower(): value for key, value in headers.items()}
 
@@ -326,17 +300,7 @@ def _form_values(form: Mapping[str, Any] | Sequence[tuple[str, Any]]) -> dict[st
 
 
 def parse_gather_webhook(params: dict[str, Any]) -> list[DTMF]:
-    """Parse a Twilio ``<Gather>`` webhook callback into DTMF events.
-
-    Twilio POSTs form data including a ``Digits`` field containing the full
-    collected digit string (e.g. ``"12345#"``).
-
-    Args:
-        params: The POST form parameters from Twilio's Gather callback.
-
-    Returns:
-        A list of ``DTMF`` events, one per digit found.
-    """
+    """Return one ``DTMF`` event for each key in the ``Digits`` field of a ``<Gather>`` webhook."""
     digits = params.get("Digits", "")
     if not isinstance(digits, str):
         return []
@@ -353,20 +317,9 @@ def parse_gather_webhook(params: dict[str, Any]) -> list[DTMF]:
 
 
 def twiml_play_digits(digits: str) -> str:
-    """Generate TwiML to play DTMF tones.
+    """Return TwiML that plays *digits* as key tones, for example ``"1234#"``.
 
-    Produces a ``<Response><Play digits="..."/></Response>`` fragment that
-    Twilio will render as audible DTMF tones on the call.
-
-    Characters outside :data:`VALID_DTMF_OUTPUT_CHARS` (DTMF digits plus
-    ``W``/``w`` pauses) are stripped before rendering to prevent injecting
-    arbitrary text into Twilio's ``digits`` attribute.
-
-    Args:
-        digits: Digit string to play (e.g. ``"1234#"``).
-
-    Returns:
-        Complete TwiML ``<Response>`` document as a string.
+    Everything but keys and the pauses ``W`` and ``w`` is dropped.
     """
     safe = quoteattr(sanitize_dtmf_digits(digits))
     return f'<?xml version="1.0" encoding="UTF-8"?><Response><Play digits={safe}/></Response>'
@@ -406,18 +359,11 @@ def twiml_gather(
     input_type: str = "dtmf",
     say_text: str | None = None,
 ) -> str:
-    """Generate TwiML for ``<Gather>`` digit collection.
+    """Return TwiML that asks for keys, and has Twilio send them to *action_url*.
 
-    Args:
-        action_url: URL Twilio will POST collected digits to.
-        num_digits: Expected number of digits (omit for variable-length).
-        timeout: Seconds to wait for first/next digit.
-        finish_on_key: Key that signals the end of input.
-        input_type: Input mode — ``"dtmf"``, ``"speech"``, or ``"dtmf speech"``.
-        say_text: Optional prompt to speak while gathering.
-
-    Returns:
-        Complete TwiML ``<Response>`` document as a string.
+    *num_digits* is how many to wait for, *timeout* how many seconds to wait for each,
+    *finish_on_key* ends the input early, and *say_text* is spoken meanwhile. *input_type* is
+    ``"dtmf"``, ``"speech"`` or ``"dtmf speech"``.
     """
     attrs = [
         f"action={quoteattr(action_url)}",
@@ -440,11 +386,7 @@ def twiml_gather(
 
 
 def twiml_hangup() -> str:
-    """Generate TwiML to hang up the call.
-
-    Returns:
-        Complete TwiML ``<Response>`` document as a string.
-    """
+    """Return TwiML that hangs up."""
     return '<?xml version="1.0" encoding="UTF-8"?><Response><Hangup/></Response>'
 
 

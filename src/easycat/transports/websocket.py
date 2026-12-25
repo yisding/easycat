@@ -1,14 +1,7 @@
-"""WebSocket transport: server-side WebSocket for browser/mobile clients.
+"""WebSocket transports, for browsers, apps and devices.
 
-Hosts a WebSocket server on a configurable port. Each client connection maps
-to a single audio session. The wire protocol uses:
-  - **Binary frames** for raw PCM16 audio chunks.
-  - **Text frames** for JSON control messages (``start``, ``stop``, ``config``)
-    and server → browser event messages (transcripts, interruptions, per-turn
-    latency; see ``transports/_browser_events.py``).
-
-The maintained reader-facing description of the wire protocol lives in
-``docs/browser-playground.md``.
+Binary messages are PCM16 audio and text messages are JSON. The messages are listed in
+``docs/reference/browser-protocol.md``.
 """
 
 from __future__ import annotations
@@ -60,9 +53,8 @@ def _valid_config_sample_rate(value: object) -> int | None:
 class WebSocketTransportConfig:
     """Configuration for :class:`WebSocketTransport`."""
 
-    # The server sees socket-write time, not the browser's playout clock, so it
-    # cannot supply the continuous render reference AEC3 requires. Browser
-    # clients should use getUserMedia({audio: {echoCancellation: true}}).
+    # The server cannot know when the browser plays the audio, which echo cancellation
+    # needs. The browser can: getUserMedia({audio: {echoCancellation: true}}).
     default_echo_cancellation_enabled: ClassVar[bool] = False
 
     host: str = "127.0.0.1"
@@ -260,30 +252,7 @@ class _WebSocketProtocolMixin(AudioQueueMixin):
 
 
 class WebSocketTransport(_WebSocketProtocolMixin, ServerTransportBase):
-    """Transport that accepts a single WebSocket client connection.
-
-    Implements the ``Transport`` protocol from :mod:`easycat.providers`.
-
-    Wire protocol
-    -------------
-    **Inbound (client -> server):**
-      - Binary frame: raw PCM16 audio bytes.
-      - Text frame: JSON control message.
-        ``{"type": "start"}``  — client signals session start.
-        ``{"type": "stop"}``   — client signals session end.
-        ``{"type": "config", "sample_rate": 16000, ...}`` — negotiate format.
-
-    **Outbound (server -> client):**
-      - Binary frame: raw PCM16 audio bytes.
-      - Text frame: JSON control message (``{"type": "ready"}``,
-        ``{"type": "clear"}``) or session event message (``stt_partial``,
-        ``stt_final``, ``agent_delta``, ``agent_final``, ``turn_started``,
-        ``interruption``, ``turn_latency``; see
-        :mod:`easycat.transports._browser_events`).
-
-    The maintained reader-facing description of this protocol lives in
-    ``docs/browser-playground.md``.
-    """
+    """A WebSocket server for one client at a time."""
 
     transport_kind = "websocket"
     default_echo_cancellation_enabled = WebSocketTransportConfig.default_echo_cancellation_enabled
@@ -365,12 +334,8 @@ class WebSocketTransport(_WebSocketProtocolMixin, ServerTransportBase):
         connection = self._connection_epoch.capture()
         self._client_connected.set()
         self._outbound_rate = None
-        # Reset negotiated format so every accepted client starts from the
-        # configured default. The prior connection's ``finally`` cleanup may not
-        # have run (e.g. when ``send_audio`` won the disconnect race and cleared
-        # ``_ws`` first), so reset here rather than relying on teardown. A client
-        # that negotiates its own rate still overrides this via
-        # ``_handle_control_message`` before any of its audio is processed.
+        # Do not leave this to the end of the previous connection: it is skipped when
+        # ``send_audio`` notices first that the client is gone.
         self._audio_format = self._config.audio_format
         logger.info("WebSocket client connected")
 

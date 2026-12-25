@@ -86,17 +86,12 @@ class TelephonyListenerTransportBase(TelephonyProtocolMixin, ServerTransportBase
         self._ws = None
 
     async def _release_closed_peer(self, ws: ServerConnection) -> None:
-        # Emit the dead call's ``CallEnded`` BEFORE releasing the slot: once
-        # ``self._ws`` is cleared a replacement connection can claim it, and
-        # the old receive handler's reconnect-race-guarded finally
-        # (``_finalize_after_receive``) then skips its emit — a later ``start``
-        # would overwrite the old call ids and observers would never see the
-        # previous call end. The once-only flag makes the finally's emit a
-        # no-op afterwards.
+        # Emit before releasing the slot. Once another client takes it,
+        # ``_finalize_after_receive`` leaves everything alone, and nobody would
+        # hear that this call ended.
         await self._emit_claimed_call_ended(self._claim_call_ended())
-        # Re-checked after the emit: it awaits real subscribers, so a
-        # reconnect can claim the slot during that suspension and this clear
-        # would otherwise destroy the replacement's state (gh 1103).
+        # The subscribers of that event can take a while, and the carrier can
+        # reconnect meanwhile.
         if self._owns_connection(ws):
             self._ws = None
             self._client_connected.clear()
@@ -104,14 +99,11 @@ class TelephonyListenerTransportBase(TelephonyProtocolMixin, ServerTransportBase
 
 
 class TelephonyConnectionTransportBase(TelephonyProtocolMixin, AudioQueueMixin):
-    """Accepted-socket telephony media transport: one shared lifecycle machine.
+    """One call on a WebSocket that is already open, for every phone provider.
 
-    Wraps exactly one injected WebSocket connection and owns everything that
-    is identical across carriers: single-flight :meth:`connect` transactions
-    with startup rollback, serialized disconnect with an interrupted-cleanup
-    retry ledger, receive-task reaping that never consumes caller
-    cancellation, reconnect-race-guarded cleanup, and ``wait_for_start``
-    preflight so invalid media sockets never compile provider configuration.
+    Several callers of :meth:`connect` share one attempt, and a :meth:`disconnect` that was
+    cancelled can be repeated until it is complete. ``wait_for_start`` reads the ``start``
+    message first, so that a socket without a call never builds a session.
     """
 
     def __init__(

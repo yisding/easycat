@@ -137,12 +137,11 @@ class PhoneServerConfig(ServerConfig):
         )
 
     def metrics_auth(self) -> BearerTokenAuth | None:
-        """Return who may read ``GET /metrics`` next to the carrier's webhook.
+        """Return who may read ``GET /metrics``.
 
-        The webhook listener has to be public and the carrier signs its requests, so
-        it needs no bearer token to start. The call counts are not public: without a
-        token they are readable on a loopback bind only (a blank token denies every
-        request).
+        The webhook server must be public, and it starts without a token because the provider
+        signs its requests. The numbers are not public: without a token they can be read on this
+        computer only. A blank token refuses everybody.
         """
         auth = self.auth()
         if auth is None and not is_loopback_host(self.host):
@@ -262,14 +261,10 @@ async def start_webhook_listener(
     media_server: Any,
     endpoints: OperationalEndpoints,
 ) -> tuple[Any, Any]:
-    """Start the aiohttp listener for the webhook and the operational endpoints.
+    """Start the HTTP server for the webhook and the health checks.
 
-    Returns ``(runner, site)``.
-
-    The media WebSocket listener is already bound by the time this runs. If HTTP
-    listener setup fails (for example because ``port`` is already in use),
-    close the media listener and tear down the partially set-up runner before
-    re-raising, so a startup failure does not leak the bound media port.
+    Returns ``(runner, site)``. If it cannot start, for example because the port is taken,
+    this closes the media server too, which is already running.
     """
     app = web.Application()
     app.router.add_post(webhook_path, handle_webhook)

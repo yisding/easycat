@@ -1,4 +1,4 @@
-"""IVR navigator: agent-driven menu traversal for outbound calls."""
+"""Find the way through a phone menu: the agent picks the keys to press or the words to say."""
 
 from __future__ import annotations
 
@@ -39,16 +39,12 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 _IVR_PROMPT_TIMER_MEMBER = "ivr_prompt_timeout"
 
-# Heuristic patterns that indicate IVR prompts.  The keypad cues are anchored
-# at a word start so "Express 24" or "redial 3" do not read as "press 2" /
-# "dial 3" (gh 1378).
+# What a phone menu says. ``\b`` keeps "Express 24" from being read as "press 2".
 _IVR_PATTERNS: list[re.Pattern[str]] = [
     re.compile(r"\bpress\s+\d", re.IGNORECASE),
     re.compile(r"\bdial\s+\d", re.IGNORECASE),
-    # STT without numeral formatting spells the key ("press one", "dial
-    # nine", "press star").  A spelled key is ordinary speech too ("just
-    # press one of the buttons"), so it only counts when it ends the clause
-    # or is followed by a menu word (gh 1353).
+    # STT can spell the key. "Just press one of the buttons" is ordinary speech, so a
+    # spelled key counts only at the end of a clause or before a word of a menu.
     re.compile(
         r"\b(?:press|dial)\s+"
         r"(?:zero|one|two|three|four|five|six|seven|eight|nine|star|pound|hash)\b"
@@ -63,9 +59,8 @@ _IVR_PATTERNS: list[re.Pattern[str]] = [
     re.compile(r"extension.{0,10}dial", re.IGNORECASE),
 ]
 
-# Patterns that indicate a human receptionist answered after IVR navigation.
-# Avoid generic phrases like "thank you for calling" or "speaking" — those
-# commonly appear in IVR prompts themselves and cause false human-detection.
+# What a person says after the menu. "Thank you for calling" is not here, because menus
+# say it too.
 _HUMAN_AFTER_IVR_PATTERNS: list[str] = [
     "how can i help",
     "how may i help",
@@ -77,9 +72,8 @@ _HUMAN_AFTER_IVR_PATTERNS: list[str] = [
 
 def classify_ivr_prompt(text: str) -> bool:
     """Return True if *text* looks like an IVR prompt."""
-    # Only an explicit IVR cue decides.  Menus often open with an early-media
-    # phrase ("This call may be recorded. Press 1 for sales."), so such a
-    # phrase must not veto the cue that follows it (gh 1302).
+    # Do not let other phrases veto a match: "This call may be recorded. Press 1 for
+    # sales." is a menu.
     return any(p.search(text) for p in _IVR_PATTERNS)
 
 
@@ -129,14 +123,8 @@ async def _await_ivr_sender_call(result: object, method: str) -> Any:
 class IVRDTMFSender(Protocol):
     """What :class:`IVRNavigator` needs to press keys and speak on a call.
 
-    :class:`DTMFDelivery` (REST ``<Play digits>``) and
-    :class:`InBandDTMFDelivery` (tones on the live media stream) both conform;
-    any object whose two methods return an awaitable of ``bool`` (an
-    ``async def``, or a ``def`` returning an :class:`asyncio.Future`) can be
-    passed as ``dtmf_delivery``. ``send_dtmf_with_retry`` must accept the
-    ``should_continue`` keyword (or ``**kwargs``). The outbound helpers
-    assign the accepted call SID to a sender's ``call_sid`` attribute when it
-    has a writable one; a read-only ``call_sid`` is left alone.
+    :class:`InBandDTMFDelivery` and :class:`DTMFDelivery` implement it, and so can a class of
+    your own. A sender with a writable ``call_sid`` gets the id of the call there.
     """
 
     def send_dtmf_with_retry(
@@ -150,15 +138,10 @@ class IVRDTMFSender(Protocol):
 
 
 class DTMFDelivery:
-    """Sends DTMF digits via Twilio REST API (not WebSocket).
+    """Press keys through Twilio's REST API, once.
 
-    Each send updates the call with TwiML containing ``<Play digits="..."/>``
-    (and ``send_speech`` with ``<Say>``). That update *replaces* the call's
-    executing ``<Connect><Stream>`` TwiML, so the media stream, and the
-    EasyCat session on it, ends at the first key press; the follow-up menu is
-    never heard. It is effectively single-shot. Prefer
-    :class:`InBandDTMFDelivery` (the outbound ``ivr_dtmf_mode="auto"`` default
-    swaps it in for a stock ``DTMFDelivery`` on Twilio) for multi-level menus.
+    The request replaces the TwiML of the call, so the media stream ends, and the session
+    with it: the bot never hears the next menu. :class:`InBandDTMFDelivery` keeps the call.
     """
 
     def __init__(
@@ -202,13 +185,8 @@ class DTMFDelivery:
         if not self._client or not self._call_sid:
             return False
 
-        # Validate against the shared whitelist (VALID_DTMF_OUTPUT_CHARS, the
-        # single source of truth in dtmf.py) to prevent TwiML injection via the
-        # agent callback.  This is an all-or-nothing contract: if any character
-        # is invalid the whole input is suspect, so reject it rather than play a
-        # partial.  We check the charset directly (rather than calling
-        # sanitize_dtmf_digits, which logs its own "stripped" warning) so this
-        # rejection path emits exactly one, accurate log line.
+        # The digits come from the agent and end up in TwiML. One bad character makes
+        # all of them suspect, so press nothing rather than a part.
         if not is_valid_dtmf_output(digits):
             logger.warning("Invalid DTMF digits rejected: %r", digits)
             return False
@@ -249,27 +227,14 @@ class DTMFDelivery:
 
 
 class InBandDTMFDelivery:
-    """Press IVR keys as in-band tones on the call's live media stream.
+    """Press keys as tones on the live call, so that the bot hears the next menu.
 
-    Unlike :class:`DTMFDelivery`, nothing replaces the call's TwiML: the tones
-    go out through ``Session.play_dtmf_tones`` after any queued bot speech, so
-    the stream and session keep running and the navigator hears the next
-    menu. ``send_speech`` speaks through the session's TTS on the same stream.
+    The one in ``OutboundCallConfig.ivr_dtmf_delivery`` only holds the settings: each session
+    gets a :meth:`clone`, bound to its own audio. Until then every send returns ``False``.
 
-    One instance serves one session. The outbound helper builder creates a
-    fresh instance per session (an instance supplied as
-    ``OutboundCallConfig.ivr_dtmf_delivery`` is a settings template: each
-    session gets its own :meth:`clone`) and :func:`wire_outbound_pipeline`
-    binds it to that session's output with :meth:`bind_output`; until then
-    every send returns ``False`` (so the navigator falls back to a SPEAK
-    action).
-
-    ``send_dtmf`` returns once the tone frames were accepted, without waiting
-    for Twilio to confirm playback, so a menu prompt is never blocked behind
-    the tones. Set ``wait_for_playback=True`` to wait for the playback
-    acknowledgement (bounded by the tone length plus ``ack_timeout_margin_s``);
-    a confirmation timeout still counts as sent so a retry never presses the
-    keys twice.
+    ``send_dtmf`` returns when the tones are queued. ``wait_for_playback=True`` waits until
+    they were heard, at most for their length plus ``ack_timeout_margin_s``. Running out of
+    time still counts as sent, because a retry would press the keys twice.
     """
 
     def __init__(
@@ -301,13 +266,9 @@ class InBandDTMFDelivery:
         return self._output is not None
 
     def clone(self) -> Self:
-        """Return a new, unbound sender with the same settings and class.
+        """Return an unbound copy, so that two calls never share one sender.
 
-        Used to give every session its own sender when one configured
-        instance is shared by many sessions, so one call's keys and speech
-        can never play on another call's stream. The clone is a shallow copy,
-        so a subclass keeps its overrides and attributes; a subclass that
-        holds per-session mutable state should override this method.
+        The copy is shallow. Override this in a subclass that keeps state about its call.
         """
         clone = copy.copy(self)
         clone._output = None
@@ -367,15 +328,10 @@ class InBandDTMFDelivery:
         *,
         should_continue: Callable[[], bool] | None = None,
     ) -> bool:
-        """Send DTMF once; unlike :class:`DTMFDelivery`, never retry.
+        """Send the keys once, and never again.
 
-        A failed in-band send can follow tone frames that were already
-        accepted and will play (a later frame was rejected, or the stream
-        ended during playback), so resending the whole string could press the
-        first keys twice. The failures known to happen before any frame is
-        sent (invalid digits, no bound output, a stopped session) do not clear
-        up on a retry either. On ``False`` the navigator falls back to a SPEAK
-        action.
+        After a failure, some tones may already be on their way, and a retry would press those
+        keys twice.
         """
         if should_continue is not None and not should_continue():
             return False
@@ -406,16 +362,10 @@ class _AgentCallbackRaised:
 
 
 class IVRNavigator:
-    """Agent-driven IVR menu traversal.
+    """Listen to a phone menu, and do what the agent says.
 
-    When activated, subscribes to :class:`STTFinal` events and passes IVR
-    prompts to an ``agent_callback`` which returns a dict with an action.
-
-    The ``agent_callback`` signature::
-
-        async def agent_callback(context: dict) -> dict
-            # context: {"prompt": str, "menu_depth": int, "history": list}
-            # returns: {"action": "dtmf"|"speak"|"wait"|"hangup", ...}
+    ``agent_callback`` gets ``{"prompt": str, "menu_depth": int, "history": list}`` and
+    returns ``{"action": "dtmf" | "speak" | "wait" | "hangup", ...}``.
     """
 
     def __init__(
@@ -483,12 +433,9 @@ class IVRNavigator:
         self._timer_tasks.cancel()
 
     def reset_for_call(self) -> None:
-        """Clear navigation state owned by the previous outbound call.
+        """Forget the menus of the previous call.
 
-        Activation can occur more than once while traversing one call's state
-        machine, so it deliberately does not reset depth or history. The
-        outbound callback coordinator invokes this method only at the
-        ``CallInitiated`` boundary for a new call.
+        :meth:`activate` does not do this, because it can run several times in one call.
         """
         self._timer_tasks.cancel()
         self._menu_depth = 0
@@ -609,19 +556,10 @@ class IVRNavigator:
         context: dict[str, object],
         activation: Lease[bool],
     ) -> object:
-        """Call the agent callback with one delayed retry.
+        """Ask the agent, and once more if that fails.
 
-        Returns the agent's raw result on success. Returns a private sentinel
-        when the attempt could not be completed and escalation has already
-        been handled:
-
-        * A slow/timed-out retry is treated as **transient** — the prompt
-          timeout is re-armed and we wait for the next prompt.
-        * A crashing retry is treated as **deterministic** — we escalate to
-          hangup rather than pointlessly re-arming.
-
-        The first failure (timeout or crash) is always retried once after a
-        delay; only the second attempt's outcome decides re-arm vs hangup.
+        Returns a private sentinel when both attempts failed, and has then already reacted: after
+        a timeout it waits for the next prompt, and after an error it hangs up.
         """
         assert self._agent_callback is not None  # guarded by caller
         first_result = await self._call_agent_once(context, activation)

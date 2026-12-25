@@ -52,19 +52,13 @@ def _validate_max_sessions(value: object) -> None:
 
 
 class CapacityGate(Generic[KeyT]):
-    """Bounded capacity + draining state for one server process.
+    """How many conversations a server has, how many it may have, and whether it is closing.
 
-    Owns the count of reserved slots (at most ``max_sessions``), the set of
-    active connection keys, and the ``draining`` flag:
+    A new conversation takes a slot with :meth:`try_acquire` and is a session once
+    :meth:`track` knows its key. Then come :meth:`untrack` and :meth:`release`. :meth:`reject`
+    counts a conversation that was turned away for another reason than a full server.
 
-    * :meth:`try_acquire` — reserve a slot (``False`` when draining OR full).
-    * :meth:`release` — return a reserved slot.
-    * :meth:`reject` — count a conversation turned away for another reason.
-    * :meth:`track` / :meth:`untrack` — add/remove a connection key from the
-      active set (drives ``active_count`` and the drain wait).
-    * :meth:`start_draining` / :attr:`is_draining` — the draining flag.
-    * :meth:`drain` — wait for the active set to empty up to a timeout, then
-      escalate by force-stopping the remaining sessions.
+    :meth:`start_draining` lets nobody else in, and :meth:`drain` stops the sessions.
     """
 
     def __init__(self, max_sessions: int) -> None:

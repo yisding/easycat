@@ -59,19 +59,13 @@ def _require_boolean(name: str, value: object) -> None:
 class VoicemailDetectionConfig:
     """How the phone provider finds out whether a person or a machine answers.
 
-    ``mode`` selects how aggressively the provider tries to classify:
+    ``mode="detect_end_of_greeting"`` waits until the greeting is over, so that the bot can
+    leave a message. ``"detect"`` answers sooner. After ``detection_timeout_s`` the call goes
+    on with what is known by then.
 
-    - ``"detect"``: classify answered-by (human/machine) as fast as possible
-    - ``"detect_end_of_greeting"``: wait for the voicemail greeting to
-      finish so the bot can leave a message (Twilio's
-      ``DetectMessageEnd``). This is the default.
-
-    ``detection_timeout_s`` is the ceiling for the classifier; after
-    that the pipeline proceeds with whatever signal it has.
-    ``speech_threshold_ms`` and ``speech_end_threshold_ms`` tune the
-    provider's internal voice-onset / end detectors.
-    ``silence_timeout_ms`` bounds how long the provider waits for any
-    audio before giving up.
+    ``speech_threshold_ms``, ``speech_end_threshold_ms`` and ``silence_timeout_ms`` tune the
+    provider: how much speech makes a machine, how much silence ends a greeting, and how long
+    to wait for a first sound.
     """
 
     mode: Literal["detect", "detect_end_of_greeting"] = "detect_end_of_greeting"
@@ -200,12 +194,10 @@ class OutboundCallConfig:
     twiml_url: str = ""
     status_callback_url: str = ""
     ivr_agent_callback: AgentCallback | None = None
-    # How the IVR navigator presses keys. ``"auto"`` (default) plays in-band
-    # tones on the live media stream when a stock Twilio ``DTMFDelivery`` is
-    # supplied (one ``InBandDTMFDelivery`` per session), keeps a custom sender
-    # as-is, and leaves ``None`` as emit-only. ``"in_band"`` always uses
-    # in-band tones (Twilio only). ``"rest"`` keeps the supplied
-    # ``DTMFDelivery``, whose REST ``<Play digits>`` update ends the stream.
+    # What presses the keys of a phone menu. ``"in_band"`` plays tones on the live call
+    # (Twilio only), and ``"rest"`` uses the ``DTMFDelivery``, which ends the stream.
+    # ``"auto"`` replaces a ``DTMFDelivery`` by tones and keeps a sender of your own.
+    # Without a sender, the bot only reports which keys it would press.
     ivr_dtmf_delivery: IVRDTMFSender | None = None
     ivr_dtmf_mode: Literal["auto", "in_band", "rest"] = "auto"
     ivr_dtmf_tones: DTMFToneConfig | None = None

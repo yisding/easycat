@@ -1,22 +1,10 @@
-"""WebRTC transport: real peer-to-peer audio via aiortc.
+"""WebRTC audio, through ``aiortc`` and an HTTP server for the signaling.
 
-Hosts an HTTP signaling server (aiohttp) on a configurable port.  Clients
-POST an SDP offer to ``/offer`` and receive an SDP answer.  Audio is
-exchanged over the WebRTC peer connection using the Opus codec.
+Audio travels as Opus at 48 kHz, and is resampled to and from the format of the pipeline.
+The browser gets session events on the data channel ``"events"``. The requests and
+messages are listed in ``docs/reference/browser-protocol.md``.
 
-Inbound audio (remote peer → pipeline) is decoded from Opus at 48 kHz and
-resampled to the pipeline's target rate (default 16 kHz PCM16 mono).
-
-Outbound audio (pipeline → remote peer) is resampled from whatever the TTS
-provider emits to 48 kHz and sent via an Opus-encoded audio track.
-
-Session events (transcripts, interruptions, per-turn latency) are forwarded
-to the browser over a client-created data channel named ``"events"`` using
-the JSON wire format in :mod:`easycat.transports._browser_events`; the
-maintained reader-facing description lives in ``docs/browser-playground.md``.
-
-Requires the ``browser`` extra: ``uv add 'easycat[browser]'``. From the
-EasyCat repo, use ``uv sync --extra browser --group dev``.
+Needs the ``browser`` extra: ``uv add 'easycat[browser]'``.
 """
 
 from __future__ import annotations
@@ -93,27 +81,11 @@ async def _wait_for_ice_gathering(pc: Any, completed: asyncio.Event) -> None:
 
 
 class WebRTCTransport(AudioQueueMixin):
-    """Transport that exchanges audio over a WebRTC peer connection.
+    """A WebRTC peer, with a signaling server of its own.
 
-    Implements the ``Transport`` protocol from :mod:`easycat.providers`.
-
-    Signaling
-    ---------
-    A lightweight HTTP server is started on ``config.host:config.port``.
-
-    **POST /offer** — Client sends ``{"sdp": "...", "type": "offer"}``.
-    Server creates an ``RTCPeerConnection``, sets the remote offer, adds
-    an outbound audio track, creates an answer, and returns
-    ``{"sdp": "...", "type": "answer"}``.  ICE candidates are gathered
-    in-band (full ICE) before the answer is returned.
-
-    **GET /config** — Returns browser ICE server configuration as JSON so
-    clients can configure their ``RTCPeerConnection``. The response is
-    STUN-only by default; set ``WebRTCTransportConfig.expose_ice_credentials``
-    to include TURN entries with complete credentials when that is appropriate
-    for the deployment.
-
-    **GET /health** — Returns ``{"status": "ok"}``.
+    ``POST /offer`` answers the client's SDP offer, with all ICE candidates in the answer.
+    ``GET /config`` gives the client its ICE servers, and ``GET /health`` says that the server
+    runs. A new offer replaces the peer. For many callers, use ``app.serve("browser")``.
     """
 
     send_audio_is_nonblocking = True
@@ -702,16 +674,7 @@ class WebRTCTransport(AudioQueueMixin):
         return outbound.pending_playout_ms() if outbound is not None else 0.0
 
     def drain_aec_reference_frames(self) -> list[AudioChunk]:
-        """Return and clear pending AEC far-end reference frames, oldest first.
-
-        Shared AEC reference capability drained by AudioRouter before the
-        near-end mic frame is processed, so the far-end reference is always fed
-        to the echo canceller ahead of the corresponding near-end frame. Each
-        chunk retains the original reference format so AEC can reject a
-        near/far sample-rate mismatch instead of processing mislabeled PCM.
-
-        Returns an empty list when the outbound source is not present.
-        """
+        """Return the frames that were played since the last call, for echo cancellation."""
         outbound = self._outbound
         if outbound is None:
             return []
@@ -887,12 +850,8 @@ class WebRTCTransport(AudioQueueMixin):
         rtc_config = RTCConfiguration(iceServers=ice_servers)
 
         pc = None
-        # aiortc fires the synchronous ``track`` event *during*
-        # ``setRemoteDescription`` — before this peer is published below.
-        # Capture the remote audio track here and only start ``_consume_audio``
-        # against it after the commit/teardown/swap, so a successfully
-        # negotiated peer always gets an inbound reader instead of being
-        # rejected as a not-yet-current peer.
+        # aiortc reports the caller's track during ``setRemoteDescription``, before this
+        # peer is the current one. Keep the track, and start to read it after the swap.
         captured_track: Any | None = None
         try:
             pc = RTCPeerConnection(rtc_config)

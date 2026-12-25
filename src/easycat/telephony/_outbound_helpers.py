@@ -1,8 +1,6 @@
-"""Construction boundary for outbound telephony runtime helpers.
+"""Build the helpers of outbound calling, in the order that they need.
 
-This module is imported only when outbound calling is enabled. Keeping the
-runtime imports here keeps ``import easycat`` cheap while
-making helper ordering and callback ownership explicit.
+Imported only when outbound calling is on, which keeps ``import easycat`` fast.
 """
 
 from __future__ import annotations
@@ -314,20 +312,14 @@ _logged_notices: set[str] = set()
 
 
 def resolve_ivr_dtmf_delivery(config: OutboundCallConfig) -> IVRDTMFSender | None:
-    """Pick the IVR key sender for one session from ``ivr_dtmf_mode``.
+    """Pick what presses the keys of one session.
 
-    * ``"rest"``: the configured ``DTMFDelivery`` (REST, ends the stream).
-    * ``"in_band"``: a new :class:`InBandDTMFDelivery`, one per session.
-    * ``"auto"``: ``None`` stays ``None`` (emit-only); a custom sender,
-      including a ``DTMFDelivery`` subclass, is used as-is; a stock
-      ``DTMFDelivery`` on Twilio becomes a per-session
-      :class:`InBandDTMFDelivery`; anything else is unchanged.
+    ``"rest"`` keeps the configured ``DTMFDelivery``, and ``"in_band"`` makes an
+    :class:`InBandDTMFDelivery`. ``"auto"`` does the same in place of a plain ``DTMFDelivery``
+    on Twilio, and leaves ``None`` and a sender of your own alone.
 
-    A configured :class:`InBandDTMFDelivery` (in ``"auto"`` or ``"in_band"``)
-    is a settings template: every session gets its own :meth:`clone
-    <InBandDTMFDelivery.clone>`, because the sender is bound to one session's
-    media output and sharing it would play one call's keys on another's
-    stream. ``config.validate()`` already rejected the ambiguous combinations.
+    A configured :class:`InBandDTMFDelivery` is cloned for each session, because it plays its
+    tones on one call.
     """
     delivery = config.ivr_dtmf_delivery
     mode = config.ivr_dtmf_mode

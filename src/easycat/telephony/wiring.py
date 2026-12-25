@@ -310,14 +310,11 @@ def wire_outbound_pipeline(
     helpers: TelephonyHelpers,
     event_bus: EventBus,
 ) -> _OutboundPipelineWiring:
-    """Connect the outbound call state machine to the session pipeline.
+    """Connect the state machine of outbound calls to the session.
 
-    Wires the classification gate flush/hold callbacks, the screening response
-    handler and the answer to a voicemail, so that TTS audio is buffered, replayed,
-    and the bot responds to whatever picks up. Reads ``helpers.state_machine`` and
-    ``helpers.screening_detector`` directly — no ``isinstance`` re-scan. A
-    per-session in-band IVR sender (``helpers.ivr_delivery``) is bound to this
-    session's media output so IVR key presses play on its live stream.
+    It holds back the opener until EasyCat knows who answered, answers a screening assistant,
+    and leaves a message on a voicemail. An in-band key sender gets the audio of this
+    session.
     """
     sm = helpers.state_machine
     assert sm is not None  # only called when an outbound state machine exists

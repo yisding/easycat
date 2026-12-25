@@ -231,16 +231,11 @@ class ClassificationGate:
         return buffered + late
 
     async def discard(self) -> None:
-        """Cancel timeout, discard buffered opener audio, and open the gate.
+        """Throw away the opener that was held back, and let audio through again.
 
-        Used when leaving CLASSIFYING for non-human states (VOICEMAIL,
-        SCREENING, IVR): the opener must not play, so its buffered chunks are
-        dropped.  The gate is then fully opened (``_closed = False`` and the
-        TTSAudio subscription removed) so that any later TTS, such as a message left on
-        the voicemail or the agent's speech once a person takes the call, reaches the
-        transport instead of being silently buffered with no timeout to release it.
-        Also invokes the async flush callback (with an empty list) so that hold audio is
-        cancelled even when no opener audio was buffered.
+        For a call that no person answered. The gate must open here: a message for the voicemail
+        would be held back forever, because only the opener has a timeout. The flush callback runs
+        with an empty list, and stops the hold audio.
         """
         self._timeout_epoch.bump(None)
         self._cancel_timeout()
@@ -372,13 +367,10 @@ class OutboundCallStateMachine:
         return self._call_sid
 
     def accepts_call_initiation(self, call_sid: str, observer_call_sid: str) -> bool:
-        """Return whether a helper may adopt ``call_sid`` as a new call.
+        """Whether a helper may take ``call_sid`` as a new call.
 
-        Outbound helpers subscribe to :class:`CallInitiated` on both sides of
-        this state machine in the event-bus ordering.  ``observer_call_sid``
-        lets the same predicate work before the state machine adopts a new
-        sequential SID and after it has done so, while rejecting duplicate and
-        overlapping initiations in either position.
+        Helpers hear :class:`CallInitiated` before or after this state machine does, so they pass
+        the call that they know, ``observer_call_sid``. Both orders give the same answer.
         """
         if not starts_new_call(call_sid, observer_call_sid):
             return False
@@ -391,11 +383,7 @@ class OutboundCallStateMachine:
         return self._gate
 
     def set_gate_flush_callback(self, callback: Callable[[list[TTSAudio]], Any]) -> None:
-        """Set the async callback for re-enqueuing gated audio on release.
-
-        This sets the callback on the gate directly so both explicit release
-        (from state transition) and timeout release use the same path.
-        """
+        """Set what plays the audio that the gate held back."""
         self._gate.set_flush_async_callback(callback)
 
     # ── Lifecycle ─────────────────────────────────────────────────
@@ -463,14 +451,9 @@ class OutboundCallStateMachine:
             await self._transition_owned(new_state)
             return
         if transition_machine is self and transition_owner is self._active_transition_owner:
-            # A task spawned by an inline state observer inherits the active
-            # ContextVar but is not structurally joined to this transition.
-            # Letting it bypass the lock can race the outer invariant
-            # settlement; making it wait can deadlock when the observer awaits
-            # the child. Require observers to await transition() directly in
-            # their own task, where reentry is safely serialized inline. A
-            # stale inherited owner (that transition already settled) takes
-            # the ordinary serialized path below instead.
+            # This task was started by an observer of the transition that is running.
+            # Past the lock it would race that transition, and waiting for the lock it
+            # would never end if the observer waits for this task.
             raise RuntimeError(
                 "state observers must await transition() directly; "
                 "spawned transition tasks are not supported"
@@ -701,14 +684,8 @@ class OutboundCallStateMachine:
         if not text:
             return
 
-        # Skip non-inbound transcripts (bot's own speech fed back when
-        # transcription_track="both").  Applies to all classification states.
-        # A track-less event (track is None) is accepted because the Twilio
-        # media transport already drops outbound frames at ingest; an explicit
-        # track must be one of the trusted inbound labels.  Sharing the
-        # ``_INBOUND_STT_TRACKS`` whitelist keeps this filter consistent with
-        # the voicemail-pickup guard below so "inbound_track"/"caller" reach
-        # every classification state rather than only "inbound".
+        # Not what the bot itself says. Without a track it is the caller, because the
+        # transports drop the bot's own audio.
         if event.track is not None and event.track.lower() not in _INBOUND_STT_TRACKS:
             return
 

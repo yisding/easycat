@@ -133,9 +133,7 @@ _HUMAN_PHRASES: list[str] = [
     "yeah?",
 ]
 
-# Smart-formatting STT can emit a typographic apostrophe in contractions
-# ("You\u2019ve reached"); fold the variants onto the ASCII apostrophe the
-# phrase lists use (gh 1362).
+# STT can write "You\u2019ve reached" with a typographic apostrophe.
 _APOSTROPHE_VARIANTS = str.maketrans(dict.fromkeys("\u2018\u2019\u02bc", "'"))
 
 
@@ -183,16 +181,10 @@ def starts_new_call(call_sid: str, current_call_sid: str) -> bool:
 
 
 class PostScreeningVoicemailDetector:
-    """Detects voicemail after call screening completes.
+    """Find out who picks up after the call was screened.
 
-    When screening is detected, the initial voicemail/AMD classification
-    may have already fired for the screening prompt. This detector watches
-    for a subsequent greeting after screening and applies the greeting
-    classifier to determine whether it went to voicemail or a human picked up.
-
-    Subscribes to ``STTFinal`` events. After activation (by screening),
-    classifies the next greeting-length utterance. Falls back to ``"unknown"``
-    if no decisive classification is made within ``timeout_s``.
+    The first verdict was about the screening assistant. This one listens to the next
+    greeting, and says ``"unknown"`` if it cannot tell within ``timeout_s``.
     """
 
     def __init__(
@@ -453,31 +445,14 @@ class STTAMDFusionClassifier:
         if self._emitted:
             return
 
-        # If both signals available, fuse them.
-        if self._amd_result is not None and self._stt_result is not None:
-            # Agreement — easy.
-            if self._amd_result == self._stt_result:
-                await self._emit(self._amd_result)
-            elif self._amd_result == "unknown":
-                # A signal that could not classify never wins over one that
-                # could, whatever the configured preference.
-                await self._emit(self._stt_result)
-            else:
-                # Disagreement — use preference.
-                winner = self._stt_result if self._prefer_stt else self._amd_result
-                await self._emit(winner)
-            return
-
-        # With only AMD, wait for STT and use AMD after the timeout (gh 997).
-        if self._amd_result is not None:
-            if self._stt_result is None and not self._tasks.active(_STT_AMD_TIMEOUT_TASK):
-                # Start timeout to wait for STT.
+        if self._stt_result is None:
+            if self._amd_result is not None and not self._tasks.active(_STT_AMD_TIMEOUT_TASK):
                 self._start_timeout()
             return
-
-        if self._stt_result is not None:
-            # STT classified before AMD arrived — emit immediately.
+        if self._prefer_stt or self._amd_result in (None, "unknown"):
             await self._emit(self._stt_result)
+        else:
+            await self._emit(self._amd_result)
 
     async def _emit(self, result: VoicemailResult, *, latch: bool = True) -> None:
         if self._emitted:

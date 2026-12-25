@@ -341,12 +341,9 @@ class TelnyxOutboundClient:
     ``webhook_url`` receives the reports on the calls. Give each one to
     :func:`emit_telnyx_call_event`.
 
-    The sync ``calls`` surface bridges into the async
-    :class:`~easycat.telephony.telnyx_client.TelnyxCallControlClient` because
-    the manager invokes it inside ``asyncio.to_thread`` workers with no running
-    loop; each command runs on a short-lived loop with a dedicated client so
-    no aiohttp session spans loops. Prefer the native ``dial``/``hangup``
-    coroutines when calling from async code directly.
+    ``dial`` and ``hangup`` are for asynchronous code. ``calls`` is what the manager uses
+    from its worker threads; each command there opens a client of its own, because an
+    aiohttp session belongs to one event loop.
     """
 
     def __init__(
@@ -489,20 +486,10 @@ async def emit_telnyx_call_event(envelope: dict[str, Any], event_bus: EventBus) 
 
 
 class OutboundCallManager:
-    """Orchestrates placing outbound calls via the Twilio REST API.
+    """Places calls, one at a time, and hangs them up.
 
-    Requires the ``twilio`` Python package (``uv add 'easycat[twilio]'``;
-    from the EasyCat repo, use ``uv sync --extra twilio --group dev``).
-
-    Optional pre-call gates (plugged in after construction by
-    ``_create_outbound_helpers`` or the caller directly):
-
-    - ``dnc_list`` — a :class:`~easycat.telephony.compliance.DNCList`
-      that rejects numbers on the internal Do Not Call list.
-    - ``compliance_check`` — a callable ``(to) -> bool`` that returns
-      ``False`` when the call should be blocked (e.g. calling hours).
-    - ``session_is_over`` — a callable that returns ``True`` once the session that
-      talks on the calls has ended, so that no more of them are placed.
+    It asks *dnc_list* and *compliance_check* before each call, and *session_is_over* so that
+    it places none after the session that talks on them has ended.
     """
 
     def __init__(
@@ -687,14 +674,11 @@ class OutboundCallManager:
         return call_sid in self._owned_call_sids or call_sid in self._pending_cleanup_call_sids
 
     async def place_call(self, to: str) -> str:
-        """Place an outbound call and return the call SID.
+        """Place a call and return its id.
 
-        Pre-call gates:
-
-        - Numbers on :attr:`dnc_list` raise ``ValueError`` immediately.
-        - ``compliance_check(to) is False`` raises ``ValueError``.  Use
-          this to wire :func:`~easycat.telephony.compliance.check_calling_hours`
-          or your own timezone / DNC-vendor lookup.
+        Raises :class:`ValueError` for a number on ``dnc_list``, and when ``compliance_check(to)``
+        returns ``False``. :func:`~easycat.telephony.compliance.check_calling_hours` makes a good
+        check.
         """
         async with self._place_call_lock:
             self._ended_while_dialling.clear()

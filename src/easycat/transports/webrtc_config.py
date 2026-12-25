@@ -32,48 +32,37 @@ class ICEServer:
 
 @dataclass
 class WebRTCTransportConfig:
-    """Configuration for the WebRTC transport and signaling surfaces.
+    """Settings for :class:`WebRTCTransport` and its signaling server.
 
     Parameters
     ----------
-    host:
-        Bind address for the HTTP signaling server.
-    port:
-        Listen port for the HTTP signaling server.
     ice_servers:
-        STUN/TURN servers for ICE negotiation. Defaults to Google's public
-        STUN server. Add a TURN server for NAT traversal when needed.
+        STUN and TURN servers. The default is a public STUN server; callers behind a strict
+        firewall need a TURN server as well.
     audio_format:
-        Target audio format for the pipeline side (default 16 kHz PCM16 mono).
-    max_pending_chunks:
-        Maximum number of inbound audio chunks to buffer before dropping.
+        The format of the audio in the pipeline.
+    max_pending_chunks, max_pending_bytes:
+        How much incoming audio to keep before chunks are dropped.
     static_dir:
-        Directory to serve static files from the signaling server. Defaults to
-        the bundled demo client; set to ``None`` to disable static files.
+        The directory with the web page. The default is the page in EasyCat, and ``None``
+        serves none.
     expose_ice_credentials:
-        Include TURN entries that have both a username and credential in the
-        public ``/config`` response. Without this opt-in, browser config
-        contains STUN URLs only. Prefer short-lived credentials when enabling
-        it.
+        Give the TURN credentials to every page that asks for ``/config``. Without this, the
+        page learns about STUN servers only. Use short-lived credentials.
     cors_allowed_origins:
-        Exact cross-origin browser origins allowed to call the signaling API.
-        The bundled browser client is same-origin and needs no CORS opt-in.
+        Other origins whose pages may call the signaling server.
     stats_path:
-        Optional JSONL destination for sanitized browser WebRTC stats. Defaults
-        to ``EASYCAT_WEBRTC_STATS_PATH`` when that environment variable is set.
+        A JSONL file for the connection statistics of the browsers. The default is
+        ``EASYCAT_WEBRTC_STATS_PATH``.
     auth_token:
-        Shared secret required by ``/config``, ``/offer``, and ``/stats``.
-        Clients present it as an ``Authorization: Bearer`` token.
+        The token that ``/config``, ``/offer`` and ``/stats`` ask for, as
+        ``Authorization: Bearer``.
     allow_query_token:
-        Also accept a ``?token=`` query parameter. Disabled by default.
+        Accept the token as ``?token=`` too. Addresses end up in logs.
     max_sessions:
-        Maximum concurrent browser offers accepted by the multi-session server.
-    stats_max_records:
-        Maximum JSONL records written to ``stats_path`` by this process.
-    stats_max_file_bytes:
-        Maximum artifact size before new snapshots are rejected.
-    stats_max_requests_per_minute:
-        In-memory rate limit for accepted ``/stats`` snapshots.
+        How many offers may be open at once.
+    stats_max_records, stats_max_file_bytes, stats_max_requests_per_minute:
+        Limits for ``stats_path``.
     """
 
     _BUNDLED_STATIC_DIR: ClassVar[str] = str(Path(__file__).parent / "static")

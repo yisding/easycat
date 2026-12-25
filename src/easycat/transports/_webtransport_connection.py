@@ -120,13 +120,8 @@ class WebTransportConnectionTransport(AudioQueueMixin):
                 "WebTransport connection cleanup is incomplete; call disconnect() "
                 "again before reconnecting"
             ) from self._disconnect_cleanup_error
-        # Do NOT reset the inbound queue here.  This transport is built
-        # fresh per accepted CONNECT session, and the aioquic protocol can
-        # feed early mic frames via ``_feed_stream_data`` into ``_in_queue``
-        # before this coroutine — scheduled as a task by the server — runs.
-        # Resetting would discard the start of the user's first utterance.
-        # There is no stale per-session state to clear (a fresh queue was
-        # created in ``__init__``; sentinels are only enqueued at teardown).
+        # Do not reset the inbound queue: it can already hold the first words of the
+        # caller, who may send audio before this task runs.
         while not self._out_queue.empty():
             try:
                 self._out_queue.get_nowait()
@@ -224,15 +219,10 @@ class WebTransportConnectionTransport(AudioQueueMixin):
         )
 
     def force_close(self, *, reason: str = "") -> None:
-        """Actively terminate the QUIC connection, even before ``connect()``.
+        """Close the QUIC connection at once, also of a session that no handler ever got.
 
-        :meth:`disconnect` early-returns when ``_connected`` is False, so it
-        cannot tear down a session that was accepted at the HTTP/3 layer but
-        never handed to a handler (e.g. one rejected by the
-        ``max_concurrent_sessions`` cap).  This sends CONNECTION_CLOSE so the
-        over-cap connection is released immediately instead of lingering
-        until its idle timeout.  Safe to call regardless of connect state and
-        idempotent (the eventual ``connection_lost`` is a no-op once closed).
+        :meth:`disconnect` does nothing before ``connect()``. Without this, the client of a
+        session that was turned away would stay connected until the idle timeout.
         """
         self._connected = False
         self._client_connected.clear()

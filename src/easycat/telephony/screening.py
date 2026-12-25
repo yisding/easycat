@@ -293,16 +293,9 @@ def _localized_patterns_for_languages(
 def screening_patterns_for_languages(
     languages: Sequence[str] | None = None,
 ) -> ScreeningPatternSet:
-    """Build a :class:`ScreeningPatternSet` with patterns for the given languages.
+    """Return the patterns for some languages, such as ``["en", "es"]``, or for all of them.
 
-    Args:
-        languages: BCP-47 language codes (e.g. ``["en", "es", "fr"]``).
-            ``None`` includes **all** available languages.
-
-    Returns:
-        A ``ScreeningPatternSet`` whose ``ios``, ``android``, and ``carrier``
-        sequences contain deduplicated patterns for every requested language.
-        Third-party and exclusion patterns are language-independent.
+    The patterns of third-party apps and the exclusions are the same in every language.
     """
     if languages is None:
         langs = {language for catalog in _LOCALIZED_PATTERN_CATALOGS for language in catalog}
@@ -367,66 +360,29 @@ def is_conversational(
     *,
     max_words: int = 8,
 ) -> bool:
-    """Return True if *text* looks like a human conversational utterance.
+    """Whether *text* sounds like a person who answers the phone.
 
-    Uses structural heuristics rather than hardcoded phrase lists so that
-    novel phrasing and non-English greetings are handled correctly.
-
-    Args:
-        text: Transcript text to classify.
-        patterns: Screening pattern set for exclusion checks.
-        max_words: Maximum word count to accept as conversational (default 8).
-            Utterances with more words are rejected as likely voicemail/IVR.
-
-    The core insight (backed by Twilio AMD research and Bland AI's findings):
-    humans answer with **short utterances** (1-6 words) then pause; screening
-    AIs and IVRs produce **long, structured sentences** (8+ words), often
-    interrogative.
-
-    Decision order:
-      1. Reject known screening platform prompts (iOS/Android/carrier).
-      2. Reject long interrogative sentences (screening AI follow-ups).
-      3. Accept short utterances (≤ *max_words*) that aren't screening.
-      4. Reject everything else (long non-question = voicemail greeting, etc.).
+    People answer with a few words and wait. Screening assistants and phone menus speak in
+    long sentences, often questions. So this counts words, up to *max_words*, instead of
+    looking for phrases, and also works for greetings that nobody thought of. The prompts in
+    *patterns* never count as a person.
     """
     normalized = text.strip().casefold()
     if not normalized:
         return False
 
-    # ── Step 1: Reject known screening / IVR prompts ─────────────
     if match_screening_platform(normalized, patterns, _pre_casefolded=True) is not None:
         return False
 
-    # ── Step 2: Reject long interrogative / instructional sentences ──
-    # Screening AIs ask follow-up questions; humans don't interrogate
-    # the caller.  We detect this structurally rather than matching
-    # specific phrases.
-    words = normalized.split()
-    word_count = len(words)
-
+    word_count = len(normalized.split())
     if word_count >= 6 and any(normalized.startswith(q) for q in _INTERROGATIVE_STARTERS):
         return False
 
-    # Long sentences (8+ words) that aren't questions are almost never
-    # a human pickup — they're voicemail greetings or IVR announcements.
-    # However, we still need the phrase-list backstop for medium-length
-    # screening follow-ups (6-7 words) like "one moment" or "tell me more".
+    # "One moment" and "tell me more" are short, and yet a screening assistant says them.
     for pattern in _SCREENING_FOLLOW_UP_PATTERNS:
         if pattern in normalized:
             return False
 
-    # ── Step 3: Accept short utterances ──────────────────────────
-    # Humans typically answer with 1-8 words: "Hello?", "Yeah",
-    # "Go ahead", "This is John speaking", "Hi how can I help you".
-    # Default threshold of 8 words covers natural greetings (including
-    # receptionist pickups like "Hello how can I help you today")
-    # while excluding voicemail greetings and IVR announcements which
-    # are almost always 9+ words.  Screening follow-ups in the 6-8
-    # word range are caught by the interrogative-starter check above.
-    # ── Step 4: Reject longer utterances ─────────────────────────
-    # Utterances exceeding max_words that don't match screening
-    # are likely voicemail greetings, carrier announcements, or other
-    # non-conversational speech.
     return word_count <= max_words
 
 
@@ -520,15 +476,10 @@ class CallScreeningDetector:
         self._agent_timeout_fallback_started = False
 
     def notify_agent_responded(self) -> bool:
-        """Signal that the agent has delivered its screening reply.
+        """Say that the agent has answered the screening, so the prepared reply is not needed.
 
-        Cancels the static-response fallback timer so the caller does not
-        receive a duplicate reply.
-
-        Returns:
-            ``True`` if the fallback timer was cancelled before it fired,
-            ``False`` if the fallback already executed (caller should skip
-            synthesis to avoid a duplicate response).
+        Returns ``False`` if the prepared reply was already on its way. Then do not speak the
+        agent's answer too.
         """
         if self._agent_timeout_fallback_started:
             return False
@@ -551,13 +502,7 @@ class CallScreeningDetector:
         if self._state != ScreeningState.WAITING:
             return
 
-        # Track filtering: only analyze inbound (callee) audio.
-        # Skip events that carry a *different* explicit track — this prevents
-        # bot-side transcripts from triggering false screening matches when
-        # transcription_track="both".  A track-less event (track is None) is
-        # accepted, mirroring call_state._on_stt_final, since most STT
-        # providers do not stamp a track and the Twilio media transport
-        # already drops outbound audio.
+        # Not what the bot itself says. Most STT providers name no track.
         if self._track_filter and event.track is not None and event.track != self._track_filter:
             return
 
