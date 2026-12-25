@@ -217,17 +217,12 @@ async def test_session_audio_broadcaster_drops_slow_listener_frames_and_closes_c
     assert broadcaster.dropped_frames == 1
     assert broadcaster.dropped_frames_for(listener_id) == 1
     assert broadcaster.dropped_frames_for(fast_listener_id) == 0
-    assert broadcaster.dropped_frames_by_listener == {
-        listener_id: 1,
-        fast_listener_id: 0,
-    }
 
     broadcaster.close()
     await broadcaster.drain_audit_events()
     assert not any(session.event_bus._handlers.values())
     assert broadcaster.listener_count == 0
     assert broadcaster.dropped_frames == 1
-    assert broadcaster.dropped_frames_by_listener == {}
 
     sentinel = queue.get_nowait()
     assert sentinel is None
@@ -264,8 +259,6 @@ async def test_session_audio_broadcaster_applies_consent_and_redaction_hooks() -
     assert frame is not None
     assert frame.track == "assistant"
     assert frame.chunk is redacted_chunk
-    assert broadcaster.consent_blocked_frames == 1
-    assert broadcaster.redacted_frames == 1
 
     with pytest.raises(asyncio.QueueEmpty):
         queue.get_nowait()
@@ -280,7 +273,6 @@ async def test_session_audio_broadcaster_can_suppress_frames_from_redaction_hook
 
     await session.event_bus.emit(AudioIn(chunk=_chunk(1), session_id=session.session_id))
 
-    assert broadcaster.redacted_frames == 1
     with pytest.raises(asyncio.QueueEmpty):
         queue.get_nowait()
 
@@ -301,7 +293,6 @@ async def test_session_audio_broadcaster_suppresses_async_consent_hooks() -> Non
 
     await session.event_bus.emit(AudioIn(chunk=_chunk(1), session_id=session.session_id))
 
-    assert broadcaster.consent_blocked_frames == 1
     assert not hook_body_executed
     with pytest.raises(asyncio.QueueEmpty):
         queue.get_nowait()
@@ -323,7 +314,6 @@ async def test_session_audio_broadcaster_suppresses_async_redaction_hooks() -> N
 
     await session.event_bus.emit(AudioIn(chunk=_chunk(1), session_id=session.session_id))
 
-    assert broadcaster.redacted_frames == 1
     assert not hook_body_executed
     with pytest.raises(asyncio.QueueEmpty):
         queue.get_nowait()

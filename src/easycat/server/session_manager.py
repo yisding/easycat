@@ -49,21 +49,6 @@ class SessionStopReport(Generic[TKey]):
         return tuple(failure.key for failure in self.failures)
 
 
-@dataclass(frozen=True, slots=True)
-class SessionStopAbandonReport(Generic[TKey]):
-    """Result of abandoning manager-owned stop tasks at a hard deadline."""
-
-    attempted_keys: tuple[TKey, ...]
-    cancelled_keys: tuple[TKey, ...]
-    retained_keys: tuple[TKey, ...]
-    failures: tuple[SessionStopFailure[TKey], ...]
-
-    @property
-    def ok(self) -> bool:
-        """Whether no stop task or session registration remains owned."""
-        return not self.retained_keys and not self.failures
-
-
 def log_session_stop_failures(
     report: SessionStopReport[TKey],
     *,
@@ -102,35 +87,13 @@ class SessionManager(Generic[TKey]):
     :meth:`connection`, :meth:`add` and :meth:`finish` are for servers that have
     something of their own to do between start and stop.
 
-    Concurrency contract:
+    A key stays registered until its session has stopped without an error, so a failed
+    or cancelled stop can be tried again. Any number of callers may stop the same
+    session: :meth:`Session.stop` lets a later caller join the stop in progress, and a
+    ``force=True`` caller take it over.
 
-    - This manager relies on :meth:`Session.stop` being idempotent. A session
-      may be stopped by :meth:`remove`, :meth:`stop_all`, the ``finally`` block
-      of :meth:`run` or :meth:`connection`, or an external caller; any
-      combination of these must be safe. ``Session.stop`` satisfies this with a
-      ``_stop_task`` ownership protocol rather than an early-return: the first
-      caller becomes the owner, and a later caller *joins* that in-flight
-      teardown (through a shield, so its own cancellation stays its own) and
-      observes the owner's outcome — including a re-raised teardown exception.
-      A ``force=True`` caller may supersede a graceful owner: it takes
-      ownership, cancels the previous owner, and runs the force path, and any
-      concurrent force caller then joins the new owner instead of racing a
-      second teardown. Calls after teardown has finished re-run the idempotent
-      tail (transferred provider close retries, debug-backend finalization),
-      which is safe but is not a no-op — so do not "simplify" this into an
-      early return.
-    - :meth:`connection` and :meth:`stop_all` (or :meth:`remove`) must **not**
-      be used concurrently on overlapping keys. ``stop_all``/``remove`` tear
-      the session down without signalling an in-flight ``connection`` body, so
-      application code still inside the ``yield`` would be operating on an
-      already-stopped session with no notification. If you need to force-stop
-      sessions that may be in active ``connection`` blocks, coordinate
-      cancellation at the call site (e.g. cancel the tasks running those
-      blocks) before invoking ``stop_all``.
-    - A key remains registered until its stop completes successfully. If a
-      caller awaiting :meth:`remove` or :meth:`stop_all` is cancelled, the
-      retained entry can be retried with ``force=True`` after the original stop
-      coroutine has unwound.
+    :meth:`stop_all` and :meth:`remove` do not tell the body of a :meth:`connection`
+    block that its session has stopped. Cancel the task that runs the block first.
     """
 
     def __init__(self) -> None:
@@ -152,13 +115,7 @@ class SessionManager(Generic[TKey]):
         return self._sessions.get(key)
 
     def active_keys(self) -> tuple[TKey, ...]:
-        """Return a snapshot of session keys that still require teardown.
-
-        A key remains present until its owned stop task completes successfully.
-        Server lifecycle owners use this after :meth:`stop_all` to distinguish
-        a genuinely clean sweep from one whose per-session failures were
-        intentionally gathered so every session received a stop attempt.
-        """
+        """Return the keys of the sessions that have not stopped yet."""
         return tuple(self._sessions)
 
     async def run(self: SessionManager[str], session: Session) -> None:
@@ -287,13 +244,10 @@ class SessionManager(Generic[TKey]):
             return operation[1], force_requested, operation[2]
 
     async def stop_all(self, *, force: bool = False) -> SessionStopReport[TKey]:
-        """Attempt every teardown and return per-session success/failure details.
+        """Stop every session, and report each one that failed.
 
-        A failure never short-circuits the remaining stop attempts. Sessions
-        whose teardown fails remain registered for a later retry, and the same
-        exceptions logged by the owned stop tasks are returned in ``failures``
-        so callers do not have to infer a partial sweep from log output or
-        :meth:`active_keys`.
+        A failure does not keep the others from stopping, and that session stays
+        registered, so that a later call can try again.
         """
         async with self._lock:
             keys = list(self._sessions)
@@ -311,71 +265,6 @@ class SessionManager(Generic[TKey]):
         return SessionStopReport(
             attempted_keys=tuple(keys),
             stopped_keys=tuple(stopped),
-            failures=tuple(failures),
-        )
-
-    async def abandon_pending_stops(self) -> SessionStopAbandonReport[TKey]:
-        """Cancel actual keyed stop tasks after their owner's hard deadline.
-
-        Callers normally cancel only their ``remove``/``stop_all`` waiters;
-        those waiters deliberately shield the manager-owned per-key task so a
-        later force sweep can retry it. A process-level hard deadline is the
-        one point where that ownership must be resolved explicitly. This
-        method requests cancellation and gives cooperative tasks one loop
-        turn. A cancelled stop task is reaped, but its session stays registered:
-        cancellation proves that no worker leaked, not that provider/session
-        teardown completed successfully.
-
-        Cancellation-resistant tasks and tasks that raised stay registered so
-        a lifecycle owner can report the failure, fence restart, and retry.
-        """
-        async with self._lock:
-            operations = tuple(
-                (key, session, task) for key, (session, task, _force) in self._stop_tasks.items()
-            )
-            for _key, _session, task in operations:
-                if not task.done():
-                    task.cancel()
-
-        if operations:
-            # Match the hard-deadline contract used throughout the runtime:
-            # cooperative cancellation gets one scheduling turn, while work
-            # that resists cancellation remains strongly owned for retry.
-            await asyncio.sleep(0)
-
-        cancelled: list[TKey] = []
-        failures: list[SessionStopFailure[TKey]] = []
-        async with self._lock:
-            for key, session, task in operations:
-                if not task.done():
-                    continue
-                # Settle scope ownership synchronously. The task's ordinary
-                # done callback may not run until the next loop turn, while a
-                # hard-abandon caller must return with no terminal task leak.
-                self._stop_task_scope.discard_task(task)
-                if task.cancelled():
-                    operation = self._stop_tasks.get(key)
-                    if operation is not None and operation[0] is session and operation[1] is task:
-                        self._stop_tasks.pop(key, None)
-                    if self._sessions.get(key) is session:
-                        self._force_requested.add(key)
-                    cancelled.append(key)
-                    continue
-                error = task.exception()
-                if error is not None:
-                    failures.append(SessionStopFailure(key=key, exception=error))
-                else:
-                    # Done callbacks normally settle this bookkeeping before
-                    # the lock is reacquired. Make the outcome deterministic
-                    # if callback scheduling has not run yet.
-                    self._finish_stop(key, session, task)
-            retained = tuple(self._sessions)
-
-        await self._stop_task_scope.release_standalone_if_empty()
-        return SessionStopAbandonReport(
-            attempted_keys=tuple(key for key, _session, _task in operations),
-            cancelled_keys=tuple(cancelled),
-            retained_keys=retained,
             failures=tuple(failures),
         )
 
@@ -409,12 +298,7 @@ class SessionManager(Generic[TKey]):
     ) -> AsyncIterator[Session]:
         """Manage a session's lifetime within an ``async with`` block.
 
-        The ``finally`` clause always calls :meth:`finish`, so ``session.stop``
-        may run even if it was already stopped elsewhere (e.g. by
-        :meth:`stop_all`); this is safe only because ``Session.stop`` is
-        idempotent. ``show_transcript=True`` prints what is said to the terminal.
-        Do not run :meth:`stop_all`/:meth:`remove` on this key
-        concurrently with the ``yield`` body (see class docstring).
+        ``show_transcript=True`` prints what is said to the terminal.
         """
         if show_transcript:
             print_transcript(session)
@@ -439,15 +323,12 @@ async def _await_owned_stop(task: asyncio.Task[None]) -> bool:
     except asyncio.CancelledError:
         if current is not None and current.cancelling() > cancellation_requests:
             raise
-        if task.cancelled():
-            return False
         return False
     return True
 
 
 __all__ = [
     "SessionManager",
-    "SessionStopAbandonReport",
     "SessionStopFailure",
     "SessionStopReport",
     "log_session_stop_failures",

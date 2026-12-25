@@ -399,8 +399,6 @@ class SessionAudioBroadcaster:
         self._next_listener_id = 0
         self._closed = False
         self._dropped_frames = 0
-        self._consent_blocked_frames = 0
-        self._redacted_frames = 0
         self._event_tasks = _supervisor_event_tasks(session)
 
         self._subscriptions = (
@@ -415,19 +413,6 @@ class SessionAudioBroadcaster:
     @property
     def dropped_frames(self) -> int:
         return self._dropped_frames
-
-    @property
-    def consent_blocked_frames(self) -> int:
-        return self._consent_blocked_frames
-
-    @property
-    def redacted_frames(self) -> int:
-        return self._redacted_frames
-
-    @property
-    def dropped_frames_by_listener(self) -> dict[int, int]:
-        """Return dropped frame counts for currently subscribed listeners."""
-        return dict(self._listener_dropped_frames)
 
     def dropped_frames_for(self, listener_id: int) -> int:
         """Return the dropped frame count for one active listener."""
@@ -529,7 +514,6 @@ class SessionAudioBroadcaster:
             try:
                 consented = self._consent_hook(frame)
             except Exception:
-                self._consent_blocked_frames += 1
                 logger.warning(
                     "Supervisor consent hook raised for session %s; suppressing frame",
                     self._session.session_id,
@@ -538,7 +522,6 @@ class SessionAudioBroadcaster:
                 return None
             if inspect.isawaitable(consented):
                 _close_unawaited(consented)
-                self._consent_blocked_frames += 1
                 logger.warning(
                     "Supervisor consent hook returned an awaitable for session %s; "
                     "suppressing frame",
@@ -546,7 +529,6 @@ class SessionAudioBroadcaster:
                 )
                 return None
             if not consented:
-                self._consent_blocked_frames += 1
                 return None
 
         if self._redaction_hook is None:
@@ -555,7 +537,6 @@ class SessionAudioBroadcaster:
         try:
             redacted = self._redaction_hook(frame)
         except Exception:
-            self._redacted_frames += 1
             logger.warning(
                 "Supervisor redaction hook raised for session %s; suppressing frame",
                 self._session.session_id,
@@ -564,18 +545,12 @@ class SessionAudioBroadcaster:
             return None
         if inspect.isawaitable(redacted):
             _close_unawaited(redacted)
-            self._redacted_frames += 1
             logger.warning(
                 "Supervisor redaction hook returned an awaitable for session %s; "
                 "suppressing frame",
                 self._session.session_id,
             )
             return None
-        if redacted is None:
-            self._redacted_frames += 1
-            return None
-        if redacted is not frame:
-            self._redacted_frames += 1
         return redacted
 
     def _broadcast(self, frame: SupervisorAudioFrame) -> None:
