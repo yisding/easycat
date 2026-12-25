@@ -18,7 +18,6 @@ from typing import TYPE_CHECKING, Any, ClassVar, Self
 import websockets
 
 from easycat._internal.auth import BearerTokenAuth
-from easycat._internal.concurrency import RuntimeSupervisor
 from easycat._internal.env import is_truthy
 from easycat._internal.extras import is_installed
 from easycat._internal.logging import WEBSOCKET_SERVER_LOGGER
@@ -204,8 +203,6 @@ async def serve_calls(
     runtime: WebSocketSessionRuntime[ServerConnection, Session] = WebSocketSessionRuntime(
         manager=SessionManager[int](),
         max_sessions=config.max_sessions,
-        runtime_supervisor=RuntimeSupervisor(capacity=1),
-        runtime_id=f"{carrier.lower()}-media-server",
         session_factory=build_session,
         show_transcript=show_transcript,
         on_session=calls.track,

@@ -9,7 +9,7 @@ from contextlib import asynccontextmanager
 import websockets
 from easycat import Session, SessionManager, TelephonyConfig, require_env
 from easycat.config import EasyConfig, create_session
-from easycat.server import RuntimeSupervisor, WebSocketSessionRuntime
+from easycat.server import WebSocketSessionRuntime
 from easycat.telephony import (
     build_answer_payload,
     parse_telnyx_webhook,
@@ -67,8 +67,6 @@ def create_app() -> FastAPI:
     runtime: WebSocketSessionRuntime[ServerConnection, Session] = WebSocketSessionRuntime(
         manager=manager,
         max_sessions=max_sessions,
-        runtime_supervisor=RuntimeSupervisor(capacity=1),
-        runtime_id="telnyx-scaffold-media-server",
         session_factory=build_session,
         capacity_reason="Too many active Telnyx sessions",
     )

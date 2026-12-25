@@ -38,7 +38,7 @@ from websockets.asyncio.server import ServerConnection
 
 from easycat import Session, SessionManager, TelephonyConfig, VoiceApp, require_env
 from easycat.events import EventBus
-from easycat.server import RuntimeSupervisor, WebSocketSessionRuntime
+from easycat.server import WebSocketSessionRuntime
 from easycat.telephony import (
     CallSessionIndex,
     LeaveMessage,
@@ -114,8 +114,6 @@ def create_app(*, stream_url: str | None = None) -> FastAPI:
     runtime: WebSocketSessionRuntime[ServerConnection, Session] = WebSocketSessionRuntime(
         manager=SessionManager(),
         max_sessions=settings.max_sessions,
-        runtime_supervisor=RuntimeSupervisor(capacity=1),
-        runtime_id="telnyx-example-media-server",
         session_factory=build_session,
         show_transcript=True,
         on_session=calls.track,

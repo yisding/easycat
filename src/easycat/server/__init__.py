@@ -26,7 +26,6 @@ if TYPE_CHECKING:
     from easycat._internal.auth import BearerTokenAuth as BearerTokenAuth
     from easycat._internal.auth import authorized_bind as authorized_bind
     from easycat._internal.auth import enforce_bind_guard as enforce_bind_guard
-    from easycat._internal.concurrency import RuntimeSupervisor as RuntimeSupervisor
     from easycat.config.servers import run_webrtc_config_server as run_webrtc_config_server
     from easycat.config.servers import run_websocket_config_server as run_websocket_config_server
     from easycat.config.servers import (
@@ -62,7 +61,6 @@ else:
             "BearerTokenAuth": "easycat._internal.auth",
             "BrowserServerConfig": "easycat.server.config",
             "CapacityGate": "easycat.server.capacity",
-            "RuntimeSupervisor": "easycat._internal.concurrency",
             "SessionAudioBroadcaster": "easycat.server.supervisor",
             "SessionManager": "easycat.server.session_manager",
             "TelnyxServerConfig": "easycat.telephony.telnyx_server",
