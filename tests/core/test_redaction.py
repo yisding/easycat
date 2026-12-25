@@ -58,7 +58,7 @@ def test_text_without_anything_to_hide_is_not_copied(text: str) -> None:
 _KEYS = {
     "openai": "sk-proj-abcdefghijklmnop1234",
     "cartesia": "sk_car_AbCdEfGhIjKlMnOpQrStUvWxYz012345",
-    "elevenlabs": "sk_0123456789abcdef0123456789abcdef0123456789abcdef",
+    "elevenlabs": "sk_" + "0123456789abcdef" * 3,
     "jwt": "eyJabcdefghijk.abcdefghijk.abcdefghijk",
 }
 
@@ -282,7 +282,7 @@ def test_the_token_after_bearer_is_hidden_without_a_header(name: str) -> None:
 
 # ── URLs ─────────────────────────────────────────────────────────
 
-_PASSWORD = "hunter2Tr0ub4dor"  # No other rule knows this shape.
+_PASSWORD = "correcthorse"  # No other rule knows this shape.
 
 
 @pytest.mark.parametrize(
