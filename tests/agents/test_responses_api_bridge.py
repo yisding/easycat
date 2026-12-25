@@ -1243,7 +1243,7 @@ class TestURLDetection:
         from easycat.agents.base import BridgeInputError
         from easycat.agents.factory import auto_adapt_agent
 
-        with pytest.raises(BridgeInputError, match="requires model="):
+        with pytest.raises(BridgeInputError, match="its model is missing"):
             auto_adapt_agent("https://api.example.com/v1")
 
     def test_non_url_string_passthrough(self):

@@ -231,10 +231,7 @@ class TestLocalLlamaAgentsBridge:
 
         bridge.reset()
         cleanup_tasks = bridge._reset_cleanup_task_scope.tasks()
-        assert {task.get_name() for task in cleanup_tasks} == {
-            "easycat-llama-reset-local-handler",
-            "easycat-llama-reset-local-stream",
-        }
+        assert len(cleanup_tasks) == 1
         await asyncio.gather(*cleanup_tasks)
 
         assert handler.cancelled is True

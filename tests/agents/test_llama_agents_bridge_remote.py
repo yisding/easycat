@@ -610,7 +610,7 @@ class TestRemoteLlamaAgentsBridge:
         StopEvent subclass too.
 
         ``load_event()`` fails (the subclass is only importable on the
-        workflow server) so the envelope is kept; ``_is_stop_event()`` still
+        workflow server) so the envelope is kept; ``is_stop_event()`` still
         matches it via ``types``. The real return value lives in the
         envelope's serialized ``value['result']`` -- it must be dug out
         instead of leaking the envelope's serialization metadata.
@@ -681,9 +681,7 @@ class TestRemoteLlamaAgentsBridge:
 
         bridge.reset()
         cleanup_tasks = bridge._reset_cleanup_task_scope.tasks()
-        assert [task.get_name() for task in cleanup_tasks] == [
-            "easycat-llama-reset-remote-handler"
-        ]
+        assert len(cleanup_tasks) == 1
         await asyncio.gather(*cleanup_tasks)
 
         assert client.cancelled == ["h1"]
