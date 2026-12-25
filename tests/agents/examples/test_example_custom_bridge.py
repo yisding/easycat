@@ -1,4 +1,4 @@
-"""Example 5: Custom ExternalAgentBridge from scratch.
+"""Example 5: Custom AgentBridge from scratch.
 
 Mirrors plan appendix Example 5 — a minimal bridge that wraps a raw
 inference backend (mocked here) and emits ``AgentBridgeEvent`` yields
@@ -110,7 +110,7 @@ class DirectChatBridge:
 
 
 class TestCustomBridgeExample:
-    """Plan appendix Example 5 — custom ExternalAgentBridge."""
+    """Plan appendix Example 5 — custom AgentBridge."""
 
     @pytest.mark.asyncio
     async def test_invoke_streams_text_and_done(self):
@@ -172,9 +172,9 @@ class TestCustomBridgeExample:
         bridge.reset()
         assert len(bridge._history) == 0
 
-    def test_implements_external_agent_bridge(self):
-        """Custom bridge must implement ExternalAgentBridge directly."""
-        from easycat.agents.base import ExternalAgentBridge
+    def test_implements_agent_bridge(self):
+        """Custom bridge must implement AgentBridge directly."""
+        from easycat.agents.base import AgentBridge
 
         bridge = DirectChatBridge(model="test", system="test")
-        assert isinstance(bridge, ExternalAgentBridge)
+        assert isinstance(bridge, AgentBridge)

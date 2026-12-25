@@ -2,7 +2,7 @@
 
 Speaks the ``/v1/responses`` HTTP+SSE protocol to a remote agent server,
 translating streamed events into :class:`AgentBridgeEvent` instances.
-Implements the full :class:`ExternalAgentBridge` protocol including
+Implements the full :class:`AgentBridge` protocol including
 N-1 chain interruption and four-step atomic mutation writes.
 """
 
@@ -257,7 +257,7 @@ async def _drain_completed_stream(lines: AsyncIterator[str]) -> None:
 class RemoteResponsesAPIBridge:
     """Bridge wrapping the OpenAI Responses API over HTTP+SSE.
 
-    Implements :class:`ExternalAgentBridge` for remote agent execution.
+    Implements :class:`AgentBridge` for remote agent execution.
 
     Parameters
     ----------
@@ -315,7 +315,7 @@ class RemoteResponsesAPIBridge:
         self._interrupted_response_id: str | None = None
         self._pending_turn_metadata: dict[str, str] | None = None
 
-    # ── ExternalAgentBridge interface ─────────────────────────────
+    # ── AgentBridge interface ─────────────────────────────
 
     async def invoke(
         self,

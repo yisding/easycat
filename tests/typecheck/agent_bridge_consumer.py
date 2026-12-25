@@ -10,7 +10,7 @@ from easycat.agents import (
     PydanticAIBridge,
     RemoteResponsesAPIBridge,
 )
-from easycat.agents.base import ExternalAgentBridge
+from easycat.agents.base import AgentBridge
 
 
 def accept_shipped_bridges(
@@ -23,7 +23,7 @@ def accept_shipped_bridges(
     pydantic_ai: PydanticAIBridge,
     responses_api: RemoteResponsesAPIBridge,
 ) -> None:
-    bridge: ExternalAgentBridge
+    bridge: AgentBridge
     bridge = runner
     bridge = generic
     bridge = langchain

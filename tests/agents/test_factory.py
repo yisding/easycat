@@ -131,11 +131,11 @@ def test_auto_adapt_agent_wraps_pydantic_agents():
 
 
 def test_auto_adapt_agent_bridge_passthrough():
-    from easycat.agents.base import ExternalAgentBridge
+    from easycat.agents.base import AgentBridge
     from easycat.agents.workflow import GenericWorkflowBridge
 
     bridge = GenericWorkflowBridge(workflow=_Workflow())
-    assert isinstance(bridge, ExternalAgentBridge)
+    assert isinstance(bridge, AgentBridge)
     assert auto_adapt_agent(bridge) is bridge
 
 

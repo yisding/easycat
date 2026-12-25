@@ -1,4 +1,4 @@
-"""ExternalAgentBridge protocol, shared types, and error classes.
+"""AgentBridge protocol, shared types, and error classes.
 
 This module defines the contract that all agent framework integrations
 implement.  Session speaks this protocol directly — there is no
@@ -104,7 +104,7 @@ AgentEventKind = Literal[
 
 @dataclass(frozen=True)
 class AgentBridgeEvent:
-    """Event yielded by ``ExternalAgentBridge.invoke()``.
+    """Event yielded by ``AgentBridge.invoke()``.
 
     ``text_delta`` appends ``text`` to the response, or to the indexed text
     part when ``part_index`` is present. ``text_replace`` sets the complete
@@ -228,7 +228,7 @@ class NullAgentRecorder:
 
     Used by :meth:`AgentRunner.run` and similar standalone-invocation helpers
     so callers don't have to construct a full journal just to satisfy
-    :meth:`ExternalAgentBridge.invoke`.
+    :meth:`AgentBridge.invoke`.
     """
 
     def __init__(self, context: RecorderContext | None = None) -> None:
@@ -316,7 +316,7 @@ NULL_RECORDER: AgentRecorder = NullAgentRecorder()
 
 
 @runtime_checkable
-class ExternalAgentBridge(Protocol):
+class AgentBridge(Protocol):
     """Protocol for agent framework bridges.
 
     Bridges expose framework execution state to the journal while
@@ -378,7 +378,7 @@ class ExternalAgentBridge(Protocol):
 
     # NOTE: ``configure_runtime`` is an *optional* extension surface, not a
     # protocol member — declaring it here would break ``isinstance`` checks
-    # because ``ExternalAgentBridge`` is ``@runtime_checkable`` and most
+    # because ``AgentBridge`` is ``@runtime_checkable`` and most
     # bridges legitimately omit it.  The full contract lives in prose docs:
     # see "The configure_runtime contract" in
     # ``docs/teaching/14-bring-your-own-agent/README.md``.

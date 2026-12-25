@@ -17,11 +17,11 @@ from easycat.agents import (
 )
 from easycat.agents._state_serialization import serialize_framework_state
 from easycat.agents.base import (
+    AgentBridge,
     AgentBridgeEvent,
     AgentRecorder,
     AgentTurnInput,
     BridgeInputError,
-    ExternalAgentBridge,
     FrameworkStateSnapshot,
 )
 from easycat.agents.runner import AgentRunner
@@ -165,7 +165,7 @@ class TestInvokeLifecycle:
 
 class TestTemplateDefaults:
     def test_minimal_subclass_satisfies_bridge_protocol(self):
-        assert isinstance(_MinimalBridge(), ExternalAgentBridge)
+        assert isinstance(_MinimalBridge(), AgentBridge)
 
     def test_safe_noop_mutation_methods(self):
         bridge = _MinimalBridge()
@@ -568,7 +568,7 @@ class TestRegisterAgentDetector:
         assert isinstance(adapted, _MyFrameworkBridge)
 
     def test_detector_rejects_non_bridge_factory_result(self):
-        def invalid_factory(obj: Any) -> ExternalAgentBridge:
+        def invalid_factory(obj: Any) -> AgentBridge:
             return ("invalid", obj)  # type: ignore[return-value]
 
         register_agent_detector(
@@ -578,7 +578,7 @@ class TestRegisterAgentDetector:
 
         with pytest.raises(
             BridgeInputError,
-            match="bridge_factory must return an ExternalAgentBridge; got tuple",
+            match="bridge_factory must return an AgentBridge; got tuple",
         ):
             auto_adapt_agent(_MyFrameworkAgent())
 

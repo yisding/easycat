@@ -112,7 +112,7 @@ async def run_text_turn(config_or_session: Any, user_input: str) -> TurnResult:
       :class:`~easycat.config.EasyConfig` — a throwaway text session is
       built around its agent settings (the audio stages are silent);
     - any agent object ``create_text_session`` accepts (a framework
-      agent, an ``ExternalAgentBridge``, or a plain object with
+      agent, an ``AgentBridge``, or a plain object with
       ``async run(text) -> str``).
 
     The turn's journal records are captured into the returned

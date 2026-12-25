@@ -175,7 +175,7 @@ class LlamaAgentsBridge:
             drop_if_closed=False,
         )
 
-    # ── ExternalAgentBridge interface ─────────────────────────────
+    # ── AgentBridge interface ─────────────────────────────
 
     async def invoke(
         self,

@@ -207,7 +207,7 @@ class LangChainBridge:
         # rebuild that exact call and reach the real backing store.
         self._resolved_configurable: dict[str, Any] | None = None
 
-    # ── ExternalAgentBridge interface ─────────────────────────────
+    # ── AgentBridge interface ─────────────────────────────
 
     def _stream_config(self, recorder: AgentRecorder) -> dict[str, Any]:
         """Build the ``astream_events`` config for one turn.

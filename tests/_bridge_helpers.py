@@ -1,6 +1,6 @@
 """Shared helpers for session/integration tests.
 
-``_TestBridgeBase`` is a mixin that satisfies the :class:`ExternalAgentBridge`
+``_TestBridgeBase`` is a mixin that satisfies the :class:`AgentBridge`
 protocol with minimal boilerplate.  Test classes subclass it and override
 ``invoke()`` with the event sequence they want Session to consume.
 """
@@ -16,10 +16,10 @@ from easycat.agents.base import (
 
 
 class _TestBridgeBase:
-    """Minimal :class:`ExternalAgentBridge` mixin for tests.
+    """Minimal :class:`AgentBridge` mixin for tests.
 
     Subclasses define ``async def invoke(self, turn_input, recorder,
-    cancel_token=None)`` and are automatically :class:`ExternalAgentBridge`
+    cancel_token=None)`` and are automatically :class:`AgentBridge`
     instances thanks to Protocol structural typing.
     """
 

@@ -216,11 +216,11 @@ already built provider.
 
 ## Agent Bridges
 
-`agents/` defines `ExternalAgentBridge` (the single contract
+`agents/` defines `AgentBridge` (the single contract
 between Session and agents) with implementations `OpenAIAgentsBridge`,
 `PydanticAIBridge`, `GenericWorkflowBridge`, `RemoteResponsesAPIBridge`,
 `LlamaAgentsBridge`, `LangChainBridge`, and `LangGraphBridge`. `AgentRunner`
-(in `agents/runner.py`) implements `ExternalAgentBridge`
+(in `agents/runner.py`) implements `AgentBridge`
 by wrapping a simple `async run(text) -> str` object — used for basic agents
 that need timeout/cancellation/history. `auto_adapt_agent()` in
 `agents/factory.py` detects known framework objects and returns

@@ -1,6 +1,6 @@
 """BridgeTemplate — starter base class for new agent bridges.
 
-The :class:`~easycat.agents.base.ExternalAgentBridge`
+The :class:`~easycat.agents.base.AgentBridge`
 protocol is five methods, and the shipped bridges run 1,000+ lines
 because they translate large framework event vocabularies.  The
 *boilerplate*, however, is identical everywhere.  ``BridgeTemplate``
@@ -96,7 +96,7 @@ class BridgeTemplate:
     contract* section of
     ``docs/teaching/14-bring-your-own-agent/README.md``.  It is not a
     protocol member (and not defined here) because
-    ``ExternalAgentBridge`` is ``@runtime_checkable`` and most bridges
+    ``AgentBridge`` is ``@runtime_checkable`` and most bridges
     legitimately omit it.
     """
 

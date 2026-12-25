@@ -9,7 +9,7 @@ make those two problems explicit.
 ## 4.1 One Bridge Protocol
 
 Every agent path reaches
-[`ExternalAgentBridge`](../../src/easycat/agents/base.py):
+[`AgentBridge`](../../src/easycat/agents/base.py):
 
 ```python
 def invoke(
@@ -72,7 +72,7 @@ flowchart TD
     INPUT["agent input"]
     URL{"URL string?"}
     RUNNER{"AgentRunner?"}
-    BRIDGE{"already ExternalAgentBridge?"}
+    BRIDGE{"already AgentBridge?"}
     CUSTOM{"custom detector?"}
     BUILTIN{"ordered built-in adapter?"}
     PLAIN["plain async run(text)"]

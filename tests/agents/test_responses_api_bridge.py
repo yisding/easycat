@@ -1,7 +1,7 @@
 """WS2C: RemoteResponsesAPIBridge acceptance criteria tests.
 
 Covers:
-- AC2C.2:  Bridge implements ExternalAgentBridge protocol
+- AC2C.2:  Bridge implements AgentBridge protocol
 - AC2C.3:  Turn execution produces correct journal records
 - AC2C.4:  N-1 chain interruption
 - AC2C.5:  drain_current_unit on SSE stream
@@ -30,8 +30,8 @@ from easycat.agents._responses_api_events import (
     translate_sse_event,
 )
 from easycat.agents.base import (
+    AgentBridge,
     AgentTurnInput,
-    ExternalAgentBridge,
 )
 from easycat.agents.responses_api import RemoteResponsesAPIBridge
 from easycat.agents.runner import AgentRunner
@@ -152,12 +152,12 @@ async def _make_static_sse_bridge(lines: list[str]) -> RemoteResponsesAPIBridge:
 
 
 class TestProtocolConformance:
-    """AC2C.2 -- RemoteResponsesAPIBridge implements ExternalAgentBridge."""
+    """AC2C.2 -- RemoteResponsesAPIBridge implements AgentBridge."""
 
     def test_is_runtime_checkable_bridge(self):
         server = MockResponsesServer()
         bridge = _make_bridge(server)
-        assert isinstance(bridge, ExternalAgentBridge)
+        assert isinstance(bridge, AgentBridge)
 
     def test_has_invoke(self):
         assert hasattr(RemoteResponsesAPIBridge, "invoke")

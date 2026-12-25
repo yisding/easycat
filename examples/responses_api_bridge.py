@@ -3,7 +3,7 @@
 ``RemoteResponsesAPIBridge`` makes the session call an agent that runs on
 another service speaking the ``/v1/responses`` protocol — anywhere from
 ``api.openai.com`` to a self-hosted gateway. It implements the full
-``ExternalAgentBridge`` contract, so the session treats it like any
+``AgentBridge`` contract, so the session treats it like any
 local bridge.
 
 Setup: export OPENAI_API_KEY=...                       # for STT/TTS

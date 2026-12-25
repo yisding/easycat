@@ -36,10 +36,10 @@ from typing import Any, ClassVar, get_args
 import pytest
 
 from easycat.agents.base import (
+    AgentBridge,
     AgentBridgeEvent,
     AgentEventKind,
     AgentTurnInput,
-    ExternalAgentBridge,
     FrameworkStateSnapshot,
 )
 from easycat.audio.format import PCM16_MONO_16K, AudioChunk, AudioFormat
@@ -476,7 +476,7 @@ class TransportContractSuite(ProviderContractSuite):
 
 
 class AgentBridgeContractSuite(ContractSuite):
-    """Event-grammar and journal contract for ``ExternalAgentBridge`` implementations.
+    """Event-grammar and journal contract for ``AgentBridge`` implementations.
 
     ``provider_factory`` builds the bridge under test. Override
     ``expects_interruption_journal = False`` for bridges whose
@@ -499,7 +499,7 @@ class AgentBridgeContractSuite(ContractSuite):
         """Drive one full turn through ``invoke()`` and return its events."""
         return await self.collect_events(
             bridge.invoke(AgentTurnInput.from_text(self.sample_user_text), recorder),
-            source="ExternalAgentBridge.invoke()",
+            source="AgentBridge.invoke()",
         )
 
     async def settle_interruption(self, provider: Any) -> None:
@@ -512,8 +512,8 @@ class AgentBridgeContractSuite(ContractSuite):
         """
         del provider
 
-    async def test_satisfies_external_agent_bridge_protocol(self, provider: Any) -> None:
-        assert isinstance(provider, ExternalAgentBridge)
+    async def test_satisfies_agent_bridge_protocol(self, provider: Any) -> None:
+        assert isinstance(provider, AgentBridge)
 
     async def test_invoke_stream_follows_event_grammar(
         self, provider: Any, recorder: RecordingAgentRecorder

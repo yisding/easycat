@@ -354,7 +354,7 @@ class PydanticAIBridge:
             self._state = state
         return state
 
-    # ── ExternalAgentBridge interface ─────────────────────────────
+    # ── AgentBridge interface ─────────────────────────────
 
     def version_info(self) -> dict[str, str]:
         """Return model and SDK metadata for journal reproducibility."""

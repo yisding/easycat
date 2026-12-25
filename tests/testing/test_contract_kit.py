@@ -471,7 +471,7 @@ async def test_agent_bridge_suite_accepts_minimal_conformant_bridge() -> None:
         provider_factory = _KitBridge
 
     suite = _BridgeSuite()
-    await suite.test_satisfies_external_agent_bridge_protocol(suite.build_provider())
+    await suite.test_satisfies_agent_bridge_protocol(suite.build_provider())
     await suite.test_invoke_stream_follows_event_grammar(
         suite.build_provider(), RecordingAgentRecorder()
     )

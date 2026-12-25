@@ -211,7 +211,7 @@ def test_browser_allows_framework_agent_spec(
 
 
 def test_browser_rejects_built_agent_bridge() -> None:
-    """A built ``ExternalAgentBridge`` carries per-session conversation state and
+    """A built ``AgentBridge`` carries per-session conversation state and
     is passed through (not rebuilt) per session, so sharing one across
     per-connection sessions must be rejected with the ``config_factory`` remedy."""
     from easycat.agents.responses_api import RemoteResponsesAPIBridge

@@ -12,7 +12,7 @@ one page per protocol:
 - [vad.md](vad.md) — voice activity detection (`VADProvider`)
 - [transport.md](transport.md) — audio transports (`Transport`), including the
   public `easycat.transports` base classes
-- [agent-bridge.md](agent-bridge.md) — agent frameworks (`ExternalAgentBridge`)
+- [agent-bridge.md](agent-bridge.md) — agent frameworks (`AgentBridge`)
 
 ## The baseline: plain instance injection
 

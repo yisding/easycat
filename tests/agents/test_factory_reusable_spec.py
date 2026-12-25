@@ -141,11 +141,11 @@ def test_llama_workflow_is_reusable(fake_workflows_modules: None) -> None:
 
 
 def test_built_bridge_is_not_reusable() -> None:
-    from easycat.agents.base import ExternalAgentBridge
+    from easycat.agents.base import AgentBridge
     from easycat.agents.workflow import GenericWorkflowBridge
 
     bridge = GenericWorkflowBridge(workflow=_Workflow())
-    assert isinstance(bridge, ExternalAgentBridge)
+    assert isinstance(bridge, AgentBridge)
     assert is_reusable_agent_spec(bridge) is False
 
 

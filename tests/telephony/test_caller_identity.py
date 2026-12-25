@@ -35,7 +35,7 @@ from easycat.transports.twilio import TwilioTransport, TwilioTransportConfig
 
 
 class _CaptureBridge:
-    """ExternalAgentBridge stub that records every turn_input.context."""
+    """AgentBridge stub that records every turn_input.context."""
 
     def __init__(self) -> None:
         self.captured_contexts: list[list[dict[str, str]]] = []

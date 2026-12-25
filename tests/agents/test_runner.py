@@ -1,4 +1,4 @@
-"""Tests for AgentRunner as an ExternalAgentBridge.
+"""Tests for AgentRunner as an AgentBridge.
 
 ``AgentRunner`` wraps a simple ``Agent``-protocol object
 (``async def run(text) -> str``) and exposes it through the bridge
@@ -17,9 +17,9 @@ import pytest
 
 from easycat.agents.base import (
     INTERRUPTION_NOTE,
+    AgentBridge,
     AgentBridgeEvent,
     AgentTurnInput,
-    ExternalAgentBridge,
     NullAgentRecorder,
     RecorderContext,
 )
@@ -104,7 +104,7 @@ def _preemptive_runner(agent: object) -> AgentRunner:
 
 def test_agent_runner_is_a_bridge():
     runner = AgentRunner(EchoAgent())
-    assert isinstance(runner, ExternalAgentBridge)
+    assert isinstance(runner, AgentBridge)
 
 
 @pytest.mark.asyncio
@@ -472,7 +472,7 @@ def test_replace_last_assistant_text_with_no_history_is_noop():
 # ── Turn-boundary guard on the shadow history (gh 1100) ──────────
 
 
-class _NeverDoneBridge(ExternalAgentBridge):
+class _NeverDoneBridge(AgentBridge):
     """Streams text and never yields ``done`` — the mid-stream barge-in shape."""
 
     def __init__(self) -> None:
@@ -490,7 +490,7 @@ class _NeverDoneBridge(ExternalAgentBridge):
         self.replacements.append(text)
 
 
-class _OneTurnBridge(ExternalAgentBridge):
+class _OneTurnBridge(AgentBridge):
     """Completes one turn so the runner mirrors it into shadow history."""
 
     async def invoke(self, turn_input, recorder, cancel_token=None):

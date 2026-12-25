@@ -8,11 +8,11 @@ from typing import Any
 import pytest
 
 from easycat.agents.base import (
+    AgentBridge,
     AgentBridgeEvent,
     AgentRecorder,
     AgentTurnInput,
     BridgeInputError,
-    ExternalAgentBridge,
     FrameworkStateSnapshot,
 )
 from easycat.agents.factory import auto_adapt_agent
@@ -20,7 +20,7 @@ from easycat.cancel import CancelToken
 
 
 class _CustomBridge:
-    """Minimal ExternalAgentBridge implementation."""
+    """Minimal AgentBridge implementation."""
 
     async def invoke(
         self,
@@ -74,7 +74,7 @@ def _pydantic_graph_instance() -> Any:
 class TestAutoAdaptWithBridge:
     def test_bridge_passthrough(self):
         bridge = _CustomBridge()
-        assert isinstance(bridge, ExternalAgentBridge)
+        assert isinstance(bridge, AgentBridge)
         assert auto_adapt_agent(bridge) is bridge
 
     def test_unknown_object_passthrough(self):

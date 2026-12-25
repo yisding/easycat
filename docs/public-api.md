@@ -207,7 +207,7 @@ Agent framework bridges are public from `easycat.agents`, not from
 the top-level `easycat` package. Application compilers and bridge authors can
 depend on this surface:
 
-- `ExternalAgentBridge` — async protocol implemented by every bridge.
+- `AgentBridge` — async protocol implemented by every bridge.
 - `AgentTurnInput` — normalized user turn input passed into bridges.
 - `AgentBridgeEvent` — normalized stream event yielded by bridges, including
   append-only text deltas and indexed text-part replacements.

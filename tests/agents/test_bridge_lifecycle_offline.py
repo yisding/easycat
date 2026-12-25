@@ -10,11 +10,11 @@ from dataclasses import dataclass
 import pytest
 
 from easycat.agents.base import (
+    AgentBridge,
     AgentBridgeEvent,
     AgentRecorder,
     AgentTurnInput,
     ExecutionCursor,
-    ExternalAgentBridge,
     FrameworkStateSnapshot,
     UnitKind,
 )
@@ -409,5 +409,5 @@ class TestOfflineBridgeLifecycleScenarios(BridgeLifecycleScenarioSuite):
     driver_factory = _OfflineLifecycleDriver
 
 
-def test_offline_lifecycle_model_is_an_external_agent_bridge() -> None:
-    assert isinstance(_OfflineLifecycleBridge(), ExternalAgentBridge)
+def test_offline_lifecycle_model_is_an_agent_bridge() -> None:
+    assert isinstance(_OfflineLifecycleBridge(), AgentBridge)

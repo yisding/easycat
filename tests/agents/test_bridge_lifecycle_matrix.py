@@ -39,7 +39,7 @@ NOT_APPLICABLE = {
 def test_every_exported_bridge_has_a_lifecycle_suite() -> None:
     exported = {name for name in agents.__all__ if name.endswith("Bridge")}
 
-    assert set(SUITES) == exported - {"ExternalAgentBridge"}
+    assert set(SUITES) == exported - {"AgentBridge"}
 
 
 @pytest.mark.parametrize("bridge", SUITES)

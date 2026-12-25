@@ -40,7 +40,7 @@ Every keyword `EasyConfig(...)` accepts as a real (stored) field:
 
 - `agent` — the conversational brain: an OpenAI Agents SDK / PydanticAI /
   LangChain / LangGraph / LlamaAgents object, a plain
-  `async run(text) -> str` object, an `ExternalAgentBridge`, or a remote
+  `async run(text) -> str` object, an `AgentBridge`, or a remote
   Responses API URL string. Auto-adapted to the right bridge.
 - `agent_model` — model identifier for remote Responses API agents; required
   when `agent` is a URL string.

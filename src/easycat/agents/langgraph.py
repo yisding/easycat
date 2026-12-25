@@ -331,7 +331,7 @@ class LangGraphBridge:
         # standalone-call behaviour is preserved.
         self._turn_produced_no_assistant = False
 
-    # ── ExternalAgentBridge interface ─────────────────────────────
+    # ── AgentBridge interface ─────────────────────────────
 
     def _config(self) -> dict[str, Any]:
         # Start from whatever the caller bound onto the graph via

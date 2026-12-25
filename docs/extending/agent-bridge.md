@@ -1,13 +1,13 @@
 # Writing a Custom Agent Bridge
 
-Agents plug into the Session through `ExternalAgentBridge`, the single
+Agents plug into the Session through `AgentBridge`, the single
 contract defined in `easycat.agents.base`. There are three
 tiers, and most custom agents never need the full protocol:
 
 1. **A plain async agent** — any object with `async def run(text) -> str`.
 2. **A workflow object** — any object with `on_user_turn(...)`, wrapped by
    `GenericWorkflowBridge` automatically.
-3. **A full bridge** — implement `ExternalAgentBridge` yourself (what the
+3. **A full bridge** — implement `AgentBridge` yourself (what the
    OpenAI Agents / PydanticAI / LangChain / LangGraph integrations do).
 
 `auto_adapt_agent()` (re-exported from `easycat`) detects known framework
@@ -94,7 +94,7 @@ Override `append_note(note)` as well to support `interruption_mode="message"`.
 [`workflow.py`](../../src/easycat/agents/workflow.py)
 is a shipped bridge that is built this way.
 
-The session talks to these members of `ExternalAgentBridge` (see
+The session talks to these members of `AgentBridge` (see
 `easycat/agents/base.py` for the authoritative docstrings). You can
 also implement them directly, without the template:
 
@@ -114,18 +114,18 @@ records around the change, and skips the change if the journal cannot record it.
 
 ```python
 from easycat.agents import AgentRunner
-from easycat.agents.base import ExternalAgentBridge
+from easycat.agents.base import AgentBridge
 from easycat.agents.workflow import GenericWorkflowBridge
 
 
 def test_workflow_adapts_to_bridge() -> None:
     bridge = GenericWorkflowBridge(SupportWorkflow())
-    assert isinstance(bridge, ExternalAgentBridge)
+    assert isinstance(bridge, AgentBridge)
 
 
 def test_plain_agent_wraps_into_bridge() -> None:
     runner = AgentRunner(EchoAgent())
-    assert isinstance(runner, ExternalAgentBridge)
+    assert isinstance(runner, AgentBridge)
 ```
 
 The in-tree behavioral contract — the bridge *event grammar* every

@@ -1,6 +1,6 @@
 """OpenAI Agents SDK bridge for the debug-first runtime.
 
-Implements :class:`ExternalAgentBridge` on top of the ``agents`` package
+Implements :class:`AgentBridge` on top of the ``agents`` package
 and records execution state to the journal via :class:`AgentRecorder`.
 """
 
@@ -145,7 +145,7 @@ def _replace_assistant_content(item: Any, replacement: str) -> str | None:
 class OpenAIAgentsBridge:
     """Bridge wrapping an OpenAI Agents SDK ``Agent``.
 
-    Implements ``ExternalAgentBridge`` while capturing agent transitions,
+    Implements ``AgentBridge`` while capturing agent transitions,
     tool calls, and handoffs to the journal via the ``AgentRecorder``.
 
     A turn can use the MCP servers on the agent itself, those in
@@ -252,7 +252,7 @@ class OpenAIAgentsBridge:
                 return resolved
         return default_model
 
-    # ── ExternalAgentBridge interface ─────────────────────────────
+    # ── AgentBridge interface ─────────────────────────────
 
     def version_info(self) -> dict[str, str]:
         """Return model and SDK metadata for journal reproducibility."""

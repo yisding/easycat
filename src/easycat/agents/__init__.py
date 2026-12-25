@@ -13,10 +13,10 @@ To support another framework, start from
 from easycat.agents._interruption import journal_interruption
 from easycat.agents.base import (
     INTERRUPTION_NOTE,
+    AgentBridge,
     AgentBridgeEvent,
     AgentRecorder,
     AgentTurnInput,
-    ExternalAgentBridge,
     FrameworkStateSnapshot,
 )
 from easycat.agents.factory import (
@@ -42,7 +42,7 @@ __all__ = [  # noqa: RUF022 public extension surface order is documented
     "AgentRunnerConfig",
     "AgentTurnInput",
     "BridgeTemplate",
-    "ExternalAgentBridge",
+    "AgentBridge",
     "FrameworkStateSnapshot",
     "GenericWorkflowBridge",
     "INTERRUPTION_NOTE",

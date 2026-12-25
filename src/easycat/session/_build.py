@@ -28,7 +28,7 @@ from easycat._internal.provider_instances import (
     VAD_INSTANCE_METHODS,
     is_provider_instance,
 )
-from easycat.agents import ExternalAgentBridge
+from easycat.agents import AgentBridge
 from easycat.agents.factory import auto_adapt_agent
 from easycat.agents.runner import AgentRunner, AgentRunnerConfig, inject_agent_runtime
 from easycat.audio.echo_cancellation import create_echo_canceller
@@ -389,7 +389,7 @@ def _check_agent_shape(agent: Any) -> None:
 
     ``isinstance`` with a protocol checks that ``run`` exists, not that it is async.
     """
-    if isinstance(agent, ExternalAgentBridge):
+    if isinstance(agent, AgentBridge):
         return
     if not isinstance(agent, Agent) or not inspect.iscoroutinefunction(agent.run):
         raise EasyConfigError(

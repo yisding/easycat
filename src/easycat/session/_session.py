@@ -34,7 +34,7 @@ from easycat._internal.teardown_budgets import (
     SESSION_GRACEFUL_SPOKEN_TURN_TIMEOUT_S,
     SESSION_SUPERSEDED_STOP_TIMEOUT_S,
 )
-from easycat.agents.base import ExternalAgentBridge
+from easycat.agents.base import AgentBridge
 from easycat.agents.factory import auto_adapt_agent
 from easycat.agents.runner import AgentRunner
 from easycat.audio.dtmf_tones import (
@@ -133,14 +133,14 @@ _PLAYOUT_BOUND_ACTIONS = (EndCallAction, TransferCallAction, SendDTMFAction)
 _APPLICATION_TURN_ID_OMITTED = object()
 
 
-def _ensure_bridge(agent: Any) -> ExternalAgentBridge:
-    """Guarantee ``agent`` implements :class:`ExternalAgentBridge`.
+def _ensure_bridge(agent: Any) -> AgentBridge:
+    """Guarantee ``agent`` implements :class:`AgentBridge`.
 
     Bare ``Agent``-protocol objects (``async run(text) -> str``) and the
     no-op stub get wrapped in :class:`AgentRunner` so Session only ever
     speaks the bridge protocol downstream.
     """
-    if isinstance(agent, ExternalAgentBridge):
+    if isinstance(agent, AgentBridge):
         return agent
     return AgentRunner(agent)
 
@@ -151,7 +151,7 @@ class Session:
     Manages the full pipeline: Audio In -> Noise Reduction -> VAD -> STT ->
     Agent -> TTS -> Audio Out. Each stage is a pluggable provider.
 
-    All agents reach Session as :class:`ExternalAgentBridge` instances —
+    All agents reach Session as :class:`AgentBridge` instances —
     simple ``Agent``-protocol objects are wrapped in :class:`AgentRunner`
     at construction time.  Session consumes ``AgentBridgeEvent`` text
     deltas incrementally and begins TTS synthesis on sentence boundaries
@@ -185,10 +185,10 @@ class Session:
         # unchanged; we wrap here as a safety net so the bridge interface
         # Session relies on (``reset``, ``replace_last_assistant_text``) is
         # always present — including for the default NoopAgent.
-        self._agent: ExternalAgentBridge = _ensure_bridge(
+        self._agent: AgentBridge = _ensure_bridge(
             auto_adapt_agent(cfg.agent) if cfg.agent else NoopAgent()
         )
-        self._replaced_agents: list[ExternalAgentBridge] = []
+        self._replaced_agents: list[AgentBridge] = []
         # Stashed by create_session/create_text_session so mid-session
         # agent swaps to a URL-backed agent can forward model/key context.
         self._agent_model: str | None = None
@@ -748,7 +748,7 @@ class Session:
             logger.exception("Failed to record debug bundle to %s", record_to)
 
     @property
-    def agent(self) -> ExternalAgentBridge:
+    def agent(self) -> AgentBridge:
         """Current agent provider, always wrapped as a bridge.
 
         Exposed as a property so callers that swap the agent mid-session
@@ -756,7 +756,7 @@ class Session:
         AgentStage wrapper at the new provider.  The setter accepts any
         supported agent shape (framework object, bare ``Agent``, bridge,
         or ``None``) and adapts it; the getter always returns the
-        resulting :class:`ExternalAgentBridge`.
+        resulting :class:`AgentBridge`.
         """
         return self._agent
 
@@ -770,7 +770,7 @@ class Session:
         )
 
         if value is None:
-            # Wrap NoopAgent so it satisfies ExternalAgentBridge; AgentStage
+            # Wrap NoopAgent so it satisfies AgentBridge; AgentStage
             # calls ``bridge.invoke()`` unconditionally and crashes on a bare
             # NoopAgent.
             self._agent = AgentRunner(NoopAgent())
@@ -778,7 +778,7 @@ class Session:
             adapted = auto_adapt_agent(value, model=self._agent_model)
             if previous_runner is not None and not isinstance(adapted, AgentRunner):
                 adapted = AgentRunner(adapted, previous_runner._config)
-            elif not isinstance(adapted, ExternalAgentBridge):
+            elif not isinstance(adapted, AgentBridge):
                 # Plain ``async run(text)`` agent swapped in — wrap so the
                 # bridge-facing Session APIs keep working.
                 adapted = AgentRunner(adapted)

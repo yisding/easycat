@@ -384,7 +384,7 @@ def configure_runtime(
 nothing else. Let it replace the servers that an earlier session set, so that an empty list clears
 them. Never remove the ones that the bridge or its agent was built with.
 
-The method is optional, and for that reason it is not in the `ExternalAgentBridge` protocol: EasyCat
+The method is optional, and for that reason it is not in the `AgentBridge` protocol: EasyCat
 checks bridges with `isinstance`, which would reject every bridge without it.
 
 ## Try breaking it

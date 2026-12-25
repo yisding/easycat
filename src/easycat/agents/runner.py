@@ -1,8 +1,8 @@
-"""AgentRunner: wraps simple agents in the ExternalAgentBridge protocol.
+"""AgentRunner: wraps simple agents in the AgentBridge protocol.
 
 ``AgentRunner`` adapts a user-supplied callable/object that implements
 the minimal :class:`Agent` protocol (``async run(text) -> str``) — or
-another ``ExternalAgentBridge`` — so Session can drive it through the
+another ``AgentBridge`` — so Session can drive it through the
 unified ``invoke()`` / ``apply_interruption()`` / ``reset()`` surface.
 
 When wrapping a non-bridge agent, ``AgentRunner`` owns its own chat
@@ -31,11 +31,11 @@ from easycat.agents._helpers import truncated_reply
 from easycat.agents.base import (
     INTERRUPTION_NOTE,
     NULL_RECORDER,
+    AgentBridge,
     AgentBridgeEvent,
     AgentRecorder,
     AgentTurnInput,
     ExecutionCursor,
-    ExternalAgentBridge,
     FrameworkStateSnapshot,
     NullAgentRecorder,
     UnitKind,
@@ -218,7 +218,7 @@ class AgentRunnerConfig:
     timeout: float | None = _DefaultTimeout(30.0)
     # Start simple ``run(text) -> str`` agents as soon as STT produces a
     # final segment, overlapping model latency with endpoint confirmation.
-    # Stateful ExternalAgentBridge implementations are excluded because the
+    # Stateful AgentBridge implementations are excluded because the
     # bridge contract does not provide transactional rollback.
     preemptive_generation: bool = False
     # Bound restarts when a paused user resumes and produces a longer final
@@ -258,10 +258,10 @@ class PreparedAgentResponse:
 
 
 class AgentRunner:
-    """Adapts a user-supplied agent to the :class:`ExternalAgentBridge` protocol.
+    """Adapts a user-supplied agent to the :class:`AgentBridge` protocol.
 
     Accepts either a simple object exposing ``async def run(text) -> str``
-    or another ``ExternalAgentBridge``.  In the bridge case all calls are
+    or another ``AgentBridge``.  In the bridge case all calls are
     delegated.  Otherwise ``AgentRunner`` keeps its own chat history,
     applies timeouts and cancellation, and emits a single
     ``text_delta`` + ``done`` event pair from :meth:`invoke`.
@@ -282,7 +282,7 @@ class AgentRunner:
         self._config = config or AgentRunnerConfig()
         self._session_timeout: float | None = None
         self._history: list[dict[str, str]] = []
-        self._is_bridge = isinstance(agent, ExternalAgentBridge)
+        self._is_bridge = isinstance(agent, AgentBridge)
         # Whether the turn currently in flight has been mirrored into
         # ``_history``.  A wrapped bridge is only mirrored after its ``done``
         # event, so a mid-stream barge-in leaves ``_history`` ending at the
@@ -299,7 +299,7 @@ class AgentRunner:
 
     @property
     def is_bridge(self) -> bool:
-        """Whether the wrapped agent is itself an ``ExternalAgentBridge``."""
+        """Whether the wrapped agent is itself an ``AgentBridge``."""
         return self._is_bridge
 
     @property
@@ -333,7 +333,7 @@ class AgentRunner:
     def _validate_plain_turn_input(turn_input: AgentTurnInput) -> None:
         if turn_input.role != "user":
             raise ValueError(
-                "system application prompts require an ExternalAgentBridge; "
+                "system application prompts require an AgentBridge; "
                 "plain async run(text) agents cannot represent them"
             )
 
@@ -420,7 +420,7 @@ class AgentRunner:
         yield AgentBridgeEvent(kind="text_delta", text=response)
         yield AgentBridgeEvent(kind="done", text=response)
 
-    # ── ExternalAgentBridge interface ────────────────────────────
+    # ── AgentBridge interface ────────────────────────────
 
     async def invoke(
         self,

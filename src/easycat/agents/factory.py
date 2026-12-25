@@ -8,13 +8,13 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
-from easycat.agents.base import BridgeInputError, ExternalAgentBridge
+from easycat.agents.base import AgentBridge, BridgeInputError
 
 
 @dataclass(frozen=True, slots=True)
 class _AgentDetector:
     predicate: Callable[[Any], bool]
-    bridge_factory: Callable[[Any], ExternalAgentBridge]
+    bridge_factory: Callable[[Any], AgentBridge]
 
 
 @dataclass(frozen=True, slots=True)
@@ -32,13 +32,13 @@ _AGENT_DETECTORS: list[_AgentDetector] = []
 
 def register_agent_detector(
     predicate: Callable[[Any], bool],
-    bridge_factory: Callable[[Any], ExternalAgentBridge],
+    bridge_factory: Callable[[Any], AgentBridge],
 ) -> None:
     """Register a custom detector for :func:`auto_adapt_agent`.
 
     ``predicate(agent)`` returning ``True`` routes ``agent`` to
     ``bridge_factory(agent)``, which must return an
-    :class:`~easycat.agents.base.ExternalAgentBridge`
+    :class:`~easycat.agents.base.AgentBridge`
     (e.g. a :class:`~easycat.agents.template.BridgeTemplate`
     subclass).  Detectors are consulted in registration order, *after*
     the ``AgentRunner`` unwrap and the bridge passthrough but *before*
@@ -59,12 +59,12 @@ def clear_agent_detectors() -> None:
 
 
 def auto_adapt_agent(agent: Any, *, model: str | None = None) -> Any:
-    """Wrap known third-party agent objects in an :class:`ExternalAgentBridge`.
+    """Wrap known third-party agent objects in an :class:`AgentBridge`.
 
     Supported auto-detected frameworks:
 
     - URL string -> :class:`RemoteResponsesAPIBridge`
-    - ``ExternalAgentBridge`` -> pass-through
+    - ``AgentBridge`` -> pass-through
     - any object matched by a :func:`register_agent_detector` predicate
       -> that detector's ``bridge_factory(agent)``
     - ``workflows.Workflow`` / LlamaIndex workflow -> :class:`LlamaAgentsBridge`
@@ -90,8 +90,8 @@ def auto_adapt_agent(agent: Any, *, model: str | None = None) -> Any:
         return url_match.value
 
     # 1. AgentRunner wrapping a framework object — adapt the inner agent.
-    # This must run before the generic ExternalAgentBridge passthrough
-    # because AgentRunner itself satisfies ExternalAgentBridge; otherwise
+    # This must run before the generic AgentBridge passthrough
+    # because AgentRunner itself satisfies AgentBridge; otherwise
     # AgentRunner(raw_framework_agent) would bypass adaptation and fail
     # on the first turn when AgentRunner tries to call inner.run().
     from easycat.agents.runner import AgentRunner
@@ -100,21 +100,21 @@ def auto_adapt_agent(agent: Any, *, model: str | None = None) -> Any:
         adapted_inner = auto_adapt_agent(agent._agent, model=model)
         if adapted_inner is not agent._agent:
             agent._agent = adapted_inner
-            agent._is_bridge = isinstance(adapted_inner, ExternalAgentBridge)
+            agent._is_bridge = isinstance(adapted_inner, AgentBridge)
         return agent
 
     # 2. Already a bridge -- pass through.
-    if isinstance(agent, ExternalAgentBridge):
+    if isinstance(agent, AgentBridge):
         return agent
 
     # Custom detectors retain precedence over every built-in framework.
     for detector in _AGENT_DETECTORS:
         if detector.predicate(agent):
             bridge = detector.bridge_factory(agent)
-            if not isinstance(bridge, ExternalAgentBridge):
+            if not isinstance(bridge, AgentBridge):
                 raise BridgeInputError(
                     "registered agent detector bridge_factory must return "
-                    "an ExternalAgentBridge; got " + type(bridge).__name__
+                    "an AgentBridge; got " + type(bridge).__name__
                 )
             return bridge
 
@@ -390,7 +390,7 @@ def is_reusable_agent_spec(agent: Any) -> bool:
     ``VoiceApp(agent=Agent(...)).run("browser")`` working out of the box.
 
     It returns ``False`` for anything EasyCat cannot prove is rebuilt fresh:
-    an already-constructed :class:`~easycat.agents.base.ExternalAgentBridge`
+    an already-constructed :class:`~easycat.agents.base.AgentBridge`
     or :class:`AgentRunner` (passed through by reference, carrying per-session
     conversation/stream state), and any unrecognized object such as a plain
     ``async run(text)`` callable or a custom workflow (reused by reference).

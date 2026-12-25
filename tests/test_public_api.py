@@ -192,7 +192,7 @@ AGENT_BRIDGE_EXTENSION_SURFACE = (
     "AgentRunnerConfig",
     "AgentTurnInput",
     "BridgeTemplate",
-    "ExternalAgentBridge",
+    "AgentBridge",
     "FrameworkStateSnapshot",
     "GenericWorkflowBridge",
     "INTERRUPTION_NOTE",

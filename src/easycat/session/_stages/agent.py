@@ -1,4 +1,4 @@
-"""AgentStage — wraps an :class:`ExternalAgentBridge` with journal recording."""
+"""AgentStage — wraps an :class:`AgentBridge` with journal recording."""
 
 from __future__ import annotations
 
@@ -9,10 +9,10 @@ from uuid import uuid4
 
 from easycat._internal.concurrency import aclose_quietly
 from easycat.agents.base import (
+    AgentBridge,
     AgentBridgeEvent,
     AgentRecorder,
     AgentTurnInput,
-    ExternalAgentBridge,
     NullAgentRecorder,
     RecorderContext,
 )
@@ -47,7 +47,7 @@ def _delta_data(event: AgentBridgeEvent) -> dict[str, Any] | None:
 
 
 class AgentStage(ProviderStage):
-    """Stage wrapper around an :class:`ExternalAgentBridge`.
+    """Stage wrapper around an :class:`AgentBridge`.
 
     ``execute_streaming`` drives ``bridge.invoke()`` and journals a
     ``stage_start``, an ``agent_delta`` per text or tool event, and a
@@ -72,9 +72,9 @@ class AgentStage(ProviderStage):
         self._history_epoch = 0
 
     @staticmethod
-    def _adapt_provider(provider: Any) -> ExternalAgentBridge:
+    def _adapt_provider(provider: Any) -> AgentBridge:
         adapted = auto_adapt_agent(provider)
-        if isinstance(adapted, ExternalAgentBridge):
+        if isinstance(adapted, AgentBridge):
             return adapted
 
         # Safety net: plain objects with ``async run(text) -> str`` are
@@ -88,13 +88,13 @@ class AgentStage(ProviderStage):
             return AgentRunner(adapted)
 
         raise TypeError(
-            "AgentStage.provider must implement ExternalAgentBridge "
+            "AgentStage.provider must implement AgentBridge "
             f"after auto_adapt_agent() (got {type(provider).__name__}). "
             "Wrap it in AgentRunner or implement the bridge protocol."
         )
 
     @staticmethod
-    def _should_track_history(provider: ExternalAgentBridge) -> bool:
+    def _should_track_history(provider: AgentBridge) -> bool:
         return not isinstance(provider, AgentRunner)
 
     def reset_history(self) -> None:

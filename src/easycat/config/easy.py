@@ -141,7 +141,7 @@ class _AgentSessionConfig:
     # auto-wrapped in :class:`AgentRunner` so it gets timeout, history,
     # and cancellation handling out of the box.  Set to ``False`` only
     # when you are passing in a fully-constructed
-    # :class:`ExternalAgentBridge` and want to drive it without the
+    # :class:`AgentBridge` and want to drive it without the
     # ``AgentRunner`` defaults — useful for tests and for bridges that
     # implement their own retry/timeout policy.
     wrap_agent: bool = True
