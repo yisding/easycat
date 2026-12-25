@@ -309,8 +309,7 @@ contain, so a truncated recording cannot pass for a complete one.
 that checks that recording. To test new code against an old turn, feed the
 recorded input to your agent or recognizer in a test of your own.
 
-See [`tests/bundles/test_replay.py`](../../tests/bundles/test_replay.py) and
-[`tests/bundles/test_replay_and_bundle.py`](../../tests/bundles/test_replay_and_bundle.py).
+See [`tests/bundles/test_replay.py`](../../tests/bundles/test_replay.py).
 
 ## 6.10 Debugger and CLI
 

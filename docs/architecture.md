@@ -128,7 +128,7 @@ why. The tests are below `tests/`.
 | `"off"` records nothing. `"light"` records turns, words and errors in memory, and counts what it had to drop. `"full"` records everything on disk. | `journal/`, `session/test_debug_config.py` |
 | A recording never holds a key or a password. It does hold what people said, unless `redaction="pii"`. | `journal/test_sanitize.py`, `core/test_redaction_property.py` |
 | Sound is recorded only if `capture_audio` allows it, at every level of detail. | `session/test_audio_capture_consent.py` |
-| A copy of a running session is complete, or says what is missing. | `bundles/test_replay_and_bundle.py` |
+| A copy of a running session is complete, or says what is missing. | `bundles/test_export.py` |
 
 ### Providers
 
