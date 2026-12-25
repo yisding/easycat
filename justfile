@@ -67,6 +67,12 @@ fmt:
 typecheck:
     uv run mypy src/easycat scripts/smoke_langchain_versions.py
 
+# Run the benchmarks that need no other framework.
+perf:
+    uv run python perf/bench_endpoint_latency.py
+    uv run python perf/bench_journal.py
+    uv run --extra smart-turn python perf/bench_smart_turn.py
+
 # Build the documentation site and fail on warnings.
 docs:
     uv run --group docs mkdocs build --strict

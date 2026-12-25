@@ -1,149 +1,81 @@
 #!/usr/bin/env python3
-"""Benchmark EasyCat fixed versus punctuation-aware endpoint latency."""
+"""Measure how much sooner a turn ends when the transcript ends with a full stop.
+
+After the user falls silent, EasyCat waits a moment in case they go on. It waits less when
+the speech-to-text provider has returned a complete sentence. See
+``TurnTakingConfig.punctuated_end_of_turn_silence_ms``.
+
+Run:
+  uv run python perf/bench_endpoint_latency.py
+"""
 
 from __future__ import annotations
 
 import argparse
 import asyncio
 import json
-import math
-import statistics
 import time
 from pathlib import Path
 from typing import Any
 
+from easycat.bundles.percentiles import LatencyPercentileStats
 from easycat.events import EventBus, TurnEnded, VADStartSpeaking, VADStopSpeaking
 from easycat.session.turn_manager import TurnManager, TurnTakingConfig
 
 
-def _percentile(samples: list[float], percentile: float) -> float:
-    """Return a nearest-rank percentile from a non-empty sample set."""
-    if not samples:
-        raise ValueError("samples must not be empty")
-    ordered = sorted(samples)
-    index = max(0, math.ceil(percentile * len(ordered)) - 1)
-    return ordered[index]
-
-
-def summarize(samples: list[float]) -> dict[str, float]:
-    """Summarize endpoint samples in milliseconds."""
-    if not samples:
-        raise ValueError("samples must not be empty")
-    return {
-        "p50_ms": statistics.median(samples),
-        "p90_ms": _percentile(samples, 0.90),
-        "mean_ms": statistics.fmean(samples),
-        "min_ms": min(samples),
-        "max_ms": max(samples),
-    }
-
-
-def compare(baseline: list[float], punctuated: list[float]) -> dict[str, Any]:
-    """Return distributions and the p50 latency reduction."""
-    baseline_summary = summarize(baseline)
-    punctuated_summary = summarize(punctuated)
-    baseline_p50_ms = baseline_summary["p50_ms"]
-    if baseline_p50_ms <= 0:
-        raise ValueError("baseline p50 must be positive")
-    saved_ms = baseline_p50_ms - punctuated_summary["p50_ms"]
-    return {
-        "schema_version": 1,
-        "fixed": baseline_summary,
-        "punctuated": punctuated_summary,
-        "p50_saved_ms": saved_ms,
-        "p50_reduction_percent": saved_ms / baseline_p50_ms * 100.0,
-    }
-
-
-async def _sample(*, punctuated: bool, full_ms: int, punctuated_ms: int) -> float:
-    """Measure one end-to-end endpoint transition in milliseconds."""
+async def _silence_until_the_turn_ends_ms(transcript: str, config: TurnTakingConfig) -> float:
     bus = EventBus()
-    ended = asyncio.Event()
-    ended_at = 0.0
-
-    def _on_turn_ended(event: TurnEnded) -> None:
-        nonlocal ended_at
-        ended_at = event.timestamp
-        ended.set()
-
-    bus.subscribe(TurnEnded, _on_turn_ended)
-    manager = TurnManager(
-        bus,
-        config=TurnTakingConfig(
-            end_of_turn_silence_ms=full_ms,
-            punctuated_end_of_turn_silence_ms=punctuated_ms,
-        ),
-    )
+    ended: asyncio.Future[float] = asyncio.get_running_loop().create_future()
+    bus.subscribe(TurnEnded, lambda _event: ended.set_result(time.perf_counter()))
+    manager = TurnManager(bus, config=config)
     try:
         await manager.on_vad_event(VADStartSpeaking())
-        started = time.monotonic()
+        started = time.perf_counter()
         await manager.on_vad_event(VADStopSpeaking())
-        if punctuated:
-            manager.on_stt_final(
-                "The request is complete.",
-                pause_generation=manager.pause_generation,
-            )
-        await asyncio.wait_for(ended.wait(), timeout=full_ms / 1000.0 + 1.0)
-        return (ended_at - started) * 1000.0
+        manager.on_stt_final(transcript, pause=manager.capture_pause())
+        return (await ended - started) * 1_000
     finally:
         await manager.shutdown()
 
 
 async def run(*, samples: int, full_ms: int, punctuated_ms: int) -> dict[str, Any]:
-    """Collect fixed and punctuated latency samples and compare them."""
-    if samples < 1:
-        raise ValueError("samples must be positive")
-    if full_ms <= 0:
-        raise ValueError("full_ms must be positive")
-    if punctuated_ms < 0:
-        raise ValueError("punctuated_ms must be non-negative")
-    baseline: list[float] = []
-    punctuated: list[float] = []
-    for _ in range(samples):
-        baseline.append(
-            await _sample(punctuated=False, full_ms=full_ms, punctuated_ms=punctuated_ms)
-        )
-        punctuated.append(
-            await _sample(punctuated=True, full_ms=full_ms, punctuated_ms=punctuated_ms)
-        )
-    payload = compare(baseline, punctuated)
-    payload.update(
-        {
-            "samples": samples,
-            "configured_fixed_ms": full_ms,
-            "configured_punctuated_ms": punctuated_ms,
-        }
+    """Measure turns that end with and without a complete sentence, one after the other."""
+    config = TurnTakingConfig(
+        end_of_turn_silence_ms=full_ms, punctuated_end_of_turn_silence_ms=punctuated_ms
     )
-    return payload
+    unfinished, complete = [], []
+    for _ in range(samples):
+        unfinished.append(await _silence_until_the_turn_ends_ms("I would like", config))
+        complete.append(await _silence_until_the_turn_ends_ms("I would like tea.", config))
+    return {
+        "unfinished_sentence_ms": LatencyPercentileStats.from_values(unfinished).to_dict(),
+        "complete_sentence_ms": LatencyPercentileStats.from_values(complete).to_dict(),
+    }
 
 
 def main() -> None:
-    """Run the endpoint benchmark CLI."""
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--samples", type=int, default=5)
-    parser.add_argument("--fixed-ms", type=int, default=500)
-    parser.add_argument("--punctuated-ms", type=int, default=200)
-    parser.add_argument("--require-faster", action="store_true")
-    parser.add_argument("--output", type=Path)
-    args = parser.parse_args()
-    if args.samples < 1 or args.fixed_ms <= 0 or args.punctuated_ms < 0:
-        parser.error(
-            "samples and fixed delay must be positive; punctuated delay must be non-negative"
-        )
-
-    payload = asyncio.run(
-        run(
-            samples=args.samples,
-            full_ms=args.fixed_ms,
-            punctuated_ms=args.punctuated_ms,
-        )
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    defaults = TurnTakingConfig()
+    parser.add_argument("--samples", type=int, default=20)
+    parser.add_argument("--full-ms", type=int, default=defaults.end_of_turn_silence_ms)
+    parser.add_argument(
+        "--punctuated-ms", type=int, default=defaults.punctuated_end_of_turn_silence_ms
     )
-    if args.require_faster and payload["p50_saved_ms"] <= 0:
-        raise SystemExit("punctuation-aware endpointing was not faster")
-    rendered = json.dumps(payload, indent=2, sort_keys=True) + "\n"
-    if args.output is not None:
-        args.output.write_text(rendered)
-    print(rendered, end="")
+    parser.add_argument("--output", type=Path, help="write the result here instead of printing it")
+    args = parser.parse_args()
+    if args.samples < 1:
+        parser.error("--samples must be positive")
+
+    result = json.dumps(
+        asyncio.run(
+            run(samples=args.samples, full_ms=args.full_ms, punctuated_ms=args.punctuated_ms)
+        ),
+        indent=2,
+    )
+    if args.output is None:
+        print(result)
+    else:
+        args.output.write_text(result + "\n")
 
 
 if __name__ == "__main__":

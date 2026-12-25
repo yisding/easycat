@@ -51,6 +51,7 @@ distro's package manager.
 | Format and auto-fix | `just fmt` |
 | Types | `just typecheck` |
 | Documentation site | `just docs` |
+| Benchmarks, except the comparison with other frameworks | `just perf` |
 
 CI runs the same recipes. It also covers more Python versions, the lowest
 supported dependency versions, and the built distributions.
