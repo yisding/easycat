@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Coroutine
-from threading import Thread
 
 import pytest
 
@@ -10,7 +9,6 @@ from easycat._internal.concurrency import RuntimeSupervisor, SurvivorCapacityErr
 from easycat._internal.task_scope import (
     BackgroundTaskScope,
     JournalSink,
-    RuntimeMemberKind,
     RuntimeMemberPolicy,
     RuntimeResultStatus,
     RuntimeScope,
@@ -189,47 +187,6 @@ async def test_background_scope_observes_task_exception(
     assert "Background task 'timer' failed" in caplog.text
 
 
-@pytest.mark.asyncio
-async def test_background_scope_retains_and_pops_typed_terminal_results() -> None:
-    scope = BackgroundTaskScope(name="transport")
-
-    async def succeed() -> str:
-        return "closed"
-
-    async def fail() -> None:
-        raise RuntimeError("disconnect failed")
-
-    success = scope.create_task("close", succeed(), retain_result=True)
-    failure = scope.create_task("disconnect", fail(), retain_result=True)
-    await asyncio.gather(success, failure, return_exceptions=True)
-    await asyncio.sleep(0)
-
-    results = scope.terminal_results()
-    assert [result.name for result in results] == ["close", "disconnect"]
-    assert results[0].owner_id == "transport"
-    assert results[0].kind is RuntimeMemberKind.TASK
-    assert results[0].status is RuntimeResultStatus.COMPLETED
-    assert results[0].unwrap() == "closed"
-    assert results[1].status is RuntimeResultStatus.RAISED
-    with pytest.raises(RuntimeError, match="disconnect failed"):
-        results[1].unwrap()
-
-    assert scope.pop_terminal_results("disconnect") == (results[1],)
-    assert scope.terminal_results() == (results[0],)
-    assert scope.pop_terminal_results() == (results[0],)
-    assert scope.terminal_results() == ()
-
-
-@pytest.mark.asyncio
-async def test_background_scope_default_mode_does_not_retain_result() -> None:
-    scope = BackgroundTaskScope()
-
-    await scope.create_task("timer", asyncio.sleep(0))
-    await asyncio.sleep(0)
-
-    assert scope.terminal_results() == ()
-
-
 def _attached_root(
     name: str,
     *,
@@ -247,12 +204,10 @@ def _attached_root(
 def _task_policy(
     *,
     graceful_cohort: str = "work",
-    graceful_signal: bool = False,
     graceful_action: RuntimeTaskAction = RuntimeTaskAction.FINISH,
     graceful_deadline: float | None = None,
     graceful_hard_deadline: float | None = None,
     force_cohort: str = "work",
-    force_signal: bool = False,
     force_action: RuntimeTaskAction = RuntimeTaskAction.CANCEL,
     force_deadline: float | None = None,
     force_hard_deadline: float | None = None,
@@ -260,14 +215,12 @@ def _task_policy(
     return RuntimeTaskPolicy(
         graceful=RuntimeMemberPolicy(
             cohort=graceful_cohort,
-            signal_token=graceful_signal,
             task_action=graceful_action,
             grace_deadline=graceful_deadline,
             hard_deadline=graceful_hard_deadline,
         ),
         force=RuntimeMemberPolicy(
             cohort=force_cohort,
-            signal_token=force_signal,
             task_action=force_action,
             grace_deadline=force_deadline,
             hard_deadline=force_hard_deadline,
@@ -329,9 +282,8 @@ async def test_prune_empty_child_forgets_settled_owner_metadata() -> None:
 async def test_prune_empty_child_preserves_retained_terminal_evidence() -> None:
     root = _attached_root("session")
     child = root.create_child("provider-attempt")
-    task = child.create_task("close", asyncio.sleep(0), retain_result=True)
-    await task
-    await child.drain()
+    child.add_finalizer("close", lambda: asyncio.sleep(0))
+    await root.run_finalizer("close")
 
     assert root.prune_empty_child(child) is False
     assert root.children() == (child,)
@@ -443,14 +395,12 @@ def test_runtime_member_policy_validates_deadline_contract() -> None:
     with pytest.raises(ValueError, match="must be non-negative"):
         RuntimeMemberPolicy(
             cohort="work",
-            signal_token=False,
             task_action=RuntimeTaskAction.FINISH,
             grace_deadline=-0.1,
         )
     with pytest.raises(ValueError, match="cannot exceed"):
         RuntimeMemberPolicy(
             cohort="work",
-            signal_token=False,
             task_action=RuntimeTaskAction.FINISH,
             grace_deadline=0.2,
             hard_deadline=0.1,
@@ -458,15 +408,9 @@ def test_runtime_member_policy_validates_deadline_contract() -> None:
 
 
 @pytest.mark.asyncio
-async def test_runtime_scope_policy_requires_signal_and_owned_hard_deadline() -> None:
+async def test_hard_deadline_requires_an_owned_task() -> None:
     root = _attached_root("session")
-    signal_policy = _task_policy(graceful_signal=True)
     hard_policy = _task_policy(force_hard_deadline=0.1)
-
-    missing_signal = asyncio.sleep(0)
-    with pytest.raises(ValueError, match="token signal callback"):
-        root.create_task("missing-signal", missing_signal, policy=signal_policy)
-    assert missing_signal.cr_frame is None
 
     raw_hard_deadline = asyncio.sleep(0)
     with pytest.raises(ValueError, match="must start as owned tasks"):
@@ -475,29 +419,18 @@ async def test_runtime_scope_policy_requires_signal_and_owned_hard_deadline() ->
 
 
 @pytest.mark.asyncio
-async def test_signal_cohort_is_token_selective_and_does_not_imply_task_cancel() -> None:
+async def test_signal_cohort_selects_its_members_and_lets_them_finish() -> None:
     root = _attached_root("session")
-    tokens: list[str] = []
     release = asyncio.Event()
-    text_policy = _task_policy(
-        graceful_cohort="text",
-        graceful_signal=True,
-        graceful_action=RuntimeTaskAction.FINISH,
-    )
+    text_policy = _task_policy(graceful_cohort="text")
     prompt_policy = _task_policy(graceful_cohort="prompt")
 
-    text_task = root.create_task(
-        "text",
-        release.wait(),
-        policy=text_policy,
-        token_signal=lambda: tokens.append("text"),
-    )
+    text_task = root.create_task("text", release.wait(), policy=text_policy)
     prompt_task = root.create_task("prompt", release.wait(), policy=prompt_policy)
 
     signal = root.signal_cohort("text", force=False)
 
     assert signal.tasks == (text_task,)
-    assert tokens == ["text"]
     assert not text_task.cancelling()
     assert not prompt_task.cancelling()
 
@@ -520,33 +453,15 @@ async def test_runtime_task_policy_selects_independent_mode_cohorts() -> None:
 
 
 @pytest.mark.asyncio
-async def test_graceful_finish_member_completes_without_token_or_task_cancellation() -> None:
+async def test_graceful_finish_member_completes_without_cancellation() -> None:
     root = _attached_root("session")
-    token_signalled = False
     release = asyncio.Event()
-    policy = _task_policy(
-        graceful_cohort="prompt",
-        graceful_signal=False,
-        graceful_action=RuntimeTaskAction.FINISH,
-        force_cohort="prompt",
-        force_signal=True,
-    )
-
-    def signal_token() -> None:
-        nonlocal token_signalled
-        token_signalled = True
-
-    prompt = root.create_task(
-        "prompt",
-        release.wait(),
-        policy=policy,
-        token_signal=signal_token,
-    )
+    policy = _task_policy(graceful_cohort="prompt", force_cohort="prompt")
+    prompt = root.create_task("prompt", release.wait(), policy=policy)
     closing = asyncio.create_task(root.close(phases=("prompt",)))
     await asyncio.sleep(0)
     await asyncio.sleep(0)
 
-    assert not token_signalled
     assert not prompt.cancelling()
     assert not closing.done()
 
@@ -556,39 +471,28 @@ async def test_graceful_finish_member_completes_without_token_or_task_cancellati
 
 
 @pytest.mark.asyncio
-async def test_force_close_signals_entire_cohort_before_awaiting_any_member() -> None:
+async def test_force_close_cancels_the_whole_cohort_before_awaiting_any_member() -> None:
     root = _attached_root("session")
-    token_events: list[str] = []
     cleanup_observations: list[tuple[str, bool]] = []
     tasks: dict[str, asyncio.Task[None]] = {}
-    policy = _task_policy(
-        force_cohort="pipeline",
-        force_signal=True,
-        force_action=RuntimeTaskAction.CANCEL,
-    )
+    policy = _task_policy(force_cohort="pipeline")
 
     async def member(label: str) -> None:
         try:
             await asyncio.Event().wait()
         except asyncio.CancelledError:
             sibling = "tts" if label == "pipeline" else "pipeline"
-            cleanup_observations.append((label, tasks[sibling].cancelling() > 0))
+            sibling_cancelled = tasks[sibling].cancelling() > 0
+            cleanup_observations.append((label, sibling_cancelled))
             raise
 
     for label in ("pipeline", "tts"):
-        tasks[label] = root.create_task(
-            label,
-            member(label),
-            policy=policy,
-            token_signal=lambda label=label: token_events.append(label),
-        )
+        tasks[label] = root.create_task(label, member(label), policy=policy)
     await asyncio.sleep(0)
 
     assert await root.close(force=True, phases=("pipeline",)) is RuntimeScopeState.CLOSED
 
-    assert set(token_events) == {"pipeline", "tts"}
-    assert len(cleanup_observations) == 2
-    assert all(sibling_was_signalled for _label, sibling_was_signalled in cleanup_observations)
+    assert sorted(cleanup_observations) == [("pipeline", True), ("tts", True)]
 
 
 @pytest.mark.asyncio
@@ -600,63 +504,22 @@ async def test_close_respects_explicit_phase_order_without_total_ordering_siblin
         try:
             await asyncio.Event().wait()
         finally:
+            events.append(f"{label}:cancelled")
+            await asyncio.sleep(0)
             events.append(f"{label}:drained")
 
-    prompt_policy = _task_policy(force_cohort="prompt", force_signal=True)
-    pipeline_policy = _task_policy(force_cohort="pipeline", force_signal=True)
-    root.create_task(
-        "prompt",
-        member("prompt"),
-        policy=prompt_policy,
-        token_signal=lambda: events.append("prompt:signal"),
-    )
+    root.create_task("prompt", member("prompt"), policy=_task_policy(force_cohort="prompt"))
+    pipeline_policy = _task_policy(force_cohort="pipeline")
     for label in ("pipeline", "tts"):
-        root.create_task(
-            label,
-            member(label),
-            policy=pipeline_policy,
-            token_signal=lambda label=label: events.append(f"{label}:signal"),
-        )
+        root.create_task(label, member(label), policy=pipeline_policy)
     await asyncio.sleep(0)
 
     await root.close(force=True, phases=("prompt", "pipeline"))
 
-    pipeline_signals = {events.index("pipeline:signal"), events.index("tts:signal")}
-    assert events.index("prompt:drained") < min(pipeline_signals)
-    assert max(pipeline_signals) < events.index("pipeline:drained")
-    assert max(pipeline_signals) < events.index("tts:drained")
-
-
-@pytest.mark.asyncio
-async def test_signal_failure_does_not_skip_sibling_signal_or_drain() -> None:
-    root = _attached_root("session")
-    events: list[str] = []
-    policy = _task_policy(force_signal=True)
-
-    def fail_signal() -> None:
-        events.append("first:signal")
-        raise RuntimeError("token signal failed")
-
-    root.create_task(
-        "first",
-        asyncio.Event().wait(),
-        policy=policy,
-        token_signal=fail_signal,
-    )
-    root.create_task(
-        "second",
-        asyncio.Event().wait(),
-        policy=policy,
-        token_signal=lambda: events.append("second:signal"),
-    )
-    await asyncio.sleep(0)
-
-    signal = root.signal_cohort("work", force=True)
-    with pytest.raises(RuntimeError, match="token signal failed"):
-        await root.drain_cohort(signal)
-
-    assert events == ["first:signal", "second:signal"]
-    assert root.empty
+    pipeline_cancels = {events.index("pipeline:cancelled"), events.index("tts:cancelled")}
+    assert events.index("prompt:drained") < min(pipeline_cancels)
+    assert max(pipeline_cancels) < events.index("pipeline:drained")
+    assert max(pipeline_cancels) < events.index("tts:drained")
 
 
 @pytest.mark.asyncio
@@ -812,54 +675,6 @@ async def test_concurrent_owned_close_callers_are_both_detached_from_force_cohor
 
 
 @pytest.mark.asyncio
-async def test_thread_spawn_that_wins_admission_is_owned_by_later_close() -> None:
-    root = _attached_root("session")
-    root.create_task("bind-loop", asyncio.sleep(0))
-    await root.drain("bind-loop")
-    release = asyncio.Event()
-    submitted: list = []
-
-    def submit_from_thread() -> None:
-        submitted.append(
-            root.spawn_from_sync(
-                "thread-worker",
-                release.wait,
-                policy=_task_policy(force_cohort="work"),
-            )
-        )
-
-    thread = Thread(target=submit_from_thread)
-    thread.start()
-    thread.join()
-    closing = asyncio.create_task(root.close(force=True, phases=("work",)))
-    spawned = await asyncio.wrap_future(submitted[0])
-
-    assert await closing is RuntimeScopeState.CLOSED
-    assert spawned.cancelled()
-
-
-@pytest.mark.asyncio
-async def test_cancelled_thread_spawn_handle_does_not_invoke_factory() -> None:
-    root = _attached_root("session")
-    root.create_task("bind-loop", asyncio.sleep(0))
-    await root.drain("bind-loop")
-    factory_called = False
-
-    def factory() -> Coroutine[object, object, None]:
-        nonlocal factory_called
-        factory_called = True
-        return asyncio.sleep(0)
-
-    handle = root.spawn_from_sync("thread-worker", factory)
-    assert handle.cancel()
-    await asyncio.sleep(0)
-
-    assert not factory_called
-    assert root.empty
-    assert await root.close(force=True) is RuntimeScopeState.CLOSED
-
-
-@pytest.mark.asyncio
 async def test_close_rejects_phase_list_that_omits_selected_member() -> None:
     root = _attached_root("session")
     root.create_task("work", asyncio.Event().wait(), policy=_task_policy())
@@ -963,76 +778,6 @@ async def test_closed_scope_rejects_all_admission_paths_without_running_factorie
         }
     ]
 
-    handles: list = []
-
-    def submit_from_thread() -> None:
-        handles.append(root.spawn_from_sync("thread-rejected", factory))
-
-    thread = Thread(target=submit_from_thread)
-    thread.start()
-    thread.join()
-    with pytest.raises(RuntimeError, match="is closed"):
-        handles[0].result()
-    assert not factory_called
-
-
-@pytest.mark.asyncio
-async def test_runtime_scope_retains_task_values_and_errors_across_children() -> None:
-    root = _attached_root("session")
-    child = root.create_child("transport")
-
-    async def fail() -> None:
-        raise RuntimeError("send failed")
-
-    success = child.create_task(
-        "connect",
-        asyncio.sleep(0, result="connected"),
-        retain_result=True,
-    )
-    child.create_task("send", fail(), retain_result=True)
-    await success
-    with pytest.raises(RuntimeError, match="send failed"):
-        await child.drain()
-
-    results = root.terminal_results()
-    assert {result.name for result in results} == {"connect", "send"}
-    by_name = {result.name: result for result in results}
-    assert by_name["connect"].owner_id == "session/transport"
-    assert by_name["connect"].status is RuntimeResultStatus.COMPLETED
-    assert by_name["connect"].unwrap() == "connected"
-    assert by_name["send"].status is RuntimeResultStatus.RAISED
-    with pytest.raises(RuntimeError, match="send failed"):
-        by_name["send"].unwrap()
-
-    assert root.pop_terminal_results("send") == (by_name["send"],)
-    assert root.terminal_results() == (by_name["connect"],)
-
-
-@pytest.mark.asyncio
-async def test_force_cancel_retains_cleanup_failure_even_when_close_suppresses_it() -> None:
-    root = _attached_root("session")
-
-    async def fail_during_cancel() -> None:
-        try:
-            await asyncio.Event().wait()
-        except asyncio.CancelledError:
-            raise RuntimeError("cleanup failed") from None
-
-    root.create_task(
-        "worker",
-        fail_during_cancel(),
-        policy=_task_policy(force_action=RuntimeTaskAction.CANCEL),
-        retain_result=True,
-    )
-    await asyncio.sleep(0)
-
-    assert await root.close(force=True, phases=("work",)) is RuntimeScopeState.CLOSED
-
-    result = root.terminal_results("worker")[0]
-    assert result.status is RuntimeResultStatus.RAISED
-    with pytest.raises(RuntimeError, match="cleanup failed"):
-        result.unwrap()
-
 
 @pytest.mark.asyncio
 async def test_cohort_signal_reports_selected_task_actions() -> None:
@@ -1078,40 +823,6 @@ async def test_cohort_signal_does_not_drain_task_after_ownership_transfer() -> N
 
     release.set()
     await detached.drain("delivery")
-
-
-@pytest.mark.asyncio
-async def test_parked_owned_member_retains_result_when_it_eventually_settles() -> None:
-    root = _attached_root("session", survivor_capacity=1)
-    release = asyncio.Event()
-    policy = _task_policy(force_hard_deadline=0.01)
-
-    async def stubborn_work() -> str:
-        while not release.is_set():
-            try:
-                await release.wait()
-            except asyncio.CancelledError:
-                pass
-        return "settled"
-
-    task = await root.start_owned_task(
-        "cleanup",
-        stubborn_work,
-        policy=policy,
-        retain_result=True,
-    )
-    assert (
-        await root.close(force=True, phases=("work",)) is RuntimeScopeState.CLOSED_WITH_SURVIVORS
-    )
-    assert root.terminal_results() == ()
-
-    release.set()
-    assert await task == "settled"
-    await asyncio.sleep(0)
-
-    result = root.terminal_results("cleanup")[0]
-    assert result.status is RuntimeResultStatus.COMPLETED
-    assert result.unwrap() == "settled"
 
 
 @pytest.mark.asyncio
@@ -1272,7 +983,6 @@ async def test_close_runs_finalizers_at_explicit_positions_between_cohorts() -> 
     assert events.index("pipeline:drained") < events.index("disconnect")
     assert events.index("disconnect") < events.index("provider:drained")
     result = root.terminal_results("disconnect")[0]
-    assert result.kind is RuntimeMemberKind.FINALIZER
     assert result.status is RuntimeResultStatus.COMPLETED
     assert result.unwrap() == "done"
 

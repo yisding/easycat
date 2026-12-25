@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import concurrent.futures
 import inspect
 import logging
 from collections.abc import Awaitable, Callable, Coroutine
@@ -28,15 +27,8 @@ logger = logging.getLogger(__name__)
 _T = TypeVar("_T")
 
 
-class RuntimeMemberKind(StrEnum):
-    """Kind of lifecycle member represented by a terminal result."""
-
-    TASK = "task"
-    FINALIZER = "finalizer"
-
-
 class RuntimeResultStatus(StrEnum):
-    """Exhaustive terminal states retained by runtime scopes."""
+    """How a finalizer attempt ended."""
 
     COMPLETED = "completed"
     CANCELLED = "cancelled"
@@ -45,13 +37,11 @@ class RuntimeResultStatus(StrEnum):
 
 @dataclass(frozen=True, slots=True)
 class RuntimeTerminalResult:
-    """Retained terminal value or error for a named lifecycle member."""
+    """The value or error of one attempt to run a finalizer."""
 
     owner_id: str
     name: str
-    kind: RuntimeMemberKind
     status: RuntimeResultStatus
-    task_name: str
     value: Any | None = None
     error: BaseException | None = None
 
@@ -60,43 +50,6 @@ class RuntimeTerminalResult:
         if self.error is not None:
             raise self.error
         return self.value
-
-
-def _terminal_result_from_task(
-    task: asyncio.Task[Any],
-    *,
-    owner_id: str,
-    name: str,
-    kind: RuntimeMemberKind,
-) -> RuntimeTerminalResult:
-    try:
-        value = task.result()
-    except asyncio.CancelledError as exc:
-        return RuntimeTerminalResult(
-            owner_id=owner_id,
-            name=name,
-            kind=kind,
-            status=RuntimeResultStatus.CANCELLED,
-            task_name=task.get_name(),
-            error=exc,
-        )
-    except BaseException as exc:  # noqa: BLE001 - the result is retained for caller policy
-        return RuntimeTerminalResult(
-            owner_id=owner_id,
-            name=name,
-            kind=kind,
-            status=RuntimeResultStatus.RAISED,
-            task_name=task.get_name(),
-            error=exc,
-        )
-    return RuntimeTerminalResult(
-        owner_id=owner_id,
-        name=name,
-        kind=kind,
-        status=RuntimeResultStatus.COMPLETED,
-        task_name=task.get_name(),
-        value=value,
-    )
 
 
 class BackgroundTaskScope:
@@ -113,7 +66,6 @@ class BackgroundTaskScope:
             raise ValueError("BackgroundTaskScope name must be non-empty")
         self._name = name
         self._tasks: dict[str, asyncio.Task[Any]] = {}
-        self._terminal_results: list[RuntimeTerminalResult] = []
 
     def create_task(
         self,
@@ -121,7 +73,6 @@ class BackgroundTaskScope:
         coro: Coroutine[Any, Any, _T],
         *,
         replace: bool = False,
-        retain_result: bool = False,
         log_errors: bool = True,
     ) -> asyncio.Task[_T]:
         """Create a named task, optionally cancelling an active predecessor.
@@ -147,7 +98,7 @@ class BackgroundTaskScope:
             coro.close()
             raise
         self._tasks[name] = task
-        task.add_done_callback(partial(self._on_done, name, retain_result, log_errors))
+        task.add_done_callback(partial(self._on_done, name, log_errors))
         return task
 
     def active(self, name: str) -> bool:
@@ -163,26 +114,6 @@ class BackgroundTaskScope:
     def empty(self) -> bool:
         """Whether the scope owns no unfinished tasks."""
         return not self.tasks()
-
-    def terminal_results(self, name: str | None = None) -> tuple[RuntimeTerminalResult, ...]:
-        """Return retained named results in settlement order."""
-        return tuple(
-            result for result in self._terminal_results if name is None or result.name == name
-        )
-
-    def pop_terminal_results(
-        self,
-        name: str | None = None,
-    ) -> tuple[RuntimeTerminalResult, ...]:
-        """Remove and return retained results, optionally for one member."""
-        selected = self.terminal_results(name)
-        if name is None:
-            self._terminal_results.clear()
-        else:
-            self._terminal_results = [
-                result for result in self._terminal_results if result.name != name
-            ]
-        return selected
 
     def cancel(self, name: str | None = None) -> tuple[asyncio.Task[Any], ...]:
         """Detach and cancel one named task or every task in the scope.
@@ -210,21 +141,11 @@ class BackgroundTaskScope:
     def _on_done(
         self,
         name: str,
-        retain_result: bool,
         log_errors: bool,
         task: asyncio.Task[Any],
     ) -> None:
         if self._tasks.get(name) is task:
             self._tasks.pop(name, None)
-        if retain_result:
-            self._terminal_results.append(
-                _terminal_result_from_task(
-                    task,
-                    owner_id=self._name,
-                    name=name,
-                    kind=RuntimeMemberKind.TASK,
-                )
-            )
         try:
             task.result()
         except asyncio.CancelledError:
@@ -285,7 +206,6 @@ class RuntimeMemberPolicy:
     """
 
     cohort: str
-    signal_token: bool
     task_action: RuntimeTaskAction
     grace_deadline: float | None = None
     hard_deadline: float | None = None
@@ -322,12 +242,10 @@ class RuntimeTaskPolicy:
 DEFAULT_RUNTIME_TASK_POLICY = RuntimeTaskPolicy(
     graceful=RuntimeMemberPolicy(
         cohort="default",
-        signal_token=False,
         task_action=RuntimeTaskAction.FINISH,
     ),
     force=RuntimeMemberPolicy(
         cohort="default",
-        signal_token=False,
         task_action=RuntimeTaskAction.CANCEL,
     ),
 )
@@ -339,9 +257,7 @@ class _RuntimeTaskMember:
     name: str
     task: asyncio.Task[Any]
     policy: RuntimeTaskPolicy
-    token_signal: Callable[[], object] | None
     owned: OwnedTask[Any] | None
-    retain_result: bool
     parked: bool = False
 
 
@@ -356,6 +272,23 @@ class _RuntimeFinalizerNode:
     completed: bool = False
 
 
+def _finalizer_result(
+    node: _RuntimeFinalizerNode, task: asyncio.Task[Any]
+) -> RuntimeTerminalResult:
+    status = RuntimeResultStatus.COMPLETED
+    value: Any = None
+    error: BaseException | None = None
+    try:
+        value = task.result()
+    except asyncio.CancelledError as exc:
+        status, error = RuntimeResultStatus.CANCELLED, exc
+    except BaseException as exc:  # noqa: BLE001 - the caller of the finalizer re-raises it
+        status, error = RuntimeResultStatus.RAISED, exc
+    return RuntimeTerminalResult(
+        owner_id=node.scope.owner_id, name=node.name, status=status, value=value, error=error
+    )
+
+
 @dataclass(frozen=True, slots=True)
 class RuntimeCohortSignal:
     """Snapshot produced by a synchronous cohort signal barrier."""
@@ -366,7 +299,6 @@ class RuntimeCohortSignal:
     _root: RuntimeScope
     _started_at: float
     _members: tuple[_RuntimeTaskMember, ...]
-    _signal_error: BaseException | None = None
 
     def includes_action(self, action: RuntimeTaskAction) -> bool:
         """Whether any snapshotted member selected ``action`` for this mode."""
@@ -530,28 +462,13 @@ class RuntimeScope:
         await self.root._run_finalizer(node)
 
     def terminal_results(self, name: str | None = None) -> tuple[RuntimeTerminalResult, ...]:
-        """Return retained task and finalizer results across this subtree."""
+        """Return the results of the finalizers that ran in this subtree."""
         return tuple(
             result
             for scope in self._scope_tree()
             for result in scope._terminal_results
             if name is None or result.name == name
         )
-
-    def pop_terminal_results(
-        self,
-        name: str | None = None,
-    ) -> tuple[RuntimeTerminalResult, ...]:
-        """Remove and return retained results across this subtree."""
-        selected = self.terminal_results(name)
-        for scope in self._scope_tree():
-            if name is None:
-                scope._terminal_results.clear()
-            else:
-                scope._terminal_results = [
-                    result for result in scope._terminal_results if result.name != name
-                ]
-        return selected
 
     def create_child(
         self,
@@ -571,7 +488,7 @@ class RuntimeScope:
             child = RuntimeScope(
                 name=name,
                 parent=self,
-                survivor_registry=self._survivor_registry.for_child(),
+                survivor_registry=self._survivor_registry,
                 default_policy=default_policy or self._default_policy,
             )
             self._children[name] = child
@@ -612,15 +529,12 @@ class RuntimeScope:
         *,
         task_name: str | None = None,
         policy: RuntimeTaskPolicy | None = None,
-        token_signal: Callable[[], object] | None = None,
-        retain_result: bool = False,
     ) -> asyncio.Task[_T]:
         """Reserve capacity, start a task, and retain it in this scope."""
         if not name:
             raise ValueError("RuntimeScope task name must be non-empty")
         self._bind_running_loop()
         selected_policy = policy or self._default_policy
-        self._validate_policy_signal(selected_policy, token_signal)
         self._validate_policy_cohorts(selected_policy)
         self._require_open()
         registry = self._survivor_registry
@@ -644,17 +558,13 @@ class RuntimeScope:
                 name,
                 task_name=label,
                 policy=selected_policy,
-                token_signal=token_signal,
-                retain_result=retain_result,
             )
             raise
         return self._track_task(
             name,
             owned.task,
             policy=selected_policy,
-            token_signal=token_signal,
             owned=owned,
-            retain_result=retain_result,
         )
 
     def create_task(
@@ -664,15 +574,12 @@ class RuntimeScope:
         *,
         task_name: str | None = None,
         policy: RuntimeTaskPolicy | None = None,
-        token_signal: Callable[[], object] | None = None,
-        retain_result: bool = False,
     ) -> asyncio.Task[_T]:
         """Create and track a named task."""
         self._validate_new_task_name(name, coro)
         selected_policy = policy or self._default_policy
         try:
             self._bind_running_loop()
-            self._validate_policy_signal(selected_policy, token_signal)
             self._validate_policy_cohorts(selected_policy)
             self._validate_raw_task_policy(selected_policy)
             self._require_open()
@@ -684,8 +591,6 @@ class RuntimeScope:
             name,
             task,
             policy=selected_policy,
-            token_signal=token_signal,
-            retain_result=retain_result,
         )
 
     def create_awaitable_task(
@@ -695,8 +600,6 @@ class RuntimeScope:
         *,
         task_name: str | None = None,
         policy: RuntimeTaskPolicy | None = None,
-        token_signal: Callable[[], object] | None = None,
-        retain_result: bool = False,
     ) -> asyncio.Task[_T]:
         """Create and track a task for an SDK awaitable that is not a coroutine.
 
@@ -718,7 +621,6 @@ class RuntimeScope:
         selected_policy = policy or self._default_policy
         try:
             self._bind_running_loop()
-            self._validate_policy_signal(selected_policy, token_signal)
             self._validate_policy_cohorts(selected_policy)
             self._validate_raw_task_policy(selected_policy)
             self._require_open()
@@ -734,60 +636,7 @@ class RuntimeScope:
             name,
             task,
             policy=selected_policy,
-            token_signal=token_signal,
-            retain_result=retain_result,
         )
-
-    def spawn_from_sync(
-        self,
-        name: str,
-        factory: Callable[[], Coroutine[Any, Any, _T]],
-        *,
-        task_name: str | None = None,
-        policy: RuntimeTaskPolicy | None = None,
-        token_signal: Callable[[], object] | None = None,
-        retain_result: bool = False,
-    ) -> concurrent.futures.Future[asyncio.Task[_T]]:
-        """Schedule a factory safely from another thread.
-
-        The factory runs only on the scope's bound event-loop thread and only
-        if admission is still open when that callback wins the close race.
-        """
-        result: concurrent.futures.Future[asyncio.Task[_T]] = concurrent.futures.Future()
-        if inspect.iscoroutine(factory):
-            factory.close()
-            result.set_exception(TypeError("spawn_from_sync requires a factory"))
-            return result
-        if not callable(factory):
-            result.set_exception(TypeError("spawn_from_sync factory must be callable"))
-            return result
-        if not name:
-            result.set_exception(ValueError("RuntimeScope task name must be non-empty"))
-            return result
-        selected_policy = policy or self._default_policy
-        try:
-            self._validate_policy_signal(selected_policy, token_signal)
-            self._validate_policy_cohorts(selected_policy)
-            self._validate_raw_task_policy(selected_policy)
-            with self.root._state_lock:
-                loop = self.root._loop
-            with self._state_lock:
-                self._require_open_locked()
-            if loop is None:
-                raise RuntimeError("RuntimeScope must bind an event loop before thread spawn")
-            loop.call_soon_threadsafe(
-                self._spawn_from_sync_on_loop,
-                result,
-                name,
-                factory,
-                task_name,
-                selected_policy,
-                token_signal,
-                retain_result,
-            )
-        except Exception as exc:  # noqa: BLE001 - cross-thread Future carries failure
-            result.set_exception(exc)
-        return result
 
     def create_journaled_task(
         self,
@@ -797,8 +646,6 @@ class RuntimeScope:
         journal_sink: JournalSink,
         turn_id: str | None = None,
         policy: RuntimeTaskPolicy | None = None,
-        token_signal: Callable[[], object] | None = None,
-        retain_result: bool = False,
     ) -> asyncio.Task[_T]:
         """Create a tracked task that journals scheduled/completed/cancelled/raised.
 
@@ -819,7 +666,6 @@ class RuntimeScope:
 
         try:
             self._bind_running_loop()
-            self._validate_policy_signal(selected_policy, token_signal)
             self._validate_policy_cohorts(selected_policy)
             self._validate_raw_task_policy(selected_policy)
             self._require_open()
@@ -890,8 +736,6 @@ class RuntimeScope:
             name,
             task,
             policy=selected_policy,
-            token_signal=token_signal,
-            retain_result=retain_result,
         )
 
     @staticmethod
@@ -914,8 +758,6 @@ class RuntimeScope:
         task: asyncio.Task[_T],
         *,
         policy: RuntimeTaskPolicy | None = None,
-        token_signal: Callable[[], object] | None = None,
-        retain_result: bool = False,
     ) -> asyncio.Task[_T]:
         """Track an existing task under *name*.
 
@@ -929,7 +771,6 @@ class RuntimeScope:
             raise ValueError("RuntimeScope task name must be non-empty")
         self._bind_running_loop()
         selected_policy = policy or self._default_policy
-        self._validate_policy_signal(selected_policy, token_signal)
         self._validate_policy_cohorts(selected_policy)
         self._validate_raw_task_policy(selected_policy)
         self._require_open()
@@ -937,8 +778,6 @@ class RuntimeScope:
             name,
             task,
             policy=selected_policy,
-            token_signal=token_signal,
-            retain_result=retain_result,
         )
 
     def tasks(self, name: str | None = None) -> tuple[asyncio.Task[Any], ...]:
@@ -985,16 +824,8 @@ class RuntimeScope:
                     member.scope._discard_task(member.task)
             members = tuple(member for member in members if member.task not in _exclude_tasks)
 
-        first_error: BaseException | None = None
         for member in members:
             selected = member.policy.for_mode(force=force)
-            if selected.signal_token:
-                assert member.token_signal is not None
-                try:
-                    member.token_signal()
-                except BaseException as exc:  # noqa: BLE001 - finish the broadcast barrier
-                    if first_error is None:
-                        first_error = exc
             if selected.task_action is RuntimeTaskAction.CANCEL and not member.task.done():
                 member.task.cancel()
 
@@ -1005,7 +836,6 @@ class RuntimeScope:
             _root=self,
             _started_at=loop.time(),
             _members=members,
-            _signal_error=first_error,
         )
 
     async def drain_cohort(
@@ -1195,7 +1025,6 @@ class RuntimeScope:
                     pending = exc
             finally:
                 if task.done():
-                    self._retain_task_result(task)
                     self._discard_task(task)
 
         if pending is not None:
@@ -1234,8 +1063,6 @@ class RuntimeScope:
         *,
         task_name: str,
         policy: RuntimeTaskPolicy,
-        token_signal: Callable[[], object] | None,
-        retain_result: bool,
     ) -> None:
         registry = self._survivor_registry
         if registry is None:
@@ -1247,9 +1074,7 @@ class RuntimeScope:
                     name,
                     owned.task,
                     policy=policy,
-                    token_signal=token_signal,
                     owned=owned,
-                    retain_result=retain_result,
                     _allow_closed=True,
                 )
                 if owned.state.value == "parked":
@@ -1374,12 +1199,7 @@ class RuntimeScope:
         if node.retained_task is task:
             assert node.retained_result is not None
             return node.retained_result
-        result = _terminal_result_from_task(
-            task,
-            owner_id=node.scope.owner_id,
-            name=node.name,
-            kind=RuntimeMemberKind.FINALIZER,
-        )
+        result = _finalizer_result(node, task)
         node.scope._terminal_results.append(result)
         node.retained_task = task
         node.retained_result = result
@@ -1401,7 +1221,7 @@ class RuntimeScope:
             if member.scope._members.get(member.task) is member
         }
         escalated: set[asyncio.Task[Any]] = set()
-        errors = [] if signal._signal_error is None else [signal._signal_error]
+        errors: list[BaseException] = []
         current = asyncio.current_task()
         loop = asyncio.get_running_loop()
 
@@ -1572,7 +1392,6 @@ class RuntimeScope:
         except BaseException as exc:  # noqa: BLE001 - close caller selects precedence
             if not suppress:
                 error = exc
-        member.scope._retain_task_result(task, member=member)
         member.scope._discard_task(task)
         return error
 
@@ -1583,7 +1402,6 @@ class RuntimeScope:
         member.task.add_done_callback(member.scope._on_parked_member_done)
 
     def _on_parked_member_done(self, task: asyncio.Task[Any]) -> None:
-        self._retain_task_result(task)
         self._discard_task(task)
         self._refresh_terminal_state_upwards()
 
@@ -1665,34 +1483,13 @@ class RuntimeScope:
             )
         }
 
-    def _retain_task_result(
-        self,
-        task: asyncio.Task[Any],
-        *,
-        member: _RuntimeTaskMember | None = None,
-    ) -> None:
-        selected = member or self.root._member_for_task(task)
-        if selected is None or not selected.retain_result or not task.done():
-            return
-        selected.retain_result = False
-        selected.scope._terminal_results.append(
-            _terminal_result_from_task(
-                task,
-                owner_id=selected.scope.owner_id,
-                name=selected.name,
-                kind=RuntimeMemberKind.TASK,
-            )
-        )
-
     def _track_task(
         self,
         name: str,
         task: asyncio.Task[_T],
         *,
         policy: RuntimeTaskPolicy,
-        token_signal: Callable[[], object] | None,
         owned: OwnedTask[_T] | None = None,
-        retain_result: bool = False,
         _allow_closed: bool = False,
     ) -> asyncio.Task[_T]:
         if not _allow_closed:
@@ -1705,7 +1502,6 @@ class RuntimeScope:
         bucket = self._tasks.setdefault(name, set())
         for existing in tuple(bucket):
             if existing.done():
-                self._retain_task_result(existing)
                 self._discard_task(existing)
         bucket = self._tasks.setdefault(name, set())
         bucket.add(task)
@@ -1714,9 +1510,7 @@ class RuntimeScope:
             name=name,
             task=task,
             policy=policy,
-            token_signal=token_signal,
             owned=owned,
-            retain_result=retain_result,
         )
         return task
 
@@ -1726,44 +1520,6 @@ class RuntimeScope:
             if member is not None:
                 return member
         return None
-
-    def _spawn_from_sync_on_loop(
-        self,
-        result: concurrent.futures.Future[asyncio.Task[_T]],
-        name: str,
-        factory: Callable[[], Coroutine[Any, Any, _T]],
-        task_name: str | None,
-        policy: RuntimeTaskPolicy,
-        token_signal: Callable[[], object] | None,
-        retain_result: bool,
-    ) -> None:
-        if result.cancelled():
-            return
-        try:
-            self._require_open()
-            coroutine = factory()
-            if isinstance(coroutine, asyncio.Future) or not inspect.iscoroutine(coroutine):
-                raise TypeError("spawn_from_sync factory must return a coroutine")
-            task = self.create_task(
-                name,
-                coroutine,
-                task_name=task_name,
-                policy=policy,
-                token_signal=token_signal,
-                retain_result=retain_result,
-            )
-        except BaseException as exc:  # noqa: BLE001 - cross-thread Future carries failure
-            try:
-                result.set_exception(exc)
-            except concurrent.futures.InvalidStateError:
-                pass
-        else:
-            try:
-                result.set_result(task)
-            except concurrent.futures.InvalidStateError:
-                # The submitter cancelled its handle after the task won
-                # admission. The scope still owns and drains that task.
-                pass
 
     def _bind_running_loop(self) -> asyncio.AbstractEventLoop:
         loop = asyncio.get_running_loop()
@@ -1788,14 +1544,6 @@ class RuntimeScope:
         for cohort in (policy.graceful.cohort, policy.force.cohort):
             if cohort in finalizer_names:
                 raise RuntimeError(f"Runtime task cohort {cohort!r} collides with a finalizer")
-
-    @staticmethod
-    def _validate_policy_signal(
-        policy: RuntimeTaskPolicy,
-        token_signal: Callable[[], object] | None,
-    ) -> None:
-        if (policy.graceful.signal_token or policy.force.signal_token) and token_signal is None:
-            raise ValueError("A token signal callback is required by the runtime task policy")
 
     @staticmethod
     def _validate_raw_task_policy(policy: RuntimeTaskPolicy) -> None:

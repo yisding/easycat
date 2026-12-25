@@ -112,12 +112,10 @@ class STTCommitter:
         self._segment_commit_policy = RuntimeTaskPolicy(
             graceful=RuntimeMemberPolicy(
                 cohort="stt-segment-commit",
-                signal_token=False,
                 task_action=RuntimeTaskAction.FINISH,
             ),
             force=RuntimeMemberPolicy(
                 cohort="stt-segment-commit",
-                signal_token=False,
                 task_action=RuntimeTaskAction.CANCEL,
                 hard_deadline=timeout_config.stt_timeout,
             ),
@@ -125,12 +123,10 @@ class STTCommitter:
         self._provider_end_policy = RuntimeTaskPolicy(
             graceful=RuntimeMemberPolicy(
                 cohort=self.PROVIDER_END_COHORT,
-                signal_token=False,
                 task_action=RuntimeTaskAction.FINISH,
             ),
             force=RuntimeMemberPolicy(
                 cohort=self.PROVIDER_END_COHORT,
-                signal_token=False,
                 task_action=RuntimeTaskAction.CANCEL,
                 hard_deadline=0.0,
             ),
@@ -138,12 +134,10 @@ class STTCommitter:
         self._provider_close_policy = RuntimeTaskPolicy(
             graceful=RuntimeMemberPolicy(
                 cohort=self.PROVIDER_CLOSE_COHORT,
-                signal_token=False,
                 task_action=RuntimeTaskAction.FINISH,
             ),
             force=RuntimeMemberPolicy(
                 cohort=self.PROVIDER_CLOSE_COHORT,
-                signal_token=False,
                 task_action=RuntimeTaskAction.CANCEL,
                 hard_deadline=0.0,
             ),
@@ -724,13 +718,11 @@ class STTCommitter:
         policy = RuntimeTaskPolicy(
             graceful=RuntimeMemberPolicy(
                 cohort=cohort,
-                signal_token=False,
                 task_action=RuntimeTaskAction.FINISH,
                 hard_deadline=hard_deadline,
             ),
             force=RuntimeMemberPolicy(
                 cohort=cohort,
-                signal_token=False,
                 task_action=RuntimeTaskAction.CANCEL,
                 hard_deadline=hard_deadline,
             ),

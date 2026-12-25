@@ -70,12 +70,10 @@ class RuntimeTaskScope:
         self._policy = RuntimeTaskPolicy(
             graceful=RuntimeMemberPolicy(
                 cohort=cohort,
-                signal_token=False,
                 task_action=graceful_action,
             ),
             force=RuntimeMemberPolicy(
                 cohort=cohort,
-                signal_token=False,
                 task_action=force_action,
             ),
         )

@@ -261,12 +261,10 @@ class AudioRouter:
         self._inline_send_policy = RuntimeTaskPolicy(
             graceful=RuntimeMemberPolicy(
                 cohort="audio-inline-send",
-                signal_token=False,
                 task_action=RuntimeTaskAction.FINISH,
             ),
             force=RuntimeMemberPolicy(
                 cohort="audio-inline-send",
-                signal_token=False,
                 task_action=RuntimeTaskAction.CANCEL,
                 hard_deadline=(self._INLINE_SEND_TIMEOUT_S + 2 * self._INLINE_SEND_CANCEL_GRACE_S),
             ),
@@ -523,7 +521,7 @@ class AudioRouter:
         if force:
             registry = self._inline_send_scope.survivor_registry
             parked = bool(
-                registry is not None and registry.survivors(self._inline_send_scope.owner_id)
+                registry is not None and registry.has_survivors(self._inline_send_scope.owner_id)
             )
             if not parked:
                 await self._inline_send_scope.drain_cohort(

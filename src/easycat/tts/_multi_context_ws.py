@@ -74,12 +74,10 @@ _CLOSE_FINALIZER = "tts-socket-close"
 _TTS_RECEIVE_FINISH_POLICY = RuntimeTaskPolicy(
     graceful=RuntimeMemberPolicy(
         cohort="tts-receive",
-        signal_token=False,
         task_action=RuntimeTaskAction.FINISH,
     ),
     force=RuntimeMemberPolicy(
         cohort="tts-receive",
-        signal_token=False,
         task_action=RuntimeTaskAction.FINISH,
     ),
 )
