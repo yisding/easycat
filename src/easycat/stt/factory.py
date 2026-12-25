@@ -79,8 +79,6 @@ _CATALOG = ProviderCatalog(
 
 register_stt_provider = _CATALOG.register
 available_stt_providers = _CATALOG.available_names
-is_stt_config = _CATALOG.is_config_instance
-parse_stt_string = _CATALOG.parse_string
 
 
 def create_stt(spec: object, **options: Any) -> STTProvider:

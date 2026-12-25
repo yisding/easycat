@@ -1,18 +1,12 @@
 # ruff: noqa
 # -*- encoding: utf-8 -*-
-# Vendored from funasr-onnx 0.4.1.
+# Vendored from funasr-onnx 0.4.1, without the parts that EasyCat does not call.
 # Copyright FunASR (https://github.com/alibaba-damo-academy/FunASR). All Rights Reserved.
 # MIT License (https://opensource.org/licenses/MIT)
-from pathlib import Path
-from typing import Any, Dict, Iterable, List, NamedTuple, Set, Tuple, Union
-import copy
+from typing import List, Tuple
 
 import numpy as np
 import kaldi_native_fbank as knf
-
-root_dir = Path(__file__).resolve().parent
-
-logger_initialized = {}
 
 
 class WavFrontend:
@@ -62,19 +56,6 @@ class WavFrontend:
         mat = np.empty([frames, self.opts.mel_opts.num_bins])
         for i in range(frames):
             mat[i, :] = self.fbank_fn.get_frame(i)
-        feat = mat.astype(np.float32)
-        feat_len = np.array(mat.shape[0]).astype(np.int32)
-        return feat, feat_len
-
-    def fbank_online(self, waveform: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
-        waveform = waveform * (1 << 15)
-        # self.fbank_fn = knf.OnlineFbank(self.opts)
-        self.fbank_fn.accept_waveform(self.opts.frame_opts.samp_freq, waveform.tolist())
-        frames = self.fbank_fn.num_frames_ready
-        mat = np.empty([frames, self.opts.mel_opts.num_bins])
-        for i in range(self.fbank_beg_idx, frames):
-            mat[i, :] = self.fbank_fn.get_frame(i)
-        # self.fbank_beg_idx += (frames-self.fbank_beg_idx)
         feat = mat.astype(np.float32)
         feat_len = np.array(mat.shape[0]).astype(np.int32)
         return feat, feat_len
@@ -158,7 +139,6 @@ class WavFrontend:
 class WavFrontendOnline(WavFrontend):
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
-        # self.fbank_fn = knf.OnlineFbank(self.opts)
         # add variables
         self.frame_sample_length = int(
             self.opts.frame_opts.frame_length_ms * self.opts.frame_opts.samp_freq / 1000
@@ -259,12 +239,7 @@ class WavFrontendOnline(WavFrontend):
             waveforms = np.stack(waveforms)
             feats_lens = np.array(feats_lens)
             feats_pad = np.array(feats)
-        self.fbanks = feats_pad
-        self.fbanks_lens = copy.deepcopy(feats_lens)
         return waveforms, feats_pad, feats_lens
-
-    def get_fbank(self) -> Tuple[np.ndarray, np.ndarray]:
-        return self.fbanks, self.fbanks_lens
 
     def lfr_cmvn(
         self, input: np.ndarray, input_lengths: np.ndarray, is_final: bool = False
@@ -331,8 +306,6 @@ class WavFrontendOnline(WavFrontend):
                     self.reserve_waveforms = None
                 else:
                     reserve_frame_idx = lfr_splice_frame_idxs[0] - minus_frame
-                    # print('reserve_frame_idx:  ' + str(reserve_frame_idx))
-                    # print('frame_frame:  ' + str(frame_from_waveforms))
                     self.reserve_waveforms = self.waveforms[
                         :,
                         reserve_frame_idx * self.frame_shift_sample_length : frame_from_waveforms
@@ -372,69 +345,3 @@ class WavFrontendOnline(WavFrontend):
         self.reserve_waveforms = None
         self.input_cache = None
         self.lfr_splice_cache = []
-
-
-def load_bytes(input):
-    middle_data = np.frombuffer(input, dtype=np.int16)
-    middle_data = np.asarray(middle_data)
-    if middle_data.dtype.kind not in "iu":
-        raise TypeError("'middle_data' must be an array of integers")
-    dtype = np.dtype("float32")
-    if dtype.kind != "f":
-        raise TypeError("'dtype' must be a floating point type")
-
-    i = np.iinfo(middle_data.dtype)
-    abs_max = 2 ** (i.bits - 1)
-    offset = i.min + abs_max
-    array = np.frombuffer((middle_data.astype(dtype) - offset) / abs_max, dtype=np.float32)
-    return array
-
-
-class SinusoidalPositionEncoderOnline:
-    """Streaming Positional encoding."""
-
-    def encode(
-        self, positions: np.ndarray = None, depth: int = None, dtype: np.dtype = np.float32
-    ):
-        batch_size = positions.shape[0]
-        positions = positions.astype(dtype)
-        log_timescale_increment = np.log(np.array([10000], dtype=dtype)) / (depth / 2 - 1)
-        inv_timescales = np.exp(np.arange(depth / 2).astype(dtype) * (-log_timescale_increment))
-        inv_timescales = np.reshape(inv_timescales, [batch_size, -1])
-        scaled_time = np.reshape(positions, [1, -1, 1]) * np.reshape(inv_timescales, [1, 1, -1])
-        encoding = np.concatenate((np.sin(scaled_time), np.cos(scaled_time)), axis=2)
-        return encoding.astype(dtype)
-
-    def forward(self, x, start_idx=0):
-        batch_size, timesteps, input_dim = x.shape
-        positions = np.arange(1, timesteps + 1 + start_idx)[None, :]
-        position_encoding = self.encode(positions, input_dim, x.dtype)
-
-        return x + position_encoding[:, start_idx : start_idx + timesteps]
-
-
-def test():
-    path = "/nfs/zhifu.gzf/export/damo/speech_paraformer-large_asr_nat-zh-cn-16k-common-vocab8404-pytorch/example/asr_example.wav"
-    import librosa
-
-    cmvn_file = "/nfs/zhifu.gzf/export/damo/speech_paraformer-large_asr_nat-zh-cn-16k-common-vocab8404-pytorch/am.mvn"
-    config_file = "/nfs/zhifu.gzf/export/damo/speech_paraformer-large_asr_nat-zh-cn-16k-common-vocab8404-pytorch/config.yaml"
-    from funasr.runtime.python.onnxruntime.rapid_paraformer.utils.utils import read_yaml
-
-    config = read_yaml(config_file)
-    waveform, _ = librosa.load(path, sr=None)
-    frontend = WavFrontend(
-        cmvn_file=cmvn_file,
-        **config["frontend_conf"],
-    )
-    speech, _ = frontend.fbank_online(waveform)  # 1d, (sample,), numpy
-    feat, feat_len = frontend.lfr_cmvn(
-        speech
-    )  # 2d, (frame, 450), np.float32 -> torch, torch.from_numpy(), dtype, (1, frame, 450)
-
-    frontend.reset_status()  # clear cache
-    return feat, feat_len
-
-
-if __name__ == "__main__":
-    test()

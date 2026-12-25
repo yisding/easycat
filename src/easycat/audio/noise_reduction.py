@@ -1,41 +1,38 @@
 """Noise reduction with RNNoise.
 
-Reducers implement the NoiseReducer protocol from providers.py:
-    async def process(self, chunk: AudioChunk) -> AudioChunk
-
-The factory function `create_noise_reducer` uses RNNoise when it is installed
-and otherwise passes audio through unchanged.
+:func:`create_noise_reducer` uses RNNoise when it is installed, and otherwise lets the audio
+through unchanged. Needs ``easycat[rnnoise]``.
 """
 
 from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Literal, TypeAlias
+from typing import Any, Literal, TypeAlias, get_args
 
-from easycat._internal.extras import require_module
+from easycat._internal.choices import FallbackPolicy, require_choice
+from easycat._internal.extras import make_version_info, require_module
 from easycat._internal.logging import warn_once
 from easycat._internal.provider_catalog import ProviderCatalog
 from easycat._internal.provider_instances import NOISE_REDUCER_INSTANCE_METHODS
-from easycat.audio.convert import PCM16StreamResampler, to_mono, validate_pcm16_format
+from easycat.audio.convert import (
+    AudioFrameAligner,
+    PCM16StreamResampler,
+    to_mono_chunk,
+    validate_pcm16_format,
+)
 from easycat.audio.format import AudioChunk, AudioFormat
-
-if TYPE_CHECKING:
-    import numpy as np
 
 logger = logging.getLogger(__name__)
 
-# Frame size expected by RNNoise: 480 samples at 48 kHz (10 ms)
+# RNNoise takes 10 ms of mono audio at 48 kHz.
+_RNNOISE_RATE = 48_000
 _RNNOISE_FRAME_SAMPLES = 480
+
 NoiseReducerBackend: TypeAlias = Literal["auto", "rnnoise"]
-_VALID_NOISE_REDUCER_BACKENDS: tuple[NoiseReducerBackend, ...] = ("auto", "rnnoise")
-NoiseReducerFallbackPolicy: TypeAlias = Literal["passthrough", "error"]
-_VALID_NOISE_REDUCER_FALLBACK_POLICIES: tuple[NoiseReducerFallbackPolicy, ...] = (
-    "passthrough",
-    "error",
-)
-# Actionable hint surfaced when auto-mode finds no real backend installed.
-_NOISE_REDUCER_INSTALL_HINT = (
+_BACKENDS: tuple[NoiseReducerBackend, ...] = get_args(NoiseReducerBackend)
+
+_INSTALL_HINT = (
     "No noise-reduction backend is installed. Install RNNoise with: "
     "uv add 'easycat[rnnoise]'. From the EasyCat repo, use: "
     "uv sync --extra rnnoise --group dev. "
@@ -45,262 +42,106 @@ _NOISE_REDUCER_INSTALL_HINT = (
 )
 
 
-def _validate_noise_reducer_backend(backend: str) -> NoiseReducerBackend:
-    if backend not in _VALID_NOISE_REDUCER_BACKENDS:
-        allowed = ", ".join(_VALID_NOISE_REDUCER_BACKENDS)
-        raise ValueError(f"Unknown noise reducer backend '{backend}'. Expected one of: {allowed}.")
-    return backend
-
-
-def _validate_noise_reducer_fallback_policy(policy: str) -> NoiseReducerFallbackPolicy:
-    if policy not in _VALID_NOISE_REDUCER_FALLBACK_POLICIES:
-        allowed = ", ".join(_VALID_NOISE_REDUCER_FALLBACK_POLICIES)
-        raise ValueError(
-            f"Unknown noise reducer fallback_policy '{policy}'. Expected one of: {allowed}."
-        )
-    return policy
-
-
-def _clip_round_to_pcm16_bytes(samples: np.ndarray) -> bytes:
-    """Round float samples to the nearest int (banker's rounding), clip to the
-    int16 range, and pack as little-endian PCM16 bytes.
-
-    Vectorized equivalent of:
-        struct.pack(f"<{n}h", *(max(-32768, min(32767, int(round(v)))) for v in samples))
-    ``np.rint`` uses round-half-to-even, matching Python's built-in ``round()``,
-    so the output is byte-identical to the scalar implementation.
-    """
-    import numpy as np
-
-    rounded = np.rint(samples)
-    clipped = np.clip(rounded, -32768, 32767).astype("<i2")
-    return clipped.tobytes()
-
-
-# ── RNNoise integration ─────────────────────
-
-
 class RNNoiseReducer:
-    """Noise reducer using pyrnnoise (open-source RNNoise bindings).
+    """Noise reducer with RNNoise, a recurrent network that removes steady noise.
 
-    RNNoise expects 48 kHz float32 input in frames of 480 samples (10 ms).
-    Internal pipeline: PCM16 at pipeline rate -> resample to 48 kHz ->
-    convert to float32 -> RNNoise process -> convert back to PCM16 ->
-    resample to pipeline rate.
-
-    Requires the ``pyrnnoise`` package.
+    It takes PCM16 of any rate and channel count, and returns mono at the same rate.
     """
 
     def __init__(self) -> None:
-        self._rnnoise: Any = None
         self._state: Any = None
-        self._frame_samples: int = _RNNOISE_FRAME_SAMPLES
-        # Remainder buffer of resampled 48 kHz PCM16 bytes carried across
-        # calls.  RNNoise is a stateful recurrent (GRU) denoiser that advances
-        # its filter a whole 480-sample frame at a time; zero-padding the tail
-        # of every chunk would inject silence into the middle of the stream and
-        # pollute the recurrent state at each chunk boundary.  Mirroring the VAD
-        # backends, we accumulate whole frames here and defer the sub-frame
-        # remainder to the next call.
-        self._buffer_48k: bytes = b""
         self._stream_rate: int | None = None
-        # A transport may split one interleaved PCM frame across chunks.
-        # Preserve that source-format frame remainder until all channels are
-        # present, then downmix; carrying after downmix would have already lost
-        # or mispaired channel samples.
-        self._source_frame_carry: bytes = b""
-        self._source_format: AudioFormat | None = None
-        self._input_resampler = PCM16StreamResampler(48_000)
-        self._output_resampler: PCM16StreamResampler | None = None
-        self._load_rnnoise()
-
-    def _load_rnnoise(self) -> None:
-        """Attempt to load RNNoise via pyrnnoise."""
+        self._source_frame_aligner = AudioFrameAligner()
+        self._input_resampler = PCM16StreamResampler(_RNNOISE_RATE)
+        self._output_resampler = PCM16StreamResampler(_RNNOISE_RATE)
+        # Audio at 48 kHz that does not fill a frame yet. The network carries state from
+        # frame to frame, so silence in the place of the missing audio would disturb it.
+        self._buffer_48k = b""
         try:
-            self._rnnoise = require_module(
-                "pyrnnoise.rnnoise",
-                extra="rnnoise",
-                purpose="RNNoise",
+            self._rnnoise: Any = require_module(
+                "pyrnnoise.rnnoise", extra="rnnoise", purpose="RNNoise"
             )
         except ImportError as exc:
             raise RuntimeError(str(exc)) from exc
-
-        self._frame_samples = int(getattr(self._rnnoise, "FRAME_SIZE", _RNNOISE_FRAME_SAMPLES))
         self._state = self._rnnoise.create()
         if not self._state:
             raise RuntimeError("Failed to create RNNoise state.")
-        logger.info("RNNoise loaded successfully via pyrnnoise")
+        logger.info("RNNoise loaded")
 
     async def process(self, chunk: AudioChunk) -> AudioChunk:
-        """Process an audio chunk through RNNoise for noise reduction.
+        """Take the noise out of an audio chunk.
 
-        Handles PCM16 multichannel downmixing, resampling to/from 48 kHz,
-        and float32 conversion internally.
-
-        Only whole 480-sample (10 ms) 48 kHz frames are submitted to the
-        recurrent filter; the sub-frame remainder is buffered for the next
-        call rather than zero-padded mid-stream.  The returned chunk therefore
-        covers exactly the whole frames flushed this call and may differ in
-        length from the input by less than one 10 ms frame.  Call ``flush()``
-        to drain a trailing partial frame at end-of-stream.
+        The result covers the frames that are complete, so it can be a little shorter or
+        longer than *chunk*. :meth:`flush` returns the rest.
         """
         fmt = chunk.format
         validate_pcm16_format("RNNoiseReducer input", fmt)
+        if fmt.sample_rate != self._stream_rate:
+            # The result has the rate of the input, and one chunk cannot hold two rates.
+            self._drop_audio()
+            self._stream_rate = fmt.sample_rate
+            self._output_resampler = PCM16StreamResampler(fmt.sample_rate)
 
-        original_rate = fmt.sample_rate
-        if self._source_format != fmt:
-            # An incomplete interleaved frame belongs to its exact source
-            # format, so it cannot survive any format transition. Once whole
-            # frames have been downmixed, however, a channel-only transition at
-            # the same rate remains one compatible mono stream: preserve its
-            # resampler and buffered RNNoise audio instead of dropping it.
-            self._source_frame_carry = b""
-            if self._stream_rate != original_rate:
-                # A rate change also changes the reducer's output format. Start
-                # a clean segment rather than combining incompatible output
-                # rates in one AudioChunk.
-                self._input_resampler.reset()
-                self._buffer_48k = b""
-                if self._output_resampler is not None:
-                    self._output_resampler.reset()
-                self._output_resampler = PCM16StreamResampler(original_rate)
-                self._stream_rate = original_rate
-            self._source_format = fmt
-
-        source_data = self._source_frame_carry + chunk.data
-        remainder = len(source_data) % fmt.frame_size
-        if remainder:
-            self._source_frame_carry = source_data[-remainder:]
-            source_data = source_data[:-remainder]
-        else:
-            self._source_frame_carry = b""
-        if fmt.channels > 1:
-            source_data = to_mono(source_data, fmt.channels)
-
-        # Step 1: Resample to 48 kHz if needed, then accumulate.
-        self._buffer_48k += self._input_resampler.process(
-            source_data,
-            original_rate,
-        )
-
-        cleaned_48k = self._process_buffered_frames(flush=False)
-
-        # Step 2: Resample the cleaned 48 kHz audio back to the input rate.
-        assert self._output_resampler is not None
-        cleaned = self._output_resampler.process(cleaned_48k, 48_000)
-        return AudioChunk(
-            data=cleaned,
-            format=AudioFormat(sample_rate=original_rate, channels=1, sample_width=2),
-            timestamp=chunk.timestamp,
-        )
-
-    def _process_buffered_frames(self, *, flush: bool) -> bytes:
-        """Run buffered 48 kHz PCM16 through RNNoise, whole frames only.
-
-        When ``flush`` is True the trailing sub-frame remainder is zero-padded
-        and processed as a final frame (end-of-stream); otherwise it is
-        retained in ``self._buffer_48k`` for the next call.
-        """
-        import numpy as np
-
-        frame_bytes = self._frame_samples * 2  # 2 bytes per PCM16 sample
-        output_chunks: list[bytes] = []
-
-        while len(self._buffer_48k) >= frame_bytes:
-            frame_data = self._buffer_48k[:frame_bytes]
-            self._buffer_48k = self._buffer_48k[frame_bytes:]
-            frame = np.frombuffer(frame_data, dtype="<i2")
-            processed, _ = self._rnnoise.process_mono_frame(self._state, frame.copy())
-            output_chunks.append(_clip_round_to_pcm16_bytes(processed[: self._frame_samples]))
-
-        if flush and self._buffer_48k:
-            tail = np.frombuffer(self._buffer_48k, dtype="<i2")
-            valid = len(tail)
-            padded = np.pad(tail, (0, self._frame_samples - valid), mode="constant")
-            self._buffer_48k = b""
-            processed, _ = self._rnnoise.process_mono_frame(self._state, padded.copy())
-            output_chunks.append(_clip_round_to_pcm16_bytes(processed[:valid]))
-
-        return b"".join(output_chunks)
+        mono = to_mono_chunk(self._source_frame_aligner.align(chunk))
+        self._buffer_48k += self._input_resampler.process(mono.data, fmt.sample_rate)
+        cleaned = self._output_resampler.process(self._run_frames(), _RNNOISE_RATE)
+        return AudioChunk(data=cleaned, format=mono.format, timestamp=chunk.timestamp)
 
     def flush(self) -> AudioChunk:
-        """Drain any buffered trailing audio, zero-padding the final frame.
-
-        Returns the cleaned tail at the source stream's sample rate (empty
-        data when nothing is buffered). Call at end-of-stream so neither a
-        partial RNNoise frame nor delayed resampler output is silently dropped.
-        """
-        output_rate = self._stream_rate or 48_000
-        # A partial interleaved source frame has no well-defined mono value:
-        # zero-padding missing channels would fabricate signal, so discard it
-        # at the explicit end-of-stream boundary.
-        self._source_frame_carry = b""
+        """Return the audio that is still inside, at the end of a stream."""
+        rate = self._stream_rate or _RNNOISE_RATE
         self._buffer_48k += self._input_resampler.finish()
-        cleaned_48k = self._process_buffered_frames(flush=True)
-        if self._output_resampler is not None:
-            cleaned = self._output_resampler.process(cleaned_48k, 48_000)
-            cleaned += self._output_resampler.finish()
-        else:
-            cleaned = cleaned_48k
-        self._stream_rate = None
-        self._source_format = None
+        rest_bytes = len(self._buffer_48k) % (_RNNOISE_FRAME_SAMPLES * 2)
+        padding = bytes(_RNNOISE_FRAME_SAMPLES * 2 - rest_bytes) if rest_bytes else b""
+        self._buffer_48k += padding
+        cleaned_48k = self._run_frames()
+        cleaned = self._output_resampler.process(
+            cleaned_48k[: len(cleaned_48k) - len(padding)], _RNNOISE_RATE
+        )
+        cleaned += self._output_resampler.finish()
+        self._drop_audio()
         return AudioChunk(
-            data=cleaned,
-            format=AudioFormat(sample_rate=output_rate, channels=1, sample_width=2),
+            data=cleaned, format=AudioFormat(sample_rate=rate, channels=1, sample_width=2)
         )
 
-    def close(self) -> None:
-        """Release RNNoise state."""
-        self._input_resampler.reset()
-        if self._output_resampler is not None:
-            self._output_resampler.reset()
+    def _run_frames(self) -> bytes:
+        """Run RNNoise on every complete frame of the buffer."""
+        import numpy as np
+
+        frame_bytes = _RNNOISE_FRAME_SAMPLES * 2
+        cleaned: list[bytes] = []
+        while len(self._buffer_48k) >= frame_bytes:
+            frame = np.frombuffer(self._buffer_48k[:frame_bytes], dtype="<i2")
+            self._buffer_48k = self._buffer_48k[frame_bytes:]
+            samples, _speech_prob = self._rnnoise.process_mono_frame(self._state, frame)
+            cleaned.append(samples.astype("<i2").tobytes())
+        return b"".join(cleaned)
+
+    def _drop_audio(self) -> None:
         self._stream_rate = None
-        self._source_format = None
-        self._source_frame_carry = b""
+        self._source_frame_aligner.reset()
+        self._input_resampler.reset()
+        self._output_resampler.reset()
         self._buffer_48k = b""
-        if self._state and self._rnnoise:
-            try:
-                self._rnnoise.destroy(self._state)
-            except Exception:  # noqa: BLE001, S110 intentional boundary or best-effort cleanup
-                pass
+
+    def close(self) -> None:
+        """Release the memory of the network."""
+        self._drop_audio()
+        if self._state:
+            self._rnnoise.destroy(self._state)
             self._state = None
 
     def __del__(self) -> None:
-        self.close()
+        # The state is memory of a C library, which Python does not free.
+        if self._state:
+            self.close()
 
     def version_info(self) -> dict[str, str]:
-        return {
-            "provider": "rnnoise",
-            "model": "rnnoise",
-            "api_version": "unknown",
-            "sdk_version": "unknown",
-        }
-
-
-# ── Factory ────────────────────────────────────────────────────────
-
-
-@dataclass
-class NoiseReducerConfig:
-    """Configuration for noise reducer factory."""
-
-    # "rnnoise", or "auto" (use rnnoise when it is installed)
-    backend: NoiseReducerBackend = "auto"
-    # What ``auto`` mode does when no real backend is installed:
-    #   "passthrough" (default) — log a warning and pass audio through unchanged
-    #     (graceful degradation, mirrors EchoCancellationConfig.fallback_policy).
-    #   "error" — raise RuntimeError with an actionable install hint, the
-    #     safest-in-prod behavior. Forcing ``backend="rnnoise"`` also
-    #     fails loudly when it is missing.
-    fallback_policy: NoiseReducerFallbackPolicy = "passthrough"
-
-    def __post_init__(self) -> None:
-        self.backend = _validate_noise_reducer_backend(self.backend)
-        self.fallback_policy = _validate_noise_reducer_fallback_policy(self.fallback_policy)
+        return make_version_info("rnnoise", model="rnnoise", package="pyrnnoise")
 
 
 class PassthroughNoiseReducer:
-    """No-op reducer that passes audio through unchanged. Last-resort fallback."""
+    """No-op reducer that passes audio through unchanged."""
 
     is_passthrough_provider = True
 
@@ -308,64 +149,58 @@ class PassthroughNoiseReducer:
         return chunk
 
     def version_info(self) -> dict[str, str]:
-        return {
-            "provider": "passthrough",
-            "model": "unknown",
-            "api_version": "unknown",
-            "sdk_version": "unknown",
-        }
+        return make_version_info("passthrough")
+
+
+# ── Config & factory ─────────────────────────────────────────────
+
+
+@dataclass
+class NoiseReducerConfig:
+    """Remove steady noise, such as a fan, from the microphone audio.
+
+    Needs ``easycat[rnnoise]``. ``"auto"`` uses RNNoise when it is installed, and
+    ``fallback_policy`` says what happens when it is not. ``"rnnoise"`` always needs it.
+    """
+
+    backend: NoiseReducerBackend = "auto"
+    fallback_policy: FallbackPolicy = "passthrough"
+
+    def __post_init__(self) -> None:
+        require_choice("NoiseReducerConfig.backend", self.backend, _BACKENDS)
+        require_choice(
+            "NoiseReducerConfig.fallback_policy", self.fallback_policy, get_args(FallbackPolicy)
+        )
 
 
 _CATALOG = ProviderCatalog(
     "noise reducer",
     instance_methods=NOISE_REDUCER_INSTANCE_METHODS,
     entry_point_group="easycat.noise_reducer_providers",
-    builtin_names=_VALID_NOISE_REDUCER_BACKENDS,
-    builtin_config=lambda name: NoiseReducerConfig(backend=_validate_noise_reducer_backend(name)),
+    builtin_names=_BACKENDS,
+    builtin_config=lambda name: NoiseReducerConfig(backend=name),  # type: ignore[arg-type]
 )
 
 register_noise_reducer_provider = _CATALOG.register
 available_noise_reducer_providers = _CATALOG.available_names
-parse_noise_reducer_string = _CATALOG.parse_string
 
 
 def create_noise_reducer(config: Any = None) -> Any:
-    """Create the best available noise reducer.
-
-    Selection order:
-      1. If config.backend == "rnnoise": use RNNoise (fail if unavailable)
-      2. If config.backend == "auto" (default):
-         - Try RNNoise
-         - When it is not installed, honor ``fallback_policy``:
-           "passthrough" (default) logs a warning and returns a no-op
-           passthrough; "error" raises RuntimeError with an install hint.
-
-    Returns an object satisfying the NoiseReducer protocol.
-    """
+    """Build a noise reducer from a name, a config, or nothing for RNNoise if installed."""
     if isinstance(config, str):
-        config = parse_noise_reducer_string(config)
+        config = _CATALOG.parse_string(config)
     if config is None:
         config = NoiseReducerConfig()
     if not isinstance(config, NoiseReducerConfig):
         return _CATALOG.create(config)
-    backend = _validate_noise_reducer_backend(config.backend)
-    fallback_policy = _validate_noise_reducer_fallback_policy(config.fallback_policy)
 
-    if backend == "rnnoise":
-        return RNNoiseReducer()
-
-    # Auto mode: try RNNoise, then follow fallback_policy
+    require_choice("NoiseReducerConfig.backend", config.backend, _BACKENDS)
     try:
         return RNNoiseReducer()
-    except (RuntimeError, ImportError):
-        logger.info("RNNoise not available")
-
-    if fallback_policy == "error":
-        raise RuntimeError(_NOISE_REDUCER_INSTALL_HINT)
-
-    warn_once(
-        logger,
-        "%s Falling back to passthrough (no noise reduction).",
-        _NOISE_REDUCER_INSTALL_HINT,
-    )
+    except (RuntimeError, ImportError) as exc:
+        if config.backend == "rnnoise":
+            raise
+        if config.fallback_policy == "error":
+            raise RuntimeError(_INSTALL_HINT) from exc
+    warn_once(logger, "%s Falling back to passthrough (no noise reduction).", _INSTALL_HINT)
     return PassthroughNoiseReducer()

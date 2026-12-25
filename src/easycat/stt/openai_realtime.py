@@ -24,7 +24,7 @@ from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
-from easycat._internal.extras import get_package_version
+from easycat._internal.extras import make_version_info
 from easycat._internal.numeric import require_positive_number
 from easycat.audio.convert import PCM16StreamResampler
 from easycat.audio.format import AudioChunk
@@ -449,9 +449,9 @@ class OpenAIRealtimeSTT(PersistentWebSocketSTT):
                     self._session_ready.set_result(None)
 
     def version_info(self) -> dict[str, str]:
-        return {
-            "provider": "openai-realtime",
-            "model": self._config.model,
-            "api_version": "v1",
-            "sdk_version": get_package_version("websockets"),
-        }
+        return make_version_info(
+            "openai-realtime",
+            model=self._config.model,
+            api_version="v1",
+            package="websockets",
+        )

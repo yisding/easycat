@@ -1,12 +1,12 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Literal
+from typing import Literal, get_args
 
 from easycat.session._build import _transport_factories
 from easycat.stt.factory import _CATALOG as _STT_CATALOG
 from easycat.tts.factory import _CATALOG as _TTS_CATALOG
-from easycat.vad.base import _VALID_VAD_BACKENDS, VADBackend
+from easycat.vad.base import VADBackend
 
 Surface = Literal["stt", "tts", "vad", "transport", "agent_bridge"]
 CassetteStatus = Literal["required", "deferred", "not_applicable"]
@@ -418,7 +418,7 @@ def missing_registered_provider_surfaces() -> list[tuple[str, Surface]]:
 
 
 def _registered_vad_backends() -> tuple[VADBackend, ...]:
-    return tuple(backend for backend in _VALID_VAD_BACKENDS if backend != "auto")
+    return tuple(backend for backend in get_args(VADBackend) if backend != "auto")
 
 
 def _registered_transport_names() -> tuple[str, ...]:

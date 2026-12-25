@@ -54,8 +54,6 @@ _CATALOG = ProviderCatalog(
 
 register_tts_provider = _CATALOG.register
 available_tts_providers = _CATALOG.available_names
-is_tts_config = _CATALOG.is_config_instance
-parse_tts_string = _CATALOG.parse_string
 
 
 def create_tts(spec: object, **options: Any) -> TTSProvider:

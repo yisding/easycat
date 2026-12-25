@@ -11,9 +11,13 @@ from __future__ import annotations
 import ast
 import warnings
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from easycat._internal.extras import require_module
+
+if TYPE_CHECKING:
+    import numpy as np
+    import numpy.typing as npt
 
 
 class ONNXRuntimeError(Exception):
@@ -87,9 +91,6 @@ class _OrtInferSession:
     def get_output_names(self) -> list[str]:
         return [value.name for value in self.session.get_outputs()]
 
-    def close(self) -> None:
-        self.session = None
-
 
 class FunASROnlineRuntime:
     """Streaming runtime for the bundled FunASR FSMN-VAD ONNX model."""
@@ -101,9 +102,8 @@ class FunASROnlineRuntime:
         device_id: str | int = "-1",
         quantize: bool = False,
         intra_op_num_threads: int = 4,
-        max_end_sil: int | None = None,
+        max_end_sil: float,
     ) -> None:
-        require_module("numpy", extra="funasr-vad", purpose="FunASR VAD")
         require_module("kaldi_native_fbank", extra="funasr-vad", purpose="FunASR VAD frontend")
         from easycat.vad._funasr_runtime.e2e_vad import E2EVadModel
         from easycat.vad._funasr_runtime.frontend import WavFrontendOnline
@@ -129,67 +129,41 @@ class FunASROnlineRuntime:
             intra_op_num_threads=intra_op_num_threads,
         )
         self.vad_scorer = E2EVadModel(config["model_conf"])
-        self.max_end_sil = (
-            max_end_sil
-            if max_end_sil is not None
-            else config["model_conf"]["max_end_silence_time"]
-        )
+        self.max_end_sil = max_end_sil
         self.encoder_conf = config["encoder_conf"]
+        self._cache = self._empty_cache()
 
-    def prepare_cache(self, in_cache: list[Any] | None = None) -> list[Any]:
-        np = require_module("numpy", extra="funasr-vad", purpose="FunASR VAD")
-        cache = in_cache or []
-        if cache:
-            return cache
+    def _empty_cache(self) -> list[Any]:
+        import numpy as np
 
-        fsmn_layers = self.encoder_conf["fsmn_layers"]
-        proj_dim = self.encoder_conf["proj_dim"]
-        lorder = self.encoder_conf["lorder"]
-        for _ in range(fsmn_layers):
-            cache.append(np.zeros((1, proj_dim, lorder - 1, 1), dtype=np.float32))
-        return cache
+        conf = self.encoder_conf
+        shape = (1, conf["proj_dim"], conf["lorder"] - 1, 1)
+        return [np.zeros(shape, dtype=np.float32) for _ in range(conf["fsmn_layers"])]
 
-    def __call__(self, audio_in: Any, *, param_dict: dict[str, Any] | None = None) -> list[Any]:
-        np = require_module("numpy", extra="funasr-vad", purpose="FunASR VAD")
-        params = param_dict if param_dict is not None else {}
-        waveforms = np.expand_dims(audio_in, axis=0)
-        is_final = bool(params.get("is_final", False))
-        frontend = params.get("frontend", self.frontend)
+    def __call__(self, waveform: npt.NDArray[np.float32]) -> list[Any]:
+        """Return the segments that begin or end in the next part of the stream."""
+        import numpy as np
 
-        feats, _feats_len = frontend.extract_fbank(
-            waveforms,
-            np.asarray([waveforms.shape[-1]], dtype=np.int32),
-            is_final,
+        feats, _feats_len = self.frontend.extract_fbank(
+            waveform[np.newaxis, :], np.asarray([len(waveform)], dtype=np.int32)
         )
-        segments: list[Any] = []
-        if feats.size:
-            in_cache = self.prepare_cache(params.get("in_cache", []))
-            vad_scorer = params.get("vad_scorer", self.vad_scorer)
-            # The frontend normalizes in float64, and the model takes float32 only.
-            inputs = [feats.astype(np.float32), *in_cache]
-            outputs = self.ort_infer(inputs)
-            scores, out_caches = outputs[0], outputs[1:]
-            params["in_cache"] = out_caches
-            segments = vad_scorer(
-                scores,
-                frontend.get_waveforms(),
-                is_final=is_final,
-                max_end_sil=self.max_end_sil,
-                online=True,
-            )
-
-        params["frontend"] = frontend
-        params["vad_scorer"] = params.get("vad_scorer", self.vad_scorer)
-        return segments
+        if not feats.size:
+            return []
+        # The frontend normalizes in float64, and the model takes float32 only.
+        outputs = self.ort_infer([feats.astype(np.float32), *self._cache])
+        self._cache = outputs[1:]
+        return self.vad_scorer(
+            outputs[0],
+            self.frontend.get_waveforms(),
+            is_final=False,
+            max_end_sil=self.max_end_sil,
+            online=True,
+        )
 
     def reset(self) -> None:
+        self._cache = self._empty_cache()
         self.frontend.cache_reset()
         self.vad_scorer.AllResetDetection()
-
-    def close(self) -> None:
-        close = getattr(self.ort_infer, "close", None)
-        if callable(close):
-            close()
 
 
 def _read_simple_yaml(path: Path) -> dict[str, Any]:

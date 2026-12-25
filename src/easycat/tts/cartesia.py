@@ -7,7 +7,7 @@ import json
 from dataclasses import dataclass, field
 from typing import Any
 
-from easycat._internal.extras import get_package_version
+from easycat._internal.extras import make_version_info
 from easycat.events import TTSEvent
 from easycat.reconnecting_ws import ReconnectCallback, ReconnectingWebSocket
 from easycat.tts._multi_context_base import _MultiContextTTSBase
@@ -179,9 +179,9 @@ class CartesiaTTS(_MultiContextTTSBase):
         )
 
     def version_info(self) -> dict[str, str]:
-        return {
-            "provider": "cartesia",
-            "model": self._config.model,
-            "api_version": self._config.cartesia_version,
-            "sdk_version": get_package_version("websockets"),
-        }
+        return make_version_info(
+            "cartesia",
+            model=self._config.model,
+            api_version=self._config.cartesia_version,
+            package="websockets",
+        )

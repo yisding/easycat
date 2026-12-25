@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import urlencode
 
-from easycat._internal.extras import get_package_version
+from easycat._internal.extras import make_version_info
 from easycat._internal.numeric import require_positive_number
 from easycat._internal.task_scope import RuntimeScope
 from easycat.audio.convert import PCM16StreamResampler
@@ -501,12 +501,12 @@ class DeepgramSTT(PersistentWebSocketSTT):
         return f"{base_url}?{urlencode(params)}"
 
     def version_info(self) -> dict[str, str]:
-        return {
-            "provider": "deepgram",
-            "model": self._config.model,
-            "api_version": "v2" if self._config.is_flux else "v1",
-            "sdk_version": get_package_version("websockets"),
-        }
+        return make_version_info(
+            "deepgram",
+            model=self._config.model,
+            api_version="v2" if self._config.is_flux else "v1",
+            package="websockets",
+        )
 
 
 def _flux_base_url(base_url: str) -> str:

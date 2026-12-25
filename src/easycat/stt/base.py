@@ -414,19 +414,6 @@ class STTBase:
 
     # -- Provider metadata ----------------------------------------------------
 
-    def version_info(self) -> dict[str, str]:
-        """Return stable-shape dict identifying this provider.
-
-        Keys: ``provider``, ``model``, ``api_version``, ``sdk_version``.
-        Unknown fields are ``"unknown"`` rather than omitted.
-        """
-        return {
-            "provider": type(self).__name__,
-            "model": "unknown",
-            "api_version": "unknown",
-            "sdk_version": "unknown",
-        }
-
 
 def word_timestamps_from_words(words: Any) -> list[WordTimestamp] | None:
     """Read a provider's JSON word list, skipping entries without text or usable times."""

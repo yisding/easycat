@@ -46,34 +46,24 @@ PCM16_MONO_48K = AudioFormat(sample_rate=48000, channels=1, sample_width=2)
 class AudioChunk:
     """A chunk of raw audio with format metadata.
 
-    The ``_easycat_*`` fields are internal outbound-routing metadata stamped by
-    :class:`~easycat.session._audio_router.AudioRouter` as a chunk leaves the
-    pipeline. They let buffered/reporting transports (which emit a bare
-    ``TransportAudioDelivered`` callback later) re-attribute a delivered chunk
-    to the originating session and turn, and let the outbound drain loop tell
-    replay chunks apart from ordinary synthesis audio. They default to unset so
-    inbound and freshly synthesized chunks carry no ownership claim.
+    The ``_easycat_*`` fields are for the session only. Its audio router fills them in when a
+    chunk goes out, so that a transport that reports later what it played can say which
+    session and turn the audio belongs to. Two chunks with the same audio are equal whatever
+    these fields hold.
     """
 
     data: bytes
     format: AudioFormat
     timestamp: float = field(default_factory=time.monotonic)
-    # Outbound-routing metadata (see class docstring); stamped by AudioRouter.
-    # Kept out of ``repr``/``__eq__`` so two chunks with identical audio compare
-    # equal regardless of routing metadata, matching the prior side-channel
-    # (setattr) behavior these fields replaced.
     _easycat_replay_chunk: bool = field(default=False, repr=False, compare=False)
     _easycat_session_id: str | None = field(default=None, repr=False, compare=False)
     _easycat_turn_id: str | None = field(default=None, repr=False, compare=False)
     _easycat_turn_ref: TurnContext | None = field(default=None, repr=False, compare=False)
     _easycat_capture_allowed: bool | None = field(default=None, repr=False, compare=False)
-    # In-band DTMF tone frame (never turn audio). Reporting transports that
-    # re-chunk outbound audio copy it onto delivered chunks so the router can
-    # keep tones out of turn accounting and mask them under PII redaction.
+    # A key tone, which does not count as audio of the turn and is masked in a recording.
     _easycat_dtmf_tone: bool = field(default=False, repr=False, compare=False)
-    # Last frame of an in-band DTMF burst: a buffering transport may start
-    # playout below its jitter-buffer pre-roll so a short burst is not held
-    # until unrelated later audio arrives.
+    # The last frame of a series of key tones. A transport that waits for more audio before
+    # it starts to play can start now.
     _easycat_dtmf_burst_end: bool = field(default=False, repr=False, compare=False)
 
     @property

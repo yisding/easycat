@@ -12,7 +12,7 @@ from collections.abc import AsyncGenerator, AsyncIterator
 from dataclasses import dataclass, field
 from typing import Any
 
-from easycat._internal.extras import get_package_version
+from easycat._internal.extras import make_version_info
 from easycat._internal.numeric import require_positive_number
 from easycat.events import TTSEvent
 from easycat.reconnecting_ws import ReconnectingWebSocket
@@ -379,9 +379,9 @@ class DeepgramTTS(_WSTTSBase):
         self._report_server_error(message, code=msg.get("code"))
 
     def version_info(self) -> dict[str, str]:
-        return {
-            "provider": "deepgram",
-            "model": self._config.model,
-            "api_version": "v1",
-            "sdk_version": get_package_version("websockets"),
-        }
+        return make_version_info(
+            "deepgram",
+            model=self._config.model,
+            api_version="v1",
+            package="websockets",
+        )

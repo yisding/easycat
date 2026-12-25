@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import urlencode
 
-from easycat._internal.extras import get_package_version
+from easycat._internal.extras import make_version_info
 from easycat._internal.numeric import require_positive_number
 from easycat.audio.convert import PCM16StreamResampler
 from easycat.audio.format import AudioChunk
@@ -177,9 +177,9 @@ class CartesiaSTT(WebSocketSTTBase):
         return f"{self._config.base_url}?{urlencode(params)}"
 
     def version_info(self) -> dict[str, str]:
-        return {
-            "provider": "cartesia",
-            "model": self._config.resolved_model,
-            "api_version": self._config.cartesia_version,
-            "sdk_version": get_package_version("websockets"),
-        }
+        return make_version_info(
+            "cartesia",
+            model=self._config.resolved_model,
+            api_version=self._config.cartesia_version,
+            package="websockets",
+        )

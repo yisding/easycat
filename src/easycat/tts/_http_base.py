@@ -9,7 +9,7 @@ from typing import Any
 
 import httpx
 
-from easycat._internal.extras import get_package_version
+from easycat._internal.extras import make_version_info
 from easycat._internal.provider_errors import ProviderErrorEmitter
 from easycat.audio.format import AudioFormat
 from easycat.events import ErrorStage, TTSEvent
@@ -150,9 +150,9 @@ class _HTTPTTSBase(ProviderErrorEmitter, TTSBase):
         await self._drain_emit_tasks()
 
     def version_info(self) -> dict[str, str]:
-        return {
-            "provider": self._provider_error_name,
-            "model": self._config.model,
-            "api_version": "v1",
-            "sdk_version": get_package_version("httpx"),
-        }
+        return make_version_info(
+            self._provider_error_name,
+            model=self._config.model,
+            api_version="v1",
+            package="httpx",
+        )
