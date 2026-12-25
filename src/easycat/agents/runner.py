@@ -687,32 +687,20 @@ def inject_agent_runtime(
     agent: Any,
     *,
     mcp_servers: tuple[str, ...] | list[str] = (),
-    agent_model: str | None = None,
-    remote_agent_api_key: str | None = None,
     session_actions: Any = None,
 ) -> None:
-    """Push session-level MCP/model/key settings and actions into the bridge.
+    """Give a bridge the MCP servers and the actions of its session.
 
-    Unwraps an ``AgentRunner`` to reach the inner bridge.  Does not
-    return a new agent — applies settings to the bridge in place.
-
-    A bridge opts in by defining the optional ``configure_runtime`` and
-    ``use_session_actions`` methods; a bridge without them ignores these settings.
+    A bridge that wants them has ``configure_runtime`` and ``use_session_actions``.
     """
     inner = agent._agent if isinstance(agent, AgentRunner) else agent
 
     configure = getattr(inner, "configure_runtime", None)
     if callable(configure):
-        # Always pass mcp_servers (even empty) so a bridge reused across
-        # sessions doesn't leak a previous MCP list.
-        configure(
-            mcp_servers=list(mcp_servers),
-            model=agent_model or None,
-            api_key=remote_agent_api_key or None,
-        )
+        # Also when there are none, so that a reused bridge forgets an earlier session's.
+        configure(mcp_servers=list(mcp_servers))
     use_session_actions = getattr(inner, "use_session_actions", None)
     if callable(use_session_actions):
-        # Also when there are none, so that a reused bridge forgets an earlier session's.
         use_session_actions(session_actions)
 
 

@@ -458,14 +458,8 @@ class PydanticAIBridge:
         self._state = None
         self._active_node = None
 
-    def configure_runtime(
-        self,
-        *,
-        mcp_servers: list[str] | None = None,
-        model: str | None = None,
-        api_key: str | None = None,
-    ) -> None:
-        """Add the session's MCP servers (model/api_key are unused here).
+    def configure_runtime(self, *, mcp_servers: list[str] | None = None) -> None:
+        """Add the session's MCP servers.
 
         They join the constructor's ``mcp_servers`` and replace the ones an
         earlier session set. ``toolsets=`` takes the place of both.

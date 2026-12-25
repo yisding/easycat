@@ -165,7 +165,6 @@ def test_the_guides_name_everything_that_an_extension_can_use(
 ) -> None:
     public = importlib.import_module(module)
     guide = set(re.findall(r"\w+", Path(page).read_text(encoding="utf-8")))
-    guide.add("scripted_turn_config")  # No guide teaches it. It goes with easycat.config.
 
     assert [name for name in surface if name not in public.__all__] == []
     assert [name for name in surface if not hasattr(public, name)] == []

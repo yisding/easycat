@@ -16,7 +16,6 @@ from easycat._provider_registry import (
     credential_env_vars,
     provider_env_vars,
     provider_extras,
-    provider_probe_modules,
 )
 from easycat.audio import echo_cancellation, noise_reduction
 from easycat.events import Event
@@ -219,12 +218,11 @@ def test_a_class_is_not_a_provider(stage: Stage) -> None:
 
 def test_a_registration_names_its_key_and_its_extra() -> None:
     STT.register("fake", FakeSTT, FakeConfig, env_var="FAKE_API_KEY")
-    VAD.register("fake-vad", FakeVAD, FakeConfig, extra="fake-audio", probe_module="fake_audio")
+    VAD.register("fake-vad", FakeVAD, FakeConfig, extra="fake-audio")
 
     assert credential_env_vars()["fake"] == "FAKE_API_KEY"
     assert "fake-vad" not in credential_env_vars()
     assert provider_extras()["fake-vad"] == "fake-audio"
-    assert provider_probe_modules()["fake-audio"] == "fake_audio"
 
 
 def test_two_providers_with_one_key_need_one_check() -> None:

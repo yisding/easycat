@@ -560,11 +560,6 @@ class WebTransportTransport(AudioQueueMixin):
         self._server_runtime_scope: RuntimeScope | None = None
         self._active: WebTransportConnectionTransport | None = None
         self._lifecycle = LifecycleGate(type(self).__name__)
-        # ``_event_bus`` comes from ``AudioQueueMixin`` (``_init_audio_queue``
-        # above).  Session attaches it post-construction
-        # (``_maybe_attach_event_bus``); ``connect``'s ``handle`` closure
-        # forwards it to the inner per-session transport so degraded events
-        # still reach the journal in the single-client path.
 
     @property
     def audio_format(self) -> AudioFormat:

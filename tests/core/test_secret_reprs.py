@@ -58,12 +58,8 @@ _PROVIDER_CONFIGS = tuple(
 # Optional provider SDKs therefore cannot make the guard skip a config module.
 _SECRET_FIELD_INVENTORY = frozenset(
     {
-        "config/easy.py:EasyConfig.openai_api_key",
-        "config/easy.py:_AgentSessionConfig.remote_agent_api_key",
-        "config/servers.py:WebSocketSessionServerConfig.auth_token",
         "telephony/config.py:OutboundCallConfig.telnyx_api_key",
         "telephony/config.py:OutboundCallConfig.twilio_auth_token",
-        "session/_resolve.py:Resolved.remote_agent_api_key",
         "_internal/auth.py:BearerTokenAuth.token",
         "stt/cartesia.py:CartesiaSTTConfig.api_key",
         "stt/deepgram.py:DeepgramSTTConfig.api_key",

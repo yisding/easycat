@@ -509,14 +509,8 @@ class OpenAIAgentsBridge:
         self._unsent_messages.clear()
         self._last_output = None
 
-    def configure_runtime(
-        self,
-        *,
-        mcp_servers: list[str] | None = None,
-        model: str | None = None,
-        api_key: str | None = None,
-    ) -> None:
-        """Add the session's MCP servers (model/api_key are unused here).
+    def configure_runtime(self, *, mcp_servers: list[str] | None = None) -> None:
+        """Add the session's MCP servers.
 
         They join the agent's and the constructor's servers, and replace the
         ones an earlier session set.

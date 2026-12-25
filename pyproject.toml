@@ -255,8 +255,6 @@ extend-immutable-calls = ["typer.Option", "typer.Argument"]
 "perf/**/*.py" = ["T201"]
 "scripts/**/*.py" = ["T201"]
 "tests/**/*.py" = ["T201", "C901", "PLR0912", "PLR0915", "ASYNC110", "ASYNC240"]
-"src/easycat/helpers.py" = ["T201"]
-"src/easycat/config/servers.py" = ["T201"]
 "src/easycat/_launch/terminal.py" = ["T201"]
 # The routes of a FastAPI app are functions inside one function.
 "examples/twilio_app.py" = ["C901", "PLR0915"]
@@ -361,7 +359,6 @@ exclude_type_checking_imports = true
 #
 # telephony/ is left out on purpose. Its voice servers sit above server/, while
 # its wire helpers (stream tokens, DTMF, call identity) sit below transports/.
-# config/ is left out because EasyConfig names every package.
 [[tool.importlinter.contracts]]
 name = "Imports point down: server, session, providers, audio, plumbing"
 type = "layers"

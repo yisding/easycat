@@ -311,13 +311,9 @@ async def test_reset_forgets_the_conversation() -> None:
 
 
 @pytest.mark.parametrize("address", ["https://api.example.com/v1", "http://localhost:8080"])
-def test_an_address_and_a_model_make_a_bridge(address: str) -> None:
-    assert isinstance(auto_adapt_agent(address, model="gpt-4o"), RemoteResponsesAPIBridge)
-
-
-def test_an_address_without_a_model_is_refused() -> None:
+def test_an_address_without_a_model_is_refused(address: str) -> None:
     with pytest.raises(BridgeInputError, match="its model is missing"):
-        auto_adapt_agent("https://api.example.com/v1")
+        auto_adapt_agent(address)
 
 
 def test_a_string_that_is_no_address_is_left_alone() -> None:

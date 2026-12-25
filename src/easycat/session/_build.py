@@ -159,8 +159,6 @@ def build(bot: Resolved, *, session_id: str | None = None) -> Session:
         )
         session._easycat_config = _settings_for_bundles(bot)
         session._data_dir = debug.data_dir
-        session._agent_model = bot.agent_model
-        session._remote_agent_api_key = bot.remote_agent_api_key
         if not is_text:
             _connect_call(session, providers.transport, helpers, bus)
             if bot.show_in_debugger:
@@ -375,19 +373,17 @@ def _agent(bot: Resolved) -> Any:
     """Give the agent the interface the session calls, with a timeout and a history."""
     agent = bot.agent
     if agent is not None:
-        agent = auto_adapt_agent(agent, model=bot.agent_model)
+        agent = auto_adapt_agent(agent)
         inject_agent_runtime(
             agent,
             mcp_servers=bot.mcp_servers,
-            agent_model=bot.agent_model,
-            remote_agent_api_key=bot.remote_agent_api_key,
             session_actions=bot.session_actions,
         )
-        if bot.wrap_agent and (reason := why_not_an_agent(agent)):
+        if reason := why_not_an_agent(agent):
             raise EasyConfigError(reason)
     elif bot.where == "text":
         agent = NoopAgent()
-    if agent is None or not bot.wrap_agent or isinstance(agent, AgentRunner):
+    if agent is None or isinstance(agent, AgentRunner):
         return agent
     return AgentRunner(agent, bot.agent_runner or AgentRunnerConfig())
 

@@ -13,7 +13,7 @@ from websockets.frames import Close
 
 from easycat._internal.logging import WEBSOCKET_CLIENT_LOGGER
 from easycat.events import EventBus, ReconnectAttempt, ReconnectFailure, ReconnectSuccess
-from easycat.reconnecting_ws import ReconnectConfig, ReconnectingWebSocket, connect_until_stopped
+from easycat.reconnecting_ws import ReconnectConfig, ReconnectingWebSocket
 
 
 class FakeConnection:
@@ -715,73 +715,3 @@ async def test_two_attempts_at_once_get_their_own_connection() -> None:
 
     assert await asyncio.gather(*attempts) == connections
     assert ws._background_tasks.empty
-
-
-# ── connect_until_stopped ────────────────────────────────────────
-
-
-class _Client:
-    """Connects when *release* is set."""
-
-    def __init__(self) -> None:
-        self.started, self.release = asyncio.Event(), asyncio.Event()
-        self.result = "waiting"
-        self.close = AsyncMock()
-
-    async def connect(self) -> None:
-        self.started.set()
-        try:
-            await self.release.wait()
-        except asyncio.CancelledError:
-            self.result = "cancelled"
-            raise
-        self.result = "connected"
-
-
-async def test_it_returns_true_when_connect_comes_first() -> None:
-    client = _Client()
-    client.release.set()
-
-    assert await connect_until_stopped(client, asyncio.Event()) is True
-    assert client.result == "connected"
-    client.close.assert_not_awaited()
-
-
-async def test_it_closes_and_returns_false_when_the_stop_comes_first() -> None:
-    client, stop = _Client(), asyncio.Event()
-    joining = asyncio.create_task(connect_until_stopped(client, stop))
-    await client.started.wait()
-
-    stop.set()
-
-    assert await joining is False
-    assert client.result == "cancelled"
-    client.close.assert_awaited_once()
-
-
-async def test_it_closes_when_it_is_cancelled() -> None:
-    client = _Client()
-    joining = asyncio.create_task(connect_until_stopped(client, asyncio.Event()))
-    await client.started.wait()
-
-    joining.cancel()
-
-    with pytest.raises(asyncio.CancelledError):
-        await joining
-    assert client.result == "cancelled"
-    client.close.assert_awaited_once()
-
-
-async def test_the_error_of_connect_or_close_comes_out_as_it_is() -> None:
-    client = _Client()
-    client.connect = AsyncMock(side_effect=RuntimeError("connect failed"))
-    with pytest.raises(RuntimeError, match="connect failed"):
-        await connect_until_stopped(client, asyncio.Event())
-
-    client, stop = _Client(), asyncio.Event()
-    client.close.side_effect = RuntimeError("close failed")
-    joining = asyncio.create_task(connect_until_stopped(client, stop))
-    await client.started.wait()
-    stop.set()
-    with pytest.raises(RuntimeError, match="close failed"):
-        await joining

@@ -113,9 +113,6 @@ class Session:
             auto_adapt_agent(cfg.agent) if cfg.agent else NoopAgent()
         )
         self._replaced_agents: list[AgentBridge] = []
-        # For an agent URL that replaces the agent in mid-session.
-        self._agent_model: str | None = None
-        self._remote_agent_api_key: str | None = None
         # An agent that replaces this one gets the same tools.
         self._mcp_servers: tuple[str, ...] = tuple(cfg.mcp_servers)
         self._session_actions = cfg.session_actions
@@ -531,7 +528,7 @@ class Session:
         if value is None:
             self._agent = _ensure_bridge(NoopAgent())
         else:
-            adapted = auto_adapt_agent(value, model=self._agent_model)
+            adapted = auto_adapt_agent(value)
             if isinstance(previous_agent, AgentRunner) and not isinstance(adapted, AgentRunner):
                 adapted = AgentRunner(adapted, previous_agent._config)
             self._agent = _ensure_bridge(adapted)
@@ -559,13 +556,9 @@ class Session:
             self._agent.follow_session_timeout(self._timeout_config.agent_timeout)
 
     def _inject_agent_runtime_config(self, agent: Any) -> None:
-        """Give ``agent`` the session's MCP servers and actions, and a URL its model and key."""
+        """Give ``agent`` the session's MCP servers and actions."""
         inject_agent_runtime(
-            agent,
-            mcp_servers=self._mcp_servers,
-            agent_model=self._agent_model,
-            remote_agent_api_key=self._remote_agent_api_key,
-            session_actions=self._session_actions,
+            agent, mcp_servers=self._mcp_servers, session_actions=self._session_actions
         )
 
     @property

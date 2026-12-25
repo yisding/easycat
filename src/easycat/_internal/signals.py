@@ -26,17 +26,6 @@ def _try_install_signal_handler(
     return True
 
 
-def install_shutdown_signal_handlers(
-    loop: asyncio.AbstractEventLoop,
-    stop_event: asyncio.Event,
-) -> bool:
-    """Wire SIGINT/SIGTERM to set ``stop_event`` when the loop supports it."""
-    installed = False
-    for sig in (signal.SIGINT, signal.SIGTERM):
-        installed = _try_install_signal_handler(loop, sig, stop_event.set) or installed
-    return installed
-
-
 def _loop_handler_snapshot(
     loop: asyncio.AbstractEventLoop,
     sig: signal.Signals,
@@ -96,15 +85,13 @@ def scoped_shutdown_signal_handlers(
     *,
     first_signal_only: bool = False,
 ) -> Iterator[bool]:
-    """Temporarily route SIGINT/SIGTERM to ``stop_event`` and restore the host.
+    """Let Ctrl+C and SIGTERM set ``stop_event``, and give the host its handlers back after.
 
     With ``first_signal_only``, the host's handlers are back as soon as one signal has
     arrived, so that a second Ctrl+C ends a shutdown that takes too long.
 
-    Use this for library helpers that run inside an event loop owned by a
-    notebook, ASGI server, test harness, or another framework. Process-level
-    server entry points can continue using :func:`create_shutdown_event`, whose
-    handlers intentionally live for the process lifetime.
+    The host may be a notebook, an ASGI server or a test that owns the event loop. Yields
+    whether the loop took a handler: not on Windows, and not outside the main thread.
     """
     installed: list[
         tuple[
@@ -136,10 +123,3 @@ def scoped_shutdown_signal_handlers(
         yield bool(installed)
     finally:
         restore()
-
-
-def create_shutdown_event() -> asyncio.Event:
-    """Return an event that is set by SIGINT/SIGTERM when supported."""
-    stop_event = asyncio.Event()
-    install_shutdown_signal_handlers(asyncio.get_running_loop(), stop_event)
-    return stop_event

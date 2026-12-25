@@ -21,9 +21,9 @@ class _AgentDetector:
 
 #: Makes the bridge for an agent that was recognized.
 _MakeBridge = Callable[[], AgentBridge]
-#: Recognizes the agents of one framework, given the agent and the ``model`` setting.
+#: Recognizes the agents of one framework.
 #: It raises :class:`BridgeInputError` for an agent of the framework that cannot be used.
-_AgentAdapter = Callable[[Any, str | None], _MakeBridge | None]
+_AgentAdapter = Callable[[Any], _MakeBridge | None]
 
 
 _AGENT_DETECTORS: list[_AgentDetector] = []
@@ -47,7 +47,7 @@ def clear_agent_detectors() -> None:
     _AGENT_DETECTORS.clear()
 
 
-def auto_adapt_agent(agent: Any, *, model: str | None = None) -> Any:
+def auto_adapt_agent(agent: Any) -> Any:
     """Return the bridge for an agent of a known framework.
 
     A bridge, an ``AgentRunner``, and an object with ``async def run(text)`` come back as
@@ -60,13 +60,13 @@ def auto_adapt_agent(agent: Any, *, model: str | None = None) -> Any:
     from easycat.agents.runner import AgentRunner
 
     if isinstance(agent, AgentRunner):
-        adapted_inner = auto_adapt_agent(agent._agent, model=model)
+        adapted_inner = auto_adapt_agent(agent._agent)
         if adapted_inner is not agent._agent:
             agent._agent = adapted_inner
             agent._is_bridge = isinstance(adapted_inner, AgentBridge)
         return agent
 
-    make_bridge = _find_bridge(agent, model)
+    make_bridge = _find_bridge(agent)
     return agent if make_bridge is None else make_bridge()
 
 
@@ -78,7 +78,7 @@ def why_not_an_agent(agent: Any) -> str | None:
     if isinstance(agent, AgentBridge):
         return None
     try:
-        if _find_bridge(agent, None) is not None:
+        if _find_bridge(agent) is not None:
             return None
     except BridgeInputError as error:
         return str(error)
@@ -95,19 +95,19 @@ def why_not_an_agent(agent: Any) -> str | None:
     )
 
 
-def _find_bridge(agent: Any, model: str | None) -> _MakeBridge | None:
+def _find_bridge(agent: Any) -> _MakeBridge | None:
     """Find what makes the bridge for ``agent``: ``None`` if it is one or needs none."""
     if isinstance(agent, AgentBridge):
         return None
     # Custom detectors retain precedence over every built-in framework.
-    for adapter in (_adapt_url, _adapt_registered, *_BUILTIN_AGENT_ADAPTERS):
-        make_bridge = adapter(agent, model)
+    for adapter in (_reject_url, _adapt_registered, *_BUILTIN_AGENT_ADAPTERS):
+        make_bridge = adapter(agent)
         if make_bridge is not None:
             return make_bridge
     return None
 
 
-def _adapt_registered(agent: Any, _model: str | None) -> _MakeBridge | None:
+def _adapt_registered(agent: Any) -> _MakeBridge | None:
     for detector in _AGENT_DETECTORS:
         if detector.predicate(agent):
             return partial(_registered_bridge, detector, agent)
@@ -124,7 +124,7 @@ def _registered_bridge(detector: _AgentDetector, agent: Any) -> AgentBridge:
     return bridge
 
 
-def _adapt_url(agent: Any, model: str | None) -> _MakeBridge | None:
+def _reject_url(agent: Any) -> _MakeBridge | None:
     if not isinstance(agent, str):
         return None
 
@@ -133,17 +133,13 @@ def _adapt_url(agent: Any, model: str | None) -> _MakeBridge | None:
     parsed = urlparse(agent)
     if parsed.scheme not in ("http", "https") or not parsed.netloc:
         return None
-    if model is None:
-        raise BridgeInputError(
-            "A URL is not enough for an agent: its model is missing. Pass "
-            "RemoteResponsesAPIBridge(base_url=..., model=...) from easycat.agents."
-        )
-    from easycat.agents.responses_api import RemoteResponsesAPIBridge
-
-    return partial(RemoteResponsesAPIBridge, base_url=agent, model=model)
+    raise BridgeInputError(
+        "A URL is not enough for an agent: its model is missing. Pass "
+        "RemoteResponsesAPIBridge(base_url=..., model=...) from easycat.agents."
+    )
 
 
-def _adapt_llama_workflow(agent: Any, _model: str | None) -> _MakeBridge | None:
+def _adapt_llama_workflow(agent: Any) -> _MakeBridge | None:
     if not _is_llama_workflow(agent):
         return None
     from easycat.agents.llama_agents import LlamaAgentsBridge
@@ -151,7 +147,7 @@ def _adapt_llama_workflow(agent: Any, _model: str | None) -> _MakeBridge | None:
     return partial(LlamaAgentsBridge, workflow=agent)
 
 
-def _adapt_generic_workflow(agent: Any, _model: str | None) -> _MakeBridge | None:
+def _adapt_generic_workflow(agent: Any) -> _MakeBridge | None:
     if not callable(getattr(agent, "on_user_turn", None)) or isinstance(agent, type):
         return None
     from easycat.agents.workflow import GenericWorkflowBridge, check_workflow
@@ -160,7 +156,7 @@ def _adapt_generic_workflow(agent: Any, _model: str | None) -> _MakeBridge | Non
     return partial(GenericWorkflowBridge, workflow=agent)
 
 
-def _reject_pydantic_graph(agent: Any, _model: str | None) -> _MakeBridge | None:
+def _reject_pydantic_graph(agent: Any) -> _MakeBridge | None:
     # Told by name, because importing ``Graph`` makes pydantic-graph print a warning.
     names = {(cls.__module__.partition(".")[0], cls.__name__) for cls in type(agent).__mro__}
     if ("pydantic_graph", "Graph") not in names:
@@ -171,7 +167,7 @@ def _reject_pydantic_graph(agent: Any, _model: str | None) -> _MakeBridge | None
     )
 
 
-def _adapt_pydantic_agent(agent: Any, _model: str | None) -> _MakeBridge | None:
+def _adapt_pydantic_agent(agent: Any) -> _MakeBridge | None:
     if not _is_loaded_instance(agent, "pydantic_ai", "Agent"):
         return None
     from easycat.agents.pydantic_ai import PydanticAIBridge
@@ -179,7 +175,7 @@ def _adapt_pydantic_agent(agent: Any, _model: str | None) -> _MakeBridge | None:
     return partial(PydanticAIBridge, agent=agent)
 
 
-def _adapt_openai_agent(agent: Any, _model: str | None) -> _MakeBridge | None:
+def _adapt_openai_agent(agent: Any) -> _MakeBridge | None:
     if not _is_loaded_instance(agent, "agents", "Agent"):
         return None
     from easycat.agents.openai_agents import OpenAIAgentsBridge
@@ -187,7 +183,7 @@ def _adapt_openai_agent(agent: Any, _model: str | None) -> _MakeBridge | None:
     return partial(OpenAIAgentsBridge, agent=agent)
 
 
-def _adapt_langgraph(agent: Any, _model: str | None) -> _MakeBridge | None:
+def _adapt_langgraph(agent: Any) -> _MakeBridge | None:
     compiled_graph = _unwrap_compiled_state_graph(agent)
     if compiled_graph is None:
         return None
@@ -203,7 +199,7 @@ def _adapt_langgraph(agent: Any, _model: str | None) -> _MakeBridge | None:
     return partial(LangGraphBridge, graph=compiled_graph)
 
 
-def _adapt_langchain(agent: Any, _model: str | None) -> _MakeBridge | None:
+def _adapt_langchain(agent: Any) -> _MakeBridge | None:
     if not _is_loaded_instance(agent, "langchain_core.runnables", "Runnable"):
         return None
     from easycat.agents.langchain import LangChainBridge
@@ -213,7 +209,7 @@ def _adapt_langchain(agent: Any, _model: str | None) -> _MakeBridge | None:
     return lambda: LangChainBridge(runnable=agent, messages_input=_is_language_model(agent))
 
 
-def _reject_realtime_agent(agent: Any, _model: str | None) -> _MakeBridge | None:
+def _reject_realtime_agent(agent: Any) -> _MakeBridge | None:
     cls_name = type(agent).__name__
     if "Realtime" in cls_name or hasattr(agent, f"create_{'realtime'}_session"):
         raise BridgeInputError(

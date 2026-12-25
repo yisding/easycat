@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import signal
 
-from easycat._internal.signals import create_shutdown_event, scoped_shutdown_signal_handlers
+from easycat._internal.signals import scoped_shutdown_signal_handlers
 
 
 async def test_the_host_handles_its_signals_again_afterwards() -> None:
@@ -30,13 +30,3 @@ async def test_the_host_handles_its_signals_again_afterwards() -> None:
     finally:
         loop.remove_signal_handler(signal.SIGINT)
         signal.signal(signal.SIGTERM, before)
-
-
-async def test_a_shutdown_event_is_set_by_a_signal() -> None:
-    stop = create_shutdown_event()
-    try:
-        signal.raise_signal(signal.SIGTERM)
-        await asyncio.wait_for(stop.wait(), timeout=5)
-    finally:
-        for sig in (signal.SIGINT, signal.SIGTERM):
-            asyncio.get_running_loop().remove_signal_handler(sig)

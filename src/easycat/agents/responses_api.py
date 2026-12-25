@@ -530,19 +530,6 @@ class RemoteResponsesAPIBridge:
         self._interrupted_response_id = None
         self._pending_turn_metadata = None
 
-    def configure_runtime(
-        self,
-        *,
-        mcp_servers: list[str] | None = None,
-        model: str | None = None,
-        api_key: str | None = None,
-    ) -> None:
-        """Take over the session's model and API key, if it has any."""
-        if model:
-            self._model = model
-        if api_key:
-            self._api_key = api_key
-
     # ── History post-processing ───────────────────────────────────
 
     def replace_last_assistant_text(self, text: str) -> None:

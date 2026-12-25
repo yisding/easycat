@@ -193,17 +193,6 @@ class Resolved:
 
     problems: tuple[Problem, ...] = ()
 
-    # Only EasyConfig and TextSessionConfig set these.
-    agent_model: str | None = None
-    remote_agent_api_key: str | None = field(default=None, repr=False)
-    wrap_agent: bool = True
-
-    def raise_first(self, *kinds: ProblemKind) -> None:
-        """Raise the first problem of these kinds that is not just a warning."""
-        for problem in self.problems:
-            if problem.kind in kinds and not problem.is_warning:
-                raise problem.error
-
 
 # ── The checklist ────────────────────────────────────────────────────
 

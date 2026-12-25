@@ -717,17 +717,6 @@ def test_a_value_for_another_setting_is_not_shareable(setting: str, value: Any) 
     assert unshareable_settings(_bot(**{"agent": None, setting: value})) == [setting]
 
 
-def test_raise_first_skips_warnings_and_other_kinds() -> None:
-    keyless = resolve(_bot(), SOCKET, {})
-
-    keyless.raise_first("missing-agent", "settings")
-    with pytest.raises(EasyCatError, match="OPENAI_API_KEY"):
-        keyless.raise_first("missing-agent", "missing-key")
-
-    short = _bot(turn_taking=TurnTakingConfig(pre_roll_ms=1))
-    resolve(short, SOCKET, KEYS).raise_first("settings")
-
-
 # ── Values that are wrong everywhere ─────────────────────────────────
 
 

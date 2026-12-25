@@ -60,16 +60,6 @@ def provider_probe_urls() -> dict[str, str]:
     return {name: spec.probe_url for name, spec in _provider_specs().items() if spec.probe_url}
 
 
-def provider_probe_modules() -> dict[str, str]:
-    """Install extra → module to look for when checking that it is installed."""
-    return {
-        spec.extra: spec.probe_module
-        for catalog in provider_catalogs()
-        for spec in catalog.specs.values()
-        if spec.extra and spec.probe_module
-    }
-
-
 def credential_env_vars() -> dict[str, str]:
     """Provider → environment variable, one provider per variable."""
     by_variable: dict[str, str] = {}
