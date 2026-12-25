@@ -337,7 +337,7 @@ class _TelnyxProtocolMixin(TelephonyProtocolMixin):
             return True
         return await self._send_frames("send audio", *map(self._media_frame, frames))
 
-    async def send_mark(self, name: str | None = None) -> str:
+    async def send_playback_mark(self, name: str | None = None) -> str:
         """Send a ``mark`` message so Telnyx acknowledges playback position.
 
         Any coalesced audio is flushed first so mark ordering matches the

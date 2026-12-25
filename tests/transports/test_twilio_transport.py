@@ -1821,7 +1821,7 @@ class TestTwilioTransport(_UsesPytestTcpPortFactory):
         transport = TwilioConnectionTransport(ws)
         await transport._handle_message(_twilio_start_msg())
 
-        names = [await transport.send_mark(name) for name in (None, None, "mine", None)]
+        names = [await transport.send_playback_mark(name) for name in (None, None, "mine", None)]
 
         assert names == ["mark_1", "mark_2", "mine", "mark_3"]
         assert [json.loads(message)["mark"]["name"] for message in ws.sent] == names

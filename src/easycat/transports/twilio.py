@@ -292,7 +292,7 @@ class _TwilioProtocolMixin(TwilioProtectedPlaybackMixin, TelephonyProtocolMixin)
         mulaw_data = pcm16_to_mulaw(chunk.data, chunk.format.sample_rate)
         return await self._send_frames("send audio", self._media_frame(mulaw_data))
 
-    async def send_mark(self, name: str | None = None) -> str:
+    async def send_playback_mark(self, name: str | None = None) -> str:
         """Send a ``mark`` message so Twilio acknowledges playback position.
 
         Returns the mark name used (auto-generated if not provided). Names

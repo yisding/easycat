@@ -138,6 +138,25 @@ def _enqueue_inbound_chunk(
         )
 
 
+async def _cancel_receive_task(task: asyncio.Task[None] | None, *, transport: str) -> None:
+    """Cancel a receive loop and wait for it. Only a cancellation of the caller is raised."""
+    current = asyncio.current_task()
+    if task is None or task is current:
+        return
+    cancellation_count = current.cancelling() if current is not None else 0
+    if not task.done():
+        task.cancel()
+    try:
+        await task
+    except asyncio.CancelledError:
+        if current is not None and current.cancelling() > cancellation_count:
+            raise
+    except Exception:
+        logger.debug("%s receive loop failed during disconnect", transport, exc_info=True)
+    if current is not None and current.cancelling() > cancellation_count:
+        raise asyncio.CancelledError
+
+
 def make_version_info(
     provider: str, sdk_package: str, *, api_version: str = "unknown"
 ) -> dict[str, str]:

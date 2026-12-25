@@ -235,8 +235,6 @@ class TestTwilioProtectedPlayback:
         transport, ws = await _started(kind)
 
         with pytest.raises(ValueError, match="reserved"):
-            await transport.send_mark(name)
-        with pytest.raises(ValueError, match="reserved"):
             await transport.send_playback_mark(name)
         assert ws.sent == []
 

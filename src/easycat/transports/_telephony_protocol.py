@@ -194,7 +194,7 @@ class TelephonyProtocolMixin:
     async def _expire_pending_marks(self) -> None:
         """Retire marks the carrier may never acknowledge (none by default)."""
 
-    async def send_mark(self, name: str | None = None) -> str:
+    async def send_playback_mark(self, name: str | None = None) -> str:
         """Send a playback-position mark over the wire."""
         raise NotImplementedError
 
@@ -496,10 +496,6 @@ class TelephonyProtocolMixin:
                     retired=retired,
                 )
             )
-
-    async def send_playback_mark(self, name: str | None = None) -> str:
-        """Compatibility wrapper for generic playback-mark capability."""
-        return await self.send_mark(name=name)
 
     def _require_stream_for_mark(self) -> None:
         if self._current_ws() is None or self._active_stream() is None:

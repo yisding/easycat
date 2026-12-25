@@ -40,6 +40,7 @@ from easycat.transports.base import (
     _DEGRADED_INVALID_SAMPLE_RATE,
     AudioQueueMixin,
     ServerTransportBase,
+    _cancel_receive_task,
     make_version_info,
 )
 from easycat.transports.limits import DEFAULT_INBOUND_AUDIO_MAX_BYTES
@@ -600,7 +601,7 @@ class WebSocketConnectionTransport(_WebSocketProtocolMixin):
         self._receive_task = None
         cleanup_error: Exception | None = None
         try:
-            await self._reap_receive_task_for_disconnect(receive_task)
+            await _cancel_receive_task(receive_task, transport="WebSocket")
             if ws is not None:
                 try:
                     if self._socket_consumed:
@@ -637,30 +638,6 @@ class WebSocketConnectionTransport(_WebSocketProtocolMixin):
         self._disconnect_cleanup_error = cleanup_error
         if cleanup_error is not None:
             raise cleanup_error
-
-    async def _reap_receive_task_for_disconnect(
-        self,
-        receive_task: asyncio.Task[None] | None,
-    ) -> None:
-        """Cancel the receive loop without consuming caller cancellation."""
-        if receive_task is None or receive_task is asyncio.current_task():
-            return
-        current = asyncio.current_task()
-        cancellation_count = current.cancelling() if current is not None else 0
-        if not receive_task.done():
-            receive_task.cancel()
-        try:
-            await receive_task
-        except asyncio.CancelledError:
-            if current is not None and current.cancelling() > cancellation_count:
-                raise
-        except Exception:
-            logger.debug(
-                "WebSocket receive loop failed during disconnect",
-                exc_info=True,
-            )
-        if current is not None and current.cancelling() > cancellation_count:
-            raise asyncio.CancelledError
 
     def _publish_interrupted_disconnect(self, ws: ServerConnection | None) -> None:
         """Retain the accepted socket so a later disconnect can retry cleanup."""

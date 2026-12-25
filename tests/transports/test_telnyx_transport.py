@@ -373,7 +373,7 @@ async def test_mark_ack_and_expire_on_clear() -> None:
     transport._ws = ws
     transport._stream_id = "ST1"
 
-    await transport.send_mark("m1")
+    await transport.send_playback_mark("m1")
     assert ws.sent[-1] == json.dumps({"event": "mark", "mark": {"name": "m1"}})
     assert "m1" in transport._pending_marks
 
@@ -382,7 +382,7 @@ async def test_mark_ack_and_expire_on_clear() -> None:
     assert "m1" not in transport._pending_marks
 
     # clear_audio expires outstanding marks locally.
-    await transport.send_mark("m2")
+    await transport.send_playback_mark("m2")
     await transport.clear_audio()
     await drain(transport)
 
@@ -408,10 +408,10 @@ async def test_a_mark_is_acknowledged_once() -> None:
     transport._ws = _QuickTelnyx()
     await transport._handle_message(_start_msg())
 
-    await transport.send_mark("quick")
+    await transport.send_playback_mark("quick")
     await transport.clear_audio()
     transport._ws = _DummyTelnyxWebSocket()
-    await transport.send_mark("late")
+    await transport.send_playback_mark("late")
     await transport.clear_audio()
     await transport._handle_message(json.dumps({"event": "mark", "mark": {"name": "late"}}))
     await drain(transport)
@@ -430,9 +430,9 @@ async def test_locally_expired_marks_are_flagged_retired(retire_on: str) -> None
     transport._ws = ws
     await transport._handle_message(_start_msg())
 
-    await transport.send_mark("acked")
+    await transport.send_playback_mark("acked")
     await transport._handle_message(json.dumps({"event": "mark", "mark": {"name": "acked"}}))
-    await transport.send_mark("expired")
+    await transport.send_playback_mark("expired")
     if retire_on == "clear":
         await transport.clear_audio()
     else:
@@ -627,7 +627,7 @@ async def test_send_mark_flushes_coalesced_audio_first() -> None:
     transport._stream_id = "ST1"
 
     await transport.send_audio(AudioChunk(data=_pcm_silence(30), format=PCM16_MONO_16K))
-    await transport.send_mark("flush")
+    await transport.send_playback_mark("flush")
 
     kinds = [json.loads(message)["event"] for message in ws.sent]
     assert kinds.index("media") < kinds.index("mark")

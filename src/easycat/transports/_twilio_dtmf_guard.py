@@ -25,7 +25,7 @@ logger = logging.getLogger(__name__)
 _DTMF_FENCE_MARK_PREFIX = "easycat_dtmf_fence_"
 _DTMF_GUARD_MARK_PREFIX = "easycat_dtmf_"
 # Twilio echoes only the mark name, so a caller-supplied mark in this
-# namespace could resolve a fence or guard; ``send_mark`` rejects it.
+# namespace could resolve a fence or guard; ``send_playback_mark`` rejects it.
 _RESERVED_MARK_PREFIX = _DTMF_GUARD_MARK_PREFIX
 
 

@@ -24,7 +24,7 @@ from easycat._internal.task_scope import BackgroundTaskScope, RuntimeScope
 from easycat.events import EventBus
 from easycat.transports._telephony_media import decode_telephony_raw, parse_telephony_message
 from easycat.transports._telephony_protocol import TelephonyMediaConfig, TelephonyProtocolMixin
-from easycat.transports.base import AudioQueueMixin, ServerTransportBase
+from easycat.transports.base import AudioQueueMixin, ServerTransportBase, _cancel_receive_task
 
 _TELEPHONY_RECEIVE_COHORT = "transport-receive"
 
@@ -368,7 +368,7 @@ class TelephonyConnectionTransportBase(TelephonyProtocolMixin, AudioQueueMixin):
         receive_task = self._receive_task
         self._receive_task = None
         cleanup_errors: list[Exception] = []
-        await self._reap_receive_task_for_disconnect(receive_task)
+        await _cancel_receive_task(receive_task, transport=self._PROVIDER_LABEL)
         self._clear_connection_metadata()
         if self._socket_close_pending:
             try:
@@ -387,31 +387,6 @@ class TelephonyConnectionTransportBase(TelephonyProtocolMixin, AudioQueueMixin):
         self._disconnect_cleanup_error = cleanup_errors[0] if cleanup_errors else None
         if cleanup_errors:
             raise cleanup_errors[0]
-
-    async def _reap_receive_task_for_disconnect(
-        self,
-        receive_task: asyncio.Task[None] | None,
-    ) -> None:
-        """Cancel the receive loop without consuming caller cancellation."""
-        if receive_task is None or receive_task is asyncio.current_task():
-            return
-        current = asyncio.current_task()
-        cancellation_count = current.cancelling() if current is not None else 0
-        if not receive_task.done():
-            receive_task.cancel()
-        try:
-            await receive_task
-        except asyncio.CancelledError:
-            if current is not None and current.cancelling() > cancellation_count:
-                raise
-        except Exception:
-            logger.debug(
-                "%s receive loop failed during disconnect",
-                self._PROVIDER_LABEL,
-                exc_info=True,
-            )
-        if current is not None and current.cancelling() > cancellation_count:
-            raise asyncio.CancelledError
 
     async def _close_socket_for_disconnect(self) -> None:
         """Close the accepted socket and clear its retry ledger on success."""
