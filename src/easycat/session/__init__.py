@@ -11,8 +11,8 @@ is the way of one turn, and the module to open for each step:
    for the last words, and lets no two turns use the agent at once. ``_preemptive`` can
    ask the agent before that, and the answer is used if the caller says no more.
 4. ``_spoken_reply`` gives the transcript to the agent and speaks its reply.
-   ``_streaming`` cuts it into sentences while it arrives, and ``_tts_scheduler`` turns
-   each one into audio.
+   ``_streaming`` reads the reply, ``_sentence_buffer`` cuts it into sentences while it
+   arrives, and ``_tts_scheduler`` turns each one into audio.
 5. ``_audio_output`` sends that audio to the transport, no faster than it can play.
 6. When the caller speaks over the bot, ``_cancellation`` silences it and cancels the
    turn. ``interruption`` estimates how much of the reply the caller heard.

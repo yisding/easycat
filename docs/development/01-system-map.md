@@ -60,7 +60,7 @@ The table below is an ownership map, not a marketing list.
 | Audio in and out | [`session/_audio_input.py`](../../src/easycat/session/_audio_input.py), [`session/_audio_output.py`](../../src/easycat/session/_audio_output.py) | [`audio/format.py`](../../src/easycat/audio/format.py) |
 | Turn detection and smart endpointing | [`session/turn_manager.py`](../../src/easycat/session/turn_manager.py), [`smart_turn/`](../../src/easycat/smart_turn/) | [`tests/session/test_turn_manager.py`](../../tests/session/test_turn_manager.py) |
 | Agent and workflow support | [`agents/`](../../src/easycat/agents) | [`tests/agents/`](../../tests/agents) |
-| Streaming speech output | [`session/_streaming.py`](../../src/easycat/session/_streaming.py), [`session/_tts_scheduler.py`](../../src/easycat/session/_tts_scheduler.py) | [`tts/input.py`](../../src/easycat/tts/input.py) |
+| Streaming speech output | [`session/_streaming.py`](../../src/easycat/session/_streaming.py), [`session/_sentence_buffer.py`](../../src/easycat/session/_sentence_buffer.py), [`session/_tts_scheduler.py`](../../src/easycat/session/_tts_scheduler.py) | [`tts/input.py`](../../src/easycat/tts/input.py) |
 | Tools and session actions | [`session/actions.py`](../../src/easycat/session/actions.py) | [`events.py`](../../src/easycat/events.py) |
 | Debug journals and replay | [`journal/`](../../src/easycat/journal), [`bundles/`](../../src/easycat/bundles) | [journal record reference](../reference/journal-records.md) |
 | Browser debugger | [`debugger/`](../../src/easycat/debugger) | [observability guide](../observability.md) |

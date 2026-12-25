@@ -1,7 +1,4 @@
-"""Unit tests for session helper functions.
-
-Tests for has_unclosed_markdown_delimiters.
-"""
+"""Whether later text can still change how the markdown so far is read."""
 
 from __future__ import annotations
 
@@ -10,6 +7,7 @@ from collections.abc import Iterator
 
 import pytest
 
+from easycat.text.markdown import strip_markdown
 from easycat.text.open_markdown import has_unclosed_markdown_delimiters, markdown_open_state
 
 
@@ -325,3 +323,57 @@ class TestEscapedBacktickFences:
 )
 def test_markdown_open_state_pairs_tilde_fences(text: str, is_open: bool) -> None:
     assert markdown_open_state(text) == (is_open, False)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "*First sentence. Second sentence",
+        "_First sentence. Second sentence",
+        "See [OpenAI",
+        "See [OpenAI]",
+        "See [OpenAI](https://openai.com/docs",
+        "See ![diagram](https://img.example.com/plot",
+        "Literal `**` and **still open",
+        # These can still pair with what comes later.
+        "Rate it __ c. ",
+        "The power is 2**3. ",
+        "Wait for it **",
+        "Wait for test__",
+        "Approx ~~5 here. ",
+        # A closed code span and an escaped backtick are no part of a word, so the ``__``
+        # after them can open bold.
+        "a`x`__bold words here, ",
+        "a\\`__bold words here, ",
+    ],
+)
+def test_text_that_later_text_can_change(text: str) -> None:
+    assert has_unclosed_markdown_delimiters(text)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "*First sentence. Second sentence*",
+        "_First sentence. Second sentence_",
+        "Use my_variable_name here.",
+        "See [OpenAI](https://openai.com/docs).",
+        "See [Function](https://en.wikipedia.org/wiki/Function_(mathematics)).",
+        "Literal `**` should not block.",
+        "Literal `__` should not block.",
+        "Literal `~~` should not block.",
+        "a`x`__bold words here, more__ Done.",
+        "__bold a__`x`b",
+        "a\\`__bold words here, more__ Done.",
+        "The file test_one.py is ready. ",
+    ],
+)
+def test_text_that_is_settled(text: str) -> None:
+    assert not has_unclosed_markdown_delimiters(text)
+
+
+@pytest.mark.parametrize("text", ["The file test__one.py is ready. ", "Two cubed is 2 ** 3. "])
+def test_double_marks_that_strip_as_text_are_settled(text: str) -> None:
+    """Counting them as open would keep every later sentence back until the reply ends."""
+    assert strip_markdown(text) == text.strip()
+    assert not has_unclosed_markdown_delimiters(text)

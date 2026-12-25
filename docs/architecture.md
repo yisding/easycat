@@ -71,8 +71,10 @@ bot's own voice from the captured mic signal.
   a phone transport reports.
 - `session/_telephony_facade.py` — `TelephonyFacade` exposed as
   `session.telephony`. Wraps the helper list with `.get(type)`.
-- `session/_streaming.py` — `consume_agent_stream()` translates agent stream
-  events into TTS payloads on sentence boundaries.
+- `session/_streaming.py` — `consume_agent_stream()` reads the events of an agent
+  and passes its text on to the TTS.
+- `session/_sentence_buffer.py` — `SentenceBuffer` cuts that text into sentences
+  while it arrives, and removes markdown.
 - `session/_turn_runner.py` — Drives a single turn end-to-end (agent run →
   streaming → TTS scheduling).
 - `session/_audio_input.py` — Takes captured audio through echo cancellation,
