@@ -147,7 +147,8 @@ unrelated event type. Keep the returned subscription and call its idempotent
   dropped as echo unless `suppress_inbound_dtmf_during_tones=False`.
 - `DTMFAggregated` — the DTMF aggregator completed a multi-digit sequence.
 - `VoicemailDetected` — voicemail/answering-machine detection resolved to
-  `human`, `machine`, or `unknown`.
+  `human`, `machine`, or `unknown`. `greeting_ended=True` means that the phone
+  provider heard the machine's greeting to its end.
 - `CallInitiated` — EasyCat placed an outbound call; carries the call id and
   destination/source numbers.
 - `CallRinging` — the outbound call entered the remote-ringing state.

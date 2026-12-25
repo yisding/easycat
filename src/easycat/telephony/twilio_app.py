@@ -3,16 +3,16 @@
 from __future__ import annotations
 
 import os
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from hmac import compare_digest
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, cast
 
 from easycat._internal.teardown_budgets import (
     SERVER_DRAIN_TIMEOUT_S,
     SERVER_FORCE_SHUTDOWN_TIMEOUT_S,
 )
-from easycat.events import CallAnswered, CallEnded, CallFailed, EventBus
+from easycat.events import EventBus
 from easycat.telephony._app_settings import (
     non_negative_float_setting,
     positive_float_setting,
@@ -108,45 +108,6 @@ class TwilioAppSettings:
         return manager
 
 
-class TwilioCallSessionIndex:
-    """Track active call SIDs without duplicating event wiring in app servers."""
-
-    def __init__(self) -> None:
-        self._sessions: dict[str, Any] = {}
-
-    def track(self, session: Any) -> Callable[[], None]:
-        call_sid: str | None = None
-
-        def remember(event: CallAnswered) -> None:
-            nonlocal call_sid
-            if event.call_sid:
-                if call_sid and call_sid != event.call_sid:
-                    self._sessions.pop(call_sid, None)
-                call_sid = event.call_sid
-                self._sessions[event.call_sid] = session
-
-        def forget(event: CallEnded | CallFailed) -> None:
-            nonlocal call_sid
-            if event.call_sid:
-                self._sessions.pop(event.call_sid, None)
-            if event.call_sid == call_sid:
-                call_sid = None
-
-        answered = session.event_bus.subscribe(CallAnswered, remember)
-        over = session.event_bus.subscribe((CallEnded, CallFailed), forget)
-
-        def cleanup() -> None:
-            answered.unsubscribe()
-            over.unsubscribe()
-            if call_sid:
-                self._sessions.pop(call_sid, None)
-
-        return cleanup
-
-    def get(self, call_sid: str) -> Any | None:
-        return self._sessions.get(call_sid)
-
-
 def bearer_token_matches(header: str | None, token: str) -> bool:
     """Return whether an Authorization header matches without timing leaks.
 
@@ -232,7 +193,6 @@ def twilio_app_settings_from_env(
 
 __all__ = [
     "TwilioAppSettings",
-    "TwilioCallSessionIndex",
     "bearer_token_matches",
     "twilio_app_settings_from_env",
 ]

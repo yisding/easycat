@@ -31,7 +31,9 @@ from easycat.config import EasyConfig, create_session
 from easycat.events import EventBus
 from easycat.server import RuntimeSupervisor, WebSocketSessionRuntime
 from easycat.telephony import (
-    TwilioCallSessionIndex,
+    CallSessionIndex,
+    LeaveMessage,
+    OutboundCallConfig,
     TwilioWebhookSignatureError,
     bearer_token_matches,
     emit_call_status,
@@ -59,7 +61,7 @@ def create_app(*, api_key: str | None = None, stream_url: str | None = None):
     )
 
     manager: SessionManager[int] = SessionManager()
-    sessions_by_call_sid = TwilioCallSessionIndex()
+    sessions_by_call_sid = CallSessionIndex()
     stream_tokens = TwilioStreamTokenStore(settings.stream_token_secret_or_auth_token)
     outbound_bus = EventBus()
     outbound_manager = settings.start_outbound_manager(outbound_bus)
@@ -75,7 +77,13 @@ def create_app(*, api_key: str | None = None, stream_url: str | None = None):
             return None
 
         agent = Agent(name="assistant", instructions="You are a helpful voice assistant.")
-        telephony = TelephonyConfig(enable_dtmf_aggregator=True, enable_voicemail_detector=True)
+        telephony = TelephonyConfig(
+            enable_dtmf_aggregator=True,
+            # For the calls that POST /calls places. The default is to hang up on a machine.
+            outbound=OutboundCallConfig(
+                on_voicemail=LeaveMessage("Hi, this is EasyCat. Sorry I missed you. Goodbye!")
+            ),
+        )
         actions = settings.twilio_session_actions()
         if actions is not None:
             telephony.twilio_actions = actions
@@ -107,12 +115,12 @@ def create_app(*, api_key: str | None = None, stream_url: str | None = None):
     # turn them into strings with ``from __future__ import annotations``.
     from fastapi import FastAPI, HTTPException, Request, Response
 
-    async def twilio_form(request: Request) -> list[tuple[str, str]]:
+    async def twilio_form(request: Request, public_url: str = "") -> list[tuple[str, str]]:
         try:
             return await twilio_form_items_from_request(
                 request,
                 auth_token=settings.auth_token or None,
-                public_url=settings.public_twiml_url or None,
+                public_url=public_url or None,
             )
         except TwilioWebhookSignatureError:
             raise HTTPException(status_code=403) from None
@@ -145,7 +153,7 @@ def create_app(*, api_key: str | None = None, stream_url: str | None = None):
 
     @app.post("/twiml")
     async def twiml(request: Request) -> Response:
-        form_items = await twilio_form(request)
+        form_items = await twilio_form(request, settings.public_twiml_url)
         form = dict(form_items)
         call_sid = form.get("CallSid", "").strip()
         if not call_sid:
@@ -168,8 +176,7 @@ def create_app(*, api_key: str | None = None, stream_url: str | None = None):
 
     @app.post("/status")
     async def status(request: Request) -> Response:
-        form_items = await twilio_form(request)
-        form = dict(form_items)
+        form = dict(await twilio_form(request, settings.status_callback_url))
         await emit_call_status(form, outbound_bus)
         session = sessions_by_call_sid.get(form.get("CallSid", ""))
         if session is not None:

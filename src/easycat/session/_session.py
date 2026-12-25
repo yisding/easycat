@@ -125,6 +125,9 @@ _BARGE_IN_CLEANUP_TASK = "barge_in_cleanup"
 _SUPERVISOR_STREAM_COHORT = "supervisor-streams"
 # How often a graceful stop checks whether the reply is still worth waiting for.
 _REPLY_POLL_S = 0.02
+_HANG_UP_TIMEOUT_S = 10.0
+_HANDLER_GRACE_S = 3.0
+_BOT_IS_BUSY = (TurnManagerState.PROCESSING, TurnManagerState.BOT_SPEAKING)
 _EventT = TypeVar("_EventT", bound=Event)
 
 # Actions that can discard audio the caller has not heard yet.
@@ -229,6 +232,8 @@ class Session:
         self._enable_vad = cfg.enable_vad
         self._auto_turn_from_stt_final = cfg.auto_turn_from_stt_final
         self._audio_gate = cfg.audio_gate
+        #: What is heard goes to no agent while this is set: a machine is on the line.
+        self.agent_on_hold = False
         self._audio_capture_policy = cfg.capture_audio
         self._audio_capture_override: bool | None = None
         self._audio_capture_policy_failed = False
@@ -943,6 +948,49 @@ class Session:
         """
         await self._tts_scheduler.synthesize_bypass(text)
 
+    async def await_playout(self) -> None:
+        """Wait until the caller has heard everything the bot has said so far."""
+        await self._audio_router.await_playout(None, still_wanted=lambda: True)
+
+    async def silence_bot(self) -> None:
+        """Stop whatever the bot is saying or about to say. It goes on listening."""
+        self._greeting.request_interrupt()
+        if self._turn_manager.state not in _BOT_IS_BUSY:
+            await self.cut_off_speech()
+            return
+        turn = self._turn
+        manager_token, tts_task, prompt_cleanup = await self._cut_off_turn_playback(
+            turn, barge_in=False
+        )
+        await self._finish_turn_cancel(
+            turn,
+            manager_token,
+            tts_task,
+            prompt_cleanup,
+            barge_in=False,
+            successor_expected=False,
+            keep_listening=True,
+        )
+
+    async def cut_off_speech(self) -> None:
+        """Stop the sound of the bot. A reply that the agent still works on is spoken."""
+        await self._stop_bot_audio(mute_turn=False, stop_tts=True)
+
+    async def end_call(self, *, reason: str = "") -> None:
+        """Hang up now, and stop the session.
+
+        An agent's tools use :meth:`SessionActions.end_call` instead, which lets the bot
+        finish its reply first. When the phone provider refuses to hang up, stopping the
+        session still closes the audio stream.
+        """
+        try:
+            async with asyncio.timeout(_HANG_UP_TIMEOUT_S):
+                await self._execute_session_action(EndCallAction(reason=reason))
+        except TimeoutError:
+            logger.error("The phone provider did not answer the request to hang up")
+        await self._stt_committer.wait_for_handlers(_HANDLER_GRACE_S)
+        await self.stop()
+
     async def play_dtmf_tones(
         self,
         digits: str,
@@ -1588,6 +1636,7 @@ class Session:
             await self._audio_router.stop_outbound(force=force)
             await self._runtime_scope.cancel_and_drain("pipeline_heartbeat")
             self._heartbeat_task = None
+            await self._leave_call()
             await self.transport.disconnect()
             await self._turn_manager.shutdown()
             runtime_close_error: Exception | None = None
@@ -1920,6 +1969,7 @@ class Session:
         *,
         barge_in: bool,
         successor_expected: bool,
+        keep_listening: bool = False,
     ) -> None:
         """Drain captured work after the audible cutoff has completed."""
         tts_cleanup = asyncio.create_task(
@@ -1932,7 +1982,7 @@ class Session:
                 await self._emit(Interruption(turn_id=turn.id if turn is not None else None))
             if not successor_expected and self._cancel_cleanup_owns_turn(turn, manager_token):
                 await self._turn_runner.cancel_preemptive_generation()
-                if self._cancel_cleanup_owns_turn(turn, manager_token):
+                if not keep_listening and self._cancel_cleanup_owns_turn(turn, manager_token):
                     stt_cleanup_complete = await self._stt_committer.cancel(turn)
         finally:
             try:
@@ -2101,39 +2151,31 @@ class Session:
             action = self._session_actions.pop_next()
             if action is None:
                 break
-            await self._emit(SessionActionRequested(action=action))
-            executor = self._find_action_executor(action)
-            if executor is None:
-                error = f"No session action executor for {action.type}"
-                logger.warning(error)
-                await self._emit(SessionActionFailed(action=action, error=error))
-                continue
-
-            executor_name = type(executor).__name__
-            await self._emit(SessionActionStarted(action=action, executor=executor_name))
-            try:
-                result = await executor.execute(self, action)
-            except Exception as exc:
-                logger.exception("Session action executor failed: %s", action.type)
-                await self._emit(
-                    SessionActionFailed(
-                        action=action,
-                        executor=executor_name,
-                        error=str(exc),
-                    )
-                )
-                continue
-
-            should_stop = should_stop or result.stop_session
-            await self._emit(
-                SessionActionCompleted(
-                    action=action,
-                    executor=executor_name,
-                    result=result,
-                )
-            )
+            should_stop = await self._execute_session_action(action) or should_stop
 
         return should_stop
+
+    async def _execute_session_action(self, action: SessionAction) -> bool:
+        """Carry out one action. Returns whether the session should stop after it."""
+        await self._emit(SessionActionRequested(action=action))
+        executor = self._find_action_executor(action)
+        if executor is None:
+            error = f"No session action executor for {action.type}"
+            logger.warning(error)
+            await self._emit(SessionActionFailed(action=action, error=error))
+            return False
+
+        name = type(executor).__name__
+        await self._emit(SessionActionStarted(action=action, executor=name))
+        try:
+            result = await executor.execute(self, action)
+        except Exception as exc:
+            logger.exception("Session action executor failed: %s", action.type)
+            await self._emit(SessionActionFailed(action=action, executor=name, error=str(exc)))
+            return False
+
+        await self._emit(SessionActionCompleted(action=action, executor=name, result=result))
+        return result.stop_session
 
     async def _fence_session_actions(self, reason: str) -> None:
         """Discard the cancelled turn's queued actions, with a record for each.
@@ -2197,6 +2239,17 @@ class Session:
                 helper.stop()
             except Exception:
                 logger.debug("Error stopping session helper", exc_info=True)
+
+    async def _leave_call(self) -> None:
+        """End a phone call that would stay open without this session."""
+        for part in (*self.telephony.helpers, *self._action_executors):
+            leave_call = getattr(part, "leave_call", None)
+            if leave_call is None:
+                continue
+            try:
+                await leave_call(self)
+            except Exception:
+                logger.exception("Could not end the phone call, so it may still be open")
 
     async def _close_action_executors(self) -> None:
         """Release provider resources owned by optional action executors.

@@ -37,6 +37,7 @@ class GreetingController:
         greeting: str | None,
         greet_on_start: bool,
         wait_for_listener: Callable[[], Awaitable[None]] | None,
+        transport_reports_answer: bool,
         synthesize: Callable[[str], Awaitable[None]],
         await_playout: Callable[[], Awaitable[None]],
         runtime_scope: RuntimeScope,
@@ -46,6 +47,7 @@ class GreetingController:
         self._greeting = greeting
         self._greet_on_start = greet_on_start
         self._wait_for_listener = wait_for_listener
+        self._transport_reports_answer = transport_reports_answer
         self._synthesize = synthesize
         self._await_playout = await_playout
         self._runtime_scope = runtime_scope
@@ -74,7 +76,11 @@ class GreetingController:
         if self._greet_on_start:
             self._schedule(self._wait_for_listener)
 
-    def _on_call_answered(self, _event: Any) -> None:
+    def _on_call_answered(self, event: CallAnswered) -> None:
+        if self._transport_reports_answer and event.direction is None:
+            # The phone provider's report can arrive before the audio stream opens. The
+            # transport says so itself, with a direction, as soon as there is sound.
+            return
         self._schedule()
 
     def _schedule(self, wait_first: Callable[[], Awaitable[None]] | None = None) -> None:

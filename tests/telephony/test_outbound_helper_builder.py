@@ -67,7 +67,6 @@ def test_builder_preserves_default_helper_order_and_shared_patterns() -> None:
         "CallDispositionTracker",
         "OutboundCallStateMachine",
         "CallScreeningDetector",
-        "VoicemailPolicyHandler",
         "NumberHealthMonitor",
     )
     assert built.state_machine is built.helpers[3]
@@ -83,6 +82,7 @@ def _build_telnyx_manager(voicemail_detection: VoicemailDetectionConfig) -> Outb
             provider="telnyx",
             telnyx_api_key="KEY_x",
             telnyx_connection_id="conn-1",
+            telnyx_stream_url="wss://media.example",
             voicemail_detection=voicemail_detection,
         ),
         manager_cls=OutboundCallManager,
@@ -157,7 +157,6 @@ def test_builder_omits_disabled_optional_helpers() -> None:
         "STTAMDFusionClassifier",
         "PostScreeningVoicemailDetector",
         "OutboundCallStateMachine",
-        "VoicemailPolicyHandler",
     )
     assert built.screening_detector is None
 
@@ -492,6 +491,7 @@ def test_telnyx_auto_mode_leaves_delivery_unchanged() -> None:
             provider="telnyx",
             telnyx_api_key="key",
             telnyx_connection_id="conn",
+            telnyx_stream_url="wss://media.example",
             ivr_dtmf_delivery=shared,
         )
     )

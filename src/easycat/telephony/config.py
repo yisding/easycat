@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import inspect
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -159,11 +160,32 @@ def _accepts_ivr_sender_calls(delivery: object) -> bool:
     return True
 
 
+@dataclass(frozen=True)
+class LeaveMessage:
+    """Speak ``text`` after the greeting of an answering machine, then hang up."""
+
+    text: str
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.text, str) or not self.text.strip():
+            raise EasyConfigError("LeaveMessage needs the text to speak.")
+
+
 @dataclass
 class OutboundCallConfig:
-    """Configuration for outbound call manager."""
+    """How a bot behaves on a call that was placed to somebody.
+
+    With ``from_number`` and the credentials of a phone provider, the session places the
+    call itself. Leave them out when another part of your app places it, and the session
+    only joins the audio.
+    """
 
     from_number: str = ""
+    #: What to do when a machine answers: ``"hang_up"``, or
+    #: ``LeaveMessage("Hi, this is ...")`` to speak after the greeting and then hang up.
+    #: ``None`` lets the agent go on talking, for an app that acts on
+    #: :class:`~easycat.events.CallStateChanged` to ``OutboundCallState.VOICEMAIL`` itself.
+    on_voicemail: Literal["hang_up"] | LeaveMessage | None = field(default="hang_up", kw_only=True)
     # Voicemail / answering-machine detection.  Defaults are Twilio's
     # ``DetectMessageEnd`` posture — wait for the greeting to finish
     # so the bot can leave a message.  Pre-release code accepted the
@@ -191,6 +213,10 @@ class OutboundCallConfig:
     telnyx_api_key: str = field(default="", repr=False)
     telnyx_connection_id: str = ""
     telnyx_webhook_url: str = ""
+    #: The public ``wss://`` address where the session's transport listens, or a function
+    #: that returns it with a fresh token for each call
+    #: (:meth:`~easycat.telephony.stream_tokens.StreamTokenStore.sign_url`).
+    telnyx_stream_url: str | Callable[[], str] = field(default="", kw_only=True, repr=False)
     twiml_url: str = ""
     status_callback_url: str = ""
     ivr_agent_callback: AgentCallback | None = None
@@ -225,16 +251,13 @@ class OutboundCallConfig:
                 "voicemail_detection must be a VoicemailDetectionConfig instance."
             )
         self.voicemail_detection.validate()
+        self._validate_on_voicemail()
         if self.provider not in ("twilio", "telnyx"):
             raise EasyConfigError(
                 f"Invalid outbound provider={self.provider!r}. Must be 'twilio' or 'telnyx'."
             )
-        if self.provider == "telnyx" and not self.telnyx_connection_id:
-            raise EasyConfigError(
-                "outbound.telnyx_connection_id is required when provider='telnyx'."
-            )
-        if self.provider == "telnyx" and not self.telnyx_api_key:
-            raise EasyConfigError("outbound.telnyx_api_key is required when provider='telnyx'.")
+        if self.provider == "telnyx":
+            self._validate_telnyx()
         if self.retry_strategy is not None:
             from easycat.telephony.retry import RetryStrategyConfig
 
@@ -256,7 +279,8 @@ class OutboundCallConfig:
             "enable_retry_strategy",
         ):
             _require_boolean(name, getattr(self, name))
-        if not self.from_number or not self.from_number.strip():
+        places_calls = bool(self.twilio_account_sid or self.telnyx_api_key)
+        if places_calls and not self.from_number.strip():
             raise EasyConfigError("outbound.from_number must be a non-empty E.164 number.")
         _require_positive("classification_gate_timeout_s", self.classification_gate_timeout_s)
         _require_positive("max_call_duration_s", self.max_call_duration_s)
@@ -267,6 +291,19 @@ class OutboundCallConfig:
         _require_non_negative("late_voicemail_window_s", self.late_voicemail_window_s)
         _require_non_negative("voicemail_pickup_window_s", self.voicemail_pickup_window_s)
         self._validate_ivr_dtmf()
+
+    def _validate_telnyx(self) -> None:
+        for name in ("telnyx_connection_id", "telnyx_api_key", "telnyx_stream_url"):
+            if not getattr(self, name):
+                raise EasyConfigError(f"outbound.{name} is required when provider='telnyx'.")
+
+    def _validate_on_voicemail(self) -> None:
+        choice = self.on_voicemail
+        if choice not in ("hang_up", None) and not isinstance(choice, LeaveMessage):
+            raise EasyConfigError(
+                f"Invalid on_voicemail={choice!r}. "
+                "Must be 'hang_up', LeaveMessage(\"...\") or None."
+            )
 
     def _validate_ivr_dtmf(self) -> None:
         mode = self.ivr_dtmf_mode
@@ -348,6 +385,10 @@ class TelephonyConfig:
     Everything is off until it is switched on, and nothing here applies to a bot on
     a microphone or in a browser.
 
+    ``outbound`` is for calls that the bot places. It works out who or what answers,
+    and acts on it. The session may place the call itself, or join one that another part
+    of your app placed. Calls that come in ignore it.
+
     ``dnc_list`` holds the numbers the bot must not call. An outbound call to one is
     refused, and the agent's do-not-call action writes to it.
 
@@ -358,7 +399,6 @@ class TelephonyConfig:
 
     enable_dtmf_aggregator: bool = False
     enable_voicemail_detector: bool = False
-    enable_outbound_call_manager: bool = False
     dtmf_aggregator: DTMFAggregatorConfig = field(default_factory=DTMFAggregatorConfig)
     voicemail_detector: VoicemailDetectorConfig = field(default_factory=VoicemailDetectorConfig)
     outbound: OutboundCallConfig | None = None
@@ -377,16 +417,8 @@ class TelephonyConfig:
                 f"Invalid caller_id_exposure={self.caller_id_exposure!r}. "
                 f"Must be one of {', '.join(repr(e) for e in _VALID_CALLER_ID_EXPOSURES)}."
             )
-        for name in (
-            "enable_dtmf_aggregator",
-            "enable_voicemail_detector",
-            "enable_outbound_call_manager",
-        ):
+        for name in ("enable_dtmf_aggregator", "enable_voicemail_detector"):
             _require_boolean(name, getattr(self, name))
-        if self.enable_outbound_call_manager and self.outbound is None:
-            raise EasyConfigError(
-                "telephony.outbound is required when enable_outbound_call_manager=True."
-            )
         if self.telnyx_actions is not None:
             from easycat.telephony.session_actions import TelnyxSessionActionConfig
 

@@ -153,6 +153,8 @@ class STTCommitter:
 
         self._active: bool = False
         self._stt_task: asyncio.Task[None] | None = None
+        self._words_delivered = asyncio.Event()
+        self._words_delivered.set()
         self._pause_commit_task: asyncio.Task[None] | None = None
         self._segment_commit_task: asyncio.Task[None] | None = None
         self._pause_by_future: dict[asyncio.Future[str], Lease[None]] = {}
@@ -879,7 +881,7 @@ class STTCommitter:
                         break
                     track = self._resolve_track(stt_event.track)
                     if stt_event.type == STTEventType.PARTIAL:
-                        await self._emit(STTPartial(text=stt_event.text, track=track))
+                        await self._deliver(STTPartial(text=stt_event.text, track=track))
                     elif stt_event.type == STTEventType.FINAL:
                         pause = self._take_next_pause(turn)
                         if pause is not None:
@@ -913,7 +915,7 @@ class STTCommitter:
                                 turn_id=turn.id,
                                 data=data,
                             )
-                        await self._emit(STTFinal(text=stt_event.text, track=track))
+                        await self._deliver(STTFinal(text=stt_event.text, track=track))
                         if not self._identity_is_current(identity, turn):
                             break
                         if turn and turn is not self._no_turn and turn.pending_stt_segment_futures:
@@ -1118,6 +1120,23 @@ class STTCommitter:
             # that cohort's hard deadline.
             return False
         return True
+
+    async def _deliver(self, words: STTPartial | STTFinal) -> None:
+        self._words_delivered.clear()
+        try:
+            await self._emit(words)
+        finally:
+            self._words_delivered.set()
+
+    async def wait_for_handlers(self, timeout_s: float) -> None:
+        """Let the app finish what it does with the latest words, which cancel() cuts short."""
+        if asyncio.current_task() is self._stt_task:
+            return
+        try:
+            async with asyncio.timeout(timeout_s):
+                await self._words_delivered.wait()
+        except TimeoutError:
+            logger.warning("An event handler still runs after %.0f s and is cancelled", timeout_s)
 
     async def cancel(self, turn: TurnContext | None = None) -> bool:
         """Cancel all STT work; preserves the original ``_cancel_stt`` ordering."""

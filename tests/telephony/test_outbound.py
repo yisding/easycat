@@ -35,6 +35,7 @@ def _make_bare_manager(**overrides: object) -> OutboundCallManager:
         "_state": OutboundCallManagerState.IDLE,
         "_active_call_sid": None,
         "_owned_call_sids": set(),
+        "_hanging_up": set(),
         "_pending_cleanup_call_sids": set(),
         "_reconciling_call_sids": set(),
         "_terminal_reconciliation_call_sids": set(),
@@ -973,7 +974,7 @@ class TestOutboundCallManagerPlaceCall:
             await manager.place_call("+15553333333")
 
         call_resource.update.side_effect = None
-        await manager.hangup_owned_call("CA-NEEDS-RETRY")
+        await manager.hangup_call("CA-NEEDS-RETRY")
         assert call_resource.update.call_count == 2
         call_resource.update.assert_called_with(status="completed")
         assert manager._pending_cleanup_call_sids == set()
@@ -995,7 +996,7 @@ class TestOutboundCallManagerPlaceCall:
         call_resource.update.side_effect = update_call
         manager._client.calls.return_value = call_resource
 
-        hanging_up = asyncio.create_task(manager.hangup_owned_call("CA-PENDING"))
+        hanging_up = asyncio.create_task(manager.hangup_call("CA-PENDING"))
         assert await asyncio.to_thread(update_started.wait, 1)
         hanging_up.cancel()
         await asyncio.sleep(0)
@@ -1095,7 +1096,7 @@ class TestOutboundCallManagerStatusTracking:
         manager.start()
 
         await bus.emit(CallAnswered(call_sid="CA-INBOUND"))
-        await manager.hangup_owned_call("CA-INBOUND")
+        assert not manager.owns_call("CA-INBOUND")
         await bus.emit(CallEnded(call_sid="CA-INBOUND", disposition="max_duration"))
 
         manager._client.calls.assert_not_called()

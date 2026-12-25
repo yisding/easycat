@@ -29,6 +29,7 @@ if TYPE_CHECKING:
     from easycat.audio.dtmf_tones import render_dtmf_mulaw as render_dtmf_mulaw
     from easycat.audio.dtmf_tones import render_dtmf_pcm16 as render_dtmf_pcm16
     from easycat.telephony.call_identity import CallIdentity as CallIdentity
+    from easycat.telephony.call_sessions import CallSessionIndex as CallSessionIndex
     from easycat.telephony.compliance import AIDisclosureConfig as AIDisclosureConfig
     from easycat.telephony.compliance import AsyncDNCStore as AsyncDNCStore
     from easycat.telephony.compliance import CallBlocked as CallBlocked
@@ -37,6 +38,7 @@ if TYPE_CHECKING:
     from easycat.telephony.compliance import SQLiteDNCList as SQLiteDNCList
     from easycat.telephony.compliance import check_calling_hours as check_calling_hours
     from easycat.telephony.compliance import lookup_timezone as lookup_timezone
+    from easycat.telephony.config import LeaveMessage as LeaveMessage
     from easycat.telephony.config import OutboundCallConfig as OutboundCallConfig
     from easycat.telephony.config import TelephonyConfig as TelephonyConfig
     from easycat.telephony.config import VoicemailDetectionConfig as VoicemailDetectionConfig
@@ -73,7 +75,6 @@ if TYPE_CHECKING:
     )
     from easycat.telephony.telnyx_server import TelnyxServerConfig as TelnyxServerConfig
     from easycat.telephony.telnyx_webhooks import build_answer_payload as build_answer_payload
-    from easycat.telephony.telnyx_webhooks import build_dial_payload as build_dial_payload
     from easycat.telephony.telnyx_webhooks import (
         build_stream_parameters as build_stream_parameters,
     )
@@ -90,7 +91,6 @@ if TYPE_CHECKING:
         verify_telnyx_webhook_signature as verify_telnyx_webhook_signature,
     )
     from easycat.telephony.twilio_app import TwilioAppSettings as TwilioAppSettings
-    from easycat.telephony.twilio_app import TwilioCallSessionIndex as TwilioCallSessionIndex
     from easycat.telephony.twilio_app import bearer_token_matches as bearer_token_matches
     from easycat.telephony.twilio_app import (
         twilio_app_settings_from_env as twilio_app_settings_from_env,
@@ -115,7 +115,6 @@ if TYPE_CHECKING:
         twilio_webhook_idempotency_key as twilio_webhook_idempotency_key,
     )
     from easycat.telephony.twiml import twiml_dial_number as twiml_dial_number
-    from easycat.telephony.twiml import twiml_dial_send_digits as twiml_dial_send_digits
     from easycat.telephony.twiml import twiml_gather as twiml_gather
     from easycat.telephony.twiml import twiml_hangup as twiml_hangup
     from easycat.telephony.twiml import twiml_play_digits as twiml_play_digits
@@ -127,15 +126,14 @@ if TYPE_CHECKING:
     )
     from easycat.telephony.voicemail import VoicemailDetector as VoicemailDetector
     from easycat.telephony.voicemail import VoicemailDetectorConfig as VoicemailDetectorConfig
-    from easycat.telephony.voicemail import VoicemailPolicy as VoicemailPolicy
-    from easycat.telephony.voicemail import VoicemailPolicyConfig as VoicemailPolicyConfig
-    from easycat.telephony.voicemail import VoicemailPolicyHandler as VoicemailPolicyHandler
 else:
     __getattr__, __dir__, __all__ = lazy_exports(
         __name__,
         {
             # Settings, and who is calling
             "CallIdentity": "easycat.telephony.call_identity",
+            "CallSessionIndex": "easycat.telephony.call_sessions",
+            "LeaveMessage": "easycat.telephony.config",
             "OutboundCallConfig": "easycat.telephony.config",
             "TelephonyConfig": "easycat.telephony.config",
             "VoicemailDetectionConfig": "easycat.telephony.config",
@@ -161,7 +159,6 @@ else:
             "twilio_webhook_idempotency_key": "easycat.telephony.twiml",
             "TwilioWebhookSignatureError": "easycat.telephony.twiml",
             "twiml_dial_number": "easycat.telephony.twiml",
-            "twiml_dial_send_digits": "easycat.telephony.twiml",
             "twiml_gather": "easycat.telephony.twiml",
             "twiml_hangup": "easycat.telephony.twiml",
             "twiml_play_digits": "easycat.telephony.twiml",
@@ -171,12 +168,10 @@ else:
             "validate_twilio_webhook_signature": "easycat.telephony.twiml",
             # Twilio app settings
             "TwilioAppSettings": "easycat.telephony.twilio_app",
-            "TwilioCallSessionIndex": "easycat.telephony.twilio_app",
             "bearer_token_matches": "easycat.telephony.twilio_app",
             "twilio_app_settings_from_env": "easycat.telephony.twilio_app",
             # Telnyx protocol helpers
             "build_answer_payload": "easycat.telephony.telnyx_webhooks",
-            "build_dial_payload": "easycat.telephony.telnyx_webhooks",
             "build_stream_parameters": "easycat.telephony.telnyx_webhooks",
             "decode_client_state": "easycat.telephony.telnyx_webhooks",
             "encode_client_state": "easycat.telephony.telnyx_webhooks",
@@ -190,9 +185,6 @@ else:
             # Voicemail
             "VoicemailDetector": "easycat.telephony.voicemail",
             "VoicemailDetectorConfig": "easycat.telephony.voicemail",
-            "VoicemailPolicy": "easycat.telephony.voicemail",
-            "VoicemailPolicyConfig": "easycat.telephony.voicemail",
-            "VoicemailPolicyHandler": "easycat.telephony.voicemail",
             # Outbound calls
             "OutboundCallManager": "easycat.telephony.outbound",
             "OutboundCallManagerState": "easycat.telephony.outbound",

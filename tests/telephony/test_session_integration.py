@@ -29,7 +29,6 @@ from easycat.telephony.call_state import (
 )
 from easycat.telephony.ivr import IVRAction, IVRActionType, IVRNavigator
 from easycat.telephony.screening import CallScreeningDetector
-from easycat.telephony.voicemail import VoicemailPolicyHandler
 
 # ── Helper factory tests ──────────────────────────────────────────
 
@@ -44,7 +43,6 @@ class TestOutboundSessionCreation:
 
         bus = EventBus()
         config = TelephonyConfig(
-            enable_outbound_call_manager=True,
             outbound=OutboundCallConfig(
                 from_number="+15551234567",
                 ivr_agent_callback=_dummy_agent,
@@ -55,7 +53,6 @@ class TestOutboundSessionCreation:
         assert "OutboundCallStateMachine" in types
         assert "CallScreeningDetector" in types
         assert "IVRNavigator" in types
-        assert "VoicemailPolicyHandler" in types
 
     def test_create_session_without_ivr_agent_skips_navigator(self) -> None:
         """Without ivr_agent_callback, IVRNavigator is not created."""
@@ -63,7 +60,6 @@ class TestOutboundSessionCreation:
 
         bus = EventBus()
         config = TelephonyConfig(
-            enable_outbound_call_manager=True,
             outbound=OutboundCallConfig(from_number="+15551234567"),
         )
         helpers = create_telephony_helpers(bus, config).helpers
@@ -87,7 +83,6 @@ class TestOutboundSessionCreation:
 
         bus = EventBus()
         config = TelephonyConfig(
-            enable_outbound_call_manager=True,
             outbound=OutboundCallConfig(from_number="+15551234567"),
         )
         helpers = create_telephony_helpers(bus, config).helpers
@@ -104,7 +99,6 @@ class TestOutboundSessionCreation:
 
         bus = EventBus()
         config = TelephonyConfig(
-            enable_outbound_call_manager=True,
             outbound=OutboundCallConfig(from_number="+15551234567"),
         )
         helpers = create_telephony_helpers(bus, config).helpers
@@ -121,7 +115,6 @@ class TestOutboundSessionCreation:
 
         bus = EventBus()
         config = TelephonyConfig(
-            enable_outbound_call_manager=True,
             outbound=OutboundCallConfig(from_number="+15551234567"),
         )
         helpers = create_telephony_helpers(bus, config).helpers
@@ -140,7 +133,6 @@ class TestOutboundSessionPipeline:
 
         bus = EventBus()
         config = TelephonyConfig(
-            enable_outbound_call_manager=True,
             outbound=OutboundCallConfig(
                 from_number="+1555",
                 enable_screening_detection=True,
@@ -176,7 +168,6 @@ class TestOutboundSessionPipeline:
 
         bus = EventBus()
         config = TelephonyConfig(
-            enable_outbound_call_manager=True,
             outbound=OutboundCallConfig(
                 from_number="+1555",
                 ivr_agent_callback=_mock_agent,
@@ -253,22 +244,6 @@ class TestOutboundSessionStateReactions:
             sm.stop()
 
     @pytest.mark.asyncio
-    async def test_voicemail_state_triggers_policy(self) -> None:
-        bus = EventBus()
-        sm = OutboundCallStateMachine(bus, classification_timeout_s=60)
-        handler = VoicemailPolicyHandler(bus)
-        sm.start()
-        handler.start()
-        try:
-            await bus.emit(CallAnswered(call_sid="CA1"))
-            await bus.emit(VoicemailDetected(result="machine"))
-            assert sm.state == OutboundCallState.VOICEMAIL
-            assert handler._action_taken is True
-        finally:
-            handler.stop()
-            sm.stop()
-
-    @pytest.mark.asyncio
     async def test_ivr_state_activates_navigator(self) -> None:
         """IVR state should be manually activated by session layer."""
         bus = EventBus()
@@ -342,32 +317,6 @@ class TestOutboundCallFlow:
             assert OutboundCallState.CLASSIFYING in states
             assert OutboundCallState.HUMAN in states
         finally:
-            sm.stop()
-
-    @pytest.mark.asyncio
-    async def test_place_call_to_voicemail_with_message(self) -> None:
-        bus = EventBus()
-        sm = OutboundCallStateMachine(bus, classification_timeout_s=60)
-        from easycat.telephony.voicemail import VoicemailPolicy, VoicemailPolicyConfig
-
-        handler = VoicemailPolicyHandler(
-            bus,
-            VoicemailPolicyConfig(
-                policy=VoicemailPolicy.LEAVE_MESSAGE,
-                message_text="Returning your call",
-            ),
-        )
-        sm.start()
-        handler.start()
-        try:
-            await bus.emit(CallAnswered(call_sid="CA1"))
-            await bus.emit(VoicemailDetected(result="machine"))
-            assert sm.state == OutboundCallState.VOICEMAIL
-            assert handler.last_action is not None
-            assert handler.last_action["type"] == "leave_message"
-            assert handler.last_action["message_text"] == "Returning your call"
-        finally:
-            handler.stop()
             sm.stop()
 
     @pytest.mark.asyncio

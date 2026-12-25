@@ -1,0 +1,253 @@
+"""Place a call through Telnyx and talk to whoever answers."""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import AsyncIterator, Callable
+from dataclasses import replace
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+pytest.importorskip("aiohttp")
+
+from easycat import Session, TelephonyConfig
+from easycat.events import CallAnswered, STTFinal
+from easycat.session.actions import TransferCallAction
+from easycat.telephony import LeaveMessage, OutboundCallConfig
+from easycat.telephony.outbound import OutboundCallManager, emit_telnyx_call_event
+from easycat.telephony.session_actions import TelnyxSessionActionConfig
+from easycat.telephony.stream_tokens import StreamTokenContext, StreamTokenStore
+from easycat.transports import TelnyxTransport, TelnyxTransportConfig
+from tests._sessions import EchoAgent, make_app, make_session
+from tests.telephony._fake_telnyx import CALL, THEM, US, FakeTelnyx, HalfASecond, report
+
+pytestmark = pytest.mark.integration_socket
+
+GREETING = "Hello, this is the clinic."
+MESSAGE = "Hi, this is the clinic. Please call us back."
+
+
+async def until(condition: Callable[[], object]) -> None:
+    async with asyncio.timeout(5):
+        while not condition():  # noqa: ASYNC110 - looks at state that has no event
+            await asyncio.sleep(0.005)
+
+
+def port_of(transport: TelnyxTransport) -> int:
+    assert transport._server is not None
+    return next(iter(transport._server.sockets)).getsockname()[1]
+
+
+@pytest.fixture
+async def telnyx(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[FakeTelnyx]:
+    ports: list[int] = []
+    async with FakeTelnyx(media_port=lambda: ports[0]) as telnyx:
+        telnyx.media_ports = ports  # type: ignore[attr-defined]
+        monkeypatch.setattr("easycat.telephony.telnyx_client.TELNYX_API_BASE_URL", telnyx.api_url)
+        yield telnyx
+
+
+@pytest.fixture
+async def dial(telnyx: FakeTelnyx) -> AsyncIterator[Any]:
+    """Start a session that calls somebody: ``session = await dial()``."""
+    sessions: list[Session] = []
+
+    async def place(*, on_voicemail: Any = "hang_up", **app: Any) -> Session:
+        tokens = StreamTokenStore()
+        transport = TelnyxTransport(
+            TelnyxTransportConfig(port=0, stream_token_validator=tokens.consume_start)
+        )
+        session = make_session(
+            transport,
+            tts=HalfASecond(),
+            telephony=TelephonyConfig(
+                outbound=OutboundCallConfig(
+                    provider="telnyx",
+                    from_number=US,
+                    telnyx_api_key="KEY",
+                    telnyx_connection_id="connection-1",
+                    telnyx_stream_url=lambda: tokens.sign_url("wss://voice.example.com"),
+                    telnyx_webhook_url="https://voice.example.com/status",
+                    on_voicemail=on_voicemail,
+                )
+            ),
+            **app,
+        )
+        sessions.append(session)
+        await session.start()
+        telnyx.media_ports.append(port_of(transport))  # type: ignore[attr-defined]
+        manager = session.telephony.get(OutboundCallManager)
+        assert manager is not None
+        assert await manager.place_call(THEM) == CALL
+        return session
+
+    yield place
+    for session in sessions:
+        await session.stop(force=True)
+
+
+async def test_the_person_who_answers_hears_the_bot(telnyx: FakeTelnyx, dial: Any) -> None:
+    session = await dial(greeting=GREETING)
+    answered: list[CallAnswered] = []
+    session.event_bus.subscribe(CallAnswered, answered.append)
+
+    await telnyx.person_answers()
+    await until(lambda: telnyx.heard)
+
+    assert telnyx.dialled["to"] == THEM
+    assert telnyx.dialled["from"] == US
+    assert telnyx.dialled["connection_id"] == "connection-1"
+    assert telnyx.dialled["webhook_url"] == "https://voice.example.com/status"
+    assert [(event.call_sid, event.direction) for event in answered] == [(CALL, "outbound")]
+    assert session.tts.synthesized_texts == [GREETING]
+
+
+async def test_the_greeting_waits_for_the_sound(telnyx: FakeTelnyx, dial: Any) -> None:
+    """Telnyx can report the answer before it opens the audio stream."""
+    session = await dial(greeting=GREETING)
+
+    await emit_telnyx_call_event(report("call.answered"), session.event_bus)
+    await asyncio.sleep(0.05)
+    await telnyx.person_answers()
+
+    await until(lambda: telnyx.heard)
+    assert session.tts.synthesized_texts == [GREETING]
+
+
+async def test_a_message_is_left_on_an_answering_machine(telnyx: FakeTelnyx, dial: Any) -> None:
+    session = await dial(on_voicemail=LeaveMessage(MESSAGE))
+    await telnyx.person_answers()
+    await until(lambda: session.transport.call_control_id)
+
+    await emit_telnyx_call_event(
+        report("call.machine.detection.ended", result="machine"), session.event_bus
+    )
+    await emit_telnyx_call_event(
+        report("call.machine.greeting.ended", result="beep_detected"), session.event_bus
+    )
+    await until(lambda: telnyx.call_is_over)
+
+    assert telnyx.dialled["answering_machine_detection"] == "greeting_end"
+    assert session.tts.synthesized_texts == [MESSAGE]
+    assert len(telnyx.heard) == 16_000, "the whole message has to be heard"
+    assert telnyx.commands == ["hangup"]
+
+
+async def test_the_call_ends_when_the_session_does(telnyx: FakeTelnyx, dial: Any) -> None:
+    session = await dial()
+    await telnyx.person_answers()
+    await session.event_bus.emit(STTFinal(text="Hello, who is this?", track="inbound"))
+
+    await session.stop()
+
+    assert telnyx.commands == ["hangup"]
+
+
+async def test_stop_waits_for_a_hang_up_that_has_begun(telnyx: FakeTelnyx, dial: Any) -> None:
+    telnyx.answers_a_command_after_s = 0.2
+    session = await dial()
+    await telnyx.person_answers()
+    await until(lambda: session.transport.call_control_id)
+    await emit_telnyx_call_event(
+        report("call.machine.greeting.ended", result="beep_detected"), session.event_bus
+    )
+    await until(lambda: telnyx.call_is_over)
+
+    await session.stop()
+
+    manager = session.telephony.get(OutboundCallManager)
+    assert manager is not None
+    assert not manager.owns_call(CALL)
+
+
+async def test_a_phone_that_still_rings_stops_when_the_session_does(
+    telnyx: FakeTelnyx, dial: Any
+) -> None:
+    session = await dial()
+
+    await session.stop()
+
+    assert telnyx.commands == ["hangup"]
+
+
+async def test_the_person_can_hang_up_first(
+    telnyx: FakeTelnyx, dial: Any, caplog: pytest.LogCaptureFixture
+) -> None:
+    session = await dial()
+    await telnyx.person_answers()
+
+    await telnyx.person_hangs_up()
+    await session.stop()
+
+    assert telnyx.commands == []
+    assert "may still be open" not in caplog.text
+
+
+async def test_a_transferred_call_goes_on(telnyx: FakeTelnyx, dial: Any) -> None:
+    session = await dial()
+    await telnyx.person_answers()
+    await until(lambda: session.transport.call_control_id)
+
+    await session._execute_session_action(TransferCallAction(target="+15559990000"))
+    await session.stop()
+
+    assert telnyx.commands == ["transfer"]
+
+
+async def test_the_stream_token_works_once(telnyx: FakeTelnyx, dial: Any) -> None:
+    session = await dial()
+    await telnyx.person_answers()
+    await until(lambda: session.transport.call_control_id)
+    url = telnyx.dialled["stream_url"]
+    assert url.startswith("wss://voice.example.com/?EasyCatStreamToken=")
+
+    validator = session.transport._config.stream_token_validator
+    token = url.partition("EasyCatStreamToken=")[2]
+    assert not validator(
+        StreamTokenContext(token=token, call_sid=CALL, stream_sid="stream-2", parameters={})
+    )
+
+
+async def test_the_code_in_the_setup_guide_places_a_call(
+    telnyx: FakeTelnyx, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    guide = (Path(__file__).parents[2] / "docs/reference/telnyx-setup.md").read_text()
+    [_, code] = guide.split("## Place a call")[1].split("```python\n", 1)
+    monkeypatch.setenv("TELNYX_VOICE_FROM", US)
+    monkeypatch.setenv("TELNYX_API_KEY", "KEY")
+    monkeypatch.setenv("TELNYX_CONNECTION_ID", "connection-1")
+    monkeypatch.setenv("TELNYX_STREAM_URL", "wss://voice.example.com")
+    lines: list[TelnyxTransport] = []
+
+    def on_a_free_port(config: TelnyxTransportConfig) -> TelnyxTransport:
+        lines.append(TelnyxTransport(replace(config, host="127.0.0.1", port=0)))
+        return lines[0]
+
+    example: dict[str, Any] = {}
+    exec(code.split("```")[0], example)  # noqa: S102 - our own documentation
+    example |= {"VoiceApp": make_app, "TelnyxTransport": on_a_free_port}
+    calling = asyncio.create_task(example["call"](EchoAgent, THEM))
+    await until(lambda: telnyx.dialled)
+    telnyx.media_ports.append(port_of(lines[0]))  # type: ignore[attr-defined]
+
+    await telnyx.person_answers()
+    await until(lambda: lines[0].call_control_id)
+    assert not calling.done()
+    await telnyx.person_hangs_up()
+
+    async with asyncio.timeout(5):
+        await calling
+
+
+async def test_a_session_that_cannot_hang_up_says_so(caplog: pytest.LogCaptureFixture) -> None:
+    make_session(TelnyxTransport(TelnyxTransportConfig(port=0)))
+    assert "telnyx_actions" in caplog.text
+
+    caplog.clear()
+    make_session(
+        TelnyxTransport(TelnyxTransportConfig(port=0)),
+        telephony=TelephonyConfig(telnyx_actions=TelnyxSessionActionConfig(api_key="KEY")),
+    )
+    assert "telnyx_actions" not in caplog.text

@@ -31,26 +31,6 @@ class TestCallStateMachineWithExistingHelpers:
             sm.stop()
 
     @pytest.mark.asyncio
-    async def test_integrates_with_voicemail_policy(self) -> None:
-        """After VOICEMAIL classification, VoicemailPolicyHandler can act."""
-        from easycat.telephony.voicemail import VoicemailPolicyConfig, VoicemailPolicyHandler
-
-        bus = EventBus()
-        sm = OutboundCallStateMachine(bus, classification_timeout_s=60)
-        policy = VoicemailPolicyHandler(bus, VoicemailPolicyConfig())
-        sm.start()
-        policy.start()
-        try:
-            await bus.emit(CallAnswered(call_sid="CA1"))
-            await bus.emit(VoicemailDetected(result="machine"))
-            assert sm.state == OutboundCallState.VOICEMAIL
-            # Policy handler should have acted (it only acts once).
-            assert policy._action_taken is True
-        finally:
-            sm.stop()
-            policy.stop()
-
-    @pytest.mark.asyncio
     async def test_integrates_with_dtmf_aggregator(self) -> None:
         """DTMF events still work alongside state machine."""
         from easycat.telephony.dtmf import DTMFAggregator, DTMFAggregatorConfig

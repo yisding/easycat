@@ -17,7 +17,7 @@ import asyncio
 import inspect
 import logging
 import math
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from enum import Enum
 from typing import TYPE_CHECKING, Any, Protocol, cast, runtime_checkable
 
@@ -32,16 +32,18 @@ from easycat.events import (
     Event,
     EventBus,
     EventSubscription,
-    VoicemailDetected,
 )
 from easycat.telephony._install import TELEPHONY_INSTALL_HINT
 from easycat.telephony.compliance import dnc_is_on_dnc
-from easycat.telephony.voicemail import TWILIO_AMD_MAP, VoicemailResult
+from easycat.telephony.voicemail import parse_twilio_amd_webhook
 
 if TYPE_CHECKING:
     from easycat.telephony.compliance import DNCStore
 
 logger = logging.getLogger(__name__)
+
+# A session that stops waits this long for a request to hang up.
+_HANG_UP_GRACE_S = 3.0
 
 # SIP response codes indicating call blocking (FCC March 2026 mandate).
 _SIP_BLOCK_REASONS: dict[int, str] = {
@@ -99,16 +101,6 @@ def _parse_int(value: Any) -> int | None:
     if parsed <= 0:
         return None
     return parsed
-
-
-def _voicemail_detected_event(
-    result: VoicemailResult,
-    call_sid: str,
-    *,
-    session_id: str | None = None,
-) -> VoicemailDetected:
-    """Build the AMD classification event correlated to a Twilio call SID."""
-    return VoicemailDetected(result=result, call_sid=call_sid, session_id=session_id)
 
 
 def parse_call_status_callback(
@@ -180,29 +172,21 @@ async def emit_call_status(
     event_bus: EventBus,
     *,
     session_id: str | None = None,
-) -> CallInitiated | CallRinging | CallAnswered | CallEnded | CallFailed | None:
-    """Parse a Twilio status callback and emit the resulting event.
+) -> Event | None:
+    """Emit what Twilio reports about a call, and return the event.
 
-    When the callback is an ``in-progress`` status that includes an
-    ``AnsweredBy`` field (Twilio async AMD), a ``VoicemailDetected`` event
-    is also emitted so the call state machine can classify the call without
-    requiring a separate ``emit_twilio_amd()`` call.
+    Give it every request to your ``status_callback_url``. Twilio sends two kinds there:
+    the state of the call (``CallStatus``), and who answered (``AnsweredBy``).
     """
     event = parse_call_status_callback(params, session_id=session_id)
     if event is not None:
         await event_bus.emit(event)
-        # Emit AMD classification when AnsweredBy is present on the answered callback.
-        if isinstance(event, CallAnswered) and event.answered_by:
-            amd_result = TWILIO_AMD_MAP.get(event.answered_by.lower())
-            if amd_result is not None:
-                await event_bus.emit(
-                    _voicemail_detected_event(
-                        amd_result,
-                        event.call_sid,
-                        session_id=session_id,
-                    )
-                )
-    return event
+    if "CallStatus" in params and not isinstance(event, CallAnswered):
+        return event
+    answered_by = parse_twilio_amd_webhook(params, session_id=session_id)
+    if answered_by is not None:
+        await event_bus.emit(answered_by)
+    return event or answered_by
 
 
 class OutboundCallManagerState(Enum):
@@ -291,21 +275,21 @@ def telnyx_dial_payload_from_create_kwargs(
     create_kwargs: dict[str, Any],
     *,
     connection_id: str,
+    stream_url: str,
     webhook_url: str = "",
 ) -> dict[str, Any]:
     """Translate the manager's Twilio-shaped create kwargs to a Dial body.
 
-    Only the provider-shared subset is translated (destination, caller,
-    AMD mode, webhook target, stream parameters when present); Twilio-only
-    media-stream/transcription keys are ignored. When a stream is requested,
-    the ``client_state`` blob is stamped ``direction="outbound"`` (merged over
-    any caller-supplied ``client_state`` mapping, whose explicit direction
-    wins) so the media stream's start frame parses as an outbound leg.
+    Only what both providers have is translated; Twilio's own keys are ignored.
+    ``client_state`` comes back in the first message of the media stream, and tells the
+    transport that this call was placed and not received.
     """
     from easycat.telephony.telnyx_webhooks import build_stream_parameters
 
     if not connection_id:
         raise ValueError("connection_id must be non-empty")
+    if not stream_url:
+        raise ValueError("stream_url must be non-empty: without it a Telnyx call has no sound")
     payload: dict[str, Any] = {
         "to": create_kwargs["to"],
         "from": create_kwargs["from_"],
@@ -317,12 +301,16 @@ def telnyx_dial_payload_from_create_kwargs(
         amd_mode = machine_detection.lower()
     if amd_mode:
         payload["answering_machine_detection"] = amd_mode
-    stream_url = create_kwargs.get("stream_url")
-    if isinstance(stream_url, str) and stream_url:
-        caller_state = create_kwargs.get("client_state")
-        client_state = dict(caller_state) if isinstance(caller_state, Mapping) else {}
-        client_state.setdefault("direction", "outbound")
-        payload.update(build_stream_parameters(stream_url=stream_url, client_state=client_state))
+    greeting_limit_s = create_kwargs.get("machine_detection_timeout")
+    if amd_mode == "greeting_end" and greeting_limit_s:
+        # Telnyx gives up on a greeting after 5 seconds unless told otherwise, and many
+        # are longer.
+        payload["answering_machine_detection_config"] = {
+            "greeting_total_analysis_time_millis": int(greeting_limit_s) * 1000
+        }
+    payload.update(
+        build_stream_parameters(stream_url=stream_url, client_state={"direction": "outbound"})
+    )
     effective_webhook_url = webhook_url or create_kwargs.get("status_callback")
     if isinstance(effective_webhook_url, str) and effective_webhook_url:
         payload["webhook_url"] = effective_webhook_url
@@ -339,7 +327,16 @@ class _TelnyxCreatedCall:
 
 
 class TelnyxOutboundClient:
-    """:class:`OutboundCallClient` adapter over Telnyx Call Control v2.
+    """Places calls through Telnyx, for :class:`OutboundCallManager`.
+
+    ``stream_url`` is the public ``wss://`` address of your media server. Telnyx opens it
+    when the call is answered, and all sound of the call travels through it. Telnyx does
+    not sign that connection, so pass a function that adds a token for each call::
+
+        stream_url=lambda: stream_tokens.sign_url("wss://voice.example.com")
+
+    ``webhook_url`` receives the reports on the calls. Give each one to
+    :func:`emit_telnyx_call_event`.
 
     The sync ``calls`` surface bridges into the async
     :class:`~easycat.telephony.telnyx_client.TelnyxCallControlClient` because
@@ -353,13 +350,15 @@ class TelnyxOutboundClient:
         self,
         api_key: str,
         *,
-        connection_id: str = "",
+        connection_id: str,
+        stream_url: str | Callable[[], str],
         webhook_url: str = "",
         base_url: str | None = None,
         client_factory: Callable[[], Any] | None = None,
     ) -> None:
         self._api_key = api_key
         self._connection_id = connection_id
+        self._stream_url = stream_url
         self._webhook_url = webhook_url
         self._base_url = base_url
         self._client_factory = client_factory
@@ -393,9 +392,11 @@ class TelnyxOutboundClient:
         return None
 
     async def _dial_translated(self, create_kwargs: dict[str, Any]) -> _TelnyxCreatedCall:
+        stream_url = self._stream_url if isinstance(self._stream_url, str) else self._stream_url()
         payload = telnyx_dial_payload_from_create_kwargs(
             create_kwargs,
             connection_id=self._connection_id,
+            stream_url=stream_url,
             webhook_url=self._webhook_url,
         )
         response = await self.dial(payload)
@@ -529,6 +530,11 @@ class OutboundCallManager:
         if client is None:
             # Lazy-import twilio (and validate credentials) at instantiation time.
             client = TwilioRestOutboundClient(twilio_account_sid, twilio_auth_token)
+            if async_amd and not status_callback_url:
+                logger.warning(
+                    "Twilio cannot report who answers a call: status_callback_url is not set. "
+                    "Only the words that are heard can tell a machine from a person."
+                )
 
         self._event_bus = event_bus
         self._session_id = session_id
@@ -546,6 +552,7 @@ class OutboundCallManager:
         self._state = OutboundCallManagerState.IDLE
         self._active_call_sid: str | None = None
         self._owned_call_sids: set[str] = set()
+        self._hanging_up: set[asyncio.Task[Any]] = set()
         # Calls created by an invalidated placement whose immediate provider
         # completion failed remain manager-owned across stop/start. Keeping
         # this separate from the live lifecycle's owned calls lets ``stop``
@@ -642,7 +649,13 @@ class OutboundCallManager:
         target_call_sid = call_sid or self._active_call_sid
         if not target_call_sid:
             return
-        error, cancellation = await self._complete_call_owned(target_call_sid)
+        this_task = asyncio.current_task()
+        assert this_task is not None
+        self._hanging_up.add(this_task)
+        try:
+            error, cancellation = await self._complete_call_owned(target_call_sid)
+        finally:
+            self._hanging_up.discard(this_task)
         if error is not None:
             if cancellation is not None:
                 raise cancellation from error
@@ -651,14 +664,14 @@ class OutboundCallManager:
         if cancellation is not None:
             raise cancellation
 
-    async def hangup_owned_call(self, call_sid: str) -> None:
-        """Hang up ``call_sid`` only when this manager created it."""
-        if (
-            call_sid not in self._owned_call_sids
-            and call_sid not in self._pending_cleanup_call_sids
-        ):
-            return
-        await self.hangup_call(call_sid)
+    async def leave_call(self, _session: Any) -> None:
+        """Let a request to hang up finish when the session stops at the same time."""
+        if self._hanging_up:
+            await asyncio.wait(set(self._hanging_up), timeout=_HANG_UP_GRACE_S)
+
+    def owns_call(self, call_sid: str) -> bool:
+        """Whether this manager placed the call, and so may end it."""
+        return call_sid in self._owned_call_sids or call_sid in self._pending_cleanup_call_sids
 
     async def place_call(self, to: str) -> str:
         """Place an outbound call and return the call SID.
@@ -812,6 +825,9 @@ class OutboundCallManager:
                 "answered",
                 "completed",
             ]
+            if self._async_amd:
+                # Twilio reports who answered to an address of its own.
+                create_kwargs["async_amd_status_callback"] = self._status_callback_url
         return create_kwargs
 
     def _placement_is_current(self, placement: Lease[None]) -> bool:

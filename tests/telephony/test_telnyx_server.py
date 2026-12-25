@@ -563,16 +563,23 @@ def test_webhook_signature_failure_does_not_mint_consumable_token(
     assert answered == []
 
 
-def test_non_initiated_events_ack_without_answering(
-    monkeypatch: pytest.MonkeyPatch, answered: list[tuple[str, dict[str, Any]]]
+@pytest.mark.parametrize(
+    ("event_type", "direction"),
+    [("call.answered", "incoming"), ("call.initiated", "outgoing")],
+)
+def test_nothing_is_answered_but_a_call_that_comes_in(
+    monkeypatch: pytest.MonkeyPatch,
+    answered: list[tuple[str, dict[str, Any]]],
+    event_type: str,
+    direction: str,
 ) -> None:
     harness = _harness(monkeypatch)
     key, public_b64 = _ed25519_pair()
     body = json.dumps(
         {
             "id": "evt-2",
-            "event_type": "call.answered",
-            "payload": {"call_control_id": "CC1"},
+            "event_type": event_type,
+            "payload": {"call_control_id": "CC1", "direction": direction},
         }
     ).encode("utf-8")
     statuses: list[int] = []
@@ -720,6 +727,34 @@ def test_media_listener_accepts_token_bound_socket_end_to_end(
     assert len(created) == 1
     assert events == ["start", "stop"]
     assert harness.media_server.closed is True
+
+
+def test_each_session_can_end_its_call(
+    monkeypatch: pytest.MonkeyPatch, answered: list[tuple[str, dict[str, Any]]]
+) -> None:
+    """Telnyx keeps a call open when the audio stream closes."""
+    api_keys: list[str] = []
+
+    def per_session(app: VoiceApp, _transport: Any) -> _FakeSession:
+        assert app.telephony is not None and app.telephony.telnyx_actions is not None
+        api_keys.append(app.telephony.telnyx_actions.api_key)
+        return _FakeSession([])
+
+    harness = _harness(monkeypatch)
+
+    async def _body(h: ServerHarness) -> None:
+        request = signed_request(Ed25519PrivateKey.generate(), call_initiated_body("CC1"))
+        await h.web.routes["/telnyx"](request)
+        token = parse_qs(urlsplit(answered[0][1]["stream_url"]).query)["EasyCatStreamToken"][0]
+        ws = _ScriptedServerSocket(
+            _start_msg(call_control_id="CC1"), path=f"/?EasyCatStreamToken={token}"
+        )
+        ws.release.set()
+        await h.media_handler(ws)
+
+    asyncio.run(harness.run(default_config(), _body, per_session))
+
+    assert api_keys == ["telnyx-key"]
 
 
 def test_stream_token_is_single_use_and_call_bound(

@@ -275,54 +275,6 @@ def build_answer_payload(
     return payload
 
 
-def build_dial_payload(
-    *,
-    to: str,
-    from_: str,
-    connection_id: str,
-    stream_url: str,
-    client_state: Mapping[str, Any] | None = None,
-    codec: str = TELNYX_L16_CODEC,
-    sampling_rate: int = TELNYX_L16_SAMPLING_RATE,
-    answering_machine_detection: TelnyxAnsweringMachineDetection | None = None,
-    command_id: str | None = None,
-    timeout_secs: int | None = None,
-    webhook_url: str | None = None,
-) -> dict[str, Any]:
-    """Build the ``POST /v2/calls`` (Dial) body with media-stream parameters.
-
-    The ``client_state`` blob defaults ``direction`` to ``"outbound"`` (an
-    explicit caller value wins) so the media stream's start frame parses as
-    an outbound leg rather than the transport's inbound default.
-    """
-    if not connection_id:
-        raise ValueError("connection_id must be non-empty")
-    dial_state = dict(client_state or {})
-    dial_state.setdefault("direction", "outbound")
-    payload: dict[str, Any] = {
-        "to": to,
-        "from": from_,
-        "connection_id": connection_id,
-    }
-    payload.update(
-        build_stream_parameters(
-            stream_url=stream_url,
-            client_state=dial_state,
-            codec=codec,
-            sampling_rate=sampling_rate,
-        )
-    )
-    if answering_machine_detection is not None:
-        payload["answering_machine_detection"] = answering_machine_detection
-    if command_id:
-        payload["command_id"] = command_id
-    if timeout_secs is not None:
-        payload["timeout_secs"] = timeout_secs
-    if webhook_url:
-        payload["webhook_url"] = webhook_url
-    return payload
-
-
 def parse_telnyx_call_event(
     envelope: Mapping[str, Any],
     *,
@@ -379,17 +331,20 @@ def _parse_amd_event(
     envelope: Mapping[str, Any],
     *,
     session_id: str | None,
-) -> VoicemailDetected:
-    call_control_id = _call_sid_from(envelope, payload)
-    result = (
-        _amd_result(str(payload.get("result", "")))
-        if event_type in _AMD_DETECTION_EVENT_TYPES
-        else "machine"
-    )
+) -> VoicemailDetected | None:
+    verdict = str(payload.get("result", "")).strip().lower()
+    greeting_ended = event_type in _AMD_GREETING_EVENT_TYPES
+    if greeting_ended and verdict == "prompt_ended":
+        # A phone asked who is calling. That is call screening, not a machine.
+        return None
+    result = "machine" if greeting_ended else _amd_result(verdict)
     return VoicemailDetected(
         result=result,
-        source="detector",
-        call_sid=call_control_id or "",
+        # Telnyx takes some people for machines, so that verdict is weighed against the
+        # words that are heard. A beep is proof.
+        source="" if result == "machine" and verdict != "beep_detected" else "detector",
+        call_sid=_call_sid_from(envelope, payload) or "",
+        greeting_ended=greeting_ended,
         session_id=session_id,
     )
 
@@ -475,7 +430,6 @@ __all__ = [
     "TELNYX_WEBHOOK_TIMESTAMP_HEADER",
     "TelnyxAnsweringMachineDetection",
     "build_answer_payload",
-    "build_dial_payload",
     "build_stream_parameters",
     "decode_client_state",
     "encode_client_state",

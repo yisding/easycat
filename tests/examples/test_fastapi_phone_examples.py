@@ -6,6 +6,11 @@ CI integration job installs them and runs this file with ``--fail-on-skip``.
 
 from __future__ import annotations
 
+import asyncio
+import base64
+import json
+import time
+from dataclasses import replace
 from typing import Any
 
 import httpx
@@ -15,6 +20,8 @@ from websockets.exceptions import InvalidStatus
 
 from easycat.telephony import OutboundCallManager
 from easycat.telephony.twiml import compute_twilio_webhook_signature
+from tests._fakes import FakeSTT, FakeVAD
+from tests._sessions import EchoAgent
 
 pytest.importorskip("fastapi")
 
@@ -168,3 +175,77 @@ async def test_twilio_app_accepts_only_signed_media_sockets(
 
         async with websockets.connect(url, additional_headers={"X-Twilio-Signature": signature}):
             pass
+
+
+@pytest.mark.integration_socket
+async def test_telnyx_app_calls_somebody_and_leaves_a_message(
+    telnyx_env: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """From ``POST /calls`` to the end of the call, with a stand-in for Telnyx."""
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    from examples import telnyx_app
+    from tests.telephony._fake_telnyx import CALL, FakeTelnyx, HalfASecond, report
+
+    key = Ed25519PrivateKey.generate()
+    monkeypatch.setenv(
+        "TELNYX_PUBLIC_KEY", base64.b64encode(key.public_key().public_bytes_raw()).decode()
+    )
+    ports: list[int] = []
+    serve = websockets.serve
+
+    async def serve_on_a_free_port(
+        handler: Any, _host: str, _port: int, **options: Any
+    ) -> websockets.Server:
+        server = await serve(handler, "127.0.0.1", 0, **options)
+        ports.append(server.sockets[0].getsockname()[1])
+        return server
+
+    sessions: list[Any] = []
+
+    def without_openai(config: Any) -> Any:
+        fakes = {"stt": FakeSTT(), "tts": HalfASecond(), "vad": FakeVAD(), "agent": EchoAgent()}
+        sessions.append(create_session(replace(config, **fakes)))
+        return sessions[-1]
+
+    create_session = telnyx_app.create_session
+    monkeypatch.setattr(telnyx_app, "create_session", without_openai)
+    monkeypatch.setattr(websockets, "serve", serve_on_a_free_port)
+
+    async def webhook(path: str, event_type: str, **payload: Any) -> None:
+        body = json.dumps({"data": report(event_type, **payload)}).encode()
+        timestamp = str(int(time.time()))
+        signature = base64.b64encode(key.sign(f"{timestamp}|".encode() + body)).decode()
+        headers = {"telnyx-signature-ed25519": signature, "telnyx-timestamp": timestamp}
+        response = await _post(app, path, content=body, headers=headers)
+        assert response.status_code in (200, 204)
+
+    app = _telnyx_app()
+    async with (
+        FakeTelnyx(media_port=lambda: ports[0]) as telnyx,
+        app.router.lifespan_context(app),
+    ):
+        monkeypatch.setattr("easycat.telephony.telnyx_client.TELNYX_API_BASE_URL", telnyx.api_url)
+        response = await _post(
+            app, "/calls", json={"to": "+15552223333"}, headers=_bearer(CALL_API_TOKEN)
+        )
+        assert response.json() == {"call_control_id": CALL}
+        # Telnyx reports the new call to the application's own address, too.
+        await webhook("/telnyx", "call.initiated")
+        assert telnyx.commands == []
+
+        await telnyx.person_answers()
+        await webhook("/status", "call.answered")
+        async with asyncio.timeout(10):
+            while not sessions or not sessions[0].is_running:  # noqa: ASYNC110
+                await asyncio.sleep(0.01)
+            await webhook("/status", "call.machine.detection.ended", result="machine")
+            await webhook("/status", "call.machine.greeting.ended", result="beep_detected")
+            while not telnyx.call_is_over:  # noqa: ASYNC110
+                await asyncio.sleep(0.01)
+
+    assert sessions[0].tts.synthesized_texts == [
+        "Hi, this is EasyCat. Sorry I missed you. Goodbye!"
+    ]
+    assert telnyx.heard
+    assert telnyx.commands == ["hangup"]

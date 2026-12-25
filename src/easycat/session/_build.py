@@ -52,6 +52,7 @@ from easycat.session._resolve import Resolved
 from easycat.session._session import Session
 from easycat.session._silent import NoopAgent
 from easycat.session._types import SessionParts
+from easycat.session.actions import EndCallAction
 from easycat.session.debug import DebugConfig
 from easycat.session.turn_manager import TurnTakingConfig
 from easycat.smart_turn import create_smart_turn
@@ -403,11 +404,18 @@ def _telephony_helpers(bot: Resolved, bus: EventBus) -> TelephonyHelpers | None:
 
 
 def _phone_action_executors(bot: Resolved) -> Sequence[Any]:
-    if bot.telephony is None:
-        return ()
     from easycat.telephony.wiring import create_action_executors
 
-    return create_action_executors(bot.telephony)
+    executors = create_action_executors(bot.telephony)
+    if getattr(bot.where, "call_outlives_stream", False) and not any(
+        executor.supports(EndCallAction()) for executor in (*bot.action_executors, *executors)
+    ):
+        logger.warning(
+            "This session cannot hang up, because its phone provider keeps a call open when "
+            "the audio stream closes. Set TelephonyConfig(telnyx_actions="
+            "TelnyxSessionActionConfig(api_key=...))."
+        )
+    return executors
 
 
 def _audio_gate(helpers: TelephonyHelpers | None) -> Callable[[], bool] | None:

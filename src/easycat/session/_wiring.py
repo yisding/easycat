@@ -99,6 +99,7 @@ class SessionWiringContext:
     is_running: Callable[[], bool]
     input_ended: Callable[[], None]
     is_gated: Callable[[], bool]
+    agent_on_hold: Callable[[], bool]
     is_stt_active: Callable[[], bool]
 
     # ── Pipeline enable knobs (live values) ──────────────────────
@@ -172,6 +173,7 @@ def build_wiring(session: Session) -> SessionWiringContext:
         is_running=lambda: session._is_running,
         input_ended=session._on_input_ended,
         is_gated=lambda: session._is_gated,
+        agent_on_hold=lambda: session.agent_on_hold,
         is_stt_active=lambda: session._stt_committer.is_active,
         enable_noise_reduction=lambda: session._enable_noise_reduction,
         enable_aec=lambda: session._enable_aec,

@@ -138,7 +138,6 @@ def test_create_session_binds_in_band_ivr_delivery_to_the_session(
         openai_api_key="test-key",
         agent=_DummyAgent(),
         telephony=TelephonyConfig(
-            enable_outbound_call_manager=True,
             outbound=OutboundCallConfig(
                 from_number="+15550000002",
                 ivr_agent_callback=press_one,

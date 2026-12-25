@@ -30,11 +30,13 @@ if TYPE_CHECKING:
     from easycat.telephony.compliance import DNCStore
     from easycat.telephony.config import OutboundCallConfig, TelephonyConfig
     from easycat.telephony.ivr import IVRDTMFSender
+    from easycat.telephony.outbound import OutboundCallManager
     from easycat.telephony.screening import CallScreeningDetector
     from easycat.telephony.voicemail import VoicemailDetector
 
 logger = logging.getLogger(__name__)
 _HOLD_AUDIO_MEMBER = "outbound_hold_audio"
+_LONGEST_HANG_UP_S = 10.0
 
 
 @dataclass
@@ -51,6 +53,9 @@ class TelephonyHelpers:
     screening_detector: CallScreeningDetector | None = None
     voicemail_detector: VoicemailDetector | None = None
     ivr_delivery: IVRDTMFSender | None = None
+    outbound: OutboundCallConfig | None = None
+    #: Places the calls of this session. ``None`` when another part of the app does.
+    manager: OutboundCallManager | None = None
 
 
 def create_telephony_helpers(
@@ -72,7 +77,7 @@ def create_telephony_helpers(
         result.voicemail_detector = VoicemailDetector(event_bus, config.voicemail_detector)
         result.helpers.append(result.voicemail_detector)
 
-    if config.enable_outbound_call_manager and config.outbound:
+    if config.outbound is not None:
         _build_outbound_helpers(event_bus, config.outbound, result, dnc_list=config.dnc_list)
 
     return result
@@ -86,10 +91,20 @@ def create_action_executors(config: TelephonyConfig | None) -> list[SessionActio
         from easycat.telephony.session_actions import TwilioSessionActionExecutor
 
         executors.append(TwilioSessionActionExecutor(config.twilio_actions))
-    if config.telnyx_actions is not None:
+    telnyx = config.telnyx_actions
+    outbound = config.outbound
+    if telnyx is None and outbound is not None and outbound.provider == "telnyx":
+        # Telnyx keeps a call open when its audio stream closes, so a session that places
+        # calls has to be able to end them.
+        from easycat.telephony.session_actions import TelnyxSessionActionConfig
+
+        telnyx = TelnyxSessionActionConfig(
+            api_key=outbound.telnyx_api_key, connection_id=outbound.telnyx_connection_id
+        )
+    if telnyx is not None:
         from easycat.telephony.session_actions import TelnyxSessionActionExecutor
 
-        executors.append(TelnyxSessionActionExecutor(config.telnyx_actions))
+        executors.append(TelnyxSessionActionExecutor(telnyx))
     return executors
 
 
@@ -114,6 +129,8 @@ def _build_outbound_helpers(
     result.state_machine = built.state_machine
     result.screening_detector = built.screening_detector
     result.ivr_delivery = built.ivr_delivery
+    result.outbound = oc
+    result.manager = built.manager
     if result.voicemail_detector is not None:
         result.voicemail_detector.set_call_boundary_acceptor(
             built.state_machine.accepts_call_initiation
@@ -240,6 +257,54 @@ class _OutboundPipelineWiring:
             await self._session.synthesize_bypass(event.text)
 
 
+def _log_late_failure(request: asyncio.Task[None]) -> None:
+    if not request.cancelled() and (error := request.exception()) is not None:
+        logger.warning("The request to hang up failed: %s", error)
+
+
+class _SessionLine:
+    """The call as :class:`~easycat.telephony._voicemail_responder.VoicemailResponder` sees it."""
+
+    def __init__(
+        self,
+        session: Session,
+        machine: OutboundCallStateMachine,
+        manager: OutboundCallManager | None,
+    ) -> None:
+        self._session = session
+        self._machine = machine
+        self._manager = manager
+
+    def hold_agent(self) -> None:
+        self._session.agent_on_hold = True
+
+    def release_agent(self) -> None:
+        self._session.agent_on_hold = False
+
+    async def silence_bot(self) -> None:
+        await self._session.silence_bot()
+
+    async def cut_off_message(self) -> None:
+        await self._session.cut_off_speech()
+
+    async def say(self, text: str) -> None:
+        await self._session.synthesize_bypass(text)
+        await self._session.await_playout()
+
+    async def hang_up(self, call_sid: str, reason: str) -> None:
+        if self._manager is not None and self._manager.owns_call(call_sid):
+            # The request cannot be cancelled, so it is left behind when it takes too long.
+            request = asyncio.create_task(self._manager.hangup_call(call_sid))
+            await asyncio.wait({request}, timeout=_LONGEST_HANG_UP_S)
+            if request.done() and request.exception() is None:
+                # The provider's own report comes later, maybe after the next call began.
+                await self._machine.end_call(call_sid)
+                return
+            request.add_done_callback(_log_late_failure)
+            logger.error("The phone provider did not hang up, so the session ends")
+        await self._session.end_call(reason=reason)
+
+
 def _bind_in_band_ivr_delivery(session: Session, delivery: object) -> None:
     """Point a per-session in-band IVR sender at this session's media output."""
     if delivery is None:
@@ -259,9 +324,9 @@ def wire_outbound_pipeline(
 ) -> _OutboundPipelineWiring:
     """Connect the outbound call state machine to the session pipeline.
 
-    Wires the classification gate flush/hold callbacks and the screening
-    response handler so that TTS audio is buffered, replayed, and the bot
-    responds to screening prompts. Reads ``helpers.state_machine`` and
+    Wires the classification gate flush/hold callbacks, the screening response
+    handler and the answer to a voicemail, so that TTS audio is buffered, replayed,
+    and the bot responds to whatever picks up. Reads ``helpers.state_machine`` and
     ``helpers.screening_detector`` directly — no ``isinstance`` re-scan. A
     per-session in-band IVR sender (``helpers.ivr_delivery``) is bound to this
     session's media output so IVR key presses play on its live stream.
@@ -278,6 +343,21 @@ def wire_outbound_pipeline(
     sm.set_gate_flush_callback(wiring.flush_gated_audio)
     sm.gate.set_hold_audio_callback(wiring.play_hold_audio)
     _bind_in_band_ivr_delivery(session, helpers.ivr_delivery)
-    helpers.helpers.append(wiring)
-    session.telephony.helpers.append(wiring)
+    line = _SessionLine(session, sm, helpers.manager)
+    sm.set_max_duration_hangup(lambda call_sid: line.hang_up(call_sid, "max_duration"))
+    session_helpers: list[Any] = [wiring]
+    outbound = helpers.outbound
+    if outbound is not None and outbound.on_voicemail is not None:
+        from easycat.telephony._voicemail_responder import VoicemailResponder
+
+        session_helpers.append(
+            VoicemailResponder(
+                event_bus,
+                outbound.on_voicemail,
+                line=line,
+                max_greeting_s=outbound.voicemail_detection.detection_timeout_s,
+            )
+        )
+    helpers.helpers.extend(session_helpers)
+    session.telephony.helpers.extend(session_helpers)
     return wiring

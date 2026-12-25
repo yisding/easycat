@@ -30,7 +30,6 @@ from easycat.events import (
 from easycat.telephony.telnyx_webhooks import (
     TELNYX_DEFAULT_REPLAY_WINDOW_S,
     build_answer_payload,
-    build_dial_payload,
     build_stream_parameters,
     decode_client_state,
     encode_client_state,
@@ -202,85 +201,6 @@ class TestBuildAnswerPayload:
         payload = build_answer_payload(stream_url="wss://example.com/stream")
 
         assert "command_id" not in payload
-
-
-class TestBuildDialPayload:
-    def test_dial_includes_routing_and_amd(self) -> None:
-        payload = build_dial_payload(
-            to="+15550001111",
-            from_="+15550002222",
-            connection_id="conn-1",
-            stream_url="wss://example.com/stream",
-            answering_machine_detection="premium",
-        )
-
-        assert payload["to"] == "+15550001111"
-        assert payload["from"] == "+15550002222"
-        assert payload["connection_id"] == "conn-1"
-        assert payload["answering_machine_detection"] == "premium"
-        assert payload["stream_bidirectional_codec"] == "L16"
-
-    def test_dial_without_amd_omits_field(self) -> None:
-        payload = build_dial_payload(
-            to="+15550001111",
-            from_="+15550002222",
-            connection_id="conn-1",
-            stream_url="wss://example.com/stream",
-        )
-
-        assert "answering_machine_detection" not in payload
-
-    def test_dial_client_state_defaults_direction_to_outbound(self) -> None:
-        """A Dial must mark its media stream outbound (gh 1157).
-
-        Without the marker the stream's start frame parsed as inbound, so the
-        outbound state machine dropped its own call's ``CallAnswered``.
-        """
-        payload = build_dial_payload(
-            to="+15550001111",
-            from_="+15550002222",
-            connection_id="conn-1",
-            stream_url="wss://example.com/stream",
-        )
-
-        assert decode_client_state(payload["client_state"]) == {"direction": "outbound"}
-
-    def test_dial_client_state_merges_caller_claims(self) -> None:
-        caller_state = {"campaign": "spring", "lead_id": 7}
-        payload = build_dial_payload(
-            to="+15550001111",
-            from_="+15550002222",
-            connection_id="conn-1",
-            stream_url="wss://example.com/stream",
-            client_state=caller_state,
-        )
-
-        assert decode_client_state(payload["client_state"]) == {
-            "campaign": "spring",
-            "lead_id": 7,
-            "direction": "outbound",
-        }
-        assert caller_state == {"campaign": "spring", "lead_id": 7}
-
-    def test_dial_client_state_keeps_explicit_direction(self) -> None:
-        payload = build_dial_payload(
-            to="+15550001111",
-            from_="+15550002222",
-            connection_id="conn-1",
-            stream_url="wss://example.com/stream",
-            client_state={"direction": "outbound-api"},
-        )
-
-        assert decode_client_state(payload["client_state"]) == {"direction": "outbound-api"}
-
-    def test_empty_connection_id_raises_value_error(self) -> None:
-        with pytest.raises(ValueError, match="connection_id"):
-            build_dial_payload(
-                to="+15550001111",
-                from_="+15550002222",
-                connection_id="",
-                stream_url="wss://example.com/stream",
-            )
 
 
 # ── Signature verification ────────────────────────────────────────
@@ -543,7 +463,8 @@ class TestParseTelnyxCallEvent:
 
         assert isinstance(event, VoicemailDetected)
         assert event.result == expected
-        assert event.source == "detector"
+        # A "machine" is weighed against the words that are heard, the rest is final.
+        assert event.source == ("" if expected == "machine" else "detector")
         assert event.call_sid == "CC9"
 
     def test_premium_amd_fax_detected_maps_to_machine(self) -> None:

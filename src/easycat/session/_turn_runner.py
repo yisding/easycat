@@ -235,6 +235,7 @@ class TurnRunner:
         self._stt_provider = wiring.stt
         self._is_running = wiring.is_running
         self._is_gated = wiring.is_gated
+        self._agent_on_hold = wiring.agent_on_hold
         self._session_actions = wiring.session_actions
         self._drain_session_actions = wiring.drain_session_actions
         self._fence_session_actions = wiring.fence_session_actions
@@ -602,7 +603,7 @@ class TurnRunner:
         event: STTFinal,
     ) -> tuple[Lease[TurnContext | None], TurnContext, str] | None:
         """Return the active turn/transcript when speculative work is safe."""
-        if not self._agent_stage.supports_preemptive_generation:
+        if not self._agent_stage.supports_preemptive_generation or self._agent_on_hold():
             return None
         identity = self._turn.capture_identity()
         turn = identity.value
@@ -793,7 +794,7 @@ class TurnRunner:
                 activity=activity,
             )
 
-        if not transcript or (token and token.is_cancelled):
+        if not transcript or (token and token.is_cancelled) or self._agent_on_hold():
             await self.cancel_preemptive_generation()
             if self._identity_owns_turn(identity, turn) and activity.guard():
                 self._reset_turn_state()

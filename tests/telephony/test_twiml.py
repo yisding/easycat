@@ -9,7 +9,7 @@ import pytest
 
 from easycat.events import DTMF, CallAnswered, CallEnded, CallFailed, EventBus
 from easycat.telephony import (
-    TwilioCallSessionIndex,
+    CallSessionIndex,
     TwilioWebhookSignatureError,
     bearer_token_matches,
     compute_twilio_webhook_signature,
@@ -30,7 +30,6 @@ from easycat.telephony.twiml import (
     parse_gather_webhook,
     sanitize_dtmf_digits,
     twiml_dial_number,
-    twiml_dial_send_digits,
     twiml_gather,
     twiml_hangup,
     twiml_play_digits,
@@ -182,7 +181,7 @@ async def test_twilio_call_session_index_tracks_and_unsubscribes(
 ) -> None:
     bus = EventBus()
     session = SimpleNamespace(event_bus=bus)
-    index = TwilioCallSessionIndex()
+    index = CallSessionIndex()
     cleanup = index.track(session)
 
     await bus.emit(CallAnswered(call_sid="CA123"))
@@ -496,28 +495,6 @@ class TestTwimlPlayDigits:
         assert "&" not in result
 
 
-class TestTwimlDialSendDigits:
-    """Tests for twiml_dial_send_digits."""
-
-    def test_basic_dial(self) -> None:
-        result = twiml_dial_send_digits("+15551234567", "1234#")
-        assert '<Number sendDigits="1234#">+15551234567</Number>' in result
-        assert "<Dial>" in result
-        assert "</Dial>" in result
-
-    def test_with_wait_pauses(self) -> None:
-        result = twiml_dial_send_digits("+15551234567", "wwww1928#")
-        assert 'sendDigits="wwww1928#"' in result
-
-    def test_with_caller_id(self) -> None:
-        result = twiml_dial_send_digits("+15551234567", "123", caller_id="+15559876543")
-        assert 'callerId="+15559876543"' in result
-
-    def test_without_caller_id(self) -> None:
-        result = twiml_dial_send_digits("+15551234567", "123")
-        assert "callerId" not in result
-
-
 class TestTwimlGather:
     """Tests for twiml_gather."""
 
@@ -651,10 +628,6 @@ class TestDtmfOutputSanitization:
         # Only DTMF digits survive; no injected element text leaks through.
         assert "<Say>" not in result
         assert '<Play digits="12"/>' in result
-
-    def test_dial_send_digits_strips_injection(self) -> None:
-        result = twiml_dial_send_digits("+15551234567", "12abc34")
-        assert 'sendDigits="1234"' in result
 
     def test_dial_number_strips_injection(self) -> None:
         result = twiml_dial_number(

@@ -37,6 +37,9 @@ from easycat.config import EasyConfig, create_session
 from easycat.events import EventBus
 from easycat.server import RuntimeSupervisor, WebSocketSessionRuntime
 from easycat.telephony import (
+    CallSessionIndex,
+    LeaveMessage,
+    OutboundCallConfig,
     bearer_token_matches,
     build_answer_payload,
     parse_telnyx_webhook,
@@ -49,7 +52,7 @@ from easycat.telephony.outbound import (
     TelnyxOutboundClient,
     emit_telnyx_call_event,
 )
-from easycat.telephony.stream_tokens import STREAM_TOKEN_PARAMETER, StreamTokenStore
+from easycat.telephony.stream_tokens import StreamTokenStore
 from easycat.telephony.telnyx_client import TelnyxCallControlClient
 from easycat.telephony.telnyx_webhooks import (
     TELNYX_WEBHOOK_SIGNATURE_HEADER,
@@ -69,6 +72,7 @@ def create_app(*, api_key: str | None = None, stream_url: str | None = None):
 
     manager = SessionManager()
     stream_tokens = StreamTokenStore(settings.stream_token_secret or None)
+    sessions_by_call = CallSessionIndex()
     outbound_bus = EventBus()
 
     voice_from = os.getenv("TELNYX_VOICE_FROM", "").strip()
@@ -76,7 +80,10 @@ def create_app(*, api_key: str | None = None, stream_url: str | None = None):
     outbound_manager: OutboundCallManager | None = None
     if settings.connection_id and voice_from and status_url:
         outbound_client = TelnyxOutboundClient(
-            settings.api_key, connection_id=settings.connection_id, webhook_url=status_url
+            settings.api_key,
+            connection_id=settings.connection_id,
+            stream_url=lambda: stream_tokens.sign_url(settings.stream_url),
+            webhook_url=status_url,
         )
         outbound_manager = OutboundCallManager(
             outbound_bus, from_number=voice_from, client=outbound_client
@@ -94,7 +101,13 @@ def create_app(*, api_key: str | None = None, stream_url: str | None = None):
             return None
 
         agent = Agent(name="assistant", instructions="You are a helpful voice assistant.")
-        telephony = TelephonyConfig(enable_dtmf_aggregator=True, enable_voicemail_detector=True)
+        telephony = TelephonyConfig(
+            enable_dtmf_aggregator=True,
+            # For the calls that POST /calls places. The default is to hang up on a machine.
+            outbound=OutboundCallConfig(
+                on_voicemail=LeaveMessage("Hi, this is EasyCat. Sorry I missed you. Goodbye!")
+            ),
+        )
         actions = settings.telnyx_session_actions()
         if actions is not None:
             telephony.telnyx_actions = actions
@@ -120,6 +133,7 @@ def create_app(*, api_key: str | None = None, stream_url: str | None = None):
         session_factory=build_session,
         show_transcript=True,
         capacity_reason="Too many active Telnyx sessions",
+        on_session=sessions_by_call.track,
     )
 
     # FastAPI reads the route annotations at run time, so this module must not
@@ -167,12 +181,15 @@ def create_app(*, api_key: str | None = None, stream_url: str | None = None):
             return Response(status_code=200)
         raw_payload = envelope.get("payload")
         payload = raw_payload if isinstance(raw_payload, dict) else {}
+        if payload.get("direction") == "outgoing":
+            return Response(status_code=200)
         call_control_id = str(
             payload.get("call_control_id") or envelope.get("call_control_id") or ""
         ).strip()
         if not call_control_id:
             raise HTTPException(400, detail="Telnyx call.initiated missing call_control_id")
-        stream_token = stream_tokens.issue(
+        stream_url = stream_tokens.sign_url(
+            settings.stream_url,
             idempotency_key=telnyx_webhook_idempotency_key(envelope),
             claims={"CallSid": call_control_id},
         )
@@ -181,7 +198,7 @@ def create_app(*, api_key: str | None = None, stream_url: str | None = None):
             await client.answer(
                 call_control_id,
                 build_answer_payload(
-                    stream_url=f"{settings.stream_url}/?{STREAM_TOKEN_PARAMETER}={stream_token}",
+                    stream_url=stream_url,
                     client_state={"call_control_id": call_control_id},
                 ),
             )
@@ -194,7 +211,10 @@ def create_app(*, api_key: str | None = None, stream_url: str | None = None):
     @app.post("/status")
     async def status(request: Request) -> Response:
         envelope = await verified_envelope(request)
-        await emit_telnyx_call_event(envelope, outbound_bus)
+        event = await emit_telnyx_call_event(envelope, outbound_bus)
+        session = sessions_by_call.get(getattr(event, "call_sid", ""))
+        if session is not None:
+            await emit_telnyx_call_event(envelope, session.event_bus)
         return Response(status_code=204)
 
     @app.post("/calls")

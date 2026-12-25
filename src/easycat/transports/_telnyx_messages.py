@@ -25,7 +25,7 @@ from easycat.transports._telephony_media import parse_wire_int, run_stream_token
 
 logger = logging.getLogger(__name__)
 
-_DEGRADED_TELNYX_SEQUENCE_GAP = "telnyx_sequence_gap"
+_DEGRADED_TELNYX_MEDIA_GAP = "telnyx_media_gap"
 
 # Outbound media coalescing bounds. Telnyx rate-limits tiny sends (error
 # 100005), and huge sends defeat ``clear``-based barge-in, so frames are
@@ -142,22 +142,6 @@ def _parse_telnyx_start_identity(
     return identity, caller, called
 
 
-def _telnyx_sequence_number(
-    message: Mapping[str, Any],
-    nested: Mapping[str, Any] | None = None,
-) -> int | None:
-    """Return a frame's ``sequence_number``, top-level first.
-
-    Telnyx carries ``sequence_number`` beside ``event`` on the message itself
-    (like Twilio's ``sequenceNumber``); the nested payload is accepted as a
-    fallback so either placement drives gap detection.
-    """
-    sequence = parse_wire_int(message.get("sequence_number"))
-    if sequence is None and nested is not None:
-        sequence = parse_wire_int(nested.get("sequence_number"))
-    return sequence
-
-
 def _telnyx_stream_id(
     message: Mapping[str, Any],
     nested: Mapping[str, Any] | None = None,
@@ -177,42 +161,34 @@ def _telnyx_stream_id(
 
 
 class _TelnyxStreamDiagnostics:
-    """Sequence-gap detection across the negotiated stream.
+    """Reports audio that got lost on the way.
 
-    Gaps are reported as degraded events but audio is never re-requested or
-    buffered for replay. This is intentional: in real-time voice, stale media
-    is worthless by the time it could be recovered, and holding the pipeline
-    to resync would add latency that compounds with every subsequent gap.
-    Downstream consumers (session metrics, journaling) decide whether a gap
-    rate warrants operator attention.
+    It counts the ``chunk`` number of the media messages. Telnyx says that
+    ``sequence_number`` can skip and repeat, so that one proves nothing. Lost audio is
+    never asked for again: it would come too late to be of use.
     """
 
     def __init__(self, emit_degraded: Callable[..., None]) -> None:
         self._emit_degraded = emit_degraded
-        self._last_sequence_number: int | None = None
+        self._last_chunk: int | None = None
 
     def reset(self) -> None:
-        self._last_sequence_number = None
+        self._last_chunk = None
 
-    def start(self, message: Mapping[str, Any], nested: Mapping[str, Any] | None = None) -> None:
-        self.reset()
-        self._last_sequence_number = _telnyx_sequence_number(message, nested)
-
-    def observe(
-        self,
-        message: Mapping[str, Any],
-        nested: Mapping[str, Any] | None = None,
-    ) -> None:
-        sequence = _telnyx_sequence_number(message, nested)
-        if sequence is None:
+    def observe_media(self, message: Mapping[str, Any]) -> None:
+        media = message.get("media")
+        if not isinstance(media, Mapping):
             return
-        previous = self._last_sequence_number
-        if previous is not None and sequence != previous + 1:
+        chunk = parse_wire_int(media.get("chunk"))
+        if chunk is None:
+            return
+        previous = self._last_chunk
+        if previous is not None and chunk > previous + 1:
             self._emit_degraded(
-                _DEGRADED_TELNYX_SEQUENCE_GAP,
-                f"expected sequence_number {previous + 1}, got {sequence}",
+                _DEGRADED_TELNYX_MEDIA_GAP,
+                f"expected media chunk {previous + 1}, got {chunk}",
             )
-        self._last_sequence_number = sequence
+        self._last_chunk = chunk
 
 
 def _accepted_telnyx_media(
