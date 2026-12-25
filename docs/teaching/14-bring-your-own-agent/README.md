@@ -364,22 +364,16 @@ framework. The [reference](../../reference/voice-app.md#mcp-servers) has the det
 
 ### The configure_runtime contract
 
-You can skip this unless you write a full bridge. The MCP servers of a session, and for some agents
-a model name and an API key, belong to the agent. A bridge that wants them offers this method:
+You can skip this unless you write a full bridge. The MCP servers of a session belong to the agent. A
+bridge that wants them offers this method:
 
 ```python
-def configure_runtime(
-    self,
-    *,
-    mcp_servers: list[str] | None = None,
-    model: str | None = None,
-    api_key: str | None = None,
-) -> None: ...
+def configure_runtime(self, *, mcp_servers: list[str] | None = None) -> None: ...
 ```
 
-`None` means "leave it as it is". The `mcp_servers` list holds the servers of this session and
-nothing else. Let it replace the servers that an earlier session set, so that an empty list clears
-them. Never remove the ones that the bridge or its agent was built with.
+The list holds the servers of this session and nothing else. Let it replace the servers that an
+earlier session set, so that an empty list clears them. `None` means "leave them as they are". Never
+remove the ones that the bridge or its agent was built with.
 
 A second method, `use_session_actions(self, actions)`, gets the `SessionActions` of the session, or
 `None`. `OpenAIAgentsBridge` hands them to its tools as `ctx.context`.

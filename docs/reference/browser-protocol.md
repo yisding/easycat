@@ -61,7 +61,7 @@ part.
 
 ## Events
 
-One JSON object per message, with `"schema_version": 1`:
+One JSON object per message:
 
 | `type` | Fields | Meaning |
 |---|---|---|
