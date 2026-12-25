@@ -646,16 +646,10 @@ class TurnManager:
     # ── Barge-in handling ───────────────────────────────────────
 
     async def _handle_barge_in(self) -> None:
-        """Handle user speech during bot playback (barge-in).
+        """Silence the bot, and start the next turn of the caller.
 
-        Triggers the cancel callback to cut off TTS and arrange old-turn
-        cleanup, then starts a new user turn. The callback is responsible for
-        emitting the ``Interruption`` event so it is emitted exactly once per
-        barge-in.
-
-        If the callback returns ``False``, barge-in is suppressed (e.g. a
-        queued session action has ``no_interrupt=True``).  In that case we
-        do **not** start a new turn — the current bot playback continues.
+        The cancel callback may refuse, as when the bot says something that must
+        not be interrupted. Then the bot goes on and no turn starts.
         """
         if self._barge_in_claim is not None:
             return

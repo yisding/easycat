@@ -173,9 +173,11 @@ It emits `TurnStarted` and `TurnEnded`. It does **not** emit `STTFinal` or run
 the agent. Those are downstream responsibilities.
 
 The exhaustive transition cases live in
-[`tests/session/test_turn_manager.py`](../../tests/session/test_turn_manager.py);
-duration and chunk-count bounds are in
-[`tests/session/test_turn_manager_buffer_limits.py`](../../tests/session/test_turn_manager_buffer_limits.py).
+[`tests/session/test_turn_manager.py`](../../tests/session/test_turn_manager.py),
+those of the end of a turn in
+[`tests/session/test_end_of_turn.py`](../../tests/session/test_end_of_turn.py),
+and the limits of its audio in
+[`tests/session/test_turn_audio.py`](../../tests/session/test_turn_audio.py).
 
 ## 3.5 Pre-Roll and Stream Priming
 
