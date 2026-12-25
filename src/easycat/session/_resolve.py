@@ -220,9 +220,9 @@ def resolve(
         timeouts=_timeouts(bot.timeouts),
         on_agent_failure=_on_agent_failure(bot.on_agent_failure),
         strip_markdown=bot.strip_markdown,
-        output_processors=tuple(bot.output_processors),
+        output_processors=_objects("output_processors", bot.output_processors, "process"),
         session_actions=_session_actions(bot.session_actions),
-        action_executors=tuple(bot.action_executors),
+        action_executors=_objects("action_executors", bot.action_executors, "execute"),
         greeting=_greeting(bot.greeting),
         greet_on_start=_greet_on_start(bot.telephony, where),
         telephony=_telephony(bot.telephony),
@@ -477,6 +477,15 @@ def _on_agent_failure(given: Any) -> Any:
     if isinstance(given, str) and not given.strip():
         raise EasyConfigError("on_agent_failure text must not be empty")
     return given
+
+
+def _objects(setting: str, given: Any, method: str) -> tuple[Any, ...]:
+    """Refuse a function or a class in the list, which would fail in each conversation."""
+    if not isinstance(given, Sequence) or not all(
+        callable(getattr(one, method, None)) and not inspect.isclass(one) for one in given
+    ):
+        raise EasyConfigError(f"{setting} must be a list of objects that have {method}().")
+    return tuple(given)
 
 
 def _session_actions(given: Any) -> Any:
