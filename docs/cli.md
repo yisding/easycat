@@ -42,8 +42,13 @@ does not create journal directories; `--fix` owns repair mutations.
 In a project that `easycat init` scaffolded, `doctor` also checks the environment
 variables listed in the `[tool.easycat.scaffold]` table of its `pyproject.toml`.
 The JSON report names them under `selection`. `--provider NAME` narrows the
-credential and network checks to one provider. Your application is never
-imported or run.
+credential and network checks to one provider.
+
+Name a bot file to check that bot instead: `easycat doctor bot.py twilio` lists
+the parts it would use on the phone, and every key, extra and setting that it
+lacks there. It takes the same `TARGET` and `WHERE` as `easycat serve`, and it
+reports what `serve` would stop at. Doctor imports the file, but never runs the
+bot. Without a file, your application is not imported.
 
 Every JSON check row carries a `probe` class so the boundary between static
 reading and live probing is machine-readable: `static` (declared metadata,
@@ -75,14 +80,15 @@ the pin.
 ```bash
 easycat serve bot.py               # the VoiceApp named app in bot.py, in the browser
 easycat serve bot.py local         # the same app on this computer's microphone
+easycat serve bot.py text          # and as a chat in the terminal, without audio
 easycat serve bot.py twilio --port 8000 # and on the phone; also telnyx
 easycat serve my_package.bots:support websocket --host 0.0.0.0 --port 8765
 ```
 
 `serve` imports the file or module you name, finds the `VoiceApp` in it (called
 `app` unless you add `:name`), and calls `app.run(...)` for the place you choose:
-`browser` (the default), `local`, `websocket`, `webtransport`, `twilio`, or
-`telnyx`. Keep the file's own `app.run(...)` under `if __name__ == "__main__":`,
+`browser` (the default), `local`, `text`, `websocket`, `webtransport`, `twilio`,
+or `telnyx`. Keep the file's own `app.run(...)` under `if __name__ == "__main__":`,
 so that importing it starts nothing.
 
 Everything else comes from the same environment variables `app.run(...)` reads:

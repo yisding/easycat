@@ -19,13 +19,14 @@ from __future__ import annotations
 import asyncio
 from collections.abc import AsyncIterator
 
+from easycat.app import VoiceApp
 from easycat.audio.format import PCM16_MONO_16K, AudioChunk
 from easycat.audio.noise_reduction import PassthroughNoiseReducer
 from easycat.events import TTSEvent, TTSEventType
 from easycat.journal import InMemoryRingBuffer
 from easycat.journal.artifacts import InMemoryArtifactStore
 from easycat.journal.records import AEC_REFERENCE_FRAME_NAME
-from easycat.session._resolve import Description, resolve
+from easycat.session._resolve import resolve
 from easycat.session._run_context import RunContext
 from easycat.session._session import Session
 from easycat.session._stages.audio import AudioStage
@@ -284,7 +285,7 @@ async def test_journal_has_no_reference_frames_when_aec_disabled():
 
 
 def _resolved_capture(*, configured: bool, env_value: str) -> bool:
-    bot = Description(debug=DebugConfig(capture_aec_reference=configured))
+    bot = VoiceApp(None, debug=DebugConfig(capture_aec_reference=configured))
     environ = {"EASYCAT_CAPTURE_AEC_REFERENCE": env_value}
     return resolve(bot, "text", environ).debug.capture_aec_reference
 

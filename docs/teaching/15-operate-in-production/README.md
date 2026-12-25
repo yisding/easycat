@@ -106,9 +106,9 @@ async def handle_call(call_id, connection):
 ```
 
 The manager starts the session, keeps it under its key while the call lasts, and calls
-`session.stop()` at the end. If the start fails, the key is free again. If a *stop* fails, the key
-stays taken, so that you can see the session and try again. At shutdown, `stop_all()` stops everyone
-and reports which ones failed. When your server has nothing to do during a call but wait for its end,
+`session.stop()` at the end. If the start fails, the session is stopped and the key is free
+again. If a *stop* fails, the key stays taken, so that you can see the session and try again. At
+shutdown, `stop_all()` stops everyone and reports which ones failed. When your server has nothing to do during a call but wait for its end,
 `await manager.run(session)` replaces the whole block, with the session's own id as the key.
 
 ## Everyone shares one loop
@@ -350,7 +350,7 @@ agent, for calls from a browser (`app.run("browser")`), over a WebSocket (`"webs
 
 | You need | In EasyCat |
 |---|---|
-| one session per call | a `config_factory` you provide, and a `SessionManager` inside |
+| one session per call | `app.session(transport)` for each caller, and a `SessionManager` inside |
 | to refuse callers early | `max_sessions`. Set what you measured, for example 10 on one vCPU. Above it, a WebSocket is closed with code 1013 and a WebRTC offer gets a 503 |
 | two health checks | `/health/live` and `/health/ready`; the second says `at_capacity` or `draining` |
 | to drain | on `SIGTERM`, the server refuses new callers, lets each session finish the reply it is speaking, and stops what is left after `drain_timeout_s` |

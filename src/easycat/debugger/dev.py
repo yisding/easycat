@@ -1,7 +1,7 @@
 """Dev debugger mode — the always-available local timeline.
 
 Activated by ``EASYCAT_DEV=1 easycat serve bot.py`` or programmatically with
-``VoiceApp(agent=..., dev=True)``. Dev mode is a developer convenience that
+``app.run(dev=True)``. Dev mode is a developer convenience that
 makes the journal/timeline debugger the default local feedback loop:
 
 - it defaults to durable debugging when no explicit debug config was supplied,
@@ -12,9 +12,8 @@ makes the journal/timeline debugger the default local feedback loop:
 
 Dev mode is the only thing that opens the UI on its own. ``debug="full"``
 records to disk but binds no port and opens no browser tab, so a server with
-many sessions never has them race for one port. The launch is funnelled through
-one hook (:func:`maybe_launch_dev_debugger`) so a test can assert that it fires
-exactly once.
+many sessions never has them race for one port. :func:`maybe_launch_dev_registry_ui`
+is the one place that opens it.
 
 The UI binds loopback only and never starts in CI, under pytest, or without an
 interactive terminal. ``EASYCAT_DEBUGGER_DISABLE=1`` keeps it off and
@@ -68,7 +67,7 @@ _LAUNCHED = False
 # decoupled from UI launch: the UI launch is gated by the interactive/CI
 # guards (a browser tab must never open in CI), but registration must still
 # populate the registry headless and under test so the per-connection sessions
-# of server modes — built downstream via ``create_session`` — show up in the
+# of server modes — built for each caller — show up in the
 # selector. Armed whenever dev mode is opted in (env or ``dev=True``).
 _DEV_REGISTRATION_ARMED = False
 
@@ -77,7 +76,7 @@ def dev_mode_opted_in(*, dev: bool = False) -> bool:
     """Whether dev debugger mode was explicitly requested.
 
     Opt-in only: armed when the ``EASYCAT_DEV`` env var is truthy, or the caller
-    passes ``dev=True`` (resolved from ``VoiceApp(dev=...)``). ``debug="full"``
+    passes ``dev=True`` (from ``app.run(dev=True)``). ``debug="full"``
     alone never arms it.
     """
     if dev:
@@ -89,7 +88,7 @@ def _registration_armed() -> bool:
     """Whether sessions should auto-register into the dev registry.
 
     True when ``EASYCAT_DEV`` is set OR a launch hook armed it for this process
-    (so ``VoiceApp(dev=True)`` without the env var still populates the registry).
+    (so ``app.run(dev=True)`` without the env var still populates the registry).
     Unlike the UI launch, this is NOT gated by the interactive/CI/pytest guards:
     the registry must reflect every live session even headless or under test.
     """
@@ -121,7 +120,7 @@ def reset_launch_state() -> None:
 def arm_dev_session(session: Session) -> str | None:
     """Register *session* in the dev registry and watch it unregister on close.
 
-    Called from the single ``create_session`` funnel so EVERY mode — local plus
+    Called for every session that is built, so EVERY mode — local plus
     the per-connection server modes (browser/websocket/twilio/webrtc) whose
     sessions are built downstream — populates the selector uniformly. A no-op
     (returns ``None``) unless dev registration is armed.
@@ -208,73 +207,12 @@ def _launch_dev_ui(*, port: int) -> None:
         logger.exception("Dev debugger UI failed to start; continuing without it.")
 
 
-def maybe_launch_dev_debugger(
-    session: Session,
-    *,
-    dev: bool = False,
-    launch_ui: bool = True,
-) -> str | None:
-    """Register *session* for dev mode and launch the debugger UI once.
-
-    This is the single dev-mode HOOK (acceptance: it fires exactly once per
-    process for the dev opt-in, and never for ``debug="full"`` alone). When dev
-    mode is opted in:
-
-    1. *session* is registered in the process-local session registry (so the UI
-       selector lists it), and
-    2. the loopback dev debugger UI is launched ONCE per process — subsequent
-       sessions only register, they do not re-bind the port.
-
-    No-ops (returns ``None``) when dev mode is not opted in or when the disable
-    guard (``EASYCAT_DEBUGGER_DISABLE``) is set. Pytest/CI/non-interactive
-    contexts suppress only the UI bind/browser launch — registration still
-    happens so headless server-mode selectors reflect live sessions. CI must
-    never open a tab. ``launch_ui=False`` registers the session and arms the
-    once-latch without binding a port (used by the acceptance test, which mocks
-    the launch).
-
-    Returns the registry id when the session was registered, else ``None``.
-    """
-    global _LAUNCHED
-    if not dev_mode_opted_in(dev=dev):
-        return None
-    # Arm registration first (decoupled from the UI guards below) so the
-    # create_session funnel registers every session even when the UI itself is
-    # suppressed in CI / non-interactive shells.
-    _arm_registration()
-    if is_truthy(os.getenv(_DEV_DISABLE_ENV)):
-        return None
-    registry_id = arm_dev_session(session)
-    if os.getenv("PYTEST_CURRENT_TEST"):
-        return registry_id
-    if not is_interactive_terminal():
-        return registry_id
-
-    with _LAUNCH_LOCK:
-        already_launched = _LAUNCHED
-        _LAUNCHED = True
-    if not already_launched and launch_ui:
-        port = _dev_port()
-        if port is None:
-            _reset_launched_latch()
-            logger.warning(
-                "No free dev debugger port in %d..%d; skipping UI.",
-                _DEFAULT_DEV_PORT,
-                _DEFAULT_DEV_PORT + _DEV_PORT_SCAN_SPAN - 1,
-            )
-        else:
-            _launch_dev_ui(port=port)
-    return registry_id
-
-
 def maybe_launch_dev_registry_ui(*, dev: bool = False, launch_ui: bool = True) -> bool:
-    """Launch the dev debugger registry UI once for a server-mode process.
+    """Launch the dev debugger UI once per process, when dev mode is opted in.
 
-    The per-connection server modes (browser/websocket/twilio) build sessions
-    downstream of ``VoiceApp``, so there is no single session to hand to
-    :func:`maybe_launch_dev_debugger` at serve time. This launches the
-    registry-backed UI eagerly (the selector fills in as sessions register
-    themselves), gated by the same dev opt-in and interactive/CI guards.
+    It opens before the first session exists: the selector fills in as sessions
+    register themselves (:func:`arm_dev_session`). In CI, under pytest, and without a
+    terminal only the UI is left out, and the sessions still register.
 
     Returns ``True`` when the launch hook fired this call (the once-per-process
     latch flips), else ``False``. ``launch_ui=False`` arms the latch without

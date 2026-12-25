@@ -595,7 +595,7 @@ def test_create_session_requires_agent_before_allocating_resources(
         lambda *_args, **_kwargs: pytest.fail("resources allocated before agent validation"),
     )
 
-    with pytest.raises(EasyConfigError, match="agent is required"):
+    with pytest.raises(EasyConfigError, match="A bot needs an agent"):
         create_session(
             EasyConfig(
                 stt=_ProviderShapeSTT(),

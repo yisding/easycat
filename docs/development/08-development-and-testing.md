@@ -254,15 +254,14 @@ outputs in isolation.
 
 ## 8.10 Public API Work
 
-Top-level exports are data in
-[`_public_api.py`](../../src/easycat/_public_api.py), loaded lazily by
-[`__init__.py`](../../src/easycat/__init__.py), documented in
+Top-level exports are one table in
+[`__init__.py`](../../src/easycat/__init__.py), loaded lazily, documented in
 [`docs/public-api.md`](../public-api.md), and snapshotted in
 [`tests/test_public_api.py`](../../tests/test_public_api.py).
 
 ```mermaid
 flowchart LR
-    REG["LAZY_EXPORTS"]
+    REG["_EXPORTS"]
     INIT["easycat.__getattr__ / __all__"]
     DOC["public API allowlist docs"]
     TEST["snapshot + lazy-import tests"]

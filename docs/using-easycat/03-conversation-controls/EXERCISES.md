@@ -9,7 +9,7 @@ In `main.py`, `profile_config("vad-only")` uses a 700 ms clock and 250 ms after
 punctuation. Before you run anything, write down the four numbers `timeline` would print
 for `fast` if you changed
 
-- `smart_turn_sensitivity` from 0.7 to 0.5;
+- the smart-turn `threshold` from 0.3 to 0.5;
 - then also `end_of_turn_silence_ms` from 400 to 900.
 
 Make each change, run `timeline`, and compare. Which columns moved, and what would a
@@ -47,7 +47,7 @@ that a phone caller cannot?
 
 ## Self-check
 
-- Exercise 1: sensitivity changes only the "unsure" column, from 30 to about 430. The
+- Exercise 1: the threshold changes only the "unsure" column, from 30 to about 430. The
   clock then changes every column where the model was not sure, to about 930. Finished
   sentences stay at 30. The caller gets the same quick answers and more room to think.
 - Exercise 2: by the sum in the README, `vad-only` should just survive the half-second

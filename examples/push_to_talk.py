@@ -5,9 +5,10 @@ to start or end turns: the application calls ``session.start_turn()`` and
 ``session.end_turn()`` itself.  Useful for hardware push-to-talk buttons,
 walkie-talkie UX, or mocked turns in tests.
 
-This example reads Enter presses from stdin: press ``Enter`` to mark
-the start of a turn, then ``Enter`` again to mark the end.  Real
-deployments would wire this to a GPIO pin, a UI button, or a hotkey.
+In this mode ``app.run()`` reads Enter presses from stdin: press ``Enter``
+to mark the start of a turn, then ``Enter`` again to mark the end.  Real
+deployments would make the session with ``app.session()`` and wire the two
+calls to a GPIO pin, a UI button, or a hotkey.
 
 Setup:
   export OPENAI_API_KEY="..."
@@ -21,23 +22,15 @@ Setup:
 
 from __future__ import annotations
 
-from easycat import TurnMode, TurnTakingConfig
-from easycat.config import EasyConfig, create_session
-from easycat.session.push_to_talk import run_stdin_push_to_talk_session
+from easycat import TurnMode, TurnTakingConfig, VoiceApp
 
 
 def main() -> None:
     from agents import Agent  # type: ignore[import-untyped]
 
     agent = Agent(name="assistant", instructions="You are a helpful voice assistant.")
-
-    config = EasyConfig.mic(
-        turn_taking=TurnTakingConfig(mode=TurnMode.PUSH_TO_TALK),
-        agent=agent,
-    )
-    session = create_session(config)
-
-    run_stdin_push_to_talk_session(session)
+    app = VoiceApp(agent, turn_taking=TurnTakingConfig(mode=TurnMode.PUSH_TO_TALK))
+    app.run()
 
 
 if __name__ == "__main__":

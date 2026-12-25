@@ -39,7 +39,7 @@ def test_session_parts_reject_missing_collaborators_before_session_wiring() -> N
     assert isinstance(exc.value, EasyCatError)
     assert isinstance(exc.value, ValueError)
     assert exc.value.code == "EASYCAT_E105"
-    assert "EasyConfig + create_session/run" in str(exc.value)
+    assert "VoiceApp(agent).session(" in str(exc.value)
 
 
 def test_text_session_parts_allow_a_noop_agent_for_recording_only_uses() -> None:

@@ -30,7 +30,6 @@ from dataclasses import dataclass
 from typing import Literal, cast
 
 from easycat import VoiceApp, require_env
-from easycat.config import EasyConfig
 from easycat.events import STTPartial
 from easycat.helpers import run_session
 from easycat.stt import available_stt_providers
@@ -96,9 +95,7 @@ def build_app(options: Options) -> VoiceApp:
             name="feature-guide",
             instructions="Answer in one or two friendly sentences.",
         )
-        return VoiceApp(
-            config=EasyConfig.mic(agent=agent, stt=stt, tts=tts, record_to=options.record)
-        )
+        return VoiceApp(agent, stt=stt, tts=tts, record_to=options.record)
 
     openai_tts = OpenAITTSConfig(
         api_key=require_env("OPENAI_API_KEY"),

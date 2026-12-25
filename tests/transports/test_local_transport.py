@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import importlib
 import importlib.util
+from types import SimpleNamespace
 
 import pytest
 
@@ -79,6 +80,25 @@ class TestLocalTransport:
 
         assert requested == ["sounddevice", "numpy"]
         assert not transport.is_connected
+
+    async def test_the_listener_is_there_while_the_devices_are_open(self, monkeypatch):
+        """The session waits for a listener before it says its greeting."""
+
+        class FakeStream:
+            def __init__(self, **_settings: object) -> None:
+                self.stop = self.start = self.close = lambda: None
+
+        fake_sounddevice = SimpleNamespace(InputStream=FakeStream, OutputStream=FakeStream)
+        modules = {"sounddevice": fake_sounddevice, "numpy": SimpleNamespace()}
+        monkeypatch.setattr(local_mod, "require_module", lambda name, **_kwargs: modules[name])
+        transport = LocalTransport()
+
+        await transport.connect()
+        await transport.wait_for_client(timeout=1)
+        await transport.disconnect()
+
+        with pytest.raises(TimeoutError):
+            await transport.wait_for_client(timeout=0.01)
 
     @pytest.mark.asyncio
     async def test_connect_rolls_back_input_when_output_start_fails(self, monkeypatch):

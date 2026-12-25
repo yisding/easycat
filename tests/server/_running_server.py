@@ -3,20 +3,26 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import socket
-from collections.abc import AsyncIterator, Callable, Coroutine
+from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from typing import Any
 
 import pytest
 
-from easycat.server import CapacityGate, serve_webrtc_config_sessions, serve_websocket_sessions
-from easycat.telephony import _voice_server as phone_server
-from easycat.telephony.telnyx_server import TelnyxVoiceServerConfig, serve_telnyx_voice_app
-from easycat.telephony.twilio_server import TwilioVoiceServerConfig, serve_twilio_voice_app
-from easycat.transports import WebRTCTransportConfig
-from easycat.transports.websocket import WebSocketSessionServerConfig
+from easycat._internal.signals import scoped_shutdown_signal_handlers
+from easycat._launch.places import server_for
+from easycat.app import VoiceApp
+from easycat.server import (
+    BrowserServerConfig,
+    CapacityGate,
+    TelnyxServerConfig,
+    TwilioServerConfig,
+    WebSocketServerConfig,
+)
+from easycat.server.config import ServerConfig
 
 SERVER_KINDS = ("browser", "websocket", "twilio", "telnyx")
 STREAM_URL = "wss://example.invalid/media"
@@ -74,56 +80,21 @@ def _free_port() -> int:
         return int(probe.getsockname()[1])
 
 
-def _serve(
-    kind: str,
-    port: int,
-    factory: Callable[[Any], Any],
-    stop_event: asyncio.Event | None,
-    *,
-    token: str | None,
-    allow_query_token: bool,
-    **settings: Any,
-) -> Coroutine[Any, Any, None]:
+def _config(kind: str, port: int, **settings: Any) -> ServerConfig:
+    settings = {"host": "127.0.0.1", "port": port, **settings}
     if kind == "browser":
-        return serve_webrtc_config_sessions(
-            factory,
-            WebRTCTransportConfig(
-                host="127.0.0.1",
-                port=port,
-                auth_token=token,
-                allow_query_token=allow_query_token,
-                max_sessions=settings.pop("max_sessions"),
-            ),
-            stop_event=stop_event,
-            runtime_feedback=False,
-            announce=False,
-            **settings,
-        )
+        return BrowserServerConfig(**settings)
     if kind == "websocket":
-        return serve_websocket_sessions(
-            factory,
-            WebSocketSessionServerConfig(
-                host="127.0.0.1", port=port, auth_token=token, **settings
-            ),
-            stop_event=stop_event,
-            runtime_feedback=False,
-            announce=False,
-            allow_query_token=allow_query_token,
-        )
-    listeners: dict[str, Any] = {
-        "host": "127.0.0.1",
+        return WebSocketServerConfig(**settings)
+    settings = {
         "media_port": _free_port(),
-        "http_host": "127.0.0.1",
-        "http_port": port,
         "stream_url": STREAM_URL,
         "unsafe_allow_unsigned_webhooks": True,
         **settings,
     }
     if kind == "twilio":
-        return serve_twilio_voice_app(factory, TwilioVoiceServerConfig(**listeners))
-    return serve_telnyx_voice_app(
-        factory, TelnyxVoiceServerConfig(telnyx_api_key="KEY-test", **listeners)
-    )
+        return TwilioServerConfig(**settings)
+    return TelnyxServerConfig(telnyx_api_key="KEY-test", **settings)
 
 
 @asynccontextmanager
@@ -132,7 +103,6 @@ async def running_server(
     monkeypatch: pytest.MonkeyPatch,
     *,
     token: str | None = None,
-    allow_query_token: bool = False,
     session_factory: Callable[[], Any] = FakeSession,
     stop_on_signal: bool = False,
     max_sessions: int = 4,
@@ -140,17 +110,13 @@ async def running_server(
 ) -> AsyncIterator[RunningServer]:
     """Serve ``kind`` until the block ends.
 
-    The phone servers read their token from ``EASYCAT_SERVE_TOKEN`` and always
-    wait for a signal, so both seams are patched for them. ``stop_on_signal``
-    leaves every server waiting for the real one.
+    ``stop_on_signal`` also ends it when the process gets a signal, as ``VoiceApp.run`` does.
     """
     if token is None:
         monkeypatch.delenv("EASYCAT_SERVE_TOKEN", raising=False)
     else:
         monkeypatch.setenv("EASYCAT_SERVE_TOKEN", token)
     stop_event = asyncio.Event()
-    if not stop_on_signal:
-        monkeypatch.setattr(phone_server, "create_shutdown_event", lambda: stop_event)
     gates: list[CapacityGate[Any]] = []
     original_init = CapacityGate.__init__
 
@@ -162,32 +128,34 @@ async def running_server(
     connections: list[Any] = []
     sessions: list[Any] = []
 
-    def factory(connection: Any) -> Any:
+    def per_session(_app: VoiceApp, connection: Any) -> Any:
         connections.append(connection)
         session = session_factory()
         sessions.append(session)
         return session
 
     port = _free_port()
-    task = asyncio.create_task(
-        _serve(
-            kind,
-            port,
-            factory,
-            None if stop_on_signal else stop_event,
-            token=token,
-            allow_query_token=allow_query_token,
-            max_sessions=max_sessions,
-            **settings,
+    config = _config(kind, port, max_sessions=max_sessions, **settings)
+
+    async def serve() -> None:
+        signals = (
+            scoped_shutdown_signal_handlers(
+                asyncio.get_running_loop(), stop_event, first_signal_only=True
+            )
+            if stop_on_signal
+            else contextlib.nullcontext()
         )
-    )
+        with signals:
+            await server_for(config).serve(
+                VoiceApp(agent=None), config, per_session=per_session, stop=stop_event
+            )
+
+    task = asyncio.create_task(serve())
     try:
         await _wait_until_listening(port, task)
         yield RunningServer(port, gates[-1], task, stop_event, connections, sessions)
     finally:
         if not task.done():
-            if stop_on_signal:
-                task.cancel()
             stop_event.set()
             await asyncio.wait({task}, timeout=5)
 

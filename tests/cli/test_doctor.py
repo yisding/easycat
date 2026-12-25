@@ -1000,7 +1000,7 @@ def test_doctor_report_renders_detail_and_fix_text_literally(
                 fix="mkdir -p '/tmp/easycat[dev]'",
             )
         ],
-        profile="dev",
+        title="dev profile",
     )
 
     text = stream.getvalue()
@@ -1423,7 +1423,7 @@ def test_doctor_help_states_the_probe_boundary(cli: CliRunner) -> None:
     help_text = " ".join(result.stdout.split())
 
     assert result.exit_code == 0
-    assert "never imported or run" in help_text
+    assert "imported only when you name it, and never run" in help_text
     assert "bounded" in help_text
     assert "configured credentials" in help_text
     assert "network liveness" in help_text
@@ -1435,7 +1435,7 @@ def test_doctor_help_states_the_probe_boundary(cli: CliRunner) -> None:
     short_help = _COMMAND_TEXT["doctor"].short_help
     assert short_help is not None
     assert f"doctor {short_help}" in top_text
-    assert "never imported or run" not in top_text
+    assert "imported only when you name it" not in top_text
 
 
 def test_doctor_network_probe_stays_bounded(

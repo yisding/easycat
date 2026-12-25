@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import inspect
 import signal
 import sys
 from contextlib import contextmanager
@@ -11,12 +10,12 @@ from typing import Any, Self
 
 import pytest
 
-import easycat
 from easycat import helpers
+from easycat.config import EasyConfig
 
 
-def _minimal_config() -> easycat.EasyConfig:
-    return easycat.EasyConfig(openai_api_key="test-key", debug="off")
+def _minimal_config() -> EasyConfig:
+    return EasyConfig(openai_api_key="test-key", debug="off")
 
 
 def _run_without_entering_event_loop(coro: Any) -> None:
@@ -99,11 +98,6 @@ def test_run_session_does_not_attach_runtime_feedback_when_quiet(monkeypatch) ->
     helpers.run_session(session, feedback="on")
 
     assert attached == []
-
-
-def test_arun_is_exposed_as_top_level_async_helper() -> None:
-    assert easycat.arun is helpers.arun
-    assert inspect.iscoroutinefunction(easycat.arun)
 
 
 @pytest.mark.asyncio

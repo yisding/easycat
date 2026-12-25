@@ -7,10 +7,9 @@ from typing import Self
 
 import pytest
 
+from easycat._internal.terminal_input import SelectorLineReader
 from easycat.session.push_to_talk import (
-    _SelectorLineReader,
     run_stdin_push_to_talk,
-    run_stdin_push_to_talk_session,
 )
 
 
@@ -152,7 +151,7 @@ async def test_selectable_reader_delivers_type_ahead_without_eof() -> None:
     read_fd, write_fd = os.pipe()
     try:
         with os.fdopen(read_fd) as stream:
-            reader = _SelectorLineReader(stream, loop, read_fd)
+            reader = SelectorLineReader(stream, loop, read_fd)
             try:
                 os.write(write_fd, b"\n\n")
                 assert await asyncio.wait_for(reader.read(), timeout=1) is True
@@ -187,7 +186,7 @@ async def test_selectable_reader_adopts_text_already_buffered_by_the_stream() ->
             # The prior read pulls *everything* into the wrapper's buffer.
             assert stream.readline() == "consumed\n"
 
-            reader = _SelectorLineReader(stream, loop, read_fd)
+            reader = SelectorLineReader(stream, loop, read_fd)
             try:
                 assert await asyncio.wait_for(reader.read(), timeout=1) is True
                 assert await asyncio.wait_for(reader.read(), timeout=1) is True
@@ -213,7 +212,7 @@ async def test_selectable_reader_adoption_holds_a_partial_buffered_line() -> Non
             os.write(write_fd, b"consumed\npart")
             assert stream.readline() == "consumed\n"
 
-            reader = _SelectorLineReader(stream, loop, read_fd)
+            reader = SelectorLineReader(stream, loop, read_fd)
             try:
                 with pytest.raises(TimeoutError):
                     await asyncio.wait_for(reader.read(), timeout=0.1)
@@ -234,7 +233,7 @@ async def test_selectable_reader_leaves_the_fd_blocking_after_adoption() -> None
     read_fd, write_fd = os.pipe()
     try:
         with os.fdopen(read_fd) as stream:
-            reader = _SelectorLineReader(stream, loop, read_fd)
+            reader = SelectorLineReader(stream, loop, read_fd)
             try:
                 flags = fcntl.fcntl(read_fd, fcntl.F_GETFL)
                 assert not flags & os.O_NONBLOCK
@@ -269,7 +268,7 @@ async def test_selectable_reader_skips_adoption_for_a_terminal(
     monkeypatch.setattr(os, "isatty", lambda fd: fd == read_fd)
     try:
         with os.fdopen(read_fd) as stream:
-            reader = _SelectorLineReader(stream, loop, read_fd)
+            reader = SelectorLineReader(stream, loop, read_fd)
             reader.close()
     finally:
         os.close(write_fd)
@@ -295,7 +294,7 @@ async def test_selectable_reader_adopts_every_buffered_chunk() -> None:
             os.write(write_fd, b"consumed\n" + b"x\n" * lines)
             assert stream.readline() == "consumed\n"
 
-            reader = _SelectorLineReader(stream, loop, read_fd)
+            reader = SelectorLineReader(stream, loop, read_fd)
             try:
                 for _ in range(lines):
                     assert await asyncio.wait_for(reader.read(), timeout=1) is True
@@ -327,7 +326,7 @@ async def test_selectable_reader_honours_universal_newlines(payload: bytes, expe
     read_fd, write_fd = os.pipe()
     try:
         with os.fdopen(read_fd) as stream:
-            reader = _SelectorLineReader(stream, loop, read_fd)
+            reader = SelectorLineReader(stream, loop, read_fd)
             try:
                 os.write(write_fd, payload)
                 for _ in range(expected):
@@ -352,7 +351,7 @@ async def test_selectable_reader_carries_a_split_crlf_across_reads() -> None:
     read_fd, write_fd = os.pipe()
     try:
         with os.fdopen(read_fd) as stream:
-            reader = _SelectorLineReader(stream, loop, read_fd)
+            reader = SelectorLineReader(stream, loop, read_fd)
             try:
                 os.write(write_fd, b"one\r")
                 # No lag: the CR toggles immediately.
@@ -382,7 +381,7 @@ async def test_selectable_reader_reports_unterminated_tail_then_eof() -> None:
     loop = asyncio.get_running_loop()
     read_fd, write_fd = os.pipe()
     with os.fdopen(read_fd) as stream:
-        reader = _SelectorLineReader(stream, loop, read_fd)
+        reader = SelectorLineReader(stream, loop, read_fd)
         try:
             os.write(write_fd, b"tail")
             os.close(write_fd)
@@ -491,7 +490,7 @@ async def test_selector_reader_propagates_read_failure(
     def _raising_read(fd: int, size: int) -> bytes:
         raise error
 
-    monkeypatch.setattr("easycat.session.push_to_talk.os.read", _raising_read)
+    monkeypatch.setattr("easycat._internal.terminal_input.os.read", _raising_read)
     try:
         os.write(write_fd, b"x")
         with pytest.raises(RuntimeError, match="stdin failed") as exc_info:
@@ -524,10 +523,10 @@ async def test_selector_reader_stays_armed_after_transient_read_errors(
             raise BlockingIOError
         return real_read(fd, size)
 
-    monkeypatch.setattr("easycat.session.push_to_talk.os.read", _flaky_read)
+    monkeypatch.setattr("easycat._internal.terminal_input.os.read", _flaky_read)
     try:
         with os.fdopen(read_fd) as stream:
-            reader = _SelectorLineReader(stream, loop, read_fd)
+            reader = SelectorLineReader(stream, loop, read_fd)
             try:
                 os.write(write_fd, b"\n")
                 assert await asyncio.wait_for(reader.read(), timeout=1) is True
@@ -536,50 +535,3 @@ async def test_selector_reader_stays_armed_after_transient_read_errors(
                 reader.close()
     finally:
         os.close(write_fd)
-
-
-def test_run_stdin_push_to_talk_session_owns_lifecycle_and_feedback(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    session = _FeedbackManagedFakeSession()
-    output: list[str] = []
-    attached: list[object] = []
-
-    monkeypatch.setattr("easycat.helpers.attach_runtime_feedback", attached.append)
-
-    run_stdin_push_to_talk_session(
-        session,
-        input_stream=_Lines(["\n", "\n", ""]),  # type: ignore[arg-type]
-        print_fn=output.append,
-        feedback="on",
-    )
-
-    assert session.entered is True
-    assert session.exited is True
-    assert session.actions == ["start", "end"]
-    assert attached == [session]
-    assert "  [turn started - speak now]" in output
-    assert "  [turn ended - agent is replying]" in output
-
-
-def test_run_stdin_push_to_talk_session_skips_feedback_for_minimal_protocol(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    session = _ManagedFakeSession()
-    output: list[str] = []
-    attached: list[object] = []
-
-    monkeypatch.setattr("easycat.helpers.attach_runtime_feedback", attached.append)
-
-    run_stdin_push_to_talk_session(
-        session,
-        input_stream=_Lines(["\n", ""]),  # type: ignore[arg-type]
-        print_fn=output.append,
-        feedback="on",
-    )
-
-    assert session.entered is True
-    assert session.exited is True
-    assert session.actions == ["start"]
-    assert attached == []
-    assert "  [turn started - speak now]" in output

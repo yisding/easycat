@@ -183,7 +183,7 @@ uv run easycat debugger serve .easycat/tutorial/ch07/wrong.bundle --no-open-brow
 Open the address it prints. You get the same waterfall drawn as bars, the transcript, the raw records
 and the captured audio. The page has no login. It listens on `127.0.0.1` only, and should stay there.
 
-While developing, `VoiceApp(dev=True)` or `EASYCAT_DEV=1` runs the same view next to your live app.
+While developing, `app.run(dev=True)` or `EASYCAT_DEV=1` runs the same view next to your live app.
 
 ## Decide what to record
 

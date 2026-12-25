@@ -1087,7 +1087,7 @@ async def test_raises_after_stop() -> None:
 
 async def test_raises_in_text_session_mode() -> None:
     session = Session(SessionParts(runtime_mode="text_session"))
-    with pytest.raises(RuntimeError, match="text_session"):
+    with pytest.raises(RuntimeError, match="text only"):
         await session.play_dtmf_tones("1")
 
 

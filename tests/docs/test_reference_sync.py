@@ -6,7 +6,7 @@ import dataclasses
 import re
 from pathlib import Path
 
-import easycat
+from easycat import events
 from easycat.cli import _app
 from easycat.cli.debug.bundles import bundles_app
 from easycat.cli.diagnose._codes import META_ENTRIES
@@ -25,10 +25,8 @@ def _section_bullets(path: str, heading: str) -> set[str]:
 def test_events_reference_tracks_public_event_types() -> None:
     exported = {
         name
-        for name in easycat.__all__
-        if isinstance(value := getattr(easycat, name), type)
-        and issubclass(value, Event)
-        and value is not Event
+        for name, value in vars(events).items()
+        if isinstance(value, type) and issubclass(value, Event) and value is not Event
     }
 
     assert _section_bullets("docs/reference/events.md", "Event Catalog") == exported

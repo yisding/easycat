@@ -113,7 +113,7 @@ async def main() -> None:
         logger.info("Caller session created: %s", session_id)
 
         try:
-            async with manager.connection(session_id, session, runtime_feedback=True):
+            async with manager.connection(session_id, session, show_transcript=True):
                 await ws.send(
                     json.dumps(
                         {

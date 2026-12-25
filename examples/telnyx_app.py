@@ -118,7 +118,7 @@ def create_app(*, api_key: str | None = None, stream_url: str | None = None):
         runtime_supervisor=RuntimeSupervisor(capacity=1),
         runtime_id="telnyx-example-media-server",
         session_factory=build_session,
-        runtime_feedback=True,
+        show_transcript=True,
         capacity_reason="Too many active Telnyx sessions",
     )
 

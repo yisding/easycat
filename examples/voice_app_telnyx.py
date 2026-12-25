@@ -2,9 +2,9 @@
 
 ``VoiceApp.run("telnyx")`` delegates to the reusable two-listener Telnyx server
 helper in ``easycat.telephony.telnyx_server`` — an aiohttp ``POST /telnyx``
-webhook plus a raw media WebSocket. Per-call telephony behavior (DTMF
-aggregation, voicemail detection) is opted in through the ``config_factory``
-via ``TelephonyConfig``, not through server config.
+webhook plus a raw media WebSocket. What the bot does on a call (DTMF
+aggregation, voicemail detection) is a setting of the app,
+``telephony=TelephonyConfig(...)``, not of the server.
 
 Setup: export OPENAI_API_KEY=...; export TELNYX_STREAM_URL=wss://your-host:8766
        export TELNYX_API_KEY=...      # answers calls via Call Control
@@ -35,36 +35,12 @@ except ImportError as exc:
         "uv sync --extra openai --extra telnyx --extra openai-agents --group dev"
     ) from exc
 
-from easycat import TelephonyConfig, VoiceApp, require_env
-from easycat.config import EasyConfig
-from easycat.transports import TelnyxConnectionTransport
+from easycat import TelephonyConfig, VoiceApp
 
-
-def main() -> None:
-    require_env("OPENAI_API_KEY")
-    stream_url = require_env("TELNYX_STREAM_URL")
-    telnyx_api_key = require_env("TELNYX_API_KEY")
-    telnyx_public_key = require_env("TELNYX_PUBLIC_KEY")
-
-    def config_factory(transport: TelnyxConnectionTransport) -> EasyConfig:
-        return EasyConfig.phone(
-            provider="telnyx",
-            transport=transport,
-            agent=Agent(name="assistant", instructions="You are a helpful phone assistant."),
-            telephony=TelephonyConfig(
-                enable_dtmf_aggregator=True,
-                enable_voicemail_detector=True,
-            ),
-        )
-
-    app = VoiceApp(config_factory=config_factory)
-    app.run(
-        "telnyx",
-        stream_url=stream_url,
-        telnyx_api_key=telnyx_api_key,
-        telnyx_public_key=telnyx_public_key,
-    )
-
+app = VoiceApp(
+    Agent(name="assistant", instructions="You are a helpful phone assistant."),
+    telephony=TelephonyConfig(enable_dtmf_aggregator=True, enable_voicemail_detector=True),
+)
 
 if __name__ == "__main__":
-    main()
+    app.run("telnyx")  # Reads TELNYX_STREAM_URL, TELNYX_API_KEY and TELNYX_PUBLIC_KEY.

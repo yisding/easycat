@@ -11,6 +11,7 @@ from functools import partial
 from typing import Generic, TypeVar
 
 from easycat._internal.event_tasks import RuntimeTaskScope
+from easycat._launch.terminal import print_transcript
 from easycat.session._session import Session
 
 logger = logging.getLogger(__name__)
@@ -183,19 +184,19 @@ class SessionManager(Generic[TKey]):
             self._sessions[key] = session
 
     async def add(self, key: TKey, session: Session) -> Session:
-        """Start one session and keep it under *key* until :meth:`remove`."""
+        """Start one session and keep it under *key* until :meth:`remove`.
+
+        When the start fails, the session is stopped and its key is free again.
+        """
         await self._track(key, session)
         try:
             await session.start()
         except BaseException:
-            # Session.start() owns partial-start teardown, including on
-            # cancellation. Once it has unwound, release the manager's key
-            # reservation so a replacement can reuse it. remove()/stop_all()
-            # may already have released the slot while start() was in flight;
-            # never erase a replacement that subsequently claimed the key.
-            async with self._lock:
-                if self._sessions.get(key) is session:
-                    self._sessions.pop(key)
+            # The journal is open since the session was made, so a session that never
+            # ran needs its stop too. Not if remove() or stop_all() has stopped it
+            # already: another session may have this key by now.
+            if self.get(key) is session:
+                await self.remove(key)
             raise
         return session
 
@@ -389,22 +390,19 @@ class SessionManager(Generic[TKey]):
         key: TKey,
         session: Session,
         *,
-        runtime_feedback: bool = False,
+        show_transcript: bool = False,
     ) -> AsyncIterator[Session]:
         """Manage a session's lifetime within an ``async with`` block.
 
         The ``finally`` clause always calls :meth:`remove`, so ``session.stop``
         may run even if it was already stopped elsewhere (e.g. by
         :meth:`stop_all`); this is safe only because ``Session.stop`` is
-        idempotent. Set ``runtime_feedback=True`` to attach the same console
-        feedback used by the built-in multi-client server helpers before the
-        session starts. Do not run :meth:`stop_all`/:meth:`remove` on this key
+        idempotent. ``show_transcript=True`` prints what is said to the terminal.
+        Do not run :meth:`stop_all`/:meth:`remove` on this key
         concurrently with the ``yield`` body (see class docstring).
         """
-        if runtime_feedback:
-            from easycat.helpers import attach_runtime_feedback
-
-            attach_runtime_feedback(session)
+        if show_transcript:
+            print_transcript(session)
 
         await self.add(key, session)
         try:

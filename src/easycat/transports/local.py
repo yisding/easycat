@@ -335,6 +335,7 @@ class LocalTransport(AudioQueueMixin):
                     raise
                 raise
             self._connected = True
+            self._client_connected.set()  # The person at the microphone is there already.
 
     async def _raise_failed_connect_after_cleanup(
         self,
@@ -569,6 +570,7 @@ class LocalTransport(AudioQueueMixin):
             self._flush_queues()
             self._enqueue_sentinel()
             self._connected = False
+            self._client_connected.clear()
             self._loop = None
             await self._drain_emit_tasks()
             if cleanup_errors:

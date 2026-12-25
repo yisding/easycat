@@ -33,24 +33,22 @@ def register(session: Session) -> None:
         tmp_path / "invalid_voice_app.py": (
             """\
 from easycat import VoiceApp
-from easycat.config import EasyConfig
+from easycat.server import BrowserServerConfig
 
-config = EasyConfig.mic()
 VoiceApp(agnet=object())
-VoiceApp(host=8080)
-VoiceApp(config=config, tts="openai")
-app = VoiceApp()
-app.run("browser", stream_url="wss://example.test/media")
-app.run("websocket", announce=False)
-app.run("twilio", serve_token="secret")
-app.run("local", port=9000)
+VoiceApp(object(), port=8080)
+VoiceApp(object(), turn_taking="vad")
+app = VoiceApp(object())
+app.run(BrowserServerConfig(prot=9000))
 app.run("nonsense")
+app.run("browser", feedback="loud")
 app.session("browser")
+app.greeting = "Hi!"
 
-async def wrong_async_mode_option() -> None:
-    await app.serve("websocket", announce=False)
+async def wrong_async_place() -> None:
+    await app.serve("phone")
 """,
-            {5, 6, 7, 9, 10, 11, 12, 13, 14, 17},
+            {4, 5, 6, 8, 9, 10, 11, 12, 15},
         ),
         tmp_path / "invalid_easyconfig_presets.py": (
             """\
@@ -144,8 +142,9 @@ def test_downstream_consumer_type_contracts(tmp_path: Path) -> None:
     assert 'expected "Callable[[STTFinal]' in output
     assert '"STTFinal" has no attribute "does_not_exist"' in output
     assert 'Unexpected keyword argument "agnet"' in output
-    assert 'No overload variant of "run"' in output
-    assert 'No overload variant of "serve"' in output
+    assert 'Unexpected keyword argument "prot" for "BrowserServerConfig"' in output
+    assert 'Argument 1 to "run"' in output
+    assert 'Argument 1 to "serve"' in output
     assert 'Argument 1 to "session"' in output
     assert 'Argument "debug" to "browser"' in output
     assert 'Argument "caller_id_exposure" to "phone"' in output

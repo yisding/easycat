@@ -265,14 +265,14 @@ EASYCAT_E105 = register(
     "EASYCAT_E105",
     "Invalid application configuration: {problem}",
     cause=(
-        "An EasyConfig, TextSessionConfig, or Session.from_providers value is "
-        "missing a mode-required collaborator or contains an unsupported policy value."
+        "A setting of the bot, or of the place where it runs, is missing or has a value "
+        "that does not work."
     ),
     fix=(
-        "Use EasyConfig plus create_session/run for descriptor-based setup, or provide "
-        "all live collaborators to Session.from_providers."
+        "Change the setting that the message names. `print(app.check(...))` checks a "
+        "VoiceApp without running it."
     ),
-    example="run(EasyConfig.mic(agent=my_agent))",
+    example="VoiceApp(my_agent).run()",
     related=["EASYCAT_E104", "EASYCAT_E203"],
 )
 
@@ -321,9 +321,9 @@ EASYCAT_E203 = register(
         "obvious example placeholder."
     ),
     fix=(
-        "Set the env var: `export {var}=...`. If the project uses a "
-        "`.env` file, copy `.env.example` to `.env`, fill in keys there, "
-        "and verify it with `easycat doctor --env-file .env`."
+        "Set it: `export {var}=...`. If it is in a `.env` file, run your bot with "
+        "`uv run --env-file .env python bot.py`, and check the file with "
+        "`easycat doctor --env-file .env`."
     ),
     example="export OPENAI_API_KEY=sk-...  # or: easycat doctor --env-file .env",
     related=["EASYCAT_E202"],

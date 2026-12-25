@@ -25,9 +25,9 @@ from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from typing import Literal, cast
 
-from easycat import VoiceApp, require_env
+from easycat import VoiceApp
 from easycat.agents import AgentRunner, GenericWorkflowBridge, auto_adapt_agent
-from easycat.config import EasyConfig, create_session
+from easycat.config import create_session
 from easycat.events import AgentFinal, AgentRequestStarted, BotStoppedSpeaking, Event, TTSAudio
 from easycat.testing.scripted import scripted_turn_config
 
@@ -163,9 +163,7 @@ async def print_latency() -> None:
 
 
 def build_live_app() -> VoiceApp:
-    require_env("OPENAI_API_KEY")
-    config = EasyConfig.mic(agent=SupportWorkflow())
-    return VoiceApp(config=config)
+    return VoiceApp(SupportWorkflow())
 
 
 def main() -> None:

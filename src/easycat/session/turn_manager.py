@@ -164,10 +164,8 @@ class TurnTakingConfig:
     # ``probability == endpoint_threshold`` stays incomplete.
     #
     # Precedence: this manager-level threshold *wins* over the provider's
-    # ``SmartTurnConfig.threshold`` whenever it is set.  When you build a
-    # session via ``EasyConfig``/``create_session`` and leave this ``None``,
-    # the wiring derives it from ``SmartTurnConfig.threshold`` so the single
-    # ``smart_turn.threshold`` knob is authoritative and the two cannot
+    # ``SmartTurnConfig.threshold`` whenever it is set.  Leave it ``None`` in a
+    # ``VoiceApp``, and it follows ``smart_turn.threshold``, so the two cannot
     # diverge by accident; setting both to different values logs a warning.
     endpoint_threshold: float | None = None
 

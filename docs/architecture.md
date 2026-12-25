@@ -20,6 +20,21 @@ The `EchoCanceller` also consumes bot playback accepted by the transport as
 reference audio (fed in by `session/_audio_router.py`) so it can subtract the
 bot's own voice from the captured mic signal.
 
+## Describing and Running a Bot
+
+- `app.py` — `VoiceApp`, a frozen description of a bot, and what users call:
+  `run()`, `serve()`, `session()`, `check()` and `replace()`. It holds names,
+  configs, live parts or factories, and decides nothing.
+- `_launch/` — what happens behind those calls. `places.py` turns a word such as
+  `"browser"` into its settings object. `check.py` lists what is missing there,
+  without opening anything. `sessions.py` makes one session, and calls the
+  factories of the app for it. `runner.py` runs a conversation or a server until it
+  is over or stopped, and owns signals and the banner. `terminal.py` prints and
+  reads the terminal.
+- `server/config.py`, `telephony/twilio_server.py` and `telephony/telnyx_server.py`
+  — one settings object per kind of server. Each server module has one
+  `serve(app, config, ...)` coroutine that opens a session per caller.
+
 ## The Session Package
 
 `session/` contains the core orchestrator. Key files:
@@ -97,12 +112,10 @@ bot's own voice from the captured mic signal.
 
 ## Core Modules Around the Session
 
-- `config/easy.py` — `EasyConfig` and `TextSessionConfig`, the settings of a session
-  with audio and of one without. They describe a bot, and `create_session()` and
-  `create_text_session()` hand that description to `session/_resolve.py` and the
-  result to `session/_build.py`. The telephony settings nested in `EasyConfig` live
-  in `telephony/config.py`. Field-by-field documentation lives in the
+- `config/easy.py` — `EasyConfig` and `TextSessionConfig` translate their fields into a
+  `VoiceApp`. Field-by-field documentation lives in the
   [EasyConfig reference](reference/easyconfig.md).
+- `telephony/config.py` — `TelephonyConfig`, the settings of phone calls.
 - `events.py` — `EventBus` pub/sub with sync/async handlers. Two event
   layers: provider-scoped (`STTEvent`, `TTSEvent`) emitted by providers,
   mapped to EasyCat-level events (`STTFinal`, `TTSAudio`, `TurnStarted`,
@@ -266,8 +279,9 @@ VAD and noise reduction can each be forced to a single backend via
 - **Async-first** — all I/O is async; providers are async iterators.
 - **Cooperative cancellation** — `CancelToken` (not exceptions) for turn/TTS
   cancellation.
-- **Factory functions** — `create_session()`, `create_vad()`,
-  `create_noise_reducer()`.
+- **Describe, then build** — `VoiceApp(...)` describes, and `app.session(...)` builds
+  a `Session`. `create_stt()`, `create_tts()`, `create_vad()` and
+  `create_noise_reducer()` build one part.
 - **Event bus injection** — a provider config that declares optional
   `event_bus` receives the session bus when unset; no provider requires it.
   Injected STT/TTS/VAD/noise/AEC/transport instances that emit
@@ -490,7 +504,9 @@ debugging. The **Must Not Own** column is the load-bearing half:
 | Layer | Owns | Must Not Own |
 |---|---|---|
 | `Session` | One conversation/call/client pipeline and lifecycle. | Process routing, multi-client server policy, deployment auth. |
-| `EasyConfig` | Detailed session/provider/transport/observability config. | Product-level run modes or process-level server lifecycle. |
+| `VoiceApp` | What a bot is made of, and the words for where it runs. | Live state of a call, or choices that depend on the machine. |
+| `_launch` | Signals, the banner, and one session per caller. | Which part a setting stands for, and how a server drains. |
+| `ServerConfig` | Address, token, and limits of one server. | The bot that answers. |
 | Journals/bundles | Durable truth for runtime inspection and replay. | Application configuration. |
 | Evals | CI-friendly assertions over conversations, journals, and runtime metrics. | Live transport implementation details. |
 
@@ -501,9 +517,9 @@ helper attachment for a single session. Do not turn it into a server or a
 registry — active session limits, readiness, auth, route mounting, and graceful
 process shutdown belong above it.
 
-`EasyConfig` is the complete declaration for one session. Anything that
-constructs sessions should produce `EasyConfig` objects or accept user
-factories that produce them, rather than bypassing `create_session()`.
+`VoiceApp` is the complete declaration of a bot. Anything that makes sessions takes
+one and calls `app.session(...)`, and a server lets the user change it for each caller
+with `per_session`.
 
 Deciding and constructing are two steps. `resolve()` in `session/_resolve.py` makes
 every choice: which provider each role uses and with which key, who ends the turns,

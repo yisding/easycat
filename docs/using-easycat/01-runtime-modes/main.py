@@ -23,10 +23,9 @@ Run:
 from __future__ import annotations
 
 import argparse
-import os
-from typing import Any, Literal, cast
+from typing import Literal, cast
 
-from easycat import VoiceApp, require_env
+from easycat import VoiceApp
 
 Mode = Literal["local", "browser", "websocket", "twilio"]
 Command = Literal["inspect"] | Mode
@@ -48,48 +47,29 @@ def build_app() -> VoiceApp:
             "`uv sync --extra quickstart --extra browser --extra twilio --group dev`."
         ) from exc
 
-    require_env("OPENAI_API_KEY")
     agent = Agent(
         name="feature-guide",
         instructions="Answer in one or two friendly sentences.",
     )
-    return VoiceApp(agent=agent)
+    return VoiceApp(agent)
 
 
 def inspect_modes(app: VoiceApp) -> None:
     """Show what EasyCat changes per mode, without opening a device or a socket."""
-    row = "{:<11}{:<17}{:<28}{}".format
-    print(row("mode", "speech made at", "EasyCat echo cancellation", "smart turn"))
+    row = "{:<11}{:<36}{:<28}{}".format
+    print(row("mode", "voice", "EasyCat echo cancellation", "smart turn"))
     for mode in ("local", "browser", "websocket", "twilio", "telnyx"):
-        config: Any = app.resolve_config(mode)
-        print(
-            row(
-                mode,
-                f"{config.tts.output_format.sample_rate // 1000} kHz",
-                "on" if config.echo_cancellation.enabled else "off",
-                "on" if config.smart_turn.enabled else "off",
-            )
-        )
+        parts = app.check(mode).parts
+        print(row(mode, parts["tts"], parts["echo_cancellation"], parts["smart_turn"]))
 
 
 def main() -> None:
     mode = parse_command()
-    if mode == "inspect":
-        # Resolving a config checks that a key exists. It never sends it anywhere.
-        os.environ.setdefault("OPENAI_API_KEY", "not-used-by-inspect")
-        inspect_modes(build_app())
-        return
-
     app = build_app()
-    if mode == "twilio":
-        app.run(
-            mode,
-            stream_url=require_env("TWILIO_STREAM_URL"),
-            twilio_auth_token=require_env("TWILIO_AUTH_TOKEN"),
-        )
-        return
-
-    app.run(mode)
+    if mode == "inspect":
+        inspect_modes(app)
+    else:
+        app.run(mode)
 
 
 if __name__ == "__main__":

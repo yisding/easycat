@@ -22,25 +22,6 @@ from easycat.transports.webtransport import (
 from ._webtransport_helpers import _aioquic_available
 
 
-def test_top_level_lazy_exports() -> None:
-    import easycat
-
-    assert hasattr(easycat, "WebTransportTransportConfig")
-    assert hasattr(easycat, "WebTransportConnectionTransport")
-    assert hasattr(easycat, "WebTransportServer")
-    from easycat.server import (
-        run_webtransport_config_server as _RunWt,
-    )
-    from easycat.server import (
-        serve_webtransport_config_sessions as _ServeWt,
-    )
-    from easycat.transports import WebTransportTransport as _Wt
-
-    assert _Wt
-    assert _RunWt
-    assert _ServeWt
-
-
 def test_webtransport_transports_leave_server_side_aec_off_by_default() -> None:
     assert WebTransportTransportConfig.default_echo_cancellation_enabled is False
     assert WebTransportConnectionTransport.default_echo_cancellation_enabled is False

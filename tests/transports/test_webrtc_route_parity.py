@@ -88,10 +88,9 @@ def _make_pair(config: WebRTCTransportConfig) -> tuple[WebRTCTransport, WebRTCRo
     routes = WebRTCRoutes(
         config,
         auth=auth,
-        config_factory=lambda _t: None,
+        open_session=lambda _t: None,
         gate=CapacityGate(64),
         manager=SessionManager(),
-        runtime_feedback=False,
     )
     routes._web = _FakeWeb
     return transport, routes

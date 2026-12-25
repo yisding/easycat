@@ -74,6 +74,16 @@ logger = logging.getLogger(__name__)
 
 T = TypeVar("T")
 
+#: The transports that a session builds from their config.
+TRANSPORT_CONFIGS = (
+    LocalTransportConfig,
+    WebSocketTransportConfig,
+    TwilioTransportConfig,
+    TelnyxTransportConfig,
+    WebRTCTransportConfig,
+    WebTransportTransportConfig,
+)
+
 #: The settings a debug bundle shows on top of the debug settings.
 _AUDIO_SETTINGS = (
     "stt",

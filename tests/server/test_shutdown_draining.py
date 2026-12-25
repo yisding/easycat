@@ -8,14 +8,14 @@ own tests in ``tests/transports`` and ``tests/telephony``.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable, Callable
 
 import pytest
 import websockets
 
-from easycat.server import serve_webrtc_config_sessions, serve_websocket_sessions
-from easycat.transports import WebRTCTransportConfig
-from easycat.transports.websocket import WebSocketSessionServerConfig
+from easycat._launch.places import server_for
+from easycat.app import VoiceApp
+from easycat.server import BrowserServerConfig, WebSocketServerConfig
+from easycat.server.config import ServerConfig
 from tests.server._running_server import FakeSession, running_server, wait_until
 
 pytestmark = pytest.mark.integration_socket
@@ -261,16 +261,18 @@ async def test_a_caller_without_a_valid_token_is_refused_and_counted(
 
 
 @pytest.mark.parametrize(
-    ("serve", "config"),
-    [
-        (serve_websocket_sessions, WebSocketSessionServerConfig(host="0.0.0.0", port=0)),
-        (serve_webrtc_config_sessions, WebRTCTransportConfig(host="0.0.0.0", port=0)),
-    ],
+    "config",
+    [WebSocketServerConfig(host="0.0.0.0", port=0), BrowserServerConfig(host="0.0.0.0", port=0)],
     ids=["websocket", "browser"],
 )
 async def test_a_public_bind_without_a_token_is_refused(
-    serve: Callable[..., Awaitable[None]], config: object
+    config: ServerConfig, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.delenv("EASYCAT_SERVE_TOKEN", raising=False)
+    server = server_for(config)
+
     with pytest.raises(ValueError, match="unsafe_allow_no_auth") as refused:
-        await asyncio.wait_for(serve(lambda _connection: FakeSession(), config), timeout=5)
+        await asyncio.wait_for(
+            server.serve(VoiceApp(agent=None), config, stop=asyncio.Event()), timeout=5
+        )
     assert "0.0.0.0" in str(refused.value)

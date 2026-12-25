@@ -221,7 +221,7 @@ a way of handling lost packets, and an answer to who removes the echo.
 | On the wire | nothing, just the sound card | Opus, usually over UDP | mu-law over a WebSocket (TCP) |
 | Rate on the wire | 24 kHz | 48 kHz | 8 kHz |
 | Rate inside the session | 24 kHz | 16 kHz | 16 kHz in, 8 kHz out |
-| Who cancels the echo | EasyCat | the browser | usually the phone; EasyCat's is off |
+| Who cancels the echo | EasyCat | the browser, and then EasyCat | usually the phone; EasyCat's is off |
 | Smart Turn by default | on | off | off |
 | On barge-in, unplayed speech waits | in this process | in this process | at Twilio, which must be told to drop it |
 
@@ -266,7 +266,7 @@ uv run python docs/teaching/13-swap-providers-and-transports/matrix_probe.py
 ```text
                         vad_used_for        smart_turn  echo_cancellation  speech_sent_at_hz
 openai-local            turns and barge-in  true        true               24000
-openai-webrtc           turns and barge-in  false       false              16000
+openai-webrtc           turns and barge-in  false       true               16000
 openai-twilio           turns and barge-in  false       false               8000
 deepgram/flux-local     barge-in only       false       true               24000
 ```

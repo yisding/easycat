@@ -82,8 +82,8 @@ uv run python examples/telnyx_voice.py
 Or programmatically:
 
 ```python
-from easycat.app import VoiceApp
+from easycat import VoiceApp
 
-app = VoiceApp(stt="openai", tts="openai")
+app = VoiceApp(agent, stt="openai", tts="openai")
 app.run("telnyx")
 ```

@@ -94,13 +94,13 @@ agent = Agent(
     name="feature-guide",
     instructions="Answer in one or two friendly sentences.",
 )
-app = VoiceApp(agent=agent)
+app = VoiceApp(agent)
 app.run("local")
 ```
 
 - `Agent(...)` is a normal OpenAI Agents SDK agent. EasyCat recognizes it and connects
   to it.
-- `VoiceApp(agent=agent)` is the voice product. With no other arguments it uses OpenAI
+- `VoiceApp(agent)` is the voice product. With no other arguments it uses OpenAI
   for both STT and TTS, and reads the key from `OPENAI_API_KEY`.
 - `app.run("local")` says where the audio is: this computer's microphone and speakers.
   [Chapter 1](../01-runtime-modes/) moves the same app to a browser and to a phone.

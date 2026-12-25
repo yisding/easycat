@@ -30,11 +30,12 @@ def test_is_truthy_matches_across_flag_readers(
 ) -> None:
     assert is_truthy(value) is expected
 
+    from easycat import VoiceApp
     from easycat.debugger import dev
-    from easycat.session._resolve import Description, resolve
+    from easycat.session._resolve import resolve
 
     monkeypatch.setenv("EASYCAT_DEV", value)
     assert dev.dev_mode_opted_in() is expected
 
     environ = {"EASYCAT_EMERGENCY_EXPORT": value}
-    assert resolve(Description(), "text", environ).debug.emergency_export is expected
+    assert resolve(VoiceApp(None), "text", environ).debug.emergency_export is expected

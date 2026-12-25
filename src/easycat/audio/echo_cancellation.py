@@ -233,9 +233,13 @@ class PassthroughAEC:
 
 @dataclass
 class EchoCancellationConfig:
-    """Configuration for echo cancellation."""
+    """Remove the bot's own voice from what the microphone hears.
 
-    enabled: bool = False
+    Needs ``easycat[aec]``. With the ``"passthrough"`` policy a bot without the extra
+    runs with a warning, and with ``"error"`` it does not start.
+    """
+
+    enabled: bool = True
     fallback_policy: EchoCancellationFallbackPolicy = "passthrough"
 
     def __post_init__(self) -> None:
@@ -261,7 +265,7 @@ def is_echo_canceller_config(value: object) -> bool:
 
 
 def create_echo_canceller(config: Any = None) -> Any:
-    """Create an echo canceller based on configuration.
+    """Create an echo canceller based on configuration. ``None`` cancels nothing.
 
     Returns LiveKitAEC when enabled and the livekit package is available.
     Missing LiveKit falls back to PassthroughAEC when fallback_policy is
@@ -270,7 +274,7 @@ def create_echo_canceller(config: Any = None) -> Any:
     if isinstance(config, str):
         config = parse_echo_canceller_string(config)
     if config is None:
-        config = EchoCancellationConfig()
+        return PassthroughAEC()
     if not isinstance(config, EchoCancellationConfig):
         return _CATALOG.create(config)
     fallback_policy = _validate_aec_fallback_policy(config.fallback_policy)

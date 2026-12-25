@@ -327,7 +327,7 @@ def test_easycat_config_echo_cancellation_defaults_on_for_local_only():
     assert local.echo_cancellation == EchoCancellationConfig(enabled=True)
 
 
-def test_easycat_config_echo_cancellation_defaults_off_without_playback_timed_reference():
+def test_easycat_config_echo_cancellation_default_follows_the_transport():
     websocket = EasyConfig(openai_api_key="test-key", transport=WebSocketTransportConfig())
     webtransport = EasyConfig(
         openai_api_key="test-key",
@@ -339,7 +339,8 @@ def test_easycat_config_echo_cancellation_defaults_off_without_playback_timed_re
     assert websocket.echo_cancellation == EchoCancellationConfig(enabled=False)
     assert webtransport.echo_cancellation == EchoCancellationConfig(enabled=False)
     assert twilio.echo_cancellation == EchoCancellationConfig(enabled=False)
-    assert webrtc.echo_cancellation == EchoCancellationConfig(enabled=False)
+    # The page plays the bot through a speaker, and WebRTCTransport itself says so too.
+    assert webrtc.echo_cancellation == EchoCancellationConfig(enabled=True)
 
 
 @pytest.mark.parametrize(

@@ -69,35 +69,40 @@ the new transport and build fresh session-scoped collaborators.
 
 [`VoiceApp`](../../src/easycat/app.py) is the product-level facade:
 
-| Mode | Shape | Construction rule |
+| Where | One session for | Settings |
 | --- | --- | --- |
-| `local` (`mic`) | single session | static config or high-level fields |
-| `browser` | per-WebRTC connection | per-transport config factory for live objects |
-| `websocket` (`ws`) | per-WebSocket connection | per-transport config factory |
-| `twilio` (`phone`) | per-call connection + TwiML listener | per-transport config factory |
-| `telnyx` | per-call connection + Call Control webhook listener | per-transport config factory |
+| `local` | the person at the microphone | `LocalTransportConfig` |
+| `text` | the person at the keyboard, without audio | none |
+| `browser` | each WebRTC connection | `BrowserServerConfig` |
+| `websocket` | each WebSocket connection | `WebSocketServerConfig` |
+| `webtransport` | each HTTP/3 CONNECT | `WebTransportServerConfig` |
+| `twilio` | each call, with a TwiML webhook beside the media listener | `TwilioServerConfig` |
+| `telnyx` | each call, with a Call Control webhook beside the media listener | `TelnyxServerConfig` |
 
-Construction styles are mutually exclusive:
+The app is a description and holds nothing live. What one caller needs for itself comes
+from a factory:
 
-1. high-level allow-listed fields;
-2. a static `EasyConfig` for local mode; or
-3. a `config_factory(transport)` for per-connection modes.
+1. a class or a function in place of a part, such as `VoiceApp(make_agent)`; or
+2. `per_session(app, transport)`, which returns the app or the session for one caller.
 
 ```mermaid
 flowchart TD
     APP["VoiceApp"]
-    MODE{"mode"}
-    LOCAL["build one local Session"]
-    MULTI["start serving helper"]
+    WHERE{"where"}
+    LOCAL["one Session on this machine"]
+    SERVER["server for that place"]
     CONN["new connection transport"]
-    FACTORY["config_factory(transport)"]
-    SESSION["fresh Session"]
+    PER["per_session(app, transport)"]
+    SESSION["app.session(transport)"]
 
-    APP --> MODE
-    MODE -->|local| LOCAL
-    MODE -->|browser/ws/twilio/telnyx| MULTI
-    MULTI --> CONN --> FACTORY --> SESSION
+    APP --> WHERE
+    WHERE -->|local, text| LOCAL
+    WHERE -->|browser, websocket, webtransport, twilio, telnyx| SERVER
+    SERVER --> CONN --> PER --> SESSION
 ```
+
+`_launch/places.py` maps each word to its settings and its server, `_launch/check.py`
+looks for what is missing, and `_launch/runner.py` runs the bot until it is over.
 
 `VoiceApp.run()` is synchronous and owns the event loop. `serve()` is
 asynchronous and composes into an existing loop. Do not call `run()` from
@@ -269,7 +274,7 @@ flowchart TD
     ROUTES["WebRTCRoutes\nshared auth/gate"]
     HANDLERS["WebRTCSignalingHandlers\nstateless endpoints"]
     PEER["new WebRTCTransport\nper offer"]
-    CONFIG["config_factory(peer)"]
+    CONFIG["per_session(app, peer)"]
     SESSION["Session"]
 
     OFFER --> ROUTES

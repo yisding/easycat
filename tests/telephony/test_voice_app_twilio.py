@@ -1,8 +1,8 @@
 """Twilio-mode delegation, TwiML/token lifecycle, and media lifecycle.
 
 All tests are offline: the server helper is monkeypatched (or driven with fakes)
-so no real socket is opened, and ``create_session`` / ``SessionManager`` are
-stubbed for the media-lifecycle test. The TwiML/token path exercises the real
+so no real socket is opened, and ``per_session`` returns a fake session in the
+media-lifecycle tests. The TwiML/token path exercises the real
 :class:`TwilioStreamTokenStore` and :func:`twiml_connect_stream`.
 """
 
@@ -16,14 +16,12 @@ import pytest
 import easycat.telephony._voice_server as voice_server_module
 import easycat.telephony.twilio_server as server_module
 from easycat.app import VoiceApp
-from easycat.config import EasyConfig, TelephonyConfig
+from easycat.errors import EasyCatError
 from easycat.server import CapacityGate
 from easycat.server.health import OperationalEndpoints
 from easycat.telephony import twilio_stream_parameters_from_form
 from easycat.telephony.twilio_server import (
-    TwilioVoiceServerConfig,
-    run_twilio_voice_app,
-    serve_twilio_voice_app,
+    TwilioServerConfig,
 )
 from easycat.transports import TwilioStreamTokenStore
 from easycat.transports.limits import MAX_WEBSOCKET_MESSAGE_BYTES
@@ -32,17 +30,25 @@ from easycat.transports.twilio import (
     twiml_connect_stream,
 )
 from tests.telephony._voice_server_harness import (
+    BotAgent,
     FakeAiohttpWeb,
     FakeMediaServer,
     ServerHarness,
-    capture_delegation,
+    capture_serve,
+    install_every_extra,
 )
 
 
 @pytest.fixture(autouse=True)
 def _openai_key(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Provide a placeholder key so bare ``EasyConfig`` presets validate."""
+    """Provide a placeholder key so that an app passes its check."""
     monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+
+
+@pytest.fixture(autouse=True)
+def _every_extra_is_installed(monkeypatch: pytest.MonkeyPatch) -> None:
+    """These tests replace aiohttp with a fake, so they run without the extra too."""
+    install_every_extra(monkeypatch)
 
 
 @pytest.fixture(autouse=True)
@@ -82,115 +88,39 @@ class _FakeTwilioTransport:
 
 
 def _harness(monkeypatch: pytest.MonkeyPatch) -> ServerHarness:
-    return ServerHarness(monkeypatch, server_module, serve_twilio_voice_app)
+    return ServerHarness(monkeypatch, server_module)
+
+
+async def _serve(config: TwilioServerConfig) -> None:
+    await server_module.serve(VoiceApp(BotAgent), config, stop=asyncio.Event())
 
 
 @pytest.fixture
 def captured_twilio(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
-    return capture_delegation(monkeypatch, server_module, "serve_twilio_voice_app")
+    return capture_serve(monkeypatch, server_module)
 
 
-def test_twilio_run_delegates_to_helper(captured_twilio: dict[str, Any]) -> None:
-    VoiceApp(agent="a").run(
+def test_twilio_run_delegates_to_the_server(captured_twilio: dict[str, Any]) -> None:
+    VoiceApp(BotAgent).run(
         "twilio",
         stream_url="wss://example/media",
+        twilio_auth_token="tok",
         media_port=9100,
-        http_port=9200,
+        port=9200,
     )
-    assert captured_twilio["asyncio_run_called"] is True
-    assert callable(captured_twilio["factory"])
+    assert captured_twilio["app"].agent is BotAgent
     config = captured_twilio["config"]
-    assert isinstance(config, TwilioVoiceServerConfig)
+    assert isinstance(config, TwilioServerConfig)
     assert config.stream_url == "wss://example/media"
     assert config.media_port == 9100
-    assert config.http_port == 9200
+    assert config.port == 9200
 
 
-def test_phone_alias_delegates_to_twilio(captured_twilio: dict[str, Any]) -> None:
-    VoiceApp(agent="a").run("phone", stream_url="wss://example/media")
-    assert captured_twilio["asyncio_run_called"] is True
-    assert isinstance(captured_twilio["config"], TwilioVoiceServerConfig)
-
-
-def test_twilio_default_max_sessions_uses_server_config_default(
-    captured_twilio: dict[str, Any],
-) -> None:
-    """Without an explicit limit anywhere, the TwilioVoiceServerConfig default applies."""
-    VoiceApp(agent="a").run("twilio", stream_url="wss://example/media")
-    assert captured_twilio["config"].max_sessions == 64
-
-
-def test_twilio_forwards_max_sessions_from_construction(
-    captured_twilio: dict[str, Any],
-) -> None:
-    """``max_sessions`` is mode-neutral, so a construction-time value reaches twilio
-    (mirroring the browser/websocket builders)."""
-    VoiceApp(agent="a", max_sessions=3).run("twilio", stream_url="wss://example/media")
-    assert captured_twilio["config"].max_sessions == 3
-
-
-def test_twilio_run_max_sessions_overrides_construction(
-    captured_twilio: dict[str, Any],
-) -> None:
-    """A ``run('twilio', max_sessions=...)`` value wins over the construction-time one."""
-    VoiceApp(agent="a", max_sessions=3).run(
-        "twilio", stream_url="wss://example/media", max_sessions=7
+def test_twilio_max_sessions_reaches_the_server(captured_twilio: dict[str, Any]) -> None:
+    VoiceApp(BotAgent).run(
+        "twilio", stream_url="wss://example/media", twilio_auth_token="tok", max_sessions=7
     )
     assert captured_twilio["config"].max_sessions == 7
-
-
-def test_run_twilio_voice_app_drives_async_server(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """The sync wrapper owns ``asyncio.run`` and drives ``serve_twilio_voice_app``.
-
-    Mirrors ``run_webrtc_config_server`` / ``run_websocket_config_server``: the
-    loop ownership lives next to the async server, so ``VoiceApp._run_twilio``
-    no longer calls ``asyncio.run`` itself.
-    """
-    captured = capture_delegation(monkeypatch, server_module, "serve_twilio_voice_app")
-
-    def factory(transport: Any) -> EasyConfig:
-        return EasyConfig.phone(transport=transport, agent="a")
-
-    config = TwilioVoiceServerConfig(stream_url="wss://example/media")
-    run_twilio_voice_app(factory, config)
-
-    assert captured["asyncio_run_called"] is True
-    assert captured["factory"] is factory
-    assert captured["config"] is config
-
-
-def test_run_twilio_voice_app_is_module_export() -> None:
-    """The sync wrapper is part of the telephony.server public surface."""
-    assert "run_twilio_voice_app" in server_module.__all__
-
-
-def test_twilio_serve_does_not_call_asyncio_run(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """``serve('twilio')`` is the async entry — only ``run()`` owns the loop."""
-    seen: dict[str, Any] = {}
-
-    async def _fake_serve(factory: Any, config: Any) -> None:
-        seen["config"] = config
-
-    def _explode(_coro: Any) -> None:
-        raise AssertionError("serve('twilio') must not call asyncio.run")
-
-    monkeypatch.setattr(server_module, "serve_twilio_voice_app", _fake_serve)
-    monkeypatch.setattr("asyncio.run", _explode)
-
-    # Drive serve() on a manually-owned loop so the only asyncio.run that could
-    # fire is one inside serve() itself (which must NOT happen).
-    loop = asyncio.new_event_loop()
-    try:
-        loop.run_until_complete(
-            VoiceApp(agent="a").serve("twilio", stream_url="wss://example/media")
-        )
-    finally:
-        loop.close()
-    assert seen["config"].stream_url == "wss://example/media"
 
 
 def test_twilio_stream_url_from_env(
@@ -198,90 +128,18 @@ def test_twilio_stream_url_from_env(
 ) -> None:
     monkeypatch.setenv("TWILIO_STREAM_URL", "wss://env/media")
     monkeypatch.setenv("TWILIO_STREAM_TOKEN_SECRET", "env-secret")
-    VoiceApp(agent="a").run("twilio")
+    monkeypatch.setenv("TWILIO_AUTH_TOKEN", "tok")
+    VoiceApp(BotAgent).run("twilio")
     config = captured_twilio["config"]
     assert config.stream_url == "wss://env/media"
     assert config.stream_token_secret == "env-secret"
 
 
-# ── Per-connection: static config rejected, factory required ──────────
-
-
-def test_twilio_rejects_static_config() -> None:
-    app = VoiceApp(config=EasyConfig.phone(agent="a"))
-    with pytest.raises(ValueError) as exc:
-        app.run("twilio", stream_url="wss://example/media")
-    message = str(exc.value)
-    assert "config_factory" in message
-    assert "per-connection" in message
-
-
-def test_twilio_uses_supplied_config_factory(captured_twilio: dict[str, Any]) -> None:
-    def factory(transport: Any) -> EasyConfig:
-        return EasyConfig.phone(transport=transport, agent="fac")
-
-    VoiceApp(config_factory=factory).run("twilio", stream_url="wss://example/media")
-    assert captured_twilio["factory"] is factory
-
-
-# ── Factory-called-once / fresh config per transport ──────────────────
-
-
-def test_twilio_factory_builds_fresh_config_per_transport(
-    captured_twilio: dict[str, Any],
-) -> None:
-    VoiceApp(agent="phone-agent").run("twilio", stream_url="wss://example/media")
-    factory = captured_twilio["factory"]
-
-    t1 = _FakeTwilioTransport()
-    t2 = _FakeTwilioTransport()
-    config1 = factory(t1)
-    config2 = factory(t2)
-
-    assert isinstance(config1, EasyConfig)
-    assert isinstance(config2, EasyConfig)
-    assert config1 is not config2
-    assert config1.transport is t1
-    assert config2.transport is t2
-    assert config1.agent == "phone-agent"
-
-
-def test_dtmf_voicemail_opt_in_flows_through_telephony_config(
-    captured_twilio: dict[str, Any],
-) -> None:
-    """DTMF/voicemail are opted in via ``TelephonyConfig`` inside the factory —
-    never via ``TwilioVoiceServerConfig``."""
-
-    def factory(transport: Any) -> EasyConfig:
-        return EasyConfig.phone(
-            transport=transport,
-            agent="a",
-            telephony=TelephonyConfig(
-                enable_dtmf_aggregator=True,
-                enable_voicemail_detector=True,
-            ),
-        )
-
-    VoiceApp(config_factory=factory).run("twilio", stream_url="wss://example/media")
-    config = captured_twilio["factory"](_FakeTwilioTransport())
-    assert config.telephony is not None
-    assert config.telephony.enable_dtmf_aggregator is True
-    assert config.telephony.enable_voicemail_detector is True
-
-
-def test_server_config_has_no_dtmf_or_voicemail_fields() -> None:
-    """``TwilioVoiceServerConfig`` must NOT carry the telephony opt-in flags."""
-    config = TwilioVoiceServerConfig()
-    assert not hasattr(config, "enable_dtmf_aggregator")
-    assert not hasattr(config, "enable_voicemail_detector")
-
-
 def test_server_config_defaults_match_spec() -> None:
-    config = TwilioVoiceServerConfig()
+    config = TwilioServerConfig()
     assert config.host == "0.0.0.0"
     assert config.media_port == 8766
-    assert config.http_host == "0.0.0.0"
-    assert config.http_port == 8000
+    assert config.port == 8000
     assert config.stream_url is None
     assert config.stream_token_secret is None
     assert config.twilio_auth_token is None
@@ -293,108 +151,54 @@ def test_server_config_defaults_match_spec() -> None:
 # ── Missing telephony extra ───────────────────────────────────────────
 
 
-def test_missing_telephony_extra_raises_import_error(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Hiding aiohttp.web makes the helper raise a clear missing-extra error."""
+@pytest.mark.parametrize("start", ["serve", "run"])
+def test_a_missing_extra_is_named(monkeypatch: pytest.MonkeyPatch, start: str) -> None:
+    monkeypatch.setattr(voice_server_module, "is_installed", lambda _name: False)
+    config = TwilioServerConfig(stream_url="wss://example/media", twilio_auth_token="tok")
 
-    def _fake_require_module(module_name: str, **kwargs: Any) -> Any:
-        if module_name == "aiohttp.web":
-            from easycat._internal.extras import _extra_install_hint
-
-            hint = _extra_install_hint(kwargs.get("extra"))
-            purpose = kwargs.get("purpose") or module_name
-            raise ImportError(f"{purpose} requires the {module_name} package.{hint}")
-        raise AssertionError(f"unexpected require_module({module_name!r})")
-
-    monkeypatch.setattr(server_module, "require_module", _fake_require_module)
-
-    config = TwilioVoiceServerConfig(stream_url="wss://example/media")
-    with pytest.raises(ImportError) as exc:
-        asyncio.run(serve_twilio_voice_app(lambda t: EasyConfig.phone(transport=t), config))
-    assert "easycat[twilio]" in str(exc.value)
+    with pytest.raises(EasyCatError, match=r"easycat\[twilio[],]"):
+        if start == "run":
+            VoiceApp(BotAgent).run(config)
+        else:
+            asyncio.run(_serve(config))
 
 
-def test_run_twilio_surfaces_missing_extra(monkeypatch: pytest.MonkeyPatch) -> None:
-    """``run('twilio')`` surfaces the gated ImportError from the helper."""
-
-    def _fake_require_module(module_name: str, **kwargs: Any) -> Any:
-        if module_name == "aiohttp.web":
-            raise ImportError(
-                "VoiceApp twilio mode requires the aiohttp.web package. easycat[twilio]"
-            )
-        raise AssertionError(f"unexpected require_module({module_name!r})")
-
-    monkeypatch.setattr(server_module, "require_module", _fake_require_module)
-    with pytest.raises(ImportError) as exc:
-        VoiceApp(agent="a").run("twilio", stream_url="wss://example/media")
-    assert "easycat[twilio]" in str(exc.value)
+# ── Settings that would stop the server ───────────────────────────────
 
 
-# ── stream_url required ───────────────────────────────────────────────
+@pytest.mark.parametrize("start", ["serve", "run"])
+def test_a_missing_stream_url_is_named(start: str) -> None:
+    config = TwilioServerConfig(twilio_auth_token="tok")
+
+    with pytest.raises(ValueError, match="Set TWILIO_STREAM_URL, or pass stream_url="):
+        if start == "run":
+            VoiceApp(BotAgent).run(config)
+        else:
+            asyncio.run(_serve(config))
 
 
-def test_stream_url_required_raises_value_error() -> None:
-    config = TwilioVoiceServerConfig(stream_url=None)
-    with pytest.raises(ValueError) as exc:
-        asyncio.run(serve_twilio_voice_app(lambda t: EasyConfig.phone(transport=t), config))
-    assert "stream_url" in str(exc.value)
+def test_a_stream_url_that_is_not_a_websocket_address_is_refused() -> None:
+    config = TwilioServerConfig(stream_url="https://example/media", twilio_auth_token="tok")
+
+    with pytest.raises(ValueError, match="stream_url has to start with wss://"):
+        asyncio.run(_serve(config))
 
 
 @pytest.mark.parametrize("start_timeout_s", [float("nan"), float("inf")])
 def test_nonfinite_start_timeout_raises_value_error(start_timeout_s: float) -> None:
-    config = TwilioVoiceServerConfig(
-        stream_url="wss://example/media",
-        start_timeout_s=start_timeout_s,
-    )
-
     with pytest.raises(ValueError, match="start_timeout_s"):
-        asyncio.run(serve_twilio_voice_app(lambda t: EasyConfig.phone(transport=t), config))
+        TwilioServerConfig(start_timeout_s=start_timeout_s)
 
 
 @pytest.mark.parametrize("field", ["drain_timeout_s", "force_shutdown_timeout_s"])
 @pytest.mark.parametrize("bad_value", [float("nan"), float("inf"), -1.0])
 def test_invalid_shutdown_timeouts_fail_before_serving(field: str, bad_value: float) -> None:
-    """Shutdown timeouts are validated at startup, like ``start_timeout_s``.
+    """Otherwise the bad value is only rejected inside ``runtime.drain`` at shutdown.
 
-    Otherwise the bad value is only rejected inside ``runtime.drain`` at
-    shutdown, after the listeners have served calls and before any live
-    session has been stopped.
+    By then the listeners have served calls, and no live session has been stopped.
     """
-    config = TwilioVoiceServerConfig(
-        host="127.0.0.1",
-        http_host="127.0.0.1",
-        media_port=0,
-        http_port=0,
-        stream_url="wss://example/media",
-        unsafe_allow_unsigned_webhooks=True,
-        **{field: bad_value},
-    )
-
-    async def _serve() -> None:
-        task = asyncio.ensure_future(
-            serve_twilio_voice_app(lambda t: EasyConfig.phone(transport=t), config)
-        )
-        # A correct implementation rejects the config immediately. A buggy one
-        # binds the listeners and keeps serving until the invalid value is
-        # finally rejected by ``runtime.drain`` at shutdown.
-        await asyncio.wait({task}, timeout=1)
-        if not task.done():
-            task.cancel()
-            await asyncio.gather(task, return_exceptions=True)
-            pytest.fail(f"served with invalid {field}={bad_value!r}; rejected only at shutdown")
-        task.result()
-
     with pytest.raises(ValueError, match=field):
-        asyncio.run(_serve())
-
-
-def test_run_twilio_without_stream_url_raises(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Without stream_url (kwarg or env) the helper's ValueError surfaces."""
-    monkeypatch.delenv("TWILIO_STREAM_URL", raising=False)
-    with pytest.raises(ValueError) as exc:
-        VoiceApp(agent="a").run("twilio")
-    assert "stream_url" in str(exc.value)
+        TwilioServerConfig(**{field: bad_value})
 
 
 # ── media listener cleanup on HTTP startup failure ────────────────────
@@ -403,13 +207,13 @@ def test_run_twilio_without_stream_url_raises(monkeypatch: pytest.MonkeyPatch) -
 def test_media_listener_closed_when_http_startup_fails(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """If TwiML HTTP setup fails (e.g. http_port already in use), the already-
+    """If TwiML HTTP setup fails (e.g. port already in use), the already-
     bound media WebSocket listener must be closed (and the runner cleaned up)
     instead of leaking the media port."""
     web = FakeAiohttpWeb()
     media_server = FakeMediaServer()
 
-    # Simulate ``http_port`` already in use: TCPSite.start raises after the
+    # Simulate ``port`` already in use: TCPSite.start raises after the
     # media listener is already bound.
     async def _boom(self: Any) -> None:
         raise OSError("address already in use")
@@ -422,10 +226,10 @@ def test_media_listener_closed_when_http_startup_fails(
     monkeypatch.setattr(server_module, "require_module", lambda *a, **k: web)
     monkeypatch.setattr(voice_server_module.websockets, "serve", _fake_serve_ws)
 
-    config = TwilioVoiceServerConfig(stream_url="wss://example/media", twilio_auth_token="tok")
+    config = TwilioServerConfig(stream_url="wss://example/media", twilio_auth_token="tok")
 
     with pytest.raises(OSError, match="address already in use"):
-        asyncio.run(serve_twilio_voice_app(lambda t: EasyConfig.phone(transport=t), config))
+        asyncio.run(_serve(config))
 
     assert media_server.closed is True
     assert web.runner_cleaned is True
@@ -451,10 +255,10 @@ def test_http_startup_failure_cleans_runner_when_media_close_fails(
     monkeypatch.setattr(FakeMediaServer, "close", fail_media_close)
     monkeypatch.setattr(server_module, "require_module", lambda *a, **k: web)
     monkeypatch.setattr(voice_server_module.websockets, "serve", fake_serve_ws)
-    config = TwilioVoiceServerConfig(stream_url="wss://example/media", twilio_auth_token="tok")
+    config = TwilioServerConfig(stream_url="wss://example/media", twilio_auth_token="tok")
 
     with pytest.raises(OSError, match="address already in use"):
-        asyncio.run(serve_twilio_voice_app(lambda t: EasyConfig.phone(transport=t), config))
+        asyncio.run(_serve(config))
 
     assert web.runner_cleaned is True
 
@@ -482,7 +286,7 @@ async def test_cancelled_http_cleanup_still_waits_for_media_listener() -> None:
     web.TCPSite.start = fail_site_start
     web.AppRunner.cleanup = block_runner_cleanup
     media_server = _RecordingMediaServer()
-    config = TwilioVoiceServerConfig(stream_url="wss://example/media")
+    config = TwilioServerConfig(stream_url="wss://example/media")
 
     starting = asyncio.create_task(
         voice_server_module.start_webhook_listener(
@@ -505,27 +309,17 @@ async def test_cancelled_http_cleanup_still_waits_for_media_listener() -> None:
     assert media_server.waited is True
 
 
-def test_the_running_server_says_where_it_listens(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    config = TwilioVoiceServerConfig(
-        host="127.0.0.1",
-        media_port=8766,
-        http_host="0.0.0.0",
-        http_port=8000,
-        stream_url="wss://example/media",
-        twilio_auth_token="tw-secret",
+def test_the_running_server_says_where_it_listens() -> None:
+    config = TwilioServerConfig(
+        host="127.0.0.1", stream_url="wss://example/media", twilio_auth_token="tw-secret"
     )
 
-    async def body(_h: ServerHarness) -> None:
-        pass
+    message = config.ready_message()
 
-    asyncio.run(_harness(monkeypatch).run(lambda t: EasyConfig.phone(transport=t), config, body))
-
-    output = capsys.readouterr().out
-    assert "Twilio webhook: http://0.0.0.0:8000/twiml" in output
-    assert "call audio: ws://127.0.0.1:8766" in output
-    assert "tw-secret" not in output
+    assert "Twilio webhook: http://127.0.0.1:8000/twiml" in message
+    assert "Call audio: ws://127.0.0.1:8766" in message
+    assert "wss://example/media" in message
+    assert "tw-secret" not in message
 
 
 def test_media_listener_bounds_messages_and_disables_compression(
@@ -537,12 +331,12 @@ def test_media_listener_bounds_messages_and_disables_compression(
     otherwise inherits the library default and fragments/buffers the audio frames.
     """
     harness = _harness(monkeypatch)
-    config = TwilioVoiceServerConfig(stream_url="wss://example/media", twilio_auth_token="tok")
+    config = TwilioServerConfig(stream_url="wss://example/media", twilio_auth_token="tok")
 
     async def body(_h: ServerHarness) -> None:
         pass
 
-    asyncio.run(harness.run(lambda t: EasyConfig.phone(transport=t), config, body))
+    asyncio.run(harness.run(config, body))
 
     assert harness.serve_kwargs.get("compression", "MISSING") is None
     assert harness.serve_kwargs["max_size"] == MAX_WEBSOCKET_MESSAGE_BYTES
@@ -572,17 +366,15 @@ def test_twilio_drains_media_sessions_after_http_listener_stop_failure(
 
     monkeypatch.setattr(harness.web.TCPSite, "stop", fail_site_stop)
     monkeypatch.setattr(voice_server_module.WebSocketSessionRuntime, "drain", record_drain)
-    config = TwilioVoiceServerConfig(
+    config = TwilioServerConfig(
         stream_url="wss://example/media",
         unsafe_allow_unsigned_webhooks=True,
     )
 
     async def run() -> None:
-        task = asyncio.create_task(
-            serve_twilio_voice_app(lambda t: EasyConfig.phone(transport=t), config)
-        )
-        await harness._started.wait()
-        harness._shutdown.set()
+        task = asyncio.create_task(harness.serve(config))
+        await harness.started.wait()
+        harness.shutdown.set()
         with pytest.raises(RuntimeError, match="HTTP listener stop failed"):
             await task
 
@@ -617,17 +409,15 @@ def test_twilio_shutdown_preserves_cancellation_during_media_drain(
 
     monkeypatch.setattr(harness.web.TCPSite, "stop", fail_site_stop)
     monkeypatch.setattr(voice_server_module.WebSocketSessionRuntime, "drain", block_drain)
-    config = TwilioVoiceServerConfig(
+    config = TwilioServerConfig(
         stream_url="wss://example/media",
         unsafe_allow_unsigned_webhooks=True,
     )
 
     async def run() -> None:
-        task = asyncio.create_task(
-            serve_twilio_voice_app(lambda t: EasyConfig.phone(transport=t), config)
-        )
-        await harness._started.wait()
-        harness._shutdown.set()
+        task = asyncio.create_task(harness.serve(config))
+        await harness.started.wait()
+        harness.shutdown.set()
         await drain_entered.wait()
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
@@ -671,17 +461,15 @@ def test_twilio_shutdown_preserves_cancellation_during_http_listener_stop(
     )
     monkeypatch.setattr(harness.web.TCPSite, "stop", block_site_stop)
     monkeypatch.setattr(voice_server_module.WebSocketSessionRuntime, "drain", record_drain)
-    config = TwilioVoiceServerConfig(
+    config = TwilioServerConfig(
         stream_url="wss://example/media",
         unsafe_allow_unsigned_webhooks=True,
     )
 
     async def run() -> None:
-        task = asyncio.create_task(
-            serve_twilio_voice_app(lambda t: EasyConfig.phone(transport=t), config)
-        )
-        await harness._started.wait()
-        harness._shutdown.set()
+        task = asyncio.create_task(harness.serve(config))
+        await harness.started.wait()
+        harness.shutdown.set()
         await site_stop_entered.wait()
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
@@ -717,17 +505,15 @@ def test_twilio_drains_sessions_after_media_listener_close_failure(
 
     monkeypatch.setattr(FakeMediaServer, "close", fail_media_close)
     monkeypatch.setattr(voice_server_module.WebSocketSessionRuntime, "drain", record_drain)
-    config = TwilioVoiceServerConfig(
+    config = TwilioServerConfig(
         stream_url="wss://example/media",
         unsafe_allow_unsigned_webhooks=True,
     )
 
     async def run() -> None:
-        task = asyncio.create_task(
-            serve_twilio_voice_app(lambda t: EasyConfig.phone(transport=t), config)
-        )
-        await harness._started.wait()
-        harness._shutdown.set()
+        task = asyncio.create_task(harness.serve(config))
+        await harness.started.wait()
+        harness.shutdown.set()
         with pytest.raises(RuntimeError, match="media listener close failed"):
             await task
 
@@ -761,7 +547,7 @@ def test_twilio_shutdown_preserves_drain_cancellation_after_listener_error() -> 
                 media_server=object(),
                 site=site,
                 runner=runner,
-                config=TwilioVoiceServerConfig(
+                config=TwilioServerConfig(
                     stream_url="wss://example/media",
                     unsafe_allow_unsigned_webhooks=True,
                 ),
@@ -780,7 +566,7 @@ def test_twilio_shutdown_preserves_drain_cancellation_after_listener_error() -> 
 
 
 def test_session_twilio_raises() -> None:
-    app = VoiceApp(agent="a")
+    app = VoiceApp(BotAgent)
     with pytest.raises(ValueError):
         app.session("twilio")
 
@@ -852,10 +638,10 @@ def test_twiml_handler_returns_application_xml(monkeypatch: pytest.MonkeyPatch) 
 
     # No auth_token: the unsigned-webhook escape hatch keeps the listener open so
     # this test stays focused on the XML/token response shape.
-    config = TwilioVoiceServerConfig(
+    config = TwilioServerConfig(
         stream_url="wss://example/media", unsafe_allow_unsigned_webhooks=True
     )
-    asyncio.run(harness.run(lambda t: EasyConfig.phone(transport=t), config, _body))
+    asyncio.run(harness.run(config, _body))
 
     response = result["response"]
     assert response.content_type == "application/xml"
@@ -876,9 +662,9 @@ def test_serve_requires_auth_token_for_webhook(monkeypatch: pytest.MonkeyPatch) 
     serve so an unauthenticated POST /twiml cannot mint a stream token."""
     # Get past the telephony-extra gate; the auth check follows immediately.
     monkeypatch.setattr(server_module, "require_module", lambda *a, **k: object())
-    config = TwilioVoiceServerConfig(stream_url="wss://example/media")
+    config = TwilioServerConfig(stream_url="wss://example/media")
     with pytest.raises(ValueError) as exc:
-        asyncio.run(serve_twilio_voice_app(lambda t: EasyConfig.phone(transport=t), config))
+        asyncio.run(_serve(config))
     message = str(exc.value)
     assert "auth_token" in message
     assert "unsafe_allow_unsigned_webhooks" in message
@@ -888,7 +674,7 @@ def test_run_twilio_requires_auth_token(monkeypatch: pytest.MonkeyPatch) -> None
     """``run('twilio')`` surfaces the missing-auth_token guard from the helper."""
     monkeypatch.setattr(server_module, "require_module", lambda *a, **k: object())
     with pytest.raises(ValueError) as exc:
-        VoiceApp(agent="a").run("twilio", stream_url="wss://example/media")
+        VoiceApp(BotAgent).run("twilio", stream_url="wss://example/media")
     assert "auth_token" in str(exc.value)
 
 
@@ -896,7 +682,7 @@ def test_twilio_auth_token_from_env(
     monkeypatch: pytest.MonkeyPatch, captured_twilio: dict[str, Any]
 ) -> None:
     monkeypatch.setenv("TWILIO_AUTH_TOKEN", "twilio-secret")
-    VoiceApp(agent="a").run("twilio", stream_url="wss://example/media")
+    VoiceApp(BotAgent).run("twilio", stream_url="wss://example/media")
     assert captured_twilio["config"].twilio_auth_token == "twilio-secret"
 
 
@@ -928,10 +714,8 @@ def test_twiml_handler_validates_signature(monkeypatch: pytest.MonkeyPatch) -> N
         missing = _FakeTwimlRequest(form, headers={"Host": "relay.example"})
         result["missing"] = await handler(missing)
 
-    config = TwilioVoiceServerConfig(
-        stream_url="wss://example/media", twilio_auth_token="tw-secret"
-    )
-    asyncio.run(harness.run(lambda t: EasyConfig.phone(transport=t), config, _body))
+    config = TwilioServerConfig(stream_url="wss://example/media", twilio_auth_token="tw-secret")
+    asyncio.run(harness.run(config, _body))
 
     # Valid signature -> TwiML with an embedded stream token.
     assert result["good"].status == 200
@@ -967,10 +751,8 @@ def test_twiml_signature_uses_raw_encoded_target(
         request.raw_path = "/twiml?label=hello%20world"
         result["response"] = await handler(request)
 
-    config = TwilioVoiceServerConfig(
-        stream_url="wss://example/media", twilio_auth_token="tw-secret"
-    )
-    asyncio.run(harness.run(lambda t: EasyConfig.phone(transport=t), config, _body))
+    config = TwilioServerConfig(stream_url="wss://example/media", twilio_auth_token="tw-secret")
+    asyncio.run(harness.run(config, _body))
 
     assert result["response"].status == 200
 
@@ -996,12 +778,12 @@ def test_twiml_signature_accepts_explicit_public_url(
         )
         result["response"] = await handler(request)
 
-    config = TwilioVoiceServerConfig(
+    config = TwilioServerConfig(
         stream_url="wss://example/media",
         twilio_auth_token="tw-secret",
         public_twiml_url=public_url,
     )
-    asyncio.run(harness.run(lambda t: EasyConfig.phone(transport=t), config, _body))
+    asyncio.run(harness.run(config, _body))
 
     assert result["response"].status == 200
 
@@ -1009,13 +791,13 @@ def test_twiml_signature_accepts_explicit_public_url(
 def test_twilio_server_config_reads_auth_token_and_trust_proxy_from_env(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """VoiceApp sources the webhook auth token AND trust_proxy_headers from env."""
+    """The environment supplies the webhook auth token AND trust_proxy_headers from env."""
     monkeypatch.setenv("TWILIO_AUTH_TOKEN", "env-twilio-secret")
     monkeypatch.setenv("TWILIO_STREAM_URL", "wss://example/media")
     monkeypatch.setenv("TRUST_PROXY_HEADERS", "true")
     monkeypatch.setenv("TWILIO_PUBLIC_TWIML_URL", "https://voice.example.com/prefix/twiml")
 
-    config = VoiceApp(agent="a")._twilio_server_config()
+    config = TwilioServerConfig.from_env()
 
     assert config.twilio_auth_token == "env-twilio-secret"
     assert config.trust_proxy_headers is True
@@ -1034,16 +816,9 @@ _TWILIO_TIMEOUT_ENV = {
 def test_twilio_explicit_timeout_kwarg_ignores_malformed_env(
     monkeypatch: pytest.MonkeyPatch, field: str, env_name: str, env_value: str
 ) -> None:
-    """An explicit timeout kwarg wins without parsing the env fallback.
-
-    The env var used to be parsed eagerly as the ``kwargs.pop`` default, so a
-    blank or malformed value raised ``ValueError`` even when the caller passed
-    the kwarg explicitly.
-    """
+    """An explicit timeout wins without parsing the env fallback."""
     monkeypatch.setenv(env_name, env_value)
-    config = VoiceApp(agent="a")._twilio_server_config(
-        stream_url="wss://example/media", **{field: 3.5}
-    )
+    config = TwilioServerConfig.from_env(stream_url="wss://example/media", **{field: 3.5})
     assert getattr(config, field) == 3.5
 
 
@@ -1054,8 +829,8 @@ def test_twilio_blank_timeout_env_uses_server_config_default(
 ) -> None:
     """A blank timeout env var (e.g. ``X=`` in ``.env``) means "unset"."""
     monkeypatch.setenv(env_name, env_value)
-    config = VoiceApp(agent="a")._twilio_server_config(stream_url="wss://example/media")
-    assert getattr(config, field) == getattr(TwilioVoiceServerConfig, field)
+    config = TwilioServerConfig.from_env(stream_url="wss://example/media")
+    assert getattr(config, field) == getattr(TwilioServerConfig, field)
 
 
 @pytest.mark.parametrize(("field", "env_name"), sorted(_TWILIO_TIMEOUT_ENV.items()))
@@ -1064,7 +839,7 @@ def test_twilio_timeout_env_used_when_kwarg_absent(
 ) -> None:
     """A valid timeout env var feeds the config when no kwarg is given."""
     monkeypatch.setenv(env_name, " 7.25 ")
-    config = VoiceApp(agent="a")._twilio_server_config(stream_url="wss://example/media")
+    config = TwilioServerConfig.from_env(stream_url="wss://example/media")
     assert getattr(config, field) == 7.25
 
 
@@ -1074,8 +849,8 @@ def test_twilio_malformed_timeout_env_error_names_variable(
 ) -> None:
     """A malformed timeout env var (no kwarg) raises an error naming the var."""
     monkeypatch.setenv(env_name, "soon")
-    with pytest.raises(ValueError, match=f"{env_name} must be a number, got 'soon'"):
-        VoiceApp(agent="a")._twilio_server_config(stream_url="wss://example/media")
+    with pytest.raises(ValueError, match=f"{env_name} must be a number of seconds"):
+        TwilioServerConfig.from_env(stream_url="wss://example/media")
 
 
 # ── Media lifecycle (fake ServerConnection + stubbed session) ─────────
@@ -1091,8 +866,7 @@ class _FakeWs:
 
 
 class _FakeSession:
-    def __init__(self, config: Any, events: list[str]) -> None:
-        self.config = config
+    def __init__(self, events: list[str]) -> None:
         self._events = events
 
     async def start(self) -> None:
@@ -1105,147 +879,82 @@ class _FakeSession:
         self._events.append("stop")
 
 
-class _FakeManager:
-    def __init__(self) -> None:
-        self._sessions: dict[int, Any] = {}
-        self.events: list[str] = []
-
-    async def add(self, key: int, session: Any) -> None:
-        self.events.append("register")
-        self._sessions[key] = session
-        await session.start()
-
-    async def remove(self, key: int) -> None:
-        self.events.append("unregister")
-        session = self._sessions.pop(key, None)
-        if session is not None:
-            await session.stop()
-
-    async def stop_all(self) -> None:
-        self.events.append("stop_all")
-        for session in list(self._sessions.values()):
-            await session.stop()
-        self._sessions.clear()
-
-
-def test_media_handler_creates_and_tears_down_session(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """``handle_twilio_connection`` builds a transport, calls the factory ->
-    create_session, registers via SessionManager, awaits wait_closed, and the
-    server tears every session down on shutdown."""
-    events: list[str] = []
-    factory_transports: list[Any] = []
-    manager = _FakeManager()
-
-    def _fake_create_session(config: Any) -> _FakeSession:
-        events.append("create_session")
-        return _FakeSession(config, events)
-
-    import easycat.config as config_mod
-    import easycat.server.session_manager as sm_mod
+@pytest.fixture
+def _fake_transport(monkeypatch: pytest.MonkeyPatch) -> None:
     import easycat.transports.twilio as twilio_mod
 
-    monkeypatch.setattr(config_mod, "create_session", _fake_create_session)
-    monkeypatch.setattr(sm_mod, "SessionManager", lambda: manager)
     monkeypatch.setattr(twilio_mod, "TwilioConnectionTransport", _FakeTwilioTransport)
 
+
+@pytest.mark.usefixtures("_fake_transport")
+def test_media_handler_creates_and_tears_down_session(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A media connection builds a transport, waits for its start frame, opens a
+    session, and stops the session when the connection closes."""
+    events: list[str] = []
+    transports: list[Any] = []
     harness = _harness(monkeypatch)
 
-    def _factory(transport: Any) -> EasyConfig:
-        factory_transports.append(transport)
-        return EasyConfig.phone(transport=transport, agent="a")
+    def per_session(_app: VoiceApp, transport: Any) -> _FakeSession:
+        events.append("per_session")
+        transports.append(transport)
+        return _FakeSession(events)
 
     async def _body(h: ServerHarness) -> None:
         await h.media_handler(_FakeWs(events))  # one full call lifecycle
 
-    config = TwilioVoiceServerConfig(
+    config = TwilioServerConfig(
         stream_url="wss://example/media", unsafe_allow_unsigned_webhooks=True
     )
-    asyncio.run(harness.run(_factory, config, _body))
+    asyncio.run(harness.run(config, _body, per_session))
 
-    # The factory saw the transport built from the fake ws.
-    assert len(factory_transports) == 1
-    assert isinstance(factory_transports[0], _FakeTwilioTransport)
-    # Full lifecycle: preflight -> create -> register -> start -> wait_closed -> unregister.
-    combined = events + manager.events
-    assert events[:2] == ["wait_for_start", "create_session"]
-    assert "register" in manager.events
-    assert "start" in combined
-    assert "wait_closed" in combined
-    assert "unregister" in manager.events
-    assert "stop" in combined
-    # Server teardown closes the media listener and stops all sessions.
+    assert [type(transport) for transport in transports] == [_FakeTwilioTransport]
+    assert events == ["wait_for_start", "per_session", "start", "wait_closed", "stop"]
     assert harness.media_server.closed is True
-    assert "stop_all" in manager.events
 
 
+@pytest.mark.usefixtures("_fake_transport")
 def test_media_handler_rejects_invalid_stream_before_building_session(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A failed Twilio start preflight exits before config_factory/create_session."""
+    """A failed Twilio start preflight never reaches ``per_session``."""
     events: list[str] = []
-    factory_transports: list[Any] = []
-    created: list[Any] = []
-    manager = _FakeManager()
-
-    def _fake_create_session(config: Any) -> _FakeSession:
-        created.append(config)
-        return _FakeSession(config, events)
-
-    import easycat.config as config_mod
-    import easycat.server.session_manager as sm_mod
-    import easycat.transports.twilio as twilio_mod
-
-    monkeypatch.setattr(config_mod, "create_session", _fake_create_session)
-    monkeypatch.setattr(sm_mod, "SessionManager", lambda: manager)
-    monkeypatch.setattr(twilio_mod, "TwilioConnectionTransport", _FakeTwilioTransport)
-
     harness = _harness(monkeypatch)
 
-    def _factory(transport: Any) -> EasyConfig:
-        factory_transports.append(transport)
-        return EasyConfig.phone(transport=transport, agent="a")
+    def per_session(_app: VoiceApp, _transport: Any) -> _FakeSession:
+        events.append("per_session")
+        return _FakeSession(events)
 
     async def _body(h: ServerHarness) -> None:
         await h.media_handler(_FakeWs(events, start_ok=False))
+        assert "per_session" not in events
         await h.media_handler(_FakeWs(events))
 
-    config = TwilioVoiceServerConfig(
+    config = TwilioServerConfig(
         stream_url="wss://example/media", unsafe_allow_unsigned_webhooks=True
     )
-    asyncio.run(harness.run(_factory, config, _body))
+    asyncio.run(harness.run(config, _body, per_session))
 
-    assert events[:2] == ["wait_for_start", "wait_for_start"]
-    assert len(factory_transports) == 1
-    assert len(created) == 1
-    assert "register" in manager.events
-    assert "stop_all" in manager.events
+    assert events.count("per_session") == 1
 
 
+@pytest.mark.usefixtures("_fake_transport")
 def test_media_handler_closes_preflighted_transport_when_session_creation_fails(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     events: list[str] = []
-
-    import easycat.config as config_mod
-    import easycat.transports.twilio as twilio_mod
-
-    def _fail_create_session(_config: Any) -> None:
-        raise RuntimeError("invalid session")
-
-    monkeypatch.setattr(config_mod, "create_session", _fail_create_session)
-    monkeypatch.setattr(twilio_mod, "TwilioConnectionTransport", _FakeTwilioTransport)
     harness = _harness(monkeypatch)
+
+    def per_session(_app: VoiceApp, _transport: Any) -> None:
+        raise RuntimeError("invalid session")
 
     async def _body(h: ServerHarness) -> None:
         with pytest.raises(RuntimeError, match="invalid session"):
             await h.media_handler(_FakeWs(events))
 
-    config = TwilioVoiceServerConfig(
+    config = TwilioServerConfig(
         stream_url="wss://example/media", unsafe_allow_unsigned_webhooks=True
     )
-    asyncio.run(harness.run(lambda t: EasyConfig.phone(transport=t), config, _body))
+    asyncio.run(harness.run(config, _body, per_session))
 
     assert events == ["wait_for_start", "disconnect"]
 
@@ -1266,32 +975,20 @@ class _BlockingWs:
         self.close_calls.append((code, reason))
 
 
+@pytest.mark.usefixtures("_fake_transport")
 def test_media_handler_rejects_connections_over_session_limit(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Once ``max_sessions`` sessions are live, extra sockets are closed (1013)
     without building or starting a session."""
     created: list[Any] = []
-    manager = _FakeManager()
-
-    def _fake_create_session(config: Any) -> _FakeSession:
-        created.append(config)
-        return _FakeSession(config, manager.events)
-
-    import easycat.config as config_mod
-    import easycat.server.session_manager as sm_mod
-    import easycat.transports.twilio as twilio_mod
-
-    monkeypatch.setattr(config_mod, "create_session", _fake_create_session)
-    monkeypatch.setattr(sm_mod, "SessionManager", lambda: manager)
-    monkeypatch.setattr(twilio_mod, "TwilioConnectionTransport", _FakeTwilioTransport)
-
     harness = _harness(monkeypatch)
 
-    def _factory(transport: Any) -> EasyConfig:
-        return EasyConfig.phone(transport=transport, agent="a")
+    def per_session(_app: VoiceApp, transport: Any) -> _FakeSession:
+        created.append(transport)
+        return _FakeSession([])
 
-    config = TwilioVoiceServerConfig(
+    config = TwilioServerConfig(
         stream_url="wss://example/media",
         unsafe_allow_unsigned_webhooks=True,
         max_sessions=1,
@@ -1311,7 +1008,7 @@ def test_media_handler_rejects_connections_over_session_limit(
         ws_active.release.set()
         await active
 
-    asyncio.run(harness.run(_factory, config, _body))
+    asyncio.run(harness.run(config, _body, per_session))
 
     # Exactly one session was ever created/started despite two connections.
     assert len(created) == 1
@@ -1320,12 +1017,11 @@ def test_media_handler_rejects_connections_over_session_limit(
 def test_twilio_run_rejects_unknown_kwarg(captured_twilio: dict[str, Any]) -> None:
     """A typo'd ``twilio_auth_token`` must raise — never silently start the
     listeners with webhook signature validation disabled."""
-    with pytest.raises(ValueError, match="Unknown keyword argument"):
-        VoiceApp(agent="a").run(
+    with pytest.raises(ValueError, match="has no option"):
+        VoiceApp(BotAgent).run(
             "twilio",
             stream_url="wss://example/media",
             twilio_auth_token="acct-token",
             twilio_auth_tokn="oops",  # typo of twilio_auth_token
         )
-    # The guard fires inside the config builder, before the listeners start.
-    assert "asyncio_run_called" not in captured_twilio
+    assert captured_twilio == {}

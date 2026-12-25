@@ -16,7 +16,7 @@ def make_agent() -> Agent:
 
 def make_app() -> VoiceApp:
     """Wire the agent into a voice app. No audio device opens until run()."""
-    return VoiceApp(agent=make_agent(), **__EASYCAT_CONFIG_EXTRA__)  # noqa: F821
+    return VoiceApp(make_agent(), **__EASYCAT_CONFIG_EXTRA__)  # noqa: F821
 
 
 if __name__ == "__main__":

@@ -1,8 +1,8 @@
-"""Browser (WebRTC) server: one EasyCat session per accepted offer.
+"""The browser server: a web page, and one session for each browser that connects.
 
 :class:`WebRTCRoutes` holds the signaling routes and the sessions they start.
-:func:`serve_webrtc_config_sessions` runs them on their own HTTP listener, next to
-the operational endpoints, and drains the sessions at shutdown. The config, stats,
+:func:`serve` runs them on their own HTTP listener, next to the operational
+endpoints, and drains the sessions at shutdown. The config, stats,
 health, root and CORS handlers are shared with the single-peer
 :class:`~easycat.transports.webrtc.WebRTCTransport` through
 :class:`~easycat.transports.webrtc_signaling.WebRTCSignalingHandlers`.
@@ -14,29 +14,35 @@ aiohttp and aiortc are imported only when a server starts, so
 from __future__ import annotations
 
 import asyncio
+import inspect
 import json
 import logging
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import replace
 from functools import partial
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any
 
+from easycat._internal.auth import authorized_bind, enforce_bind_guard
 from easycat._internal.event_tasks import RuntimeTaskScope, wait_for_owned_future
-from easycat._internal.teardown_budgets import (
-    SERVER_DRAIN_TIMEOUT_S,
-    STANDALONE_WEBRTC_FORCE_SHUTDOWN_TIMEOUT_S,
+from easycat._internal.extras import require_module
+from easycat._launch.terminal import print_transcript
+from easycat.server._open_session import PerSession, open_session
+from easycat.server.capacity import CapacityGate
+from easycat.server.health import OperationalEndpoints
+from easycat.server.session_manager import (
+    SessionManager,
+    SessionStopReport,
+    log_session_stop_failures,
 )
-from easycat.server.session_manager import SessionStopReport, log_session_stop_failures
 from easycat.transports.webrtc_config import WebRTCTransportConfig
 from easycat.transports.webrtc_signaling import WebRTCSignalingHandlers
 from easycat.transports.webrtc_stats import WebRTCStatsState
 
 if TYPE_CHECKING:
     from easycat._internal.auth import AuthPolicy
-    from easycat.config import EasyConfig
-    from easycat.server.capacity import CapacityGate
-    from easycat.server.session_manager import SessionManager
+    from easycat.app import VoiceApp
+    from easycat.server.config import BrowserServerConfig
     from easycat.session import Session
     from easycat.transports.webrtc import WebRTCTransport
 
@@ -49,10 +55,6 @@ _FORCE_CLEANUP_COHORT = "webrtc-force-cleanup"
 _STANDALONE_SWEEP_TASK = "standalone_webrtc_session_sweep"
 _STANDALONE_SWEEP_COHORT = "standalone-webrtc-session-sweep"
 _STANDALONE_SWEEP_SCOPES: set[RuntimeTaskScope] = set()
-
-# Per-connection factory seam (NO ``ConnectionContext`` type): a per-transport
-# ``Callable[[WebRTCTransport], EasyConfig | Session]``.
-WebRTCConfigFactory = Callable[["WebRTCTransport"], "EasyConfig | Session"]
 
 
 def _standalone_sweep_error(
@@ -110,18 +112,18 @@ class WebRTCRoutes:
         config: WebRTCTransportConfig,
         *,
         auth: AuthPolicy | None,
-        config_factory: WebRTCConfigFactory,
+        open_session: Callable[[WebRTCTransport], Session | Awaitable[Session]],
         gate: CapacityGate[int],
         manager: SessionManager[int],
-        runtime_feedback: bool = True,
+        show_transcript: bool = False,
         active_session_objs: dict[int, Any] | None = None,
     ) -> None:
         self._config = config
         self._auth = auth
-        self._config_factory = config_factory
+        self._open_session = open_session
         self._gate = gate
         self._manager = manager
-        self._runtime_feedback = runtime_feedback
+        self._show_transcript = show_transcript
         self._active_session_objs = active_session_objs
         # Per-server stats rate-limit / record state, shared with each lazily
         # built signaling-handlers instance (see ``_signaling``). Per-server (not
@@ -315,17 +317,10 @@ class WebRTCRoutes:
         ``manager.add`` is suspended; the caller then tears down the negotiated
         peer and returns a 503 response.
         """
-        from easycat.config import create_session
-
-        built = self._config_factory(transport)
-        if hasattr(built, "start") and hasattr(built, "stop"):
-            session = cast("Session", built)
-        else:
-            session = create_session(built)
-        if self._runtime_feedback:
-            from easycat.helpers import attach_runtime_feedback
-
-            attach_runtime_feedback(session)
+        opened = self._open_session(transport)
+        session = await opened if inspect.isawaitable(opened) else opened
+        if self._show_transcript:
+            print_transcript(session)
         await self._manager.add(key, session)
         # There is no await between this fence and ``gate.track`` below. If a
         # drain began during Session.start(), remove the just-started session
@@ -620,56 +615,41 @@ async def _shutdown_standalone_webrtc(  # noqa: C901 - independent cleanup stage
         raise listener_error
 
 
-async def serve_webrtc_config_sessions(
-    config_factory: WebRTCConfigFactory,
-    config: WebRTCTransportConfig | None = None,
+async def serve(
+    app: VoiceApp,
+    config: BrowserServerConfig,
     *,
-    stop_event: asyncio.Event | None = None,
-    runtime_feedback: bool = True,
-    announce: bool = True,
-    unsafe_allow_no_auth: bool = False,
-    drain_timeout_s: float = SERVER_DRAIN_TIMEOUT_S,
-    force_shutdown_timeout_s: float = STANDALONE_WEBRTC_FORCE_SHUTDOWN_TIMEOUT_S,
+    per_session: PerSession | None = None,
+    stop: asyncio.Event,
+    show_transcript: bool = False,
+    on_ready: Callable[[], None] | None = None,
 ) -> None:
-    """Serve one EasyCat session per browser WebRTC offer."""
-    from easycat._internal.auth import BearerTokenAuth, authorized_bind, enforce_bind_guard
-    from easycat._internal.extras import require_module
-    from easycat._internal.net import normalize_auth_token
-    from easycat._internal.signals import create_shutdown_event
-    from easycat.server.capacity import CapacityGate
-    from easycat.server.health import OperationalEndpoints
-    from easycat.server.session_manager import SessionManager
+    """Give each browser that connects its own session, until ``stop`` is set.
 
-    settings = config or WebRTCTransportConfig()
-    auth_token = normalize_auth_token(settings.auth_token)
-    bind_auth = (
-        BearerTokenAuth(token=auth_token, allow_query_token=settings.allow_query_token)
-        if auth_token is not None
-        else None
-    )
-    enforce_bind_guard(
-        settings.host,
-        auth=bind_auth,
-        unsafe_allow_no_auth=unsafe_allow_no_auth,
-    )
+    ``on_ready`` is called once, when the server accepts callers. When it stops, it
+    gives the bot ``config.drain_timeout_s`` to finish its sentence in each call.
+    """
+    settings = config.signaling_config()
+    auth = config.auth()
+    enforce_bind_guard(config.host, auth=auth, unsafe_allow_no_auth=config.unsafe_allow_no_auth)
     web = require_module("aiohttp.web", extra="browser", purpose="WebRTC signaling")
     manager: SessionManager[int] = SessionManager()
     gate: CapacityGate[int] = CapacityGate(settings.max_sessions)
     active_sessions: dict[int, Any] = {}
     routes = WebRTCRoutes(
         settings,
-        auth=bind_auth,
-        config_factory=config_factory,
+        auth=auth,
+        open_session=partial(open_session, app, per_session),
         gate=gate,
         manager=manager,
-        runtime_feedback=runtime_feedback,
+        show_transcript=show_transcript,
         active_session_objs=active_sessions,
     )
 
-    app = web.Application()
-    OperationalEndpoints(gate, auth=bind_auth).add_to(app, web=web)
-    routes.register(app, web=web)
-    runner = web.AppRunner(app)
+    http = web.Application()
+    OperationalEndpoints(gate, auth=auth).add_to(http, web=web)
+    routes.register(http, web=web)
+    runner = web.AppRunner(http)
 
     async def start_site(bind_host: str) -> Any:
         site = web.TCPSite(runner, bind_host, settings.port)
@@ -679,21 +659,18 @@ async def serve_webrtc_config_sessions(
     try:
         await runner.setup()
         site = await authorized_bind(
-            settings.host,
-            auth=bind_auth,
-            unsafe_allow_no_auth=unsafe_allow_no_auth,
+            config.host,
+            auth=auth,
+            unsafe_allow_no_auth=config.unsafe_allow_no_auth,
             binder=start_site,
         )
     except BaseException:
         await runner.cleanup()
         raise
-    if announce:
-        print(f"\nServer ready. Open http://{settings.host}:{settings.port} in your browser")
-        print("Press Ctrl+C to stop.\n")
-
-    event = stop_event or create_shutdown_event()
     try:
-        await event.wait()
+        if on_ready is not None:
+            on_ready()
+        await stop.wait()
     finally:
         await _shutdown_standalone_webrtc(
             site=site,
@@ -702,30 +679,6 @@ async def serve_webrtc_config_sessions(
             active_sessions=active_sessions,
             routes=routes,
             manager=manager,
-            drain_timeout_s=drain_timeout_s,
-            force_shutdown_timeout_s=force_shutdown_timeout_s,
+            drain_timeout_s=config.drain_timeout_s,
+            force_shutdown_timeout_s=config.force_shutdown_timeout_s,
         )
-
-
-def run_webrtc_config_server(
-    config_factory: WebRTCConfigFactory,
-    config: WebRTCTransportConfig | None = None,
-    *,
-    runtime_feedback: bool = True,
-    announce: bool = True,
-    unsafe_allow_no_auth: bool = False,
-    drain_timeout_s: float = SERVER_DRAIN_TIMEOUT_S,
-    force_shutdown_timeout_s: float = STANDALONE_WEBRTC_FORCE_SHUTDOWN_TIMEOUT_S,
-) -> None:
-    """Run a multi-session WebRTC signaling server synchronously."""
-    asyncio.run(
-        serve_webrtc_config_sessions(
-            config_factory,
-            config,
-            runtime_feedback=runtime_feedback,
-            announce=announce,
-            unsafe_allow_no_auth=unsafe_allow_no_auth,
-            drain_timeout_s=drain_timeout_s,
-            force_shutdown_timeout_s=force_shutdown_timeout_s,
-        )
-    )

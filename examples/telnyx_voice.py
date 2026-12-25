@@ -16,21 +16,15 @@ Setup:
   uv run --env-file .env python examples/telnyx_voice.py
 """
 
-from __future__ import annotations
+from agents import Agent  # type: ignore[import-untyped]
 
-import os
+from easycat import VoiceApp
 
-from easycat.app import VoiceApp
-
-
-def main() -> None:
-    """Run the Telnyx voice app."""
-    if not os.environ.get("OPENAI_API_KEY"):
-        raise SystemExit("OPENAI_API_KEY is required. Set it in your environment or .env file.")
-
-    app = VoiceApp(stt="openai", tts="openai")
-    app.run("telnyx")
-
+app = VoiceApp(
+    Agent(name="assistant", instructions="You are a helpful phone assistant."),
+    stt="openai",
+    tts="openai",
+)
 
 if __name__ == "__main__":
-    main()
+    app.run("telnyx")

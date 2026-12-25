@@ -77,9 +77,9 @@ for the fix text.
 
 **Invalid application configuration: {problem}**
 
-- **Cause:** An EasyConfig, TextSessionConfig, or Session.from_providers value is missing a mode-required collaborator or contains an unsupported policy value.
-- **Fix:** Use EasyConfig plus create_session/run for descriptor-based setup, or provide all live collaborators to Session.from_providers.
-- **Example:** `run(EasyConfig.mic(agent=my_agent))`
+- **Cause:** A setting of the bot, or of the place where it runs, is missing or has a value that does not work.
+- **Fix:** Change the setting that the message names. `print(app.check(...))` checks a VoiceApp without running it.
+- **Example:** `VoiceApp(my_agent).run()`
 - **Related:** [EASYCAT_E104](#easycat_e104), [EASYCAT_E203](#easycat_e203)
 
 ## E2xx — Environment
@@ -108,7 +108,7 @@ for the fix text.
 **Missing API key: {var}**
 
 - **Cause:** The provider you selected needs an API key in an environment variable, but the variable is unset, empty, or still contains an obvious example placeholder.
-- **Fix:** Set the env var: `export {var}=...`. If the project uses a `.env` file, copy `.env.example` to `.env`, fill in keys there, and verify it with `easycat doctor --env-file .env`.
+- **Fix:** Set it: `export {var}=...`. If it is in a `.env` file, run your bot with `uv run --env-file .env python bot.py`, and check the file with `easycat doctor --env-file .env`.
 - **Example:** `export OPENAI_API_KEY=sk-...  # or: easycat doctor --env-file .env`
 - **Related:** [EASYCAT_E202](#easycat_e202)
 

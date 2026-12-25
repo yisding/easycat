@@ -1,7 +1,5 @@
 """Contract tests for centralized lifecycle-budget defaults."""
 
-from inspect import signature
-
 import pytest
 
 from easycat._internal.teardown_budgets import (
@@ -22,12 +20,8 @@ from easycat._internal.teardown_budgets import (
     WEBRTC_AUDIO_ACLOSE_TIMEOUT_S,
     WEBRTC_OFFER_CANCEL_DRAIN_TIMEOUT_S,
 )
-from easycat.server.browser import (
-    run_webrtc_config_server,
-    serve_webrtc_config_sessions,
-)
+from easycat.server import BrowserServerConfig, TwilioServerConfig, WebSocketServerConfig
 from easycat.telephony.twilio_app import TwilioAppSettings, twilio_app_settings_from_env
-from easycat.telephony.twilio_server import TwilioVoiceServerConfig
 from easycat.transports.websocket import (
     WebSocketSessionServerConfig,
     websocket_session_server_config_from_env,
@@ -67,7 +61,8 @@ def test_server_configurations_draw_unchanged_lifecycle_defaults_from_policy(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     configurations = (
-        TwilioVoiceServerConfig(),
+        TwilioServerConfig(),
+        WebSocketServerConfig(),
         TwilioAppSettings(stream_url="wss://example.invalid/media"),
         twilio_app_settings_from_env(environ={"TWILIO_STREAM_URL": "wss://example.invalid/media"}),
         WebSocketSessionServerConfig(),
@@ -86,10 +81,6 @@ def test_server_configurations_draw_unchanged_lifecycle_defaults_from_policy(
     assert (
         WebTransportTransportConfig().force_shutdown_timeout_s == SERVER_FORCE_SHUTDOWN_TIMEOUT_S
     )
-    for helper in (serve_webrtc_config_sessions, run_webrtc_config_server):
-        parameters = signature(helper).parameters
-        assert parameters["drain_timeout_s"].default == SERVER_DRAIN_TIMEOUT_S
-        assert (
-            parameters["force_shutdown_timeout_s"].default
-            == STANDALONE_WEBRTC_FORCE_SHUTDOWN_TIMEOUT_S
-        )
+    browser = BrowserServerConfig()
+    assert browser.drain_timeout_s == SERVER_DRAIN_TIMEOUT_S
+    assert browser.force_shutdown_timeout_s == STANDALONE_WEBRTC_FORCE_SHUTDOWN_TIMEOUT_S

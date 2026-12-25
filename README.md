@@ -6,55 +6,55 @@ LlamaAgents, Remote Responses API, or your own async workflow.
 
 ### Quickstart
 
-`VoiceApp` is the beginner and product-level entry point: give it your agent,
-then explicitly choose where it runs. The README, first example, and feature
-ladder all use this same shape; the default scaffold builds the same app inside
-an importable `make_app()` so its tests can import it without opening a
-microphone:
+Give `VoiceApp` your agent, then say where it runs:
 
 ```python
 from agents import Agent
 
 from easycat import VoiceApp
 
-app = VoiceApp(agent=Agent(name="assistant", instructions="You are a helpful voice assistant."))
-app.run("local")
+app = VoiceApp(Agent(name="assistant", instructions="You are a helpful voice assistant."))
+
+if __name__ == "__main__":
+    app.run()
 ```
 
-`local` uses your microphone and speakers. The same app can run in `browser`,
-`websocket`, `twilio`, or `telnyx` mode when you install that mode's extras and
-server requirements. See [examples/voice_app.py](examples/voice_app.py). Put
-`app.run(...)` under `if __name__ == "__main__":` and `easycat serve bot.py`
-starts the same app in the browser, or in any place you name after the file.
-
-Graduate to `EasyConfig` when you need explicit providers, turn taking,
-journaling, or a caller-owned session:
+That talks to you through your microphone and speakers. One word runs the same bot
+somewhere else:
 
 ```python
-from agents import Agent
+app.run("text")  # type to it in the terminal, without audio
+app.run("browser")  # talk to it from a web page
+app.run("websocket")  # connect a client of your own
+app.run("twilio")  # answer a phone number, or use "telnyx"
+```
 
-from easycat.config import EasyConfig
-from easycat.helpers import run
+Everything else about the bot is a setting of the app:
 
-run(
-    EasyConfig.mic(
-        agent=Agent(name="assistant", instructions="You are a helpful voice assistant.")
-    )
+```python
+app = VoiceApp(
+    agent,
+    greeting="Hi! How can I help?",
+    stt="deepgram/nova-3",
+    tts="elevenlabs",
+    debug="full",
 )
 ```
 
-Async application? Use `await arun(config)`. Calling `run(...)` from an active
-event loop fails before startup and points you to `arun(...)`.
+`print(app.check("browser"))` shows what the bot will use there, and which key, package or
+setting is missing. `easycat doctor bot.py browser` does the same from a terminal, and
+`easycat serve bot.py browser` runs the bot from there.
 
-The convenience helpers show live console feedback only on an interactive
-stderr. Use `feedback="off"` to keep a process quiet or `feedback="on"` to
-force first-run transcript/status output when stderr is redirected.
+To put a conversation into a program of your own, make the session yourself:
 
-> `VoiceApp(...).run("local")` and `EasyConfig.mic(...)` automatically wire
-> OpenAI Realtime STT (`gpt-realtime-whisper`) and OpenAI TTS from
-> `OPENAI_API_KEY` when you do not override `stt` or `tts`. This is provider
-> traffic and may incur charges. If you omit the key, supply STT and TTS
-> configs explicitly.
+```python
+async with app.session("text") as chat:
+    print(await chat.send_text("Hello!"))
+```
+
+> Unless you choose others, the bot uses OpenAI for speech to text
+> (`gpt-realtime-whisper`) and for the voice, with the key in `OPENAI_API_KEY`. That is
+> provider traffic, and it may cost money.
 
 ## Install
 

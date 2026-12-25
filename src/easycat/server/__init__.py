@@ -1,10 +1,10 @@
 """Servers that hold many conversations at once.
 
-Each ``serve_*`` coroutine, and its blocking ``run_*`` twin, answers one kind of
-client and builds one session per caller: the browser over WebRTC, any program
-over WebSocket, or a browser over WebTransport. The Twilio and Telnyx phone
-servers live in :mod:`easycat.telephony` and use the same capacity, drain, health
-and token code.
+``VoiceApp.run`` starts them. A server config says where to listen and who may connect:
+``BrowserServerConfig`` for a web page over WebRTC, ``WebSocketServerConfig`` for any
+program, ``WebTransportServerConfig`` for a browser over HTTP/3, and
+``TwilioServerConfig`` and ``TelnyxServerConfig`` for a phone number. Each server gives
+every caller a session of their own.
 
 To put EasyCat in a server of your own, use the parts: :class:`SessionManager`
 owns the sessions, :class:`CapacityGate` limits and drains them, and
@@ -30,38 +30,45 @@ from easycat._internal.concurrency import RuntimeSupervisor
 from easycat.server.capacity import CapacityGate
 
 if TYPE_CHECKING:
-    from easycat.server.browser import (
-        WebRTCRoutes,
+    from easycat.config.servers import (
         run_webrtc_config_server,
+        run_websocket_config_server,
+        run_webtransport_config_server,
         serve_webrtc_config_sessions,
+        serve_websocket_config_sessions,
+        serve_webtransport_config_sessions,
+    )
+    from easycat.server.browser import WebRTCRoutes
+    from easycat.server.config import (
+        BrowserServerConfig,
+        WebSocketServerConfig,
+        WebTransportServerConfig,
     )
     from easycat.server.session_manager import SessionManager
     from easycat.server.supervisor import SessionAudioBroadcaster
-    from easycat.server.websocket import (
-        run_websocket_config_server,
-        serve_websocket_config_sessions,
-        serve_websocket_sessions,
-    )
     from easycat.server.websocket_runtime import (
         WebSocketSessionRuntime,
         cancel_handler_tasks,
         close_websocket_connections,
     )
-    from easycat.server.webtransport import (
-        run_webtransport_config_server,
-        serve_webtransport_config_sessions,
-    )
+    from easycat.telephony.telnyx_server import TelnyxServerConfig
+    from easycat.telephony.twilio_server import TwilioServerConfig
 
 __all__ = [
     "AuthPolicy",
     "AuthResult",
     "BearerTokenAuth",
+    "BrowserServerConfig",
     "CapacityGate",
     "RuntimeSupervisor",
     "SessionAudioBroadcaster",
     "SessionManager",
+    "TelnyxServerConfig",
+    "TwilioServerConfig",
     "WebRTCRoutes",
+    "WebSocketServerConfig",
     "WebSocketSessionRuntime",
+    "WebTransportServerConfig",
     "authorized_bind",
     "bearer_auth_from_env",
     "cancel_handler_tasks",
@@ -72,24 +79,27 @@ __all__ = [
     "run_webtransport_config_server",
     "serve_webrtc_config_sessions",
     "serve_websocket_config_sessions",
-    "serve_websocket_sessions",
     "serve_webtransport_config_sessions",
 ]
 
 _LAZY_ATTRS = {
+    "BrowserServerConfig": "easycat.server.config",
     "SessionAudioBroadcaster": "easycat.server.supervisor",
     "SessionManager": "easycat.server.session_manager",
+    "TelnyxServerConfig": "easycat.telephony.telnyx_server",
+    "TwilioServerConfig": "easycat.telephony.twilio_server",
+    "WebRTCRoutes": "easycat.server.browser",
+    "WebSocketServerConfig": "easycat.server.config",
     "WebSocketSessionRuntime": "easycat.server.websocket_runtime",
+    "WebTransportServerConfig": "easycat.server.config",
     "cancel_handler_tasks": "easycat.server.websocket_runtime",
     "close_websocket_connections": "easycat.server.websocket_runtime",
-    "WebRTCRoutes": "easycat.server.browser",
-    "run_webrtc_config_server": "easycat.server.browser",
-    "serve_webrtc_config_sessions": "easycat.server.browser",
-    "run_websocket_config_server": "easycat.server.websocket",
-    "serve_websocket_config_sessions": "easycat.server.websocket",
-    "serve_websocket_sessions": "easycat.server.websocket",
-    "run_webtransport_config_server": "easycat.server.webtransport",
-    "serve_webtransport_config_sessions": "easycat.server.webtransport",
+    "run_webrtc_config_server": "easycat.config.servers",
+    "run_websocket_config_server": "easycat.config.servers",
+    "run_webtransport_config_server": "easycat.config.servers",
+    "serve_webrtc_config_sessions": "easycat.config.servers",
+    "serve_websocket_config_sessions": "easycat.config.servers",
+    "serve_webtransport_config_sessions": "easycat.config.servers",
 }
 
 

@@ -13,7 +13,12 @@ from typer.testing import CliRunner
 
 from easycat.app import VoiceApp
 
-_BOT = "from easycat import VoiceApp\n\napp = VoiceApp(agent='assistant')\n"
+_BOT = """
+from easycat import VoiceApp
+from easycat.testing import ScriptedAgent, ScriptedSTT, ScriptedTTS, ScriptedVAD
+
+app = VoiceApp(ScriptedAgent, stt=ScriptedSTT, tts=ScriptedTTS, vad=ScriptedVAD)
+"""
 
 
 @pytest.fixture
@@ -86,8 +91,8 @@ def test_serve_file_can_import_its_neighbours(
         ("browser", {"host": "0.0.0.0", "port": 9000}),
         ("websocket", {"host": "0.0.0.0", "port": 9000}),
         ("webtransport", {"host": "0.0.0.0", "port": 9000}),
-        ("twilio", {"host": "0.0.0.0", "http_host": "0.0.0.0", "http_port": 9000}),
-        ("telnyx", {"host": "0.0.0.0", "http_host": "0.0.0.0", "http_port": 9000}),
+        ("twilio", {"host": "0.0.0.0", "port": 9000}),
+        ("telnyx", {"host": "0.0.0.0", "port": 9000}),
     ],
 )
 def test_serve_passes_host_and_port_to_each_place(
@@ -108,26 +113,6 @@ def test_serve_passes_host_and_port_to_each_place(
     assert runs == [{"app": sys.modules["ported_bot"].app, "mode": where, **expected}]
 
 
-@pytest.mark.parametrize(("value", "dev"), [(None, False), ("0", False), ("1", True)])
-def test_serve_dev_mode_comes_from_the_environment(
-    cli: CliRunner,
-    typer_app,
-    runs: list[dict[str, Any]],
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    value: str | None,
-    dev: bool,
-) -> None:
-    (tmp_path / "dev_bot.py").write_text(_BOT, encoding="utf-8")
-    if value is not None:
-        monkeypatch.setenv("EASYCAT_DEV", value)
-
-    result = cli.invoke(typer_app, ["serve", "dev_bot.py"])
-
-    assert result.exit_code == 0, result.output
-    assert runs[0]["app"].dev is dev
-
-
 @pytest.mark.parametrize(
     ("args", "problem", "next_step"),
     [
@@ -138,8 +123,8 @@ def test_serve_dev_mode_comes_from_the_environment(
         ([""], "No module named ''", "path/to/bot.py"),
         (["odd_bot.py"], "is not a VoiceApp. Its type is str", "easycat serve odd_bot.py:desk"),
         (["odd_bot.py:unset"], "Its type is NoneType", "easycat serve odd_bot.py:desk"),
-        (["empty_bot.py"], "has no attribute 'app'", "app = VoiceApp(agent=...)"),
-        (["odd_bot.py:desk", "local", "--port", "1"], "--port do not apply", "microphone"),
+        (["empty_bot.py"], "has no attribute 'app'", "app = VoiceApp(agent)"),
+        (["odd_bot.py:desk", "local", "--port", "1"], "--port do not apply", "not a server"),
         (["odd_bot.py:desk", "fax"], "'fax' is not one of", "'telnyx'"),
         ([], "Missing argument 'TARGET'", "easycat serve -h"),
     ],
@@ -194,21 +179,22 @@ def real_bot(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[str]:
 
 
 def test_serve_reports_a_public_bind_without_a_token(
-    cli: CliRunner, typer_app, real_bot: str
+    cli: CliRunner, typer_app, real_bot: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setattr("easycat.session._resolve.is_installed", lambda _module: True)
+
     result = cli.invoke(typer_app, ["serve", real_bot, "--host", "0.0.0.0"])
 
     assert result.exit_code == 2, result.output
-    assert "Refusing to bind '0.0.0.0' without a token" in result.output
-    assert "EASYCAT_SERVE_TOKEN" in result.output
+    message = " ".join(result.output.split())
+    assert "Refusing to listen on '0.0.0.0' without a token" in message
+    assert "EASYCAT_SERVE_TOKEN" in message
 
 
 def test_serve_names_the_extra_that_a_place_needs(
     cli: CliRunner, typer_app, real_bot: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(
-        "easycat._internal.extras._module_is_missing", lambda name: name == "aiohttp.web"
-    )
+    monkeypatch.setattr("easycat.session._resolve.is_installed", lambda name: name != "aiortc")
 
     result = cli.invoke(typer_app, ["serve", real_bot, "browser"])
 

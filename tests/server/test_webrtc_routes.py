@@ -60,10 +60,9 @@ def _make_routes(
     return WebRTCRoutes(
         config,
         auth=auth,
-        config_factory=factory,
+        open_session=factory,
         gate=gate,
         manager=manager,
-        runtime_feedback=False,
     )
 
 

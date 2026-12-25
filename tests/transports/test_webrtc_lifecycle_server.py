@@ -7,14 +7,17 @@ import logging
 import struct
 from collections.abc import Callable, Iterable
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import AsyncMock, Mock
 
 import pytest
 
 from easycat._internal.task_scope import RuntimeScope, RuntimeSupervisor
+from easycat.app import VoiceApp
 from easycat.audio.format import AudioChunk, AudioFormat
 from easycat.events import EventBus, TransportDegraded
-from easycat.server.browser import serve_webrtc_config_sessions
+from easycat.server import BrowserServerConfig
+from easycat.server import browser as browser_module
 from easycat.transports.webrtc import (
     _DEGRADED_INBOUND_CONSUME_ERROR,
     _DEGRADED_NEGOTIATION_FAILED,
@@ -1802,6 +1805,22 @@ class _FakeSession:
         self.stopped.set()
 
 
+async def _serve(
+    open_session: Callable[[Any], Any], *, stop: asyncio.Event | None = None, **settings: Any
+) -> None:
+    """Serve browsers that all get the session which ``open_session(transport)`` returns."""
+    await browser_module.serve(
+        VoiceApp(agent=None),
+        BrowserServerConfig(**settings),
+        per_session=lambda _app, transport: open_session(transport),
+        stop=stop or asyncio.Event(),
+    )
+
+
+def _no_session(_transport: object) -> None:
+    raise AssertionError("no browser connects in this test")
+
+
 def _fake_serve_web(
     *,
     start_error: Exception | None = None,
@@ -1828,21 +1847,16 @@ def _fake_serve_web(
 
 
 @pytest.mark.asyncio
-async def test_serve_webrtc_config_sessions_cleans_runner_on_start_failure(
+async def test_the_browser_server_cleans_runner_on_start_failure(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    import easycat._internal.extras as extras_module
 
     error = RuntimeError("port busy")
     web, runner, site = _fake_serve_web(start_error=error)
-    monkeypatch.setattr(extras_module, "require_module", lambda *_args, **_kwargs: web)
+    monkeypatch.setattr(browser_module, "require_module", lambda *_args, **_kwargs: web)
 
     with pytest.raises(RuntimeError, match="port busy") as exc_info:
-        await serve_webrtc_config_sessions(
-            lambda _transport: {},
-            WebRTCTransportConfig(static_dir=None),
-            announce=False,
-        )
+        await _serve(_no_session, static_dir=None)
 
     assert exc_info.value is error
     runner.setup.assert_awaited_once()
@@ -1852,50 +1866,38 @@ async def test_serve_webrtc_config_sessions_cleans_runner_on_start_failure(
 
 
 @pytest.mark.asyncio
-async def test_serve_webrtc_config_sessions_authorizes_the_backend_capability(
+async def test_the_browser_server_authorizes_the_backend_capability(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     import easycat._internal.auth as auth_module
-    import easycat._internal.extras as extras_module
 
     web, runner, _site = _fake_serve_web()
-    monkeypatch.setattr(extras_module, "require_module", lambda *_args, **_kwargs: web)
+    monkeypatch.setattr(browser_module, "require_module", lambda *_args, **_kwargs: web)
     error = RuntimeError("rejected at backend capability")
-    guard_calls = 0
-
-    def guard(*_args: object, **_kwargs: object) -> None:
-        nonlocal guard_calls
-        guard_calls += 1
-        if guard_calls == 2:
-            raise error
-
+    guard = Mock(side_effect=error)
+    # Only the capability that opens the socket sees this guard.
     monkeypatch.setattr(auth_module, "enforce_bind_guard", guard)
 
     with pytest.raises(RuntimeError, match="rejected at backend capability") as exc_info:
-        await serve_webrtc_config_sessions(
-            lambda _transport: {},
-            WebRTCTransportConfig(static_dir=None),
-            announce=False,
-        )
+        await _serve(_no_session, static_dir=None)
 
     assert exc_info.value is error
-    assert guard_calls == 2
+    guard.assert_called_once()
     runner.setup.assert_awaited_once()
     web.TCPSite.assert_not_called()
     runner.cleanup.assert_awaited_once()
 
 
 @pytest.mark.asyncio
-async def test_serve_webrtc_config_sessions_bounds_shutdown(
+async def test_the_browser_server_bounds_shutdown(
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    import easycat._internal.extras as extras_module
     import easycat.server.capacity as capacity_module
     import easycat.server.session_manager as manager_module
 
     web, runner, site = _fake_serve_web()
-    monkeypatch.setattr(extras_module, "require_module", lambda *_args, **_kwargs: web)
+    monkeypatch.setattr(browser_module, "require_module", lambda *_args, **_kwargs: web)
     drain_calls: list[tuple[float, bool, float | None]] = []
 
     async def record_drain(
@@ -1921,11 +1923,10 @@ async def test_serve_webrtc_config_sessions_bounds_shutdown(
     stop_event.set()
 
     with caplog.at_level(logging.WARNING):
-        await serve_webrtc_config_sessions(
-            lambda _transport: {},
-            WebRTCTransportConfig(static_dir=None),
-            stop_event=stop_event,
-            announce=False,
+        await _serve(
+            _no_session,
+            stop=stop_event,
+            static_dir=None,
             drain_timeout_s=0.25,
             force_shutdown_timeout_s=0.01,
         )
@@ -1997,15 +1998,14 @@ async def test_standalone_sweep_scope_survives_timeout_until_task_settles() -> N
 
 
 @pytest.mark.asyncio
-async def test_serve_webrtc_config_sessions_drains_after_listener_stop_failure(
+async def test_the_browser_server_drains_after_listener_stop_failure(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    import easycat._internal.extras as extras_module
     import easycat.server.capacity as capacity_module
 
     web, runner, site = _fake_serve_web()
     site.stop = AsyncMock(side_effect=RuntimeError("listener stop failed"))
-    monkeypatch.setattr(extras_module, "require_module", lambda *_args, **_kwargs: web)
+    monkeypatch.setattr(browser_module, "require_module", lambda *_args, **_kwargs: web)
     drain_called = False
 
     async def record_drain(
@@ -2022,12 +2022,7 @@ async def test_serve_webrtc_config_sessions_drains_after_listener_stop_failure(
     stop_event.set()
 
     with pytest.raises(RuntimeError, match="listener stop failed"):
-        await serve_webrtc_config_sessions(
-            lambda _transport: {},
-            WebRTCTransportConfig(static_dir=None),
-            stop_event=stop_event,
-            announce=False,
-        )
+        await _serve(_no_session, stop=stop_event, static_dir=None)
 
     assert drain_called is True
     runner.cleanup.assert_awaited_once()
@@ -2136,10 +2131,7 @@ class TestWebRTCConfigServer(_UsesPytestTcpPortFactory):
     async def test_non_loopback_without_token_is_rejected(self) -> None:
         """Binding beyond loopback without a token raises before any I/O setup."""
         with pytest.raises(ValueError, match="without a token"):
-            await serve_webrtc_config_sessions(
-                lambda transport: {},
-                WebRTCTransportConfig(host="0.0.0.0", auth_token=None),
-            )
+            await _serve(_no_session, host="0.0.0.0", serve_token=None)
 
     @pytest.mark.asyncio
     async def test_unsafe_allow_no_auth_passes_the_guard(
@@ -2147,26 +2139,19 @@ class TestWebRTCConfigServer(_UsesPytestTcpPortFactory):
     ) -> None:
         """``unsafe_allow_no_auth=True`` lets a non-loopback unauthenticated bind
         get past the guard (proven by reaching the telephony-extra import seam)."""
-        import easycat._internal.extras as extras_module
 
         def _reached(*_args: object, **_kwargs: object) -> object:
             raise RuntimeError("reached require_module past the auth guard")
 
-        monkeypatch.setattr(extras_module, "require_module", _reached)
+        monkeypatch.setattr(browser_module, "require_module", _reached)
         with pytest.raises(RuntimeError, match="reached require_module"):
-            await serve_webrtc_config_sessions(
-                lambda transport: {},
-                WebRTCTransportConfig(host="0.0.0.0", auth_token=None),
-                unsafe_allow_no_auth=True,
-            )
+            await _serve(_no_session, host="0.0.0.0", serve_token=None, unsafe_allow_no_auth=True)
 
     @pytest.mark.asyncio
-    async def test_serve_webrtc_config_sessions_creates_session_per_offer(
+    async def test_the_browser_server_creates_session_per_offer(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         import aiohttp
-
-        import easycat.config as config_module
 
         _install_fake_webrtc_modules(monkeypatch)
         port = self._unused_port()
@@ -2174,24 +2159,14 @@ class TestWebRTCConfigServer(_UsesPytestTcpPortFactory):
         sessions: list[_FakeSession] = []
         transports: list[WebRTCTransport] = []
 
-        def create_session(config: dict[str, object]) -> _FakeSession:
+        def open_session(transport: WebRTCTransport) -> _FakeSession:
+            transports.append(transport)
             session = _FakeSession()
             sessions.append(session)
             return session
 
-        def config_factory(transport: WebRTCTransport) -> dict[str, object]:
-            transports.append(transport)
-            return {"transport": transport, "agent": object()}
-
-        monkeypatch.setattr(config_module, "create_session", create_session)
         task = asyncio.create_task(
-            serve_webrtc_config_sessions(
-                config_factory,
-                WebRTCTransportConfig(host="127.0.0.1", port=port, static_dir=None),
-                stop_event=stop_event,
-                runtime_feedback=False,
-                announce=False,
-            )
+            _serve(open_session, stop=stop_event, host="127.0.0.1", port=port, static_dir=None)
         )
         try:
             async with aiohttp.ClientSession() as client:
@@ -2221,33 +2196,29 @@ class TestWebRTCConfigServer(_UsesPytestTcpPortFactory):
         assert all(session.stopped.is_set() for session in sessions)
 
     @pytest.mark.asyncio
-    async def test_serve_webrtc_config_sessions_enforces_session_cap(
+    async def test_the_browser_server_enforces_session_cap(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         import aiohttp
-
-        import easycat.config as config_module
 
         _install_fake_webrtc_modules(monkeypatch)
         port = self._unused_port()
         stop_event = asyncio.Event()
         sessions: list[_FakeSession] = []
 
-        def create_session(config: dict[str, object]) -> _FakeSession:
+        def open_session(_transport: object) -> _FakeSession:
             session = _FakeSession()
             sessions.append(session)
             return session
 
-        monkeypatch.setattr(config_module, "create_session", create_session)
         task = asyncio.create_task(
-            serve_webrtc_config_sessions(
-                lambda transport: {"transport": transport, "agent": object()},
-                WebRTCTransportConfig(
-                    host="127.0.0.1", port=port, static_dir=None, max_sessions=1
-                ),
-                stop_event=stop_event,
-                runtime_feedback=False,
-                announce=False,
+            _serve(
+                open_session,
+                stop=stop_event,
+                host="127.0.0.1",
+                port=port,
+                static_dir=None,
+                max_sessions=1,
             )
         )
         try:
@@ -2277,32 +2248,23 @@ class TestWebRTCConfigServer(_UsesPytestTcpPortFactory):
             await asyncio.wait_for(task, timeout=2)
 
     @pytest.mark.asyncio
-    async def test_serve_webrtc_config_sessions_rejects_bad_offer_before_session_start(
+    async def test_the_browser_server_rejects_bad_offer_before_session_start(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         import aiohttp
-
-        import easycat.config as config_module
 
         _install_fake_webrtc_modules(monkeypatch)
         port = self._unused_port()
         stop_event = asyncio.Event()
         sessions: list[_FakeSession] = []
 
-        def create_session(config: dict[str, object]) -> _FakeSession:
+        def open_session(_transport: object) -> _FakeSession:
             session = _FakeSession()
             sessions.append(session)
             return session
 
-        monkeypatch.setattr(config_module, "create_session", create_session)
         task = asyncio.create_task(
-            serve_webrtc_config_sessions(
-                lambda transport: {"transport": transport, "agent": object()},
-                WebRTCTransportConfig(host="127.0.0.1", port=port, static_dir=None),
-                stop_event=stop_event,
-                runtime_feedback=False,
-                announce=False,
-            )
+            _serve(open_session, stop=stop_event, host="127.0.0.1", port=port, static_dir=None)
         )
         try:
             async with aiohttp.ClientSession() as client:
@@ -2324,26 +2286,22 @@ class TestWebRTCConfigServer(_UsesPytestTcpPortFactory):
             await asyncio.wait_for(task, timeout=2)
 
     @pytest.mark.asyncio
-    async def test_serve_webrtc_config_sessions_health_reports_capacity(
+    async def test_the_browser_server_health_reports_capacity(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         import aiohttp
 
-        import easycat.config as config_module
-
         _install_fake_webrtc_modules(monkeypatch)
         port = self._unused_port()
         stop_event = asyncio.Event()
-        monkeypatch.setattr(config_module, "create_session", lambda _config: _FakeSession())
         task = asyncio.create_task(
-            serve_webrtc_config_sessions(
-                lambda transport: {"transport": transport, "agent": object()},
-                WebRTCTransportConfig(
-                    host="127.0.0.1", port=port, static_dir=None, max_sessions=7
-                ),
-                stop_event=stop_event,
-                runtime_feedback=False,
-                announce=False,
+            _serve(
+                lambda _transport: _FakeSession(),
+                stop=stop_event,
+                host="127.0.0.1",
+                port=port,
+                static_dir=None,
+                max_sessions=7,
             )
         )
         try:
@@ -2368,30 +2326,23 @@ class TestWebRTCConfigServer(_UsesPytestTcpPortFactory):
             await asyncio.wait_for(task, timeout=2)
 
     @pytest.mark.asyncio
-    async def test_serve_webrtc_config_sessions_allows_config_cors_preflight(
+    async def test_the_browser_server_allows_config_cors_preflight(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         import aiohttp
 
-        import easycat.config as config_module
-
         _install_fake_webrtc_modules(monkeypatch)
         port = self._unused_port()
         stop_event = asyncio.Event()
-        monkeypatch.setattr(config_module, "create_session", lambda _config: _FakeSession())
         task = asyncio.create_task(
-            serve_webrtc_config_sessions(
-                lambda transport: {"transport": transport, "agent": object()},
-                WebRTCTransportConfig(
-                    host="127.0.0.1",
-                    port=port,
-                    static_dir=None,
-                    auth_token="secret",
-                    cors_allowed_origins=("https://app.example.com",),
-                ),
-                stop_event=stop_event,
-                runtime_feedback=False,
-                announce=False,
+            _serve(
+                lambda _transport: _FakeSession(),
+                stop=stop_event,
+                host="127.0.0.1",
+                port=port,
+                static_dir=None,
+                serve_token="secret",
+                cors_allowed_origins=("https://app.example.com",),
             )
         )
         try:
@@ -2419,24 +2370,19 @@ class TestWebRTCConfigServer(_UsesPytestTcpPortFactory):
             await asyncio.wait_for(task, timeout=2)
 
     @pytest.mark.asyncio
-    async def test_serve_webrtc_config_sessions_non_loopback_requires_token(self) -> None:
+    async def test_the_browser_server_non_loopback_requires_token(self) -> None:
         # The serve helper now routes through the shared structured bind guard
         # (closing the asymmetry: it previously raised unconditionally with no
         # escape hatch). A non-loopback bind with no token raises with the
         # unified wording (host + ``unsafe_allow_no_auth``).
         with pytest.raises(ValueError) as exc:
-            await serve_webrtc_config_sessions(
-                lambda _t: {"agent": object()},
-                WebRTCTransportConfig(host="0.0.0.0", auth_token=None),
-                runtime_feedback=False,
-                announce=False,
-            )
+            await _serve(_no_session, host="0.0.0.0", serve_token=None)
         message = str(exc.value)
         assert "0.0.0.0" in message
         assert "unsafe_allow_no_auth" in message
 
     @pytest.mark.asyncio
-    async def test_serve_webrtc_config_sessions_non_loopback_unsafe_escape_hatch(
+    async def test_the_browser_server_non_loopback_unsafe_escape_hatch(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         # ``unsafe_allow_no_auth=True`` lets a non-loopback unauthenticated bind
@@ -2446,12 +2392,13 @@ class TestWebRTCConfigServer(_UsesPytestTcpPortFactory):
         stop_event.set()
 
         # Should not raise even though host is non-loopback and there is no token.
-        await serve_webrtc_config_sessions(
-            lambda _t: {"agent": object()},
-            WebRTCTransportConfig(host="0.0.0.0", port=0, static_dir=None, auth_token=None),
-            stop_event=stop_event,
-            runtime_feedback=False,
-            announce=False,
+        await _serve(
+            _no_session,
+            stop=stop_event,
+            host="0.0.0.0",
+            port=0,
+            static_dir=None,
+            serve_token=None,
             unsafe_allow_no_auth=True,
         )
 

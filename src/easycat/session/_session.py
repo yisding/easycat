@@ -189,7 +189,7 @@ class Session:
             auto_adapt_agent(cfg.agent) if cfg.agent else NoopAgent()
         )
         self._replaced_agents: list[AgentBridge] = []
-        # Stashed by create_session/create_text_session so mid-session
+        # Set when the session is built, so that mid-session
         # agent swaps to a URL-backed agent can forward model/key context.
         self._agent_model: str | None = None
         self._remote_agent_api_key: str | None = None
@@ -373,11 +373,11 @@ class Session:
     ) -> Session:
         """Build a :class:`Session` from already-constructed providers.
 
-        This is the advanced raw-provider entry point. New applications
-        should usually start with :class:`~easycat.EasyConfig` plus
-        :func:`~easycat.create_session`, but callers that truly own their
-        provider instances can use this instead. Extra keyword arguments set
-        the other :class:`SessionParts` fields: lifecycle and policy knobs.
+        This is the advanced raw-provider entry point. An application makes its
+        sessions with :meth:`VoiceApp.session <easycat.app.VoiceApp.session>`, but
+        callers that truly own their provider instances can use this instead. Extra
+        keyword arguments set the other :class:`SessionParts` fields: lifecycle and
+        policy knobs.
         """
         return cls(
             SessionParts(
@@ -1025,7 +1025,9 @@ class Session:
     def _require_dtmf_output(self) -> None:
         """Raise unless the session can play outbound audio right now."""
         if self._runtime_mode == "text_session":
-            raise RuntimeError("play_dtmf_tones() is unavailable in text_session mode")
+            raise RuntimeError(
+                "play_dtmf_tones() needs a session with audio, and this one is text only"
+            )
         if self._closed or self._stopping:
             raise RuntimeError("Session is stopping or has been stopped")
         if not self._is_running:
@@ -1041,7 +1043,11 @@ class Session:
         there is nothing else to do.
         """
         if self._runtime_mode != "text_session" and not self._is_running and not self._closed:
-            await self.start()
+            try:
+                await self.start()
+            except BaseException:
+                await self.stop(force=True)  # Close the journal and the providers.
+                raise
         return self
 
     async def __aexit__(self, exc_type: object, exc: object, tb: object) -> None:
@@ -1053,7 +1059,7 @@ class Session:
 
         The whole life of one conversation inside your own event loop::
 
-            session = create_session(config)
+            session = app.session(transport)
             await session.run()
 
         Returns when the caller leaves, when the bot ends the call, or when
@@ -2339,7 +2345,7 @@ class Session:
         if self._stopping:
             raise RuntimeError("Session is stopping")
         if speak and self._runtime_mode == "text_session":
-            raise RuntimeError("speak=True is unavailable in text_session mode")
+            raise RuntimeError("speak=True needs a session with audio, not a text session")
         if speak and not self._is_running:
             raise RuntimeError("Session must be started before speak=True")
         if self._turn is not None or self._turn_manager.state != TurnManagerState.IDLE:
@@ -2363,9 +2369,8 @@ class Session:
     async def send_text(self, text: str) -> str:
         """Send text input and return the agent response.
 
-        Only available when the session was created with
-        ``runtime_mode="text_session"`` (via :func:`create_text_session`).
-        Audio pipeline stages are bypassed — this calls the agent directly.
+        Only a text session can do this: ``app.session("text")``. It has no audio
+        pipeline and calls the agent directly.
 
         Parameters
         ----------
@@ -2378,7 +2383,10 @@ class Session:
             The agent's response text.
         """
         if self._runtime_mode != "text_session":
-            raise RuntimeError("send_text() is only available in text_session mode")
+            raise RuntimeError(
+                "send_text() needs a text session, and this one talks. "
+                'Make one with app.session("text").'
+            )
         if self._closed:
             raise RuntimeError("Session has been stopped")
         if self._stopping:

@@ -521,10 +521,9 @@ async def test_cancelled_webrtc_offer_disconnects_and_releases_capacity(
     routes = WebRTCRoutes(
         WebRTCTransportConfig(static_dir=None),
         auth=None,
-        config_factory=lambda _transport: object(),  # type: ignore[arg-type]
+        open_session=lambda _transport: object(),  # type: ignore[arg-type]
         gate=gate,
         manager=SessionManager(),
-        runtime_feedback=False,
     )
     routes._web = object()
 
@@ -580,10 +579,9 @@ async def test_webrtc_offer_crossing_drain_during_negotiation_is_rejected(
     routes = WebRTCRoutes(
         WebRTCTransportConfig(static_dir=None),
         auth=None,
-        config_factory=lambda _transport: _GracefulSession(),  # type: ignore[arg-type]
+        open_session=lambda _transport: _GracefulSession(),  # type: ignore[arg-type]
         gate=gate,
         manager=manager,
-        runtime_feedback=False,
     )
     routes._web = _Web()
     routes._auth_reason = lambda _request: "allowed"  # type: ignore[method-assign]
@@ -659,10 +657,9 @@ async def test_webrtc_offer_crossing_drain_during_session_start_is_rolled_back(
     routes = WebRTCRoutes(
         WebRTCTransportConfig(static_dir=None),
         auth=None,
-        config_factory=lambda _transport: session,  # type: ignore[arg-type]
+        open_session=lambda _transport: session,  # type: ignore[arg-type]
         gate=gate,
         manager=manager,
-        runtime_feedback=False,
     )
     routes._web = _Web()
     routes._auth_reason = lambda _request: "allowed"  # type: ignore[method-assign]
@@ -693,10 +690,9 @@ async def test_webrtc_cleanup_and_drain_share_one_force_escalatable_stop() -> No
     routes = WebRTCRoutes(
         WebRTCTransportConfig(static_dir=None),
         auth=None,
-        config_factory=lambda _transport: session,  # type: ignore[arg-type]
+        open_session=lambda _transport: session,  # type: ignore[arg-type]
         gate=gate,
         manager=manager,
-        runtime_feedback=False,
         active_session_objs=active,
     )
     cleanup = routes._start_cleanup_task(
@@ -738,10 +734,9 @@ async def test_webrtc_cleanup_reports_only_unexpected_results_with_task_name(
     routes = WebRTCRoutes(
         WebRTCTransportConfig(static_dir=None),
         auth=None,
-        config_factory=lambda _transport: _GracefulSession(),  # type: ignore[arg-type]
+        open_session=lambda _transport: _GracefulSession(),  # type: ignore[arg-type]
         gate=CapacityGate(max_sessions=1),
         manager=SessionManager(),
-        runtime_feedback=False,
     )
 
     async def finalize(_key: int, *, force: bool) -> None:
@@ -775,10 +770,9 @@ async def test_webrtc_cleanup_reports_forced_finalizer_failure_after_timeout(
     routes = WebRTCRoutes(
         WebRTCTransportConfig(static_dir=None),
         auth=None,
-        config_factory=lambda _transport: _GracefulSession(),  # type: ignore[arg-type]
+        open_session=lambda _transport: _GracefulSession(),  # type: ignore[arg-type]
         gate=CapacityGate(max_sessions=1),
         manager=SessionManager(),
-        runtime_feedback=False,
     )
     cancellation_seen = asyncio.Event()
     release = asyncio.Event()

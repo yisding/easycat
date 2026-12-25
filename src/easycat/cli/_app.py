@@ -87,7 +87,10 @@ _COMMAND_TEXT: dict[str, _CommandText] = {
             "local disk or audio hardware, or make one bounded (2s) "
             "unauthenticated network request per configured provider; every "
             "row reports its `probe` class in --json. Your application is "
-            "never imported or run."
+            "imported only when you name it, and never run.\n\n"
+            "easycat doctor                   what this machine has\n\n"
+            "easycat doctor bot.py            what bot.py needs in the browser\n\n"
+            "easycat doctor bot.py twilio     what it needs on the phone"
         ),
         journey="Check local readiness, configured credentials, and provider network liveness",
         short_help=(
@@ -99,6 +102,7 @@ _COMMAND_TEXT: dict[str, _CommandText] = {
             "Run the VoiceApp in a Python file or module.\n\n"
             "easycat serve bot.py            in the browser\n\n"
             "easycat serve bot.py local      on this computer's microphone\n\n"
+            "easycat serve bot.py text       as a chat in the terminal\n\n"
             "easycat serve bot.py twilio     on the phone\n\n"
             'Keep app.run(...) under `if __name__ == "__main__":` so importing the '
             "file does not start it."

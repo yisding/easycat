@@ -43,10 +43,9 @@ it also works outside pytest.
 
 ## Rung 2 — text turns
 
-`run_text_turn()` drives one real agent-bridge turn through the same
-`send_text` path the text-chat scaffold uses, with Noop audio stages.
-It accepts a live text session, a `TextSessionConfig` / `EasyConfig`,
-or any agent object, and returns a journal-backed `TurnResult` that
+`run_text_turn()` sends one message to your agent as text, without any
+audio. Give it your `VoiceApp`, an agent, or a session from
+`app.session("text")`. It returns a journal-backed `TurnResult` that
 the rung-1 helpers accept directly:
 
 ```python
@@ -59,24 +58,26 @@ from easycat.testing import (
     run_text_turns,
 )
 
+from bot import app
+
 
 async def test_agent_turn():
-    result = await run_text_turn(my_agent, "What are your hours?")
-    assert_turn_completed(result, result.turn_id)
-    assert_no_error(result, turn_id=result.turn_id)
+    result = await run_text_turn(app, "What are your hours?")
+    assert_turn_completed(result)
+    assert_no_error(result)
     assert "open" in result.response.lower()
     assert_latency(result, max_ms=5000.0, percentile="p95")
 
 
 async def test_two_turns_on_one_session():
-    hello, followup = await run_text_turns(my_agent, ["hello", "and after that?"])
+    hello, followup = await run_text_turns(app, ["hello", "and after that?"])
     assert hello.turn_id != followup.turn_id
     assert_latency([hello, followup], max_ms=5000.0, percentile="p95")
 
 
 async def test_the_audio_pipeline_reaches_the_agent():
-    result = await run_scripted_audio_turn(my_agent, transcript="hello")
-    assert_turn_completed(result, result.turn_id)
+    result = await run_scripted_audio_turn(app, transcript="hello")
+    assert_turn_completed(result)
 ```
 
 `run_text_turns()` runs a whole scenario against one session, in order,

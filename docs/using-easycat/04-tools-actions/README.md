@@ -94,7 +94,7 @@ For that, EasyCat gives the agent a queue called `SessionActions`:
 actions = SessionActions()
 
 bridge = OpenAIAgentsBridge(agent=agent, context=actions)
-config = EasyConfig.mic(agent=bridge, session_actions=actions)
+app = VoiceApp(bridge, session_actions=actions)
 ```
 
 Inside the tool, `ctx.context.end_call(reason=...)` puts a request into the queue. At
@@ -189,8 +189,8 @@ By default, a crash in the agent is silence as well: an `Error` event for you, n
 for the caller. Give EasyCat a line to say:
 
 ```python
-EasyConfig.mic(
-    agent=agent,
+VoiceApp(
+    agent,
     on_agent_failure="Sorry, something went wrong. Could you say that again?",
 )
 ```
@@ -206,7 +206,7 @@ stays, so most apps lower it:
 ```python
 from easycat.timeouts import TimeoutConfig
 
-EasyConfig.mic(agent=agent, timeouts=TimeoutConfig(agent_timeout=8), on_agent_failure="...")
+VoiceApp(agent, timeouts=TimeoutConfig(agent_timeout=8), on_agent_failure="...")
 ```
 
 The agent's limit covers the whole run, tools included. If one of your tools really needs
@@ -215,7 +215,7 @@ longer than 30 seconds, raise the same setting.
 ## Tools on an MCP server
 
 Some tools live on a server that speaks MCP, the Model Context Protocol.
-`EasyConfig(mcp_servers=["https://tools.example/mcp"])` adds that server's tools to the
+`VoiceApp(agent, mcp_servers=["https://tools.example/mcp"])` adds that server's tools to the
 ones your agent already has. This works with OpenAI Agents SDK agents, such as the one in
 this chapter, and with PydanticAI agents. LangChain, LangGraph, LlamaAgents, and Remote
 Responses agents ignore the setting; give them their MCP tools in the framework.

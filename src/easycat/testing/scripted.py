@@ -6,7 +6,7 @@ import asyncio
 from collections.abc import AsyncIterator, Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 from easycat.audio.format import PCM16_MONO_16K, AudioChunk
 from easycat.events import (
@@ -22,6 +22,8 @@ from easycat.tts.input import TTSInput, coerce_tts_input
 
 if TYPE_CHECKING:
     from easycat.config import EasyConfig
+    from easycat.providers import Transport
+    from easycat.session import Session
 
 __all__ = [
     "ScriptedAgent",
@@ -30,6 +32,7 @@ __all__ = [
     "ScriptedTransport",
     "ScriptedTurnProviders",
     "ScriptedVAD",
+    "scripted_session",
     "scripted_turn_config",
     "scripted_turn_providers",
     "silent_pcm16_chunk",
@@ -223,6 +226,42 @@ def scripted_turn_providers(
         agent=ScriptedAgent(reply),
         tts=ScriptedTTS(output_chunks),
     )
+
+
+def scripted_session(
+    bot: Any = None,
+    *,
+    transcript: str = "hello",
+    transport: Transport | None = None,
+    **settings: Any,
+) -> Session:
+    """Make a voice session whose caller says ``transcript`` once, without any audio device.
+
+    ``bot`` is your agent or your ``VoiceApp``, and without one an agent that repeats what
+    it hears. The session has scripted speech providers and no greeting, so the only thing
+    that can use a key or the network is your agent. ``settings`` are those of
+    ``VoiceApp``, such as ``tts=ScriptedTTS(50)`` for a longer answer.
+
+    The caller leaves after the question. Start the session with ``async with session:``,
+    and wait inside the block for the events that you expect.
+    """
+    from easycat.app import VoiceApp
+    from easycat.session.turn_manager import TurnTakingConfig
+
+    if not isinstance(bot, VoiceApp):
+        bot = VoiceApp(ScriptedAgent() if bot is None else bot)
+    providers = scripted_turn_providers(transcript=transcript)
+    scripted = {
+        "stt": providers.stt,
+        "tts": providers.tts,
+        "vad": providers.vad,
+        "smart_turn": False,
+        "noise_reduction": False,
+        "echo_cancellation": False,
+        "turn_taking": TurnTakingConfig(end_of_turn_silence_ms=1),
+        "greeting": None,
+    }
+    return bot.replace(**(scripted | settings)).session(transport or providers.transport)
 
 
 def scripted_turn_config(

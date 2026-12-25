@@ -103,9 +103,8 @@ effects you should know about:
   warning when the session is created, and the bot cannot be interrupted.
 
 Smart turn is off with these providers, and switching it on changes who decides. With
-`smart_turn=True`, or with any `smart_turn_sensitivity`, EasyCat ends the turns again and
-ignores the provider's judgement. That lets you compare the two. Test the combination with
-your provider before you depend on it.
+`smart_turn=True`, EasyCat ends the turns again and ignores the provider's judgement. That
+lets you compare the two. Test the combination with your provider before you depend on it.
 
 After that, compare candidates on your own callers' speech: their language and accent,
 your product names, spelled-out codes, numbers, and phone audio if you take calls. A
@@ -139,7 +138,7 @@ sound can come so early.
 ## Shortcut specs: provider, then model
 
 ```python
-VoiceApp(agent=agent, stt="deepgram/nova-2", tts="openai")
+VoiceApp(agent, stt="deepgram/nova-2", tts="openai")
 ```
 
 The part before `/` names a provider. The part after it names a model, and you can leave
@@ -166,7 +165,7 @@ the provider's config class:
 from easycat.tts.openai import OpenAITTSConfig
 
 tts = OpenAITTSConfig(api_key=require_env("OPENAI_API_KEY"), voice="nova")
-app = VoiceApp(agent=agent, stt="deepgram/nova-2", tts=tts)
+app = VoiceApp(agent, stt="deepgram/nova-2", tts=tts)
 ```
 
 Typed configs take precedence over environment variables. EasyCat reads the variable only
@@ -232,8 +231,9 @@ fast one proves nothing.
 Strings and config objects are descriptions. EasyCat builds a new connection from them
 for each session, so one `VoiceApp` can hold them for every caller. The objects that
 `create_stt(...)` and `create_tts(...)` return are the live connections themselves,
-each carrying one caller's audio. Build those inside a `config_factory`, as in
-[chapter 1](../01-runtime-modes/).
+each carrying one caller's audio. Pass a function that makes one, such as
+`tts=lambda: create_tts(config)`, and EasyCat calls it for every caller
+([chapter 1](../01-runtime-modes/)).
 
 ## Audio alignment stays automatic
 

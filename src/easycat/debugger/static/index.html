@@ -1053,7 +1053,7 @@
   <h1>EasyCat Debugger</h1>
   <span class="source" id="source-label">loading…</span>
   <!-- Dev/prod source labeling: badge reflects whether this UI is a live dev
-       registry (EASYCAT_DEV / VoiceApp(dev=True)) or a static bundle/session. -->
+       registry (EASYCAT_DEV / app.run(dev=True)) or a static bundle/session. -->
   <span class="source" id="source-mode-badge" hidden></span>
   <!-- Live session selector (dev mode only): switch which registered session
        every panel renders against. Hidden unless /api/dev/sessions exists.
@@ -1369,7 +1369,7 @@ const state = {
   transcripts: [],
   annotations: {},
   issues: { issues: [], summary: {}, total: 0 },
-  // Dev mode (EASYCAT_DEV / VoiceApp(dev=True)) live-session registry selector.
+  // Dev mode (EASYCAT_DEV / app.run(dev=True)) live-session registry selector.
   devSessions: [],
   devActiveSession: null,
   devFollowNewest: false,
@@ -1522,7 +1522,7 @@ async function refreshAll() {
 // ── Dev mode: live session selector + cross-session overview ─────
 //
 // ``/api/dev/sessions`` only exists when the debugger was launched as a dev
-// registry (EASYCAT_DEV / VoiceApp(dev=True)). A 404 means a plain
+// registry (EASYCAT_DEV / app.run(dev=True)). A 404 means a plain
 // bundle/session source, so the selector + overview strip stay hidden. The
 // selector also updates live over the WebSocket (``{type:'sessions'}``) as
 // calls come and go, so it is never stale between manual refreshes.

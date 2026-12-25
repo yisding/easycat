@@ -1,19 +1,23 @@
-"""Standalone multi-session WebTransport server orchestration."""
+"""The WebTransport server: one session for each client that connects over HTTP/3."""
 
 from __future__ import annotations
 
 import asyncio
 import logging
 from collections.abc import Callable
-from typing import Any
+from typing import TYPE_CHECKING
 
-from easycat._internal.signals import create_shutdown_event
+from easycat._launch.terminal import print_transcript
+from easycat.server._open_session import PerSession, open_session
 from easycat.server.session_manager import SessionManager, log_session_stop_failures
 from easycat.transports.webtransport import (
     WebTransportConnectionTransport,
     WebTransportServer,
-    WebTransportTransportConfig,
 )
+
+if TYPE_CHECKING:
+    from easycat.app import VoiceApp
+    from easycat.server.config import WebTransportServerConfig
 
 logger = logging.getLogger(__name__)
 
@@ -53,53 +57,34 @@ async def _shutdown_webtransport_sessions(
         raise primary_error
 
 
-async def serve_webtransport_config_sessions(
-    config_factory: Callable[[WebTransportConnectionTransport], Any],
-    config: WebTransportTransportConfig,
+async def serve(
+    app: VoiceApp,
+    config: WebTransportServerConfig,
     *,
-    stop_event: asyncio.Event | None = None,
-    runtime_feedback: bool = True,
-    announce: bool = True,
+    per_session: PerSession | None = None,
+    stop: asyncio.Event,
+    show_transcript: bool = False,
+    on_ready: Callable[[], None] | None = None,
 ) -> None:
-    """Serve one EasyCat session per WebTransport client."""
-    from easycat.config import create_session
+    """Give each client that connects its own session, until ``stop`` is set.
 
+    ``on_ready`` is called once, when the server accepts callers. A stopping server
+    ends the calls that are under way.
+    """
     manager: SessionManager[int] = SessionManager()
 
     async def handle_connection(transport: WebTransportConnectionTransport) -> None:
-        session = create_session(config_factory(transport))
-        async with manager.connection(id(transport), session, runtime_feedback=runtime_feedback):
+        session = await open_session(app, per_session, transport)
+        if show_transcript:
+            print_transcript(session)
+        async with manager.connection(id(transport), session):
             await transport.wait_closed()
 
-    server = WebTransportServer(config, handle_connection)
+    server = WebTransportServer(config.listener_config(), handle_connection)
     await server.start()
-    if announce:
-        print(
-            "\nServer ready. Connect WebTransport clients to "
-            f"https://{config.host}:{config.port}{config.path}"
-        )
-        print("Press Ctrl+C to stop.\n")
-
-    event = stop_event or create_shutdown_event()
     try:
-        await event.wait()
+        if on_ready is not None:
+            on_ready()
+        await stop.wait()
     finally:
         await _shutdown_webtransport_sessions(server, manager)
-
-
-def run_webtransport_config_server(
-    config_factory: Callable[[WebTransportConnectionTransport], Any],
-    config: WebTransportTransportConfig,
-    *,
-    runtime_feedback: bool = True,
-    announce: bool = True,
-) -> None:
-    """Run a WebTransport session server from a synchronous entry point."""
-    asyncio.run(
-        serve_webtransport_config_sessions(
-            config_factory,
-            config,
-            runtime_feedback=runtime_feedback,
-            announce=announce,
-        )
-    )

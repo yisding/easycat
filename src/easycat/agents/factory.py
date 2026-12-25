@@ -373,16 +373,15 @@ def is_reusable_agent_spec(agent: Any) -> bool:
     copies its checkpointer, breaking an intentionally shared persistent store —
     whereas the per-bridge isolation above already provides the correct
     boundary. This keeps the documented quickstart
-    ``VoiceApp(agent=Agent(...)).run("browser")`` working out of the box.
+    ``VoiceApp(Agent(...)).run("browser")`` working out of the box.
 
     It returns ``False`` for anything EasyCat cannot prove is rebuilt fresh:
     an already-constructed :class:`~easycat.agents.base.AgentBridge`
     or :class:`AgentRunner` (passed through by reference, carrying per-session
     conversation/stream state), and any unrecognized object such as a plain
     ``async run(text)`` callable or a custom workflow (reused by reference).
-    Those must be supplied through a per-connection ``config_factory`` that
-    constructs a fresh agent per connection.  ``str`` URLs/provider names are
-    handled by the caller as primitives and never reach this predicate.
+    Pass something that makes one instead, such as the class of the agent, so that
+    each connection gets its own.
 
     A LangChain/LangGraph ``Runnable`` that pins a *conversation* via
     ``with_config(configurable={...})`` is the one exception to "a fresh bridge
@@ -390,12 +389,10 @@ def is_reusable_agent_spec(agent: Any) -> bool:
     or ``session_id`` (LangChain history) is resolved identically by every
     per-session bridge, so all concurrent connections would read and write the
     *same* checkpointer thread / history store and corrupt each other. Such a
-    runnable is rejected here so it is routed through a ``config_factory``.
+    runnable is rejected here too.
 
-    Advanced setups that change the agent object itself for one connection
-    should also use a ``config_factory`` so each connection owns its own agent.
-    Session MCP servers do not need one: the OpenAI bridge adds them to a copy
-    of the agent, and the PydanticAI bridge passes them to each run.
+    Session MCP servers do not change the shared agent: the OpenAI bridge adds them
+    to a copy of it, and the PydanticAI bridge passes them to each run.
     """
     if _is_loaded_instance(agent, "agents", "Agent"):
         return True

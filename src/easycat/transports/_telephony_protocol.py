@@ -217,7 +217,7 @@ class TelephonyProtocolMixin:
     def bind_identity_sink(self, sink: Any) -> None:
         """Register a callback that receives every identity update.
 
-        Used by :func:`easycat.config.create_session` to bridge what the
+        Used by the session builder to bridge what the
         ``start`` frame says about the caller (numbers, Twilio
         ``customParameters``, Telnyx ``client_state``) onto the session's
         :attr:`~easycat.session._session.Session.call_identity` without making

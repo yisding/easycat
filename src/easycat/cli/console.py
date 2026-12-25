@@ -4,7 +4,7 @@ The default is deliberately keyless and offline. Ambient credentials or audio
 devices never opt a user into provider traffic; live modes require ``--live``:
 
 1. **Keyless text** (default): an interactive
-   stdin loop over :func:`easycat.create_text_session` with an echo
+   stdin loop over ``app.session("text")`` with an echo
    agent. Text sessions are the real keyless path — every turn is
    journaled even though no audio flows.
 2. **Scripted voice demo** (``--voice-demo``): one no-key scripted turn
@@ -156,40 +156,42 @@ async def _chat_loop(session: Session, *, prompt: str = "you: ") -> int:
 
 async def _run_text_mode(mode: ConsoleMode, record_dir: Path) -> None:
     """Keyless echo loop or live text loop, journaled either way."""
-    from easycat.config import create_text_session
+    from easycat.app import VoiceApp
 
     if mode == "keyless-text":
         from easycat.session._silent import NoopAgent
 
         agent: object = NoopAgent()
     else:
-        from easycat.agents import RemoteResponsesAPIBridge
+        agent = _live_agent()
 
-        agent = RemoteResponsesAPIBridge(
-            base_url=_OPENAI_BASE_URL,
-            model=_LIVE_AGENT_MODEL,
-            api_key=os.environ["OPENAI_API_KEY"],
-            reasoning_effort="none",
-        )
-
-    session = create_text_session(agent=agent, debug="light", record_to=record_dir)
+    session = VoiceApp(agent, record_to=record_dir).session("text")
     async with session:
         await _chat_loop(session)
     _print_journal_summary(session)
 
 
+def _live_agent() -> object:
+    from easycat.agents import RemoteResponsesAPIBridge
+
+    return RemoteResponsesAPIBridge(
+        base_url=_OPENAI_BASE_URL,
+        model=_LIVE_AGENT_MODEL,
+        api_key=os.environ["OPENAI_API_KEY"],
+        reasoning_effort="none",
+    )
+
+
 async def _run_voice_demo(record_dir: Path) -> None:
     """One scripted no-key turn through the full audio pipeline."""
-    from easycat.config import create_session
     from easycat.events import AgentFinal, STTFinal
-    from easycat.testing.scripted import scripted_turn_config
+    from easycat.testing.scripted import ScriptedAgent, scripted_session
 
-    config = scripted_turn_config(
+    session = scripted_session(
+        ScriptedAgent(lambda text: f"You said: {text} That was one scripted turn — no API keys."),
         transcript="Hello, EasyCat!",
-        reply=lambda text: f"You said: {text} That was one scripted turn — no API keys.",
         record_to=record_dir,
     )
-    session = create_session(config)
     turn_done = asyncio.Event()
 
     def _on_transcript(event: STTFinal) -> None:
@@ -214,19 +216,11 @@ async def _run_voice_demo(record_dir: Path) -> None:
 async def _run_live_voice(record_dir: Path) -> None:
     """Live OpenAI voice session over the local microphone, until Ctrl-C."""
     from easycat._internal.signals import install_shutdown_signal_handlers
-    from easycat.agents import RemoteResponsesAPIBridge
-    from easycat.config import EasyConfig, create_session
-    from easycat.helpers import attach_runtime_feedback
+    from easycat._launch.terminal import print_transcript
+    from easycat.app import VoiceApp
 
-    agent = RemoteResponsesAPIBridge(
-        base_url=_OPENAI_BASE_URL,
-        model=_LIVE_AGENT_MODEL,
-        api_key=os.environ["OPENAI_API_KEY"],
-        reasoning_effort="none",
-    )
-    config = EasyConfig.mic(agent=agent, debug="light", record_to=record_dir)
-    session = create_session(config)
-    attach_runtime_feedback(session)
+    session = VoiceApp(_live_agent(), record_to=record_dir).session("local")
+    print_transcript(session)
     async with session:
         stop_event = asyncio.Event()
         loop = asyncio.get_running_loop()

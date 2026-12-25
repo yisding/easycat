@@ -89,17 +89,10 @@ uv run pytest
   a typed `OpenAITTSConfig(voice="shimmer")`.
 - **Debug a session:** `debug="full"` enriches the SQLite journal under
   `.easycat/journals/`; it does not create a timestamped `RunBundle` by itself.
-  To record bundles under `.easycat/runs/`, configure both `debug="full"` and
-  `record_to=".easycat/runs"`:
+  To record bundles under `.easycat/runs/`, configure both in `make_app()`:
 
   ```python
-  VoiceApp(
-      config=EasyConfig.mic(
-          agent=make_agent(),
-          debug="full",
-          record_to=".easycat/runs",
-      )
-  ).run("local")
+  VoiceApp(make_agent(), debug="full", record_to=".easycat/runs")
   ```
 
   Inspect a journal with
@@ -107,9 +100,9 @@ uv run pytest
   Debug bundles can contain raw transcripts, tool arguments, provider payloads,
   and artifacts; keep them in the gitignored `.easycat/` tree unless you
   redact them first.
-- **Graduate to EasyConfig and Session:** when you need event subscriptions,
-  text turns, custom recording paths, or caller-owned lifecycle, follow the
-  from-EasyConfig-to-Session guide:
+- **Control the conversation yourself:** `make_app().session("local")` gives you
+  the `Session`, for event subscriptions, text turns or a lifecycle of your own.
+  The guide to sessions:
   <https://github.com/yisding/easycat/blob/main/docs/from-easyconfig-to-session.md>.
 - **Read the docs:** <https://yisding.github.io/easycat/>.
   If this is not the right starter, run `uv run easycat init --list-templates`; use

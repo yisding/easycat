@@ -13,7 +13,7 @@ from easycat import require_env
 from easycat._internal.logging import _EASYCAT_LOG_LEVELS, _resolve_easycat_log_level
 from easycat.config import EasyConfig
 from easycat.helpers import _feedback_enabled, run
-from easycat.session._resolve import wired_summary
+from easycat.session._resolve import describe
 from easycat.stt.openai_realtime import OpenAIRealtimeSTTConfig
 from easycat.transports.local import LocalTransportConfig
 from easycat.transports.twilio import TwilioTransportConfig
@@ -80,7 +80,7 @@ def test_run_feedback_rejects_unknown_value() -> None:
         _feedback_enabled("loud")  # type: ignore[arg-type]
 
 
-def test_wired_summary_handles_live_echo_canceller() -> None:
+def test_a_live_echo_canceller_is_named() -> None:
     class _CustomEchoCanceller:
         async def process(self, chunk: object) -> object:
             return chunk
@@ -93,7 +93,7 @@ def test_wired_summary_handles_live_echo_canceller() -> None:
         echo_cancellation=_CustomEchoCanceller(),
     )
 
-    assert "echo-cancel=on" in wired_summary(config._resolve())
+    assert describe(config._resolve())["echo_cancellation"] == "_CustomEchoCanceller"
 
 
 def test_require_env_missing_value_gives_actionable_hint(monkeypatch: pytest.MonkeyPatch):

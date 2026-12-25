@@ -290,6 +290,10 @@ class ProviderCatalog:
         """True when ``value`` is an instance of a registered config class."""
         return self.name_for_config(value) is not None
 
+    def can_create(self, value: object) -> bool:
+        """True for a provider that is already built, and for the config of a known one."""
+        return is_provider_instance(value, self.instance_methods) or self.is_config_instance(value)
+
     def capabilities_for(
         self,
         provider: str,

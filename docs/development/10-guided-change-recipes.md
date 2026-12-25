@@ -121,25 +121,19 @@ Implementation files:
 - [`session/_journal_sink.py`](../../src/easycat/session/_journal_sink.py)
   when durable mirroring is required;
 - [`docs/reference/events.md`](../reference/events.md); and
-- the public-export parity points. Every `Event` subclass defined in
-  `events.py` must appear in `ALL_EVENTS` (usually through its group tuple)
-  and be a top-level `easycat` export, so update
-  [`_public_api.py`](../../src/easycat/_public_api.py), the `TYPE_CHECKING`
-  block in [`__init__.py`](../../src/easycat/__init__.py),
-  `PUBLIC_API_SNAPSHOT` in
-  [`tests/test_public_api.py`](../../tests/test_public_api.py), and the Events
-  list in [`docs/public-api.md`](../public-api.md). A signal that should not be
-  public belongs outside `events.py`, for example as a journal record (§10.8).
+- `ALL_EVENTS` in the same file, usually through the tuple of its group. Every
+  `Event` subclass in `events.py` is public and belongs there. A signal that
+  should not be public belongs outside `events.py`, for example as a journal
+  record (§10.8).
 
 Tests:
 
 - [`tests/events/test_events.py`](../../tests/events/test_events.py)
 - [`tests/session/test_journal_sink.py`](../../tests/session/test_journal_sink.py)
-- [`tests/test_public_api.py`](../../tests/test_public_api.py)
 - `tests/docs/test_reference_sync.py::test_events_reference_tracks_public_event_types`
 - one behavior test at the actual emitter.
 
-Finish with `uv run pytest tests/docs tests/test_public_api.py`.
+Finish with `uv run pytest tests/docs tests/events`.
 
 Preserve defaults on added dataclass fields when compatibility permits.
 Provider normal streams should add `STTEvent`/`TTSEvent` metadata rather than
@@ -417,11 +411,11 @@ a full provider integration.
 
 For a top-level addition:
 
-1. justify why common application code needs the name;
-2. add it to [`_public_api.py`](../../src/easycat/_public_api.py);
+1. justify it: the top level has the app, the session, and the settings types that
+   a `VoiceApp` field takes, and everything else stays in its module;
+2. add it to `_EXPORTS` in [`__init__.py`](../../src/easycat/__init__.py);
 3. keep the target module import-light;
-4. update TYPE_CHECKING imports in
-   [`__init__.py`](../../src/easycat/__init__.py);
+4. update the `TYPE_CHECKING` imports in the same file;
 5. update [`docs/public-api.md`](../public-api.md);
 6. update the snapshot/lazy import assertions in
    [`tests/test_public_api.py`](../../tests/test_public_api.py); and

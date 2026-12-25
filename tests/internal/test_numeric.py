@@ -22,9 +22,8 @@ from easycat._internal.numeric import (
 from easycat.config import EasyConfig
 from easycat.session.turn_manager import _validate_non_negative_finite_number
 from easycat.stt.deepgram import DeepgramSTTConfig
-from easycat.telephony._voice_server import validate_server_timeouts
 from easycat.telephony.outbound import _parse_float
-from easycat.telephony.twilio_server import TwilioVoiceServerConfig
+from easycat.telephony.twilio_server import TwilioServerConfig
 from easycat.transports.telnyx import TelnyxTransportConfig
 from easycat.transports.twilio import TwilioTransportConfig
 from easycat.tts.cartesia import CartesiaTTSConfig
@@ -47,7 +46,7 @@ HUGE = 10**400
         lambda: DeepgramSTTConfig(api_key="k", warmup_timeout_s=HUGE),
         lambda: TwilioTransportConfig(stream_token_validation_timeout_s=HUGE),
         lambda: TelnyxTransportConfig(stream_token_validation_timeout_s=HUGE),
-        lambda: validate_server_timeouts(TwilioVoiceServerConfig(start_timeout_s=HUGE)),
+        lambda: TwilioServerConfig(start_timeout_s=HUGE),
         lambda: require_probability("x", HUGE),
         lambda: _validate_non_negative_finite_number("x", HUGE),
         lambda: _validate_non_negative_ms("x", HUGE),

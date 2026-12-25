@@ -13,7 +13,7 @@ Public entry points:
 * :class:`WebTransportServer` — multi-client aioquic server.  Pass a
   ``session_handler`` coroutine and one is invoked per client with a
   fully-wired :class:`WebTransportConnectionTransport` ready to plug into
-  ``create_session(...)``.  Use this lower-level form when you need custom
+  ``app.session(...)``.  Use this lower-level form when you need custom
   per-client orchestration beyond the config helper.
 * :class:`WebTransportTransport` — single-client server.  Implements the
   :class:`~easycat.providers.Transport` protocol directly, mirroring
@@ -179,13 +179,13 @@ class WebTransportServer:
     Wraps :func:`aioquic.asyncio.serve` and dispatches each accepted
     WebTransport session to ``session_handler``.  Each handler invocation
     receives a fresh :class:`WebTransportConnectionTransport` ready to be
-    passed to :func:`~easycat.create_session`.
+    passed to :meth:`VoiceApp.session <easycat.app.VoiceApp.session>`.
 
     Example::
 
         async def handle(transport: WebTransportConnectionTransport) -> None:
-            session = create_session(EasyConfig(transport=transport, agent=...))
-            async with manager.connection(id(transport), session, runtime_feedback=True):
+            session = app.session(transport)
+            async with manager.connection(id(transport), session, show_transcript=True):
                 await transport.wait_closed()
 
         server = WebTransportServer(
@@ -625,10 +625,9 @@ class WebTransportTransport(AudioQueueMixin):
     :class:`WebTransportConnectionTransport` — no extra buffering between
     this outer transport and the inner session.
 
-    For multi-client deployments, prefer
-    :func:`easycat.server.serve_webtransport_config_sessions`; drop to
+    For multi-client deployments, prefer ``app.serve("webtransport", ...)``; drop to
     :class:`WebTransportServer` only when you need custom per-client
-    orchestration beyond returning an ``EasyConfig``.
+    orchestration.
     """
 
     transport_kind = "webtransport"

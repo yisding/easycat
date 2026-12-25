@@ -1,7 +1,7 @@
 """Construction boundary for outbound telephony runtime helpers.
 
 This module is imported only when outbound calling is enabled. Keeping the
-runtime imports here preserves the cheap ``EasyConfig`` import path while
+runtime imports here keeps ``import easycat`` cheap while
 making helper ordering and callback ownership explicit.
 """
 

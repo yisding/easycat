@@ -144,18 +144,9 @@ explained below.
 
 ```python
 from easycat import VoiceApp
-from easycat.config import EasyConfig
 
-
-def config_for(transport):
-    return EasyConfig.phone(
-        transport=transport,
-        agent=build_agent(),
-        greeting="Hello, this is the support desk. How can I help?",
-    )
-
-
-VoiceApp(config_factory=config_for).run(
+app = VoiceApp(build_agent, greeting="Hello, this is the support desk. How can I help?")
+app.run(
     "twilio",
     stream_url="wss://voice.example.com/media",
     twilio_auth_token=twilio_auth_token,

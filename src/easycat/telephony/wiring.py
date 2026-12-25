@@ -5,7 +5,7 @@ Imported LAZILY by :func:`easycat.session._build.build` only when
 outbound stack (state machines, IVR navigator, screening detector, …). The
 heavy telephony runtime classes are likewise imported inside the functions
 that build the pipeline, preserving the no-eager-telephony-import property
-that :mod:`tests.test_public_api` guards.
+that ``tests/test_public_api.py`` guards.
 
 :func:`create_telephony_helpers` returns a typed :class:`TelephonyHelpers`
 bundle — the state machine and screening detector are populated directly as

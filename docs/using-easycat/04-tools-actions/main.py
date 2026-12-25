@@ -23,7 +23,6 @@ from collections.abc import Sequence
 
 from easycat import Session, SessionActions, VoiceApp, require_env
 from easycat.agents import OpenAIAgentsBridge
-from easycat.config import EasyConfig
 from easycat.events import ToolCallResult, ToolCallStarted
 from easycat.helpers import run_session
 from easycat.text import PauseProcessor, default_pronunciation_processors
@@ -122,12 +121,12 @@ def build_live_session(tool_delay: float = 0.0) -> Session:
         ),
         context=actions,
     )
-    config = EasyConfig.mic(
-        agent=bridge,
+    app = VoiceApp(
+        bridge,
         session_actions=actions,
         output_processors=build_output_processors(),
     )
-    session = VoiceApp(config=config).session("local")
+    session = app.session("local")
     session.on(ToolCallStarted, lambda e: print(f"[tool started] {e.tool_name} ({e.call_id})"))
     session.on(ToolCallResult, lambda e: print(f"[tool result] {e.call_id}: {e.result}"))
     return session

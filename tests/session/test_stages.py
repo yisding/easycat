@@ -1362,7 +1362,7 @@ class TestTextMode:
 
         session = create_text_session(agent=NoopAgent(), wrap_agent=False)
         session._runtime_mode = "chained_pipeline"
-        with pytest.raises(RuntimeError, match="text_session"):
+        with pytest.raises(RuntimeError, match="text session"):
             await session.send_text("hi")
 
 

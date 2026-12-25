@@ -229,10 +229,10 @@ copies it no longer owns.
   ```python
   from easycat import VoiceApp
 
-  VoiceApp(agent=agent, dev=True).run("browser")
+  VoiceApp(agent).run("browser", dev=True)
   ```
 
-  Dev mode (`EASYCAT_DEV=1` / `VoiceApp(dev=True)`) defaults to durable
+  Dev mode (`EASYCAT_DEV=1` / `app.run(dev=True)`) defaults to durable
   debugging when you have not set `debug=` explicitly, registers every live
   session in a process-local registry, and launches ONE loopback debugger UI per
   process. Registration flows through the single `create_session` funnel, so

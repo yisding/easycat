@@ -28,7 +28,7 @@ flowchart TB
 The progression is a ladder, not a set of competing APIs:
 
 - [`VoiceApp`](../../src/easycat/app.py) chooses a product mode
-  (`local`, `browser`, `websocket`, `twilio`, or `telnyx`) and owns the
+  (`local`, `text`, `browser`, `websocket`, `webtransport`, `twilio`, or `telnyx`) and owns the
   synchronous versus asynchronous serving entrance.
 - [`EasyConfig`](../../src/easycat/config/easy.py) accepts provider names,
   typed provider configs, and a small number of prebuilt objects.
@@ -108,9 +108,8 @@ package root. [`cancel.py`](../../src/easycat/cancel.py),
 would point up, move the shared thing down instead of importing it lazily.
 
 Import weight is also architecture. [`easycat/__init__.py`](../../src/easycat/__init__.py)
-uses PEP 562 lazy exports backed by
-[`_public_api.py`](../../src/easycat/_public_api.py), so `import easycat` does
-not eagerly import optional SDKs, audio models, aiohttp, or telephony runtime
+loads each top-level name when it is first used (PEP 562), so `import easycat`
+does not eagerly import optional SDKs, audio models, aiohttp, or telephony runtime
 code. Optional dependencies should be checked at the feature boundary, not at
 package import.
 
@@ -169,10 +168,10 @@ happened. Nothing is cancelled by writing or reading it.
 
 ## 1.6 Read the Code in This Order
 
-1. [`_public_api.py`](../../src/easycat/_public_api.py) — see what EasyCat
-   intentionally promises.
-2. [`config/easy.py`](../../src/easycat/config/easy.py) — see the friendly
-   inputs.
+1. [`app.py`](../../src/easycat/app.py) — see what a user can choose, and what
+   they can do with the result.
+2. [`_launch/runner.py`](../../src/easycat/_launch/runner.py) — see what
+   `app.run(...)` does with it.
 3. [`session/_resolve.py`](../../src/easycat/session/_resolve.py) — see every choice
    made, one function each.
 4. [`session/_build.py`](../../src/easycat/session/_build.py) — see those choices

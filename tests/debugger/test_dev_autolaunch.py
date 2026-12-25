@@ -1,6 +1,6 @@
 """Neo M13 — dev debugger mode (Workstream A: always-available dev timeline).
 
-Covers the dev opt-in (``EASYCAT_DEV`` / ``VoiceApp(dev=True)``), the
+Covers the dev opt-in (``EASYCAT_DEV`` / ``app.run(dev=True)``), the
 process-local session registry, the registry-backed debugger API additions
 (``/api/dev/sessions``, ``/api/dev/select``), and — most importantly — that
 only the opt-in opens the UI: ``debug="full"`` alone never does.
@@ -8,7 +8,12 @@ only the opt-in opens the UI: ``debug="full"`` alone never does.
 
 from __future__ import annotations
 
+from typing import Any
+
 import pytest
+
+from easycat import DebugConfig
+from tests._sessions import make_app
 
 
 class _FakeSession:
@@ -72,6 +77,14 @@ def test_register_same_session_is_idempotent():
 # ── Dev opt-in invokes the launch hook exactly once ──────────────
 
 
+def _open_debugger(session: _FakeSession, *, dev: bool) -> str | None:
+    """Do what ``app.run(dev=...)`` does, and return the id its session is listed by."""
+    from easycat.debugger import dev as dev_mod
+
+    dev_mod.maybe_launch_dev_registry_ui(dev=dev)
+    return dev_mod.arm_dev_session(session)  # type: ignore[arg-type]
+
+
 def _force_interactive(monkeypatch: pytest.MonkeyPatch) -> None:
     """Fake an interactive, non-CI terminal so the dev guards pass."""
     monkeypatch.delenv("PYTEST_CURRENT_TEST", raising=False)
@@ -95,8 +108,8 @@ def test_dev_opt_in_invokes_launch_hook_once_per_process(monkeypatch: pytest.Mon
 
     s1 = _FakeSession("s1")
     s2 = _FakeSession("s2")
-    dev_mod.maybe_launch_dev_debugger(s1, dev=True)
-    dev_mod.maybe_launch_dev_debugger(s2, dev=True)
+    _open_debugger(s1, dev=True)
+    _open_debugger(s2, dev=True)
 
     # Both sessions registered, but the UI launch hook fired exactly once.
     assert len(launches) == 1
@@ -111,7 +124,7 @@ def test_dev_opt_in_via_env_var(monkeypatch: pytest.MonkeyPatch):
     launches: list[int] = []
     monkeypatch.setattr(dev_mod, "_launch_dev_ui", lambda *, port: launches.append(port))
 
-    dev_mod.maybe_launch_dev_debugger(_FakeSession(), dev=False)
+    _open_debugger(_FakeSession(), dev=False)
     assert len(launches) == 1
 
 
@@ -145,12 +158,12 @@ def test_debug_full_alone_does_not_invoke_dev_launch(monkeypatch: pytest.MonkeyP
     monkeypatch.setattr(dev_mod, "_launch_dev_ui", lambda *, port: launches.append(port))
 
     # debug="full" is modeled by the absence of any dev opt-in: no env, dev=False.
-    result = dev_mod.maybe_launch_dev_debugger(_FakeSession(), dev=False)
+    result = _open_debugger(_FakeSession(), dev=False)
     assert result is None
     assert launches == []
 
     # The dev opt-in, by contrast, DOES invoke the launch hook.
-    dev_mod.maybe_launch_dev_debugger(_FakeSession(), dev=True)
+    _open_debugger(_FakeSession(), dev=True)
     assert len(launches) == 1
 
 
@@ -165,7 +178,7 @@ def test_truthy_disable_flag_suppresses_the_dev_debugger(
     launches: list[int] = []
     monkeypatch.setattr(dev_mod, "_launch_dev_ui", lambda *, port: launches.append(port))
 
-    dev_mod.maybe_launch_dev_debugger(_FakeSession(), dev=True)
+    _open_debugger(_FakeSession(), dev=True)
     assert launches == []
 
 
@@ -178,7 +191,7 @@ def test_falsy_disable_flag_keeps_the_dev_debugger(monkeypatch: pytest.MonkeyPat
     launches: list[int] = []
     monkeypatch.setattr(dev_mod, "_launch_dev_ui", lambda *, port: launches.append(port))
 
-    dev_mod.maybe_launch_dev_debugger(_FakeSession(), dev=True)
+    _open_debugger(_FakeSession(), dev=True)
     assert len(launches) == 1
 
 
@@ -191,7 +204,7 @@ def test_dev_no_op_without_a_terminal(monkeypatch: pytest.MonkeyPatch):
     launches: list[int] = []
     monkeypatch.setattr(dev_mod, "_launch_dev_ui", lambda *, port: launches.append(port))
 
-    assert dev_mod.maybe_launch_dev_debugger(_FakeSession(), dev=True) is not None
+    assert _open_debugger(_FakeSession(), dev=True) is not None
     assert launches == []
 
 
@@ -206,7 +219,7 @@ def test_dev_no_op_under_ci(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(dev_mod, "_launch_dev_ui", lambda *, port: launches.append(port))
 
     session = _FakeSession("ci")
-    assert dev_mod.maybe_launch_dev_debugger(session, dev=True) is not None
+    assert _open_debugger(session, dev=True) is not None
     assert launches == []
     assert [session.session_id for session in list_sessions()] == ["ci"]
 
@@ -214,37 +227,27 @@ def test_dev_no_op_under_ci(monkeypatch: pytest.MonkeyPatch):
 # ── VoiceApp wiring ──────────────────────────────────────────────
 
 
-def test_voice_app_dev_defaults_to_durable_debugging():
-    """``VoiceApp(dev=True)`` defaults the forwarded preset to debug='full'."""
-    from easycat.app import VoiceApp
+@pytest.mark.parametrize(
+    ("debug", "dev", "kept"),
+    [
+        ("light", True, "full"),
+        ("light", None, "light"),
+        # A choice made with DebugConfig, or against recording, wins over dev mode.
+        (DebugConfig(), True, DebugConfig()),
+        ("off", True, "off"),
+    ],
+)
+def test_dev_mode_defaults_to_durable_debugging(
+    monkeypatch: pytest.MonkeyPatch, debug: Any, dev: bool | None, kept: Any
+) -> None:
+    from easycat._launch import places, runner
 
-    app = VoiceApp(agent="echo", dev=True)
-    assert app._forwardable_config_kwargs().get("debug") == "full"
-
-    # An explicit debug wins over the dev default.
-    app2 = VoiceApp(agent="echo", debug="light", dev=True)
-    assert app2._forwardable_config_kwargs().get("debug") == "light"
-
-    # Without dev, no debug default is injected.
-    app3 = VoiceApp(agent="echo")
-    assert "debug" not in app3._forwardable_config_kwargs()
-
-
-def test_voice_app_build_local_session_arms_dev_hook(monkeypatch: pytest.MonkeyPatch):
-    """Local-mode session construction fires the dev hook with the app's flag."""
-    from easycat.app import VoiceApp
-
-    captured: list[bool] = []
-    monkeypatch.setattr(
-        "easycat.debugger.dev.maybe_launch_dev_debugger",
-        lambda session, *, dev: captured.append(dev),
+    monkeypatch.delenv("EASYCAT_DEV", raising=False)
+    launch = runner._prepare(
+        make_app(debug=debug), places.TEXT, per_session=None, feedback="off", dev=dev
     )
-    fake = _FakeSession()
-    monkeypatch.setattr("easycat.config.create_session", lambda config: fake)
-    monkeypatch.setattr(VoiceApp, "_local_config", lambda self, **kw: object())
 
-    VoiceApp(agent="echo", dev=True)._build_local_session()
-    assert captured == [True]
+    assert launch.app.debug == kept
 
 
 # ── Debugger API: dev routes ─────────────────────────────────────

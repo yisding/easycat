@@ -165,9 +165,9 @@ entry points include:
                          unauthenticated probe), and may include `code`
                          and `fix` when the check fails, and `field` naming
                          the env var the row is about;
-                         `selection` appears in a generated project, with the
-                         `template`, `required_env`, and `optional_env` that
-                         scope the run;
+                         `selection` says what scopes the run: `target` and
+                         `where` for a bot file, or in a generated project
+                         `template`, `required_env`, and `optional_env`;
                          `probes` reports which probe classes ran; `fixes`
                          appears with `--fix`
   `bundles`, `scanned` - `easycat bundles list --json`
@@ -252,7 +252,7 @@ audio, the turn manager raises an interruption (barge-in): pending TTS
 is cancelled cooperatively via CancelToken and the journal records what
 the user actually heard.
 
-Tune it with `EasyConfig(turn_taking=TurnTakingConfig(...))` and the direct
+Tune it with `VoiceApp(..., turn_taking=TurnTakingConfig(...))` and the direct
 `smart_turn` / `smart_turn_sensitivity` fields.
 
 Docs route: docs/architecture.md; hands-on chapters:
@@ -263,7 +263,7 @@ docs/teaching/09-interruption/.
 _JOURNAL_BODY = """\
 The execution journal is EasyCat's single source of truth for
 observability: events, stage records, and metrics, plus the audio they
-point at. `EasyConfig(debug="light")`, the default, keeps the newest
+point at. `VoiceApp(..., debug="light")`, the default, keeps the newest
 records in memory. `debug="full"` writes every record to an SQLite file
 under `.easycat/journals/`. `debug="off"` records nothing.
 
@@ -271,7 +271,7 @@ It is debug-first: `session.journal.read()` works during the session and
 keeps working after a clean `session.stop()` through a preserved
 read-only postmortem view. Export a replayable bundle with
 `session.export_debug_bundle(path)` or automatically on every stop via
-`EasyConfig(record_to=...)`, then inspect it with `easycat bundles show
+`VoiceApp(..., record_to=...)`, then inspect it with `easycat bundles show
 PATH`, `easycat inspect PATH`, `easycat replay PATH`, or the debugger
 UI.
 

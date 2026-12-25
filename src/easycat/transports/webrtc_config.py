@@ -80,6 +80,9 @@ class WebRTCTransportConfig:
     _BUNDLED_STATIC_DIR: ClassVar[str] = str(Path(__file__).parent / "static")
     _USE_BUNDLED: ClassVar[str] = "__USE_BUNDLED__"
 
+    #: The page plays the bot through a speaker, next to the microphone.
+    default_echo_cancellation_enabled: ClassVar[bool] = True
+
     host: str = "127.0.0.1"
     port: int = 8080
     ice_servers: list[ICEServer] = field(

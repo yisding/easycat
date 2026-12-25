@@ -35,7 +35,7 @@ def build_app() -> VoiceApp:
         name="feature-guide",
         instructions="Answer in one or two friendly sentences.",
     )
-    return VoiceApp(agent=agent)
+    return VoiceApp(agent)
 
 
 def main() -> None:

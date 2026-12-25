@@ -248,7 +248,7 @@ class SessionParts:
                 missing.append("vad")
         if missing:
             remedy = (
-                "Use EasyConfig + create_session/run for automatic provider wiring, "
+                "Use VoiceApp(agent).session(...) to have them made for you, "
                 "or pass live provider instances to Session.from_providers."
             )
             raise EasyConfigError(

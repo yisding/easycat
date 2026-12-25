@@ -219,9 +219,8 @@ rather than bypassing the check.
 
 ## Twilio multi-call servers
 
-Use `VoiceApp.run("twilio")` or
-`easycat.telephony.twilio_server.serve_twilio_voice_app` as the production starting
-point for phone calls. The reusable helper authenticates Twilio's HTTP
+Use `app.run("twilio")`, or `await app.serve("twilio")` inside your own event loop, as
+the production starting point for phone calls. The server authenticates Twilio's HTTP
 webhooks and media WebSocket handshake before minting tokens or constructing
 provider sessions, caps concurrent calls, and stops all sessions during
 shutdown. `examples/twilio_app.py:create_app` is the lower-level reference when
@@ -239,9 +238,8 @@ For public Twilio deployments:
 
 ## Telnyx multi-call servers
 
-Use `VoiceApp.run("telnyx")` or
-`easycat.telephony.telnyx_server.serve_telnyx_voice_app` as the production
-starting point for Telnyx Call Control v2 calls. The reusable helper verifies
+Use `app.run("telnyx")`, or `await app.serve("telnyx")` inside your own event loop, as
+the production starting point for Telnyx Call Control v2 calls. The server verifies
 Telnyx's Ed25519 webhook signatures, answers `call.initiated` with a one-time
 stream token embedded in the media `stream_url`, caps concurrent calls, and
 stops all sessions during shutdown. `examples/telnyx_app.py:create_app` is the
@@ -324,7 +322,7 @@ restart it for a failed readiness probe.
 draining, or because their token was wrong). It is open when
 the server has no token, which a public bind does not allow by accident. The phone
 servers have no caller token, so there it is `EASYCAT_SERVE_TOKEN`; without that
-variable, `/metrics` answers `401` unless `http_host` is a loopback address.
+variable, `/metrics` answers `401` unless `host` is a loopback address.
 
 On a WebSocket server these three paths are reserved: a client that opens a
 WebSocket on one of them gets the HTTP answer.

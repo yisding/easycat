@@ -93,8 +93,13 @@ def _restore_signal_handler(
 def scoped_shutdown_signal_handlers(
     loop: asyncio.AbstractEventLoop,
     stop_event: asyncio.Event,
+    *,
+    first_signal_only: bool = False,
 ) -> Iterator[bool]:
     """Temporarily route SIGINT/SIGTERM to ``stop_event`` and restore the host.
+
+    With ``first_signal_only``, the host's handlers are back as soon as one signal has
+    arrived, so that a second Ctrl+C ends a shutdown that takes too long.
 
     Use this for library helpers that run inside an event loop owned by a
     notebook, ASGI server, test harness, or another framework. Process-level
@@ -108,20 +113,29 @@ def scoped_shutdown_signal_handlers(
             tuple[Callable[..., Any], tuple[Any, ...]] | None,
         ]
     ] = []
+
+    def restore() -> None:
+        while installed:
+            _restore_signal_handler(loop, *installed.pop())
+
+    def stop_and_restore() -> None:
+        stop_event.set()
+        restore()
+
+    on_signal = stop_and_restore if first_signal_only else stop_event.set
     for sig in (signal.SIGINT, signal.SIGTERM):
         try:
             os_handler = signal.getsignal(sig)
         except (OSError, ValueError):
             os_handler = None
         loop_handler = _loop_handler_snapshot(loop, sig)
-        if _try_install_signal_handler(loop, sig, stop_event.set):
+        if _try_install_signal_handler(loop, sig, on_signal):
             installed.append((sig, os_handler, loop_handler))
 
     try:
         yield bool(installed)
     finally:
-        for sig, os_handler, loop_handler in reversed(installed):
-            _restore_signal_handler(loop, sig, os_handler, loop_handler)
+        restore()
 
 
 def create_shutdown_event() -> asyncio.Event:

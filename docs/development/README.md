@@ -73,7 +73,7 @@ cancelling model generation has already stopped audible playback.
 
 | Chapter | Question it answers | Main code landmarks |
 | --- | --- | --- |
-| [1. System map](01-system-map.md) | What product and package am I looking at? | [`src/easycat`](../../src/easycat), [`_public_api.py`](../../src/easycat/_public_api.py) |
+| [1. System map](01-system-map.md) | What product and package am I looking at? | [`src/easycat`](../../src/easycat), [`app.py`](../../src/easycat/app.py) |
 | [2. Session construction and lifecycle](02-session-lifecycle.md) | Who builds and owns the runtime? | [`session/_resolve.py`](../../src/easycat/session/_resolve.py), [`session/_build.py`](../../src/easycat/session/_build.py), [`session/`](../../src/easycat/session) |
 | [3. Audio and turn-taking](03-audio-and-turns.md) | How does a frame become a user turn? | [`audio/format.py`](../../src/easycat/audio/format.py), [`session/turn_manager.py`](../../src/easycat/session/turn_manager.py) |
 | [4. Agents, streaming, and interruption](04-agents-and-interruption.md) | How does a transcript become interruptible speech? | [`agents/`](../../src/easycat/agents), [`session/_turn_runner.py`](../../src/easycat/session/_turn_runner.py) |

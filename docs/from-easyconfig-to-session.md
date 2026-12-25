@@ -1,6 +1,6 @@
 # From VoiceApp to EasyConfig to Session
 
-The beginner front door is `VoiceApp(agent=...).run("local")`. This guide is
+The beginner front door is `VoiceApp(agent).run("local")`. This guide is
 the graduation path from that product-level app to explicit `EasyConfig`, then
 to the production `Session` API that both entry points build internally. Move
 down only when you need to choose providers, subscribe to events, drive turns
@@ -17,15 +17,14 @@ from agents import Agent
 
 from easycat import VoiceApp
 
-app = VoiceApp(agent=Agent(name="assistant", instructions="You are a helpful voice assistant."))
+app = VoiceApp(Agent(name="assistant", instructions="You are a helpful voice assistant."))
 app.run("local")
 ```
 
-`VoiceApp` selects the local preset, hides the asyncio entry point, and owns
-signal handling and teardown. It auto-wires OpenAI STT/TTS from
-`OPENAI_API_KEY`. Graduate to `EasyConfig.mic(...)` when you need an explicit
-provider or runtime choice; graduate again to `Session` when you need the live
-object itself.
+`VoiceApp` describes the bot, and `run` hides the asyncio entry point and owns
+signal handling and teardown. OpenAI does the speech to text and the voice, with
+the key in `OPENAI_API_KEY`, until you choose `stt=` and `tts=`. Graduate to
+`Session` when you need the live object itself.
 
 ## 2. Get the session object: `create_session` and the lifecycle
 

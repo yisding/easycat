@@ -17,9 +17,7 @@ Run:
 
 from __future__ import annotations
 
-from easycat import TurnMode, TurnTakingConfig, require_env
-from easycat.config import EasyConfig, create_session
-from easycat.session.push_to_talk import run_stdin_push_to_talk_session
+from easycat import TurnMode, TurnTakingConfig, VoiceApp, require_env
 
 
 def main() -> None:
@@ -32,15 +30,15 @@ def main() -> None:
         ) from exc
 
     require_env("OPENAI_API_KEY")
-    config = EasyConfig.mic(
-        agent=Agent(
+    app = VoiceApp(
+        Agent(
             name="feature-guide",
             instructions="Answer in one or two friendly sentences.",
         ),
         smart_turn=False,
         turn_taking=TurnTakingConfig(mode=TurnMode.PUSH_TO_TALK),
     )
-    run_stdin_push_to_talk_session(create_session(config))
+    app.run("local")
 
 
 if __name__ == "__main__":

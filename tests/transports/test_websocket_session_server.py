@@ -9,11 +9,10 @@ import pytest
 import websockets
 
 import easycat.server.websocket as websocket_module
-from easycat.server.websocket import (
-    run_websocket_config_server,
-    serve_websocket_config_sessions,
-    serve_websocket_sessions,
-)
+from easycat.app import VoiceApp
+from easycat.audio import PCM16_MONO_24K
+from easycat.config import servers as old_servers
+from easycat.server import WebSocketServerConfig
 from easycat.transports.limits import MAX_WEBSOCKET_MESSAGE_BYTES
 from easycat.transports.websocket import (
     WebSocketConnectionTransport,
@@ -34,6 +33,17 @@ class _FakeSession:
         self.stopped.set()
 
 
+async def _serve(
+    session_factory: Callable[[Any], _FakeSession], stop: asyncio.Event, **settings: Any
+) -> None:
+    await websocket_module.serve(
+        VoiceApp(agent=None),
+        WebSocketServerConfig(**settings),
+        per_session=lambda _app, transport: session_factory(transport),
+        stop=stop,
+    )
+
+
 def _patch_serve_started(monkeypatch: pytest.MonkeyPatch) -> asyncio.Event:
     server_started = asyncio.Event()
     original_serve = websocket_module.websockets.serve
@@ -48,7 +58,7 @@ def _patch_serve_started(monkeypatch: pytest.MonkeyPatch) -> asyncio.Event:
 
 
 @pytest.mark.asyncio
-async def test_serve_websocket_sessions_disables_compression(monkeypatch: pytest.MonkeyPatch):
+async def test_the_websocket_server_disables_compression(monkeypatch: pytest.MonkeyPatch):
     calls: list[dict[str, object]] = []
 
     class FakeServer:
@@ -66,13 +76,7 @@ async def test_serve_websocket_sessions_disables_compression(monkeypatch: pytest
     stop_event.set()
     monkeypatch.setattr(websocket_module.websockets, "serve", fake_serve)
 
-    await serve_websocket_sessions(
-        lambda _ws: _FakeSession(),
-        WebSocketSessionServerConfig(port=0),
-        stop_event=stop_event,
-        runtime_feedback=False,
-        announce=False,
-    )
+    await _serve(lambda _ws: _FakeSession(), stop_event, port=0)
 
     assert len(calls) == 1
     assert callable(calls[0]["process_request"])
@@ -82,7 +86,7 @@ async def test_serve_websocket_sessions_disables_compression(monkeypatch: pytest
 
 @pytest.mark.asyncio
 @pytest.mark.integration_socket
-async def test_serve_websocket_sessions_manages_session_lifecycle(
+async def test_the_websocket_server_manages_session_lifecycle(
     monkeypatch: pytest.MonkeyPatch,
     unused_tcp_port_factory: Callable[[], int],
 ) -> None:
@@ -90,21 +94,13 @@ async def test_serve_websocket_sessions_manages_session_lifecycle(
     stop_event = asyncio.Event()
     sessions: list[_FakeSession] = []
 
-    def session_factory(_ws) -> _FakeSession:
+    def session_factory(_transport: Any) -> _FakeSession:
         session = _FakeSession()
         sessions.append(session)
         return session
 
     server_started = _patch_serve_started(monkeypatch)
-    task = asyncio.create_task(
-        serve_websocket_sessions(
-            session_factory,
-            WebSocketSessionServerConfig(port=port),
-            stop_event=stop_event,
-            runtime_feedback=False,
-            announce=False,
-        )
-    )
+    task = asyncio.create_task(_serve(session_factory, stop_event, port=port))
     try:
         await asyncio.wait_for(server_started.wait(), timeout=1)
         async with websockets.connect(f"ws://127.0.0.1:{port}"):
@@ -118,7 +114,7 @@ async def test_serve_websocket_sessions_manages_session_lifecycle(
 
 @pytest.mark.asyncio
 @pytest.mark.integration_socket
-async def test_serve_websocket_sessions_rejects_unauthorized_before_session_creation(
+async def test_the_websocket_server_rejects_unauthorized_before_session_creation(
     monkeypatch: pytest.MonkeyPatch,
     unused_tcp_port_factory: Callable[[], int],
 ) -> None:
@@ -126,20 +122,14 @@ async def test_serve_websocket_sessions_rejects_unauthorized_before_session_crea
     stop_event = asyncio.Event()
     sessions: list[_FakeSession] = []
 
-    def session_factory(_ws) -> _FakeSession:
+    def session_factory(_transport: Any) -> _FakeSession:
         session = _FakeSession()
         sessions.append(session)
         return session
 
     server_started = _patch_serve_started(monkeypatch)
     task = asyncio.create_task(
-        serve_websocket_sessions(
-            session_factory,
-            WebSocketSessionServerConfig(port=port, auth_token="secret-token"),
-            stop_event=stop_event,
-            runtime_feedback=False,
-            announce=False,
-        )
+        _serve(session_factory, stop_event, port=port, serve_token="secret-token")
     )
     try:
         await asyncio.wait_for(server_started.wait(), timeout=1)
@@ -156,7 +146,7 @@ async def test_serve_websocket_sessions_rejects_unauthorized_before_session_crea
 
 @pytest.mark.asyncio
 @pytest.mark.integration_socket
-async def test_serve_websocket_sessions_accepts_bearer_token(
+async def test_the_websocket_server_accepts_bearer_token(
     monkeypatch: pytest.MonkeyPatch,
     unused_tcp_port_factory: Callable[[], int],
 ) -> None:
@@ -164,20 +154,14 @@ async def test_serve_websocket_sessions_accepts_bearer_token(
     stop_event = asyncio.Event()
     sessions: list[_FakeSession] = []
 
-    def session_factory(_ws) -> _FakeSession:
+    def session_factory(_transport: Any) -> _FakeSession:
         session = _FakeSession()
         sessions.append(session)
         return session
 
     server_started = _patch_serve_started(monkeypatch)
     task = asyncio.create_task(
-        serve_websocket_sessions(
-            session_factory,
-            WebSocketSessionServerConfig(port=port, auth_token="secret-token"),
-            stop_event=stop_event,
-            runtime_feedback=False,
-            announce=False,
-        )
+        _serve(session_factory, stop_event, port=port, serve_token="secret-token")
     )
     try:
         await asyncio.wait_for(server_started.wait(), timeout=1)
@@ -195,7 +179,7 @@ async def test_serve_websocket_sessions_accepts_bearer_token(
 
 @pytest.mark.asyncio
 @pytest.mark.integration_socket
-async def test_serve_websocket_sessions_rejects_duplicate_authorization_with_401(
+async def test_the_websocket_server_rejects_duplicate_authorization_with_401(
     monkeypatch: pytest.MonkeyPatch,
     unused_tcp_port_factory: Callable[[], int],
     caplog: pytest.LogCaptureFixture,
@@ -209,20 +193,14 @@ async def test_serve_websocket_sessions_rejects_duplicate_authorization_with_401
     stop_event = asyncio.Event()
     sessions: list[_FakeSession] = []
 
-    def session_factory(_ws) -> _FakeSession:
+    def session_factory(_transport: Any) -> _FakeSession:
         session = _FakeSession()
         sessions.append(session)
         return session
 
     server_started = _patch_serve_started(monkeypatch)
     task = asyncio.create_task(
-        serve_websocket_sessions(
-            session_factory,
-            WebSocketSessionServerConfig(port=port, auth_token="secret-token"),
-            stop_event=stop_event,
-            runtime_feedback=False,
-            announce=False,
-        )
+        _serve(session_factory, stop_event, port=port, serve_token="secret-token")
     )
     try:
         await asyncio.wait_for(server_started.wait(), timeout=1)
@@ -246,7 +224,7 @@ async def test_serve_websocket_sessions_rejects_duplicate_authorization_with_401
 
 @pytest.mark.asyncio
 @pytest.mark.integration_socket
-async def test_serve_websocket_sessions_accepts_query_token_when_opted_in(
+async def test_the_websocket_server_accepts_query_token_when_opted_in(
     monkeypatch: pytest.MonkeyPatch,
     unused_tcp_port_factory: Callable[[], int],
 ) -> None:
@@ -256,19 +234,18 @@ async def test_serve_websocket_sessions_accepts_query_token_when_opted_in(
     stop_event = asyncio.Event()
     sessions: list[_FakeSession] = []
 
-    def session_factory(_ws) -> _FakeSession:
+    def session_factory(_transport: Any) -> _FakeSession:
         session = _FakeSession()
         sessions.append(session)
         return session
 
     server_started = _patch_serve_started(monkeypatch)
     task = asyncio.create_task(
-        serve_websocket_sessions(
+        _serve(
             session_factory,
-            WebSocketSessionServerConfig(port=port, auth_token="secret-token"),
-            stop_event=stop_event,
-            runtime_feedback=False,
-            announce=False,
+            stop_event,
+            port=port,
+            serve_token="secret-token",
             allow_query_token=True,
         )
     )
@@ -285,7 +262,7 @@ async def test_serve_websocket_sessions_accepts_query_token_when_opted_in(
 
 @pytest.mark.asyncio
 @pytest.mark.integration_socket
-async def test_serve_websocket_sessions_rejects_query_token_by_default(
+async def test_the_websocket_server_rejects_query_token_by_default(
     monkeypatch: pytest.MonkeyPatch,
     unused_tcp_port_factory: Callable[[], int],
 ) -> None:
@@ -296,20 +273,14 @@ async def test_serve_websocket_sessions_rejects_query_token_by_default(
     stop_event = asyncio.Event()
     sessions: list[_FakeSession] = []
 
-    def session_factory(_ws) -> _FakeSession:
+    def session_factory(_transport: Any) -> _FakeSession:
         session = _FakeSession()
         sessions.append(session)
         return session
 
     server_started = _patch_serve_started(monkeypatch)
     task = asyncio.create_task(
-        serve_websocket_sessions(
-            session_factory,
-            WebSocketSessionServerConfig(port=port, auth_token="secret-token"),
-            stop_event=stop_event,
-            runtime_feedback=False,
-            announce=False,
-        )
+        _serve(session_factory, stop_event, port=port, serve_token="secret-token")
     )
     try:
         await asyncio.wait_for(server_started.wait(), timeout=1)
@@ -325,7 +296,7 @@ async def test_serve_websocket_sessions_rejects_query_token_by_default(
 
 @pytest.mark.asyncio
 @pytest.mark.integration_socket
-async def test_serve_websocket_sessions_closes_extra_client_at_capacity(
+async def test_the_websocket_server_closes_extra_client_at_capacity(
     monkeypatch: pytest.MonkeyPatch,
     unused_tcp_port_factory: Callable[[], int],
 ) -> None:
@@ -333,21 +304,13 @@ async def test_serve_websocket_sessions_closes_extra_client_at_capacity(
     stop_event = asyncio.Event()
     sessions: list[_FakeSession] = []
 
-    def session_factory(_ws) -> _FakeSession:
+    def session_factory(_transport: Any) -> _FakeSession:
         session = _FakeSession()
         sessions.append(session)
         return session
 
     server_started = _patch_serve_started(monkeypatch)
-    task = asyncio.create_task(
-        serve_websocket_sessions(
-            session_factory,
-            WebSocketSessionServerConfig(port=port, max_sessions=1),
-            stop_event=stop_event,
-            runtime_feedback=False,
-            announce=False,
-        )
-    )
+    task = asyncio.create_task(_serve(session_factory, stop_event, port=port, max_sessions=1))
     try:
         await asyncio.wait_for(server_started.wait(), timeout=1)
         async with websockets.connect(f"ws://127.0.0.1:{port}"):
@@ -368,86 +331,45 @@ async def test_serve_websocket_sessions_closes_extra_client_at_capacity(
 
 @pytest.mark.asyncio
 @pytest.mark.integration_socket
-async def test_serve_websocket_config_sessions_builds_connection_transport(
+async def test_per_session_gets_the_transport_of_the_client(
     monkeypatch: pytest.MonkeyPatch,
     unused_tcp_port_factory: Callable[[], int],
 ) -> None:
-    import easycat.config as config_module
-
     port = unused_tcp_port_factory()
     stop_event = asyncio.Event()
-    sessions: list[_FakeSession] = []
-    configs: list[dict[str, object]] = []
-    transports: list[WebSocketConnectionTransport] = []
-    transport_config = WebSocketTransportConfig(max_pending_chunks=3)
+    transports: list[Any] = []
 
-    def create_session(config: dict[str, object]) -> _FakeSession:
-        configs.append(config)
-        session = _FakeSession()
-        sessions.append(session)
-        return session
-
-    def config_factory(transport: WebSocketConnectionTransport) -> dict[str, object]:
+    def session_factory(transport: Any) -> _FakeSession:
         transports.append(transport)
-        assert transport.audio_format == transport_config.audio_format
-        return {"transport": transport, "agent": object()}
-
-    monkeypatch.setattr(config_module, "create_session", create_session)
+        return _FakeSession()
 
     server_started = _patch_serve_started(monkeypatch)
     task = asyncio.create_task(
-        serve_websocket_config_sessions(
-            config_factory,
-            WebSocketSessionServerConfig(port=port),
-            transport_config=transport_config,
-            stop_event=stop_event,
-            runtime_feedback=False,
-            announce=False,
-        )
+        _serve(session_factory, stop_event, port=port, audio_format=PCM16_MONO_24K)
     )
     try:
         await asyncio.wait_for(server_started.wait(), timeout=1)
         async with websockets.connect(f"ws://127.0.0.1:{port}"):
-            assert sessions
-            await asyncio.wait_for(sessions[0].started.wait(), timeout=1)
-            assert len(configs) == 1
-            assert configs[0]["transport"] is transports[0]
-            assert "agent" in configs[0]
+            (transport,) = transports
+            assert isinstance(transport, WebSocketConnectionTransport)
+            assert transport.audio_format == PCM16_MONO_24K
     finally:
         stop_event.set()
         await asyncio.wait_for(task, timeout=1)
 
 
 @pytest.mark.asyncio
-async def test_serve_websocket_sessions_non_loopback_requires_token() -> None:
+async def test_the_websocket_server_non_loopback_requires_token() -> None:
     """A non-loopback bind without a token raises before opening a socket."""
     with pytest.raises(ValueError) as exc:
-        await serve_websocket_sessions(
-            lambda _ws: _FakeSession(),
-            WebSocketSessionServerConfig(host="0.0.0.0", auth_token=None),
-            runtime_feedback=False,
-            announce=False,
-        )
+        await _serve(lambda _ws: _FakeSession(), asyncio.Event(), host="0.0.0.0", serve_token=None)
     message = str(exc.value)
     assert "0.0.0.0" in message
     assert "unsafe_allow_no_auth" in message
 
 
 @pytest.mark.asyncio
-async def test_serve_websocket_config_sessions_non_loopback_requires_token() -> None:
-    """The config-factory serve helper enforces the same non-loopback guard."""
-    with pytest.raises(ValueError) as exc:
-        await serve_websocket_config_sessions(
-            lambda _t: {"agent": object()},
-            WebSocketSessionServerConfig(host="0.0.0.0", auth_token=None),
-            runtime_feedback=False,
-            announce=False,
-        )
-    assert "0.0.0.0" in str(exc.value)
-
-
-@pytest.mark.asyncio
-async def test_serve_websocket_sessions_non_loopback_unsafe_escape_hatch(
+async def test_the_websocket_server_non_loopback_unsafe_escape_hatch(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """``unsafe_allow_no_auth=True`` allows a non-loopback unauthenticated bind."""
@@ -469,21 +391,14 @@ async def test_serve_websocket_sessions_non_loopback_unsafe_escape_hatch(
     stop_event = asyncio.Event()
     stop_event.set()
 
-    await serve_websocket_sessions(
-        lambda _ws: _FakeSession(),
-        WebSocketSessionServerConfig(host="0.0.0.0", auth_token=None),
-        stop_event=stop_event,
-        runtime_feedback=False,
-        announce=False,
-        unsafe_allow_no_auth=True,
-    )
+    await _serve(lambda _ws: _FakeSession(), stop_event, host="0.0.0.0", unsafe_allow_no_auth=True)
 
     # The guard did not fire; the server was actually started.
     assert len(served) == 1
 
 
 @pytest.mark.asyncio
-async def test_serve_websocket_sessions_loopback_no_token_is_allowed(
+async def test_the_websocket_server_loopback_no_token_is_allowed(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A loopback bind without a token stays allowed (unchanged behavior)."""
@@ -505,13 +420,7 @@ async def test_serve_websocket_sessions_loopback_no_token_is_allowed(
     stop_event = asyncio.Event()
     stop_event.set()
 
-    await serve_websocket_sessions(
-        lambda _ws: _FakeSession(),
-        WebSocketSessionServerConfig(host="127.0.0.1", auth_token=None),
-        stop_event=stop_event,
-        runtime_feedback=False,
-        announce=False,
-    )
+    await _serve(lambda _ws: _FakeSession(), stop_event, host="127.0.0.1", serve_token=None)
 
     assert len(served) == 1
 
@@ -554,12 +463,12 @@ def test_run_websocket_config_server_delegates_with_env_settings(
     monkeypatch.setenv("EASYCAT_WS_DRAIN_TIMEOUT_S", "12.5")
     monkeypatch.setenv("EASYCAT_WS_FORCE_SHUTDOWN_TIMEOUT_S", "3.5")
     monkeypatch.setattr(
-        websocket_module,
+        old_servers,
         "serve_websocket_config_sessions",
         fake_serve_websocket_config_sessions,
     )
 
-    run_websocket_config_server(
+    old_servers.run_websocket_config_server(
         config_factory,
         transport_config=transport_config,
         runtime_feedback=False,

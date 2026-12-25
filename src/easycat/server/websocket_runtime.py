@@ -20,6 +20,7 @@ from easycat._internal.concurrency import (
     start_owned,
 )
 from easycat._internal.event_tasks import RuntimeTaskScope, wait_for_owned_future
+from easycat._launch.terminal import print_transcript
 from easycat.server.capacity import CapacityGate, _remaining_timeout
 from easycat.server.session_manager import SessionStopReport, log_session_stop_failures
 
@@ -273,7 +274,7 @@ class WebSocketSessionRuntime(Generic[ConnectionT, SessionT]):
             [ConnectionT],
             SessionT | None | Awaitable[SessionT | None],
         ],
-        runtime_feedback: bool = False,
+        show_transcript: bool = False,
         capacity_reason: str = "Server is at the configured session limit",
         on_session: Callable[[SessionT], Callable[[], None] | None] | None = None,
         survivor_capacity: int = 1,
@@ -292,7 +293,7 @@ class WebSocketSessionRuntime(Generic[ConnectionT, SessionT]):
         self._listener_wait_terminal_state = OwnerState.OPEN
         self._listener_wait_cancel_requested = False
         self._session_factory = session_factory
-        self._runtime_feedback = runtime_feedback
+        self._show_transcript = show_transcript
         self._capacity_reason = capacity_reason
         self._on_session = on_session
         self._sessions: dict[int, SessionT] = {}
@@ -372,10 +373,8 @@ class WebSocketSessionRuntime(Generic[ConnectionT, SessionT]):
             # Session.start() to roll itself back.
             if self._on_session is not None:
                 cleanup = self._on_session(session)
-            if self._runtime_feedback:
-                from easycat.helpers import attach_runtime_feedback
-
-                attach_runtime_feedback(cast("Session", session))
+            if self._show_transcript:
+                print_transcript(cast("Session", session))
             await self.manager.add(key, session)
             if self.gate.is_draining:
                 # Shutdown began in the final scheduling window of startup.

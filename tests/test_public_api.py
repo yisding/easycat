@@ -6,8 +6,9 @@ import re
 from collections.abc import Iterable
 from pathlib import Path
 
+import pytest
+
 import easycat
-from easycat._public_api import LAZY_EXPORTS
 
 PUBLIC_IMPORT_SURFACE_ROOTS = (
     Path("README.md"),
@@ -17,125 +18,22 @@ PUBLIC_IMPORT_SURFACE_ROOTS = (
 )
 
 PUBLIC_API_SNAPSHOT = (
-    "AgentDelta",
-    "AgentFinal",
-    "AgentRequestStarted",
+    "VoiceApp",
+    "Session",
+    "SessionManager",
+    "SessionActions",
+    "TurnTakingConfig",
+    "TurnMode",
+    "VADConfig",
+    "SmartTurnConfig",
+    "TimeoutConfig",
+    "TelephonyConfig",
+    "DebugConfig",
     "AudioChunk",
     "AudioFormat",
-    "AudioIn",
-    "AudioOut",
-    "BotStartedSpeaking",
-    "BotStoppedSpeaking",
-    "CallAnswered",
-    "CallEnded",
-    "CallFailed",
-    "CallIdentity",
-    "CallInitiated",
-    "CallRinging",
-    "CallScreening",
-    "CallStateChanged",
-    "CancelToken",
-    "DTMF",
-    "DTMFAggregated",
-    "EasyCatError",
-    "EasyConfig",
-    "EasyConfigError",
-    "EchoCanceller",
-    "Error",
-    "ErrorEntry",
-    "ErrorStage",
-    "Event",
-    "EventBus",
-    "EventBusBindable",
-    "ICEServer",
-    "IVRAction",
-    "Interruption",
-    "JournalRecordKind",
-    "LocalTransportConfig",
-    "MarkdownStripProcessor",
-    "NoiseReducer",
-    "NoiseReducerConfig",
-    "OutboundCallConfig",
-    "PCM16_MONO_16K",
-    "PCM16_MONO_24K",
-    "PCM16_MONO_48K",
-    "PCM16_MONO_8K",
-    "PauseProcessor",
-    "PhoneticReplacementProcessor",
-    "PlaybackMarkAck",
-    "ReconnectAttempt",
-    "ReconnectFailure",
-    "ReconnectSuccess",
     "RunBundle",
-    "STTFinal",
-    "STTPartial",
-    "STTProvider",
-    "ScreeningResponse",
-    "ScreeningTimedOut",
-    "Session",
-    "SessionActionCompleted",
-    "SessionActionFailed",
-    "SessionActionRequested",
-    "SessionActionStarted",
-    "SessionActions",
-    "SessionAudioBroadcaster",
-    "SessionManager",
-    "SmartTurnConfig",
-    "SupervisorListenerAttached",
-    "SupervisorListenerDetached",
-    "TTSAudio",
-    "TTSMarkers",
-    "TTSProvider",
-    "TelephonyConfig",
-    "TelnyxConnectionTransport",
-    "ToolCallDelta",
-    "ToolCallResult",
-    "ToolCallStarted",
-    "Transport",
-    "TransportAudioDelivered",
-    "TransportDegraded",
-    "TurnEnded",
-    "TurnMode",
-    "TurnStarted",
-    "TurnTakingConfig",
-    "TwilioConnectionTransport",
-    "TwilioSessionActionConfig",
-    "VADConfig",
-    "VADProvider",
-    "VADStartSpeaking",
-    "VADStopSpeaking",
-    "VoiceApp",
-    "VoicemailDetected",
-    "VoicemailDetectionConfig",
-    "WebRTCTransportConfig",
-    "WebSocketConnectionTransport",
-    "WebSocketTransportConfig",
-    "WebTransportConnectionTransport",
-    "WebTransportServer",
-    "WebTransportTransportConfig",
-    "arun",
-    "attach_runtime_feedback",
-    "auto_adapt_agent",
-    "available_stt_providers",
-    "available_tts_providers",
-    "available_vad_providers",
-    "create_noise_reducer",
-    "create_session",
-    "create_stt",
-    "create_text_session",
-    "create_tts",
-    "create_vad",
-    "default_pronunciation_processors",
-    "export_debug_bundle",
-    "register_stt_provider",
-    "register_tts_provider",
-    "register_vad_provider",
+    "EasyCatError",
     "require_env",
-    "run",
-    "run_webrtc_config_server",
-    "serve_webrtc_config_sessions",
-    "set_easycat_log_level",
-    "wait_for_shutdown_signal",
 )
 
 
@@ -179,6 +77,7 @@ TESTING_EXTENSION_SURFACE = (
     "run_scripted_audio_turn",
     "run_text_turn",
     "run_text_turns",
+    "scripted_session",
     "scripted_turn_config",
     "scripted_turn_providers",
     "silent_pcm16_chunk",
@@ -264,20 +163,22 @@ AGENT_BRIDGE_CONSTRUCTOR_SNAPSHOT = {
 
 def test_public_api_snapshot() -> None:
     assert tuple(easycat.__all__) == PUBLIC_API_SNAPSHOT
-    assert len(easycat.__all__) <= 122
 
 
-def test_public_api_registry_tracks_snapshot() -> None:
-    assert tuple(sorted(LAZY_EXPORTS)) == PUBLIC_API_SNAPSHOT
+def test_dir_lists_every_export() -> None:
+    assert set(PUBLIC_API_SNAPSHOT) <= set(dir(easycat))
+
+
+def test_a_name_that_is_not_exported_is_an_attribute_error() -> None:
+    with pytest.raises(AttributeError, match="module 'easycat' has no attribute 'VoiceAp'"):
+        easycat.VoiceAp  # noqa: B018
 
 
 def test_type_checking_block_matches_lazy_exports() -> None:
-    static = _type_checking_imports_from_init()
-    registry = set(LAZY_EXPORTS.values())
-    missing = registry - static
-    extra = static - registry
-    assert not missing, f"__init__ TYPE_CHECKING block missing: {sorted(missing)}"
-    assert not extra, f"__init__ TYPE_CHECKING block has stale imports: {sorted(extra)}"
+    """Editors read the block, and the interpreter reads the table."""
+    lazy = {(module, name) for name, module in easycat._EXPORTS.items()}
+
+    assert _type_checking_imports_from_init() == lazy
 
 
 def test_public_api_contract_doc_tracks_top_level_exports() -> None:
@@ -379,51 +280,38 @@ def test_agent_bridge_constructor_signatures_are_stable() -> None:
     assert actual == AGENT_BRIDGE_CONSTRUCTOR_SNAPSHOT
 
 
-def test_server_package_owns_standalone_transport_orchestration() -> None:
-    """Process lifecycle helpers belong to ``easycat.server``, not providers."""
+def test_servers_belong_to_the_server_package() -> None:
+    """Whoever looks for a server finds its settings there, whichever protocol it speaks."""
     from easycat import server, transports
 
-    helpers = {
-        "run_webrtc_config_server",
-        "run_websocket_config_server",
-        "run_webtransport_config_server",
-        "serve_webrtc_config_sessions",
-        "serve_websocket_config_sessions",
-        "serve_websocket_sessions",
-        "serve_webtransport_config_sessions",
-    }
-    for name in helpers:
+    for name in (
+        "BrowserServerConfig",
+        "WebSocketServerConfig",
+        "WebTransportServerConfig",
+        "TwilioServerConfig",
+        "TelnyxServerConfig",
+    ):
         assert name in server.__all__
         assert name not in transports.__all__
-        assert callable(getattr(server, name))
+        assert getattr(server, name).__name__ == name
 
 
-def test_curated_public_api_lazy_imports() -> None:
-    from easycat.config import EasyConfig, create_session
-    from easycat.helpers import arun
-    from easycat.text import MarkdownStripProcessor
-
-    assert EasyConfig.__name__ == "EasyConfig"
-    assert MarkdownStripProcessor.__name__ == "MarkdownStripProcessor"
-    assert arun.__name__ == "arun"
-    assert create_session.__name__ == "create_session"
-
-
-def test_documented_factory_surface_is_importable() -> None:
-    # The recipes.py docstring and public API docs advertise these as the canonical
-    # top-level factory functions, so they must resolve from ``easycat``.
+def test_factories_belong_to_the_package_of_their_part() -> None:
     from easycat.audio import create_noise_reducer
-    from easycat.config import create_session
-    from easycat.stt import create_stt
-    from easycat.tts import create_tts
+    from easycat.stt import create_stt, register_stt_provider
+    from easycat.tts import create_tts, register_tts_provider
     from easycat.vad import create_vad, register_vad_provider
 
-    assert create_session.__name__ == "create_session"
-    assert create_stt.__name__ == "create_stt"
-    assert create_tts.__name__ == "create_tts"
-    assert create_vad.__name__ == "create_vad"
-    assert callable(register_vad_provider)
-    assert create_noise_reducer.__name__ == "create_noise_reducer"
+    for factory in (
+        create_noise_reducer,
+        create_stt,
+        create_tts,
+        create_vad,
+        register_stt_provider,
+        register_tts_provider,
+        register_vad_provider,
+    ):
+        assert callable(factory)
 
 
 def test_public_api_symbols_resolve() -> None:
@@ -431,16 +319,13 @@ def test_public_api_symbols_resolve() -> None:
         assert getattr(easycat, name) is not None
 
 
-def test_touching_easyconfig_does_not_eager_load_telephony_stack() -> None:
-    """Cold-start guard: ``import easycat; easycat.EasyConfig`` must not drag
-    in the telephony runtime stack or WebRTC peer/audio runtime.
+def test_touching_voice_app_does_not_load_the_phone_code() -> None:
+    """Cold-start guard: a bot without a phone never loads the telephony runtime.
 
-    Runs in a fresh interpreter so the test process's own imports don't
-    pollute ``sys.modules``. ``easycat.config`` may load the two telephony
-    *config-only* submodules (``dtmf`` / ``voicemail``) for its dataclass
-    defaults, but the runtime classifiers (state machines, IVR navigator,
-    outbound manager, screening, number health, retries, twiml, session
-    actions, compliance) must stay lazy.
+    Runs in a fresh interpreter so the test process's own imports don't pollute
+    ``sys.modules``. ``VoiceApp`` loads the modules with the telephony *settings*, for
+    its own fields. The parts that act on a call have to stay lazy, and so do the
+    transports with an SDK behind them.
     """
     import json
     import subprocess
@@ -448,15 +333,8 @@ def test_touching_easyconfig_does_not_eager_load_telephony_stack() -> None:
 
     code = (
         "import json, sys, easycat\n"
-        "easycat.EasyConfig\n"
-        "tele = sorted(m for m in sys.modules if m.startswith('easycat.telephony'))\n"
-        "import easycat.telephony.wiring\n"
-        "print(json.dumps({\n"
-        "    'telephony_modules': tele,\n"
-        "    'outbound_builder_loaded': 'easycat.telephony._outbound_helpers' in sys.modules,\n"
-        "    'webrtc_transport_loaded': 'easycat.transports.webrtc' in sys.modules,\n"
-        "    'webrtc_audio_loaded': 'easycat.transports._webrtc_audio' in sys.modules,\n"
-        "}))\n"
+        "easycat.VoiceApp\n"
+        "print(json.dumps([m for m in sys.modules if m.startswith('easycat.')]))\n"
     )
     result = subprocess.run(
         [sys.executable, "-c", code],
@@ -464,36 +342,21 @@ def test_touching_easyconfig_does_not_eager_load_telephony_stack() -> None:
         text=True,
         check=True,
     )
-    import_state = json.loads(result.stdout)
-    loaded = set(import_state["telephony_modules"])
-    assert import_state["outbound_builder_loaded"] is False
-    assert import_state["webrtc_transport_loaded"] is False
-    assert import_state["webrtc_audio_loaded"] is False
-    # Only the package, the three config-only submodules, the CallIdentity value
-    # type, and the stdlib-only shared stream-token store (pulled in by
-    # twilio for its dataclass defaults) are allowed.
-    allowed = {
+    loaded = set(json.loads(result.stdout))
+
+    assert {name for name in loaded if name.startswith("easycat.telephony")} <= {
         "easycat.telephony",
-        "easycat.telephony.stream_tokens",
         "easycat.telephony.call_identity",
         "easycat.telephony.config",
         "easycat.telephony.dtmf",
         "easycat.telephony.voicemail",
     }
-    forbidden = loaded - allowed
-    assert not forbidden, f"EasyConfig eager-loaded telephony runtime modules: {sorted(forbidden)}"
-    # The runtime classifiers in particular must not be present.
-    for mod in (
-        "easycat.telephony.call_state",
-        "easycat.telephony.outbound",
-        "easycat.telephony.ivr",
-        "easycat.telephony.screening",
-        "easycat.telephony.number_health",
-        "easycat.telephony.retry",
-        "easycat.telephony.session_actions",
-        "easycat.telephony.twiml",
-    ):
-        assert mod not in loaded
+    assert not loaded & {
+        "easycat.server.browser",
+        "easycat.transports._webrtc_audio",
+        "easycat.transports.webrtc",
+        "easycat.transports.webtransport",
+    }
 
 
 def test_culled_symbols_remain_available_from_modules() -> None:

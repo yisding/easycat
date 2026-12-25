@@ -213,8 +213,7 @@ def test_a_shortcut_resolves_the_providers_default_model(
     [
         (lambda: EasyConfig.mic(agent=_Agent(), debug="off"), True),
         (lambda: EasyConfig.browser(agent=_Agent(), debug="off"), True),
-        # Only the preset turns it on for WebRTC; a bare transport config does not.
-        (lambda: _config(transport=WebRTCTransportConfig()), False),
+        (lambda: _config(transport=WebRTCTransportConfig()), True),
         (lambda: _config(), False),
         (lambda: EasyConfig.phone(agent=_Agent(), debug="off"), False),
     ],

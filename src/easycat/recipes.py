@@ -3,8 +3,8 @@
 These helpers intentionally wrap only the most common teaching-chapter
 cases (``batch transcribe a WAV``, ``speak a string through a transport``)
 so example code can stay at 5 lines instead of 25. For production use,
-reach for :func:`easycat.create_stt` / :func:`easycat.create_tts` /
-:func:`easycat.create_session`.
+reach for :func:`easycat.stt.create_stt`, :func:`easycat.tts.create_tts` or
+:class:`easycat.VoiceApp`.
 """
 
 from __future__ import annotations
@@ -30,7 +30,7 @@ __all__ = ["speak", "transcribe_file"]
 async def transcribe_file(path: str | Path, *, stt: object = "openai") -> str:
     """Transcribe a 16-bit PCM WAV file and return the final transcript.
 
-    ``stt`` is anything :func:`easycat.create_stt` takes: a provider name, a
+    ``stt`` is anything :func:`easycat.stt.create_stt` takes: a provider name, a
     config, or a built provider. A provider that this helper builds is closed
     before it returns; one that you pass in stays open, so you can reuse it.
 
@@ -74,7 +74,7 @@ async def speak(transport: Transport, text: str, *, tts: object = "openai") -> t
     """Synthesize *text* via TTS and stream audio chunks to *transport*.
 
     The transport must already be connected. ``tts`` is anything
-    :func:`easycat.create_tts` takes: a provider name, a config, or a built
+    :func:`easycat.tts.create_tts` takes: a provider name, a config, or a built
     provider. A provider that this helper builds is closed before it returns;
     one that you pass in stays open, so you can reuse it.
 

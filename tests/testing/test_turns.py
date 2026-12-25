@@ -8,9 +8,11 @@ import sys
 import zipfile
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
+from typing import Any
 
 import pytest
 
+from easycat import DebugConfig, VoiceApp
 from easycat.bundles.bundle import FORMAT_VERSION, RunBundle
 from easycat.config import TextSessionConfig, create_text_session
 from easycat.testing.turns import (
@@ -249,6 +251,31 @@ async def test_run_text_turn_with_caller_owned_session_runs_many_turns():
     assert not turn_records(first, second.turn_id)
 
 
+@pytest.mark.parametrize("debug", ["off", DebugConfig(level="off")])
+async def test_an_app_can_be_tested_as_it_is(debug: Any):
+    app = VoiceApp(_EchoAgent, debug=debug)
+
+    first, second = await run_text_turns(app, ["one", "two"])
+    spoken = await run_scripted_audio_turn(app, transcript="three")
+
+    assert [first.response, second.response, spoken.response] == [
+        "echo: one",
+        "echo: two",
+        "echo: three",
+    ]
+    for result in (first, second, spoken):
+        assert_turn_completed(result)
+        assert_no_error(result)
+    assert app.debug == debug
+
+
+def test_a_bundle_needs_to_know_which_turn(tmp_path: Path):
+    bundle = load_bundle(_make_bundle(tmp_path, []))
+
+    with pytest.raises(TypeError, match="turn_id"):
+        assert_turn_completed(bundle)
+
+
 async def test_run_text_turn_rejects_session_without_journal():
     session = create_text_session(agent=_EchoAgent(), debug="off")
     async with session:
@@ -324,10 +351,10 @@ async def test_run_text_turns_rejects_a_bare_string():
 
 
 async def test_run_text_turns_rejects_empty_inputs(monkeypatch: pytest.MonkeyPatch):
-    def _boom(config_or_agent):  # pragma: no cover - must never be reached
+    def _boom(bot):  # pragma: no cover - must never be reached
         raise AssertionError("run_text_turns() built a session for zero work")
 
-    monkeypatch.setattr("easycat.testing.turns._build_text_session", _boom)
+    monkeypatch.setattr("easycat.testing.turns._text_session", _boom)
 
     with pytest.raises(ValueError, match="at least one"):
         await run_text_turns(_EchoAgent(), [])

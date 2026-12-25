@@ -56,7 +56,7 @@ After a semicolon, `--extra <name>` snippets extend that sync command.
 
 | Example | Use When | Run | Install | Env |
 | --- | --- | --- | --- | --- |
-| [voice_app.py](voice_app.py) | App-first VoiceApp with one-word mode switching (browser/local/websocket/twilio). | `uv run python examples/voice_app.py` | `uv sync --extra quickstart --extra browser --group dev` | `OPENAI_API_KEY` |
+| [voice_app.py](voice_app.py) | One `VoiceApp` for the browser, your microphone, a WebSocket server or the phone; one word says which. | `uv run python examples/voice_app.py` | `uv sync --extra quickstart --extra browser --group dev` | `OPENAI_API_KEY` |
 | [voice_app_twilio.py](voice_app_twilio.py) | App-first Twilio phone bot via `VoiceApp.run("twilio")` and the reusable `easycat.telephony.twilio_server` helper. | `uv run python examples/voice_app_twilio.py` | `uv sync --extra openai --extra twilio --extra openai-agents --group dev` | `OPENAI_API_KEY`, `TWILIO_STREAM_URL`, `TWILIO_AUTH_TOKEN`; optional `TWILIO_STREAM_TOKEN_SECRET`, `TRUST_PROXY_HEADERS`, `TWILIO_PUBLIC_TWIML_URL` |
 | [voice_app_telnyx.py](voice_app_telnyx.py) | App-first Telnyx phone bot via `VoiceApp.run("telnyx")` and the reusable `easycat.telephony.telnyx_server` helper. | `uv run python examples/voice_app_telnyx.py` | `uv sync --extra openai --extra telnyx --extra openai-agents --group dev` | `OPENAI_API_KEY`, `TELNYX_STREAM_URL`, `TELNYX_API_KEY`, `TELNYX_PUBLIC_KEY` |
 | [openai_agents_voice.py](openai_agents_voice.py) | First local mic/speaker bot with OpenAI Agents SDK. | `uv run python examples/openai_agents_voice.py` | `uv sync --extra quickstart --group dev` | `OPENAI_API_KEY` |

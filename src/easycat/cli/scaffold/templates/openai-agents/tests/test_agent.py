@@ -54,9 +54,9 @@ def test_agent_wires_its_instructions_and_tools() -> None:
     assert agent.name == AGENT_NAME
     assert agent.instructions == INSTRUCTIONS
     assert [tool.name for tool in agent.tools] == ["current_time"]
-    # Field-name check only: VoiceApp rejects an unknown kwarg but never looks
-    # at a value. Nothing starts; no provider is contacted.
-    make_app()
+    # Finds a setting that does not exist or an agent that EasyCat cannot run.
+    # Nothing starts; no provider is contacted.
+    make_app().check("text").raise_for_problems()
 
 
 def test_two_turns_share_one_session() -> None:

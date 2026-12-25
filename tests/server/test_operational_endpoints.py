@@ -91,7 +91,7 @@ async def test_health_needs_no_token_and_metrics_does(
 async def test_metrics_next_to_a_public_webhook_need_a_token(
     kind: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    async with running_server(kind, monkeypatch, http_host="0.0.0.0") as server:
+    async with running_server(kind, monkeypatch, host="0.0.0.0") as server:
         assert (await _get(server, "/health/ready"))[0] == 200
         assert (await _get(server, "/metrics"))[0] == 401
 
@@ -158,7 +158,7 @@ async def test_sigterm_drains_and_closes_the_listener(
 
 
 @pytest.mark.parametrize(
-    ("http_host", "token", "allowed"),
+    ("host", "token", "allowed"),
     [
         ("127.0.0.1", None, True),
         ("0.0.0.0", None, False),
@@ -168,16 +168,16 @@ async def test_sigterm_drains_and_closes_the_listener(
     ],
 )
 def test_phone_metrics_are_open_only_on_loopback_without_a_token(
-    http_host: str, token: str | None, *, allowed: bool, monkeypatch: pytest.MonkeyPatch
+    host: str, token: str | None, *, allowed: bool, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from easycat._internal.auth import from_websocket
-    from easycat.telephony._voice_server import _metrics_auth
+    from easycat.server import TwilioServerConfig
 
     if token is None:
         monkeypatch.delenv("EASYCAT_SERVE_TOKEN", raising=False)
     else:
         monkeypatch.setenv("EASYCAT_SERVE_TOKEN", token)
 
-    auth = _metrics_auth(http_host)
+    auth = TwilioServerConfig(host=host).metrics_auth()
 
     assert (auth is None or auth.authorize(from_websocket({}, "/metrics")).allowed) is allowed

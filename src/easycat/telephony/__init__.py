@@ -28,6 +28,9 @@ _LAZY_ATTR: dict[str, str] = {
     "OutboundCallConfig": "easycat.telephony.config",
     "TelephonyConfig": "easycat.telephony.config",
     "VoicemailDetectionConfig": "easycat.telephony.config",
+    # Servers
+    "TelnyxServerConfig": "easycat.telephony.telnyx_server",
+    "TwilioServerConfig": "easycat.telephony.twilio_server",
     # DTMF
     "DTMFAggregator": "easycat.telephony.dtmf",
     "DTMFAggregatorConfig": "easycat.telephony.dtmf",
@@ -182,6 +185,7 @@ if TYPE_CHECKING:
         TelnyxAppSettings,
         telnyx_app_settings_from_env,
     )
+    from easycat.telephony.telnyx_server import TelnyxServerConfig
     from easycat.telephony.telnyx_webhooks import (
         build_answer_payload,
         build_dial_payload,
@@ -199,6 +203,7 @@ if TYPE_CHECKING:
         bearer_token_matches,
         twilio_app_settings_from_env,
     )
+    from easycat.telephony.twilio_server import TwilioServerConfig
     from easycat.telephony.twiml import (
         TwilioWebhookSignatureError,
         compute_twilio_webhook_signature,

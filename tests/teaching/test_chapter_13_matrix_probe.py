@@ -26,7 +26,7 @@ def test_matrix_probe_shows_the_settings_each_transport_changes() -> None:
     }
     transports = {
         "local": {"smart_turn": True, "echo_cancellation": True, "speech_sent_at_hz": 24_000},
-        "webrtc": {"smart_turn": False, "echo_cancellation": False, "speech_sent_at_hz": 16_000},
+        "webrtc": {"smart_turn": False, "echo_cancellation": True, "speech_sent_at_hz": 16_000},
         "twilio": {"smart_turn": False, "echo_cancellation": False, "speech_sent_at_hz": 8_000},
     }
     assert payload["cells"] == {

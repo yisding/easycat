@@ -1,7 +1,7 @@
 """Console logging ownership for the ``easycat`` logger.
 
 Library code stays silent by default (see the ``NullHandler`` installed in
-:mod:`easycat`).  Process owners — the ``easycat`` CLI, :func:`easycat.run`,
+:mod:`easycat`).  Process owners — the ``easycat`` CLI, ``VoiceApp.run``,
 and ``debug="light"`` wiring — opt in to console output through
 :func:`enable_console_logging`, which attaches exactly ONE tagged handler to
 the ``easycat`` logger (never the root logger) so applications that already

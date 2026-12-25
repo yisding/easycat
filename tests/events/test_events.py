@@ -6,7 +6,6 @@ from typing import Any
 
 import pytest
 
-import easycat
 import easycat.events as events_module
 from easycat.audio.format import PCM16_MONO_16K, AudioChunk
 from easycat.events import (
@@ -228,11 +227,6 @@ def test_all_events_contains_every_concrete_event_type():
 def test_transport_events_are_in_the_public_event_catalog():
     assert TRANSPORT_EVENTS == (TransportAudioDelivered, TransportDegraded)
     assert all(event_type in ALL_EVENTS for event_type in TRANSPORT_EVENTS)
-
-
-def test_top_level_exports_include_every_public_event():
-    for event_type in ALL_EVENTS:
-        assert getattr(easycat, event_type.__name__) is event_type
 
 
 def test_error_event():

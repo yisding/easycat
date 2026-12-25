@@ -1,8 +1,9 @@
 """The config objects and factories a newcomer sees first.
 
 :class:`EasyConfig` describes a bot with audio and :class:`TextSessionConfig` one
-without. Both only collect settings: they hand a description to
-:func:`easycat.session._resolve.resolve`, which makes every choice left open, and
+without. Both only collect settings: they describe the bot as a
+:class:`~easycat.app.VoiceApp`, :func:`easycat.session._resolve.resolve` makes every
+choice left open, and
 :func:`create_session` and :func:`create_text_session` hand the result to
 :func:`easycat.session._build.build`.
 """
@@ -15,12 +16,14 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, fields, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, TypedDict, Unpack
+from urllib.parse import urlparse
 
 from easycat._internal.credentials import has_usable_credential
 from easycat._internal.logging import enable_console_logging
 from easycat._internal.numeric import require_probability
 from easycat._internal.session_id import validate_session_id
 from easycat.agents.runner import AgentRunnerConfig
+from easycat.app import VoiceApp
 from easycat.audio.echo_cancellation import EchoCancellationConfig
 from easycat.audio.noise_reduction import NoiseReducerConfig
 from easycat.errors import EasyConfigError
@@ -33,7 +36,7 @@ from easycat.providers import (
     VADProvider,
 )
 from easycat.session._build import build
-from easycat.session._resolve import Description, Resolved, resolve
+from easycat.session._resolve import Resolved, resolve
 from easycat.session.actions import SessionActionExecutor, SessionActions
 from easycat.session.debug import DebugConfig
 from easycat.session.turn_manager import TurnTakingConfig
@@ -164,14 +167,14 @@ class _AgentSessionConfig:
     # on disk. Requires ``debug != "off"``, because the bundle comes from the journal.
     record_to: str | Path | None = None
 
-    def _describe(self, **translated: Any) -> Description:
-        """Describe this session. A field that a description has too passes straight through."""
+    def _app(self, **translated: Any) -> VoiceApp:
+        """Describe this bot. A field that ``VoiceApp`` has too passes straight through."""
         if self.session_id is not None:
             try:
                 validate_session_id(self.session_id)
             except ValueError as exc:
                 raise EasyConfigError(str(exc)) from exc
-        shared = {f.name for f in fields(Description)} & {f.name for f in fields(self)}
+        shared = {f.name for f in fields(VoiceApp)} & {f.name for f in fields(self)}
         settings = {name: getattr(self, name) for name in shared}
         settings["debug"] = DebugConfig(
             level=self.debug,
@@ -185,7 +188,24 @@ class _AgentSessionConfig:
             slow_handler_threshold_s=self.slow_handler_threshold_s,
             handler_error_policy=self.handler_error_policy,
         )
-        return Description(**{**settings, **translated})
+        return VoiceApp(**{**settings, **translated})
+
+    def _with_agent_settings(self, resolved: Resolved) -> Resolved:
+        """Add the agent settings that ``VoiceApp`` does not have."""
+        if isinstance(self.agent, str) and self.agent_model is None:
+            url = urlparse(self.agent)
+            if url.scheme in ("http", "https") and url.netloc:
+                raise EasyConfigError(
+                    "agent_model is required when agent is a URL string. "
+                    "Set agent_model to the model identifier the remote "
+                    "Responses API server should use."
+                )
+        return replace(
+            resolved,
+            agent_model=self.agent_model,
+            remote_agent_api_key=self.remote_agent_api_key,
+            wrap_agent=self.wrap_agent,
+        )
 
 
 @dataclass(kw_only=True)
@@ -275,7 +295,7 @@ class EasyConfig(_AgentSessionConfig):
 
     def _resolve(self) -> Resolved:
         """Make every choice this config leaves open, for the fields as they are now."""
-        description = self._describe(
+        app = self._app(
             stt="openai-realtime" if self.stt is None else self.stt,
             tts="openai" if self.tts is None else self.tts,
             noise_reduction=(
@@ -284,10 +304,13 @@ class EasyConfig(_AgentSessionConfig):
                 else self.noise_reduction
             ),
             smart_turn=self._chosen_smart_turn(),
-            align_tts_to_transport=self.auto_align_tts_output_to_transport,
             telephony=self._telephony(),
         )
-        return resolve(description, self.transport, self._environ())
+        resolved = resolve(app, self.transport, self._environ())
+        if not self.auto_align_tts_output_to_transport:
+            # A place without an audio format leaves the one of the TTS alone.
+            resolved = replace(resolved, tts=resolve(app, None, self._environ()).tts)
+        return self._with_agent_settings(resolved)
 
     def _telephony(self) -> TelephonyConfig | None:
         """The phone settings, with the two that this class has at the top level."""
@@ -427,7 +450,7 @@ class TextSessionConfig(_AgentSessionConfig):
         self._resolve()
 
     def _resolve(self) -> Resolved:
-        return resolve(self._describe(), "text")
+        return self._with_agent_settings(resolve(self._app(), "text"))
 
 
 def create_session(config: EasyConfig) -> Session:

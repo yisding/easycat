@@ -1,52 +1,75 @@
-"""Reusable two-listener Twilio Media Streams voice server.
+"""The Twilio server: answer a phone number with a bot.
 
-This extracts the server shape from ``examples/twilio_app.py`` and the
-``twilio-phone`` scaffold template into a reusable helper so ``VoiceApp`` can
-delegate to it for ``run("twilio")`` / ``serve("twilio")``. Like those, it runs
-two listeners:
-
-* a raw :func:`websockets.serve` listener on ``media_port`` that accepts Twilio
-  Media Streams connections and builds one EasyCat session per call, and
-* an :mod:`aiohttp.web` HTTP listener on ``http_port`` that serves the ``POST
-  /twiml`` route, returning ``<Connect><Stream>`` TwiML pointed at the media
-  listener.
-
-TwiML/token orchestration lives **above** the transport here — the transport
-class never owns the app server. Per-connection telephony behavior
-(``enable_dtmf_aggregator`` / ``enable_voicemail_detector``) is threaded through
-the ``config_factory`` via :class:`~easycat.config.TelephonyConfig`, NOT through
-:class:`TwilioVoiceServerConfig`; putting those flags on the server config would
-duplicate the :class:`TelephonyConfig` fields and invert their ``False``
-default.
-
-These symbols are internal-module imports (like
-``run_websocket_config_server``): import them from
-``easycat.telephony.twilio_server`` directly — they are intentionally NOT top-level
-``easycat`` exports.
+Twilio posts to ``/twiml`` when somebody calls. The answer is TwiML that tells Twilio to
+open a WebSocket to the media port, and that connection becomes one session. A one-time
+token in the TwiML ties the connection to the call.
 """
 
 from __future__ import annotations
 
 import asyncio
-import logging
-from collections.abc import Callable
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, ClassVar
 
 from easycat._internal.extras import require_module
-from easycat._internal.teardown_budgets import (
-    SERVER_DRAIN_TIMEOUT_S,
-    SERVER_FORCE_SHUTDOWN_TIMEOUT_S,
-)
-from easycat.telephony._voice_server import serve_voice_app, validate_server_timeouts
+from easycat.server._open_session import PerSession
+from easycat.session._resolve import Problem, raise_problems
+from easycat.telephony._voice_server import PhoneServerConfig, serve_calls
 from easycat.telephony.stream_tokens import StreamTokenStore
+from easycat.transports.twilio import TwilioTransportConfig
 
 if TYPE_CHECKING:
-    from easycat.config import EasyConfig
+    from easycat.app import VoiceApp
 
-logger = logging.getLogger(__name__)
+__all__ = ["TwilioServerConfig", "serve"]
 
-__all__ = ["TwilioVoiceServerConfig", "run_twilio_voice_app", "serve_twilio_voice_app"]
+_WEBHOOK_PATH = "/twiml"
+
+
+@dataclass(frozen=True, kw_only=True)
+class TwilioServerConfig(PhoneServerConfig):
+    """Answer the calls to a Twilio phone number. Needs ``easycat[twilio]``.
+
+    ``app.run("twilio")`` fills in what you leave out from the ``TWILIO_*`` environment
+    variables, and so does ``TwilioServerConfig.from_env()``.
+    """
+
+    #: The auth token of your Twilio account, which proves that a request is from Twilio.
+    twilio_auth_token: str | None = field(default=None, repr=False)
+    #: Believe the ``X-Forwarded-*`` headers of a proxy in front of the server about the
+    #: address that Twilio called. Set it only when every request comes through that proxy.
+    trust_proxy_headers: bool = False
+    #: The address that Twilio calls, for a proxy that does not send those headers.
+    public_twiml_url: str | None = None
+
+    carrier: ClassVar[str] = "Twilio"
+    _extra: ClassVar[str] = "twilio"
+    _modules: ClassVar[tuple[str, ...]] = ("aiohttp",)
+    _variables: ClassVar[Mapping[str, str]] = {
+        "stream_url": "TWILIO_STREAM_URL",
+        "stream_token_secret": "TWILIO_STREAM_TOKEN_SECRET",
+        "twilio_auth_token": "TWILIO_AUTH_TOKEN",
+        "trust_proxy_headers": "TRUST_PROXY_HEADERS",
+        "public_twiml_url": "TWILIO_PUBLIC_TWIML_URL",
+        "start_timeout_s": "TWILIO_START_TIMEOUT_S",
+        "drain_timeout_s": "TWILIO_DRAIN_TIMEOUT_S",
+        "force_shutdown_timeout_s": "TWILIO_FORCE_SHUTDOWN_TIMEOUT_S",
+    }
+
+    def problems(self) -> Iterator[Problem]:
+        """Report what would stop this server from starting."""
+        yield from super().problems()
+        if not self.twilio_auth_token and not self.unsafe_allow_unsigned_webhooks:
+            yield self._needs_signature_check("twilio_auth_token")
+
+    def transport_config(self) -> TwilioTransportConfig:
+        """Return the settings of one caller's connection."""
+        return TwilioTransportConfig()
+
+    def ready_message(self) -> str:
+        """Say how to reach the running server."""
+        return self._ready_message(_WEBHOOK_PATH)
 
 
 def _issue_call_bound_stream_token(
@@ -71,7 +94,7 @@ async def _handle_twiml_request(
     request: Any,
     *,
     web: Any,
-    config: TwilioVoiceServerConfig,
+    config: TwilioServerConfig,
     stream_tokens: Any,
 ) -> Any:
     from easycat.telephony import (
@@ -123,100 +146,31 @@ async def _handle_twiml_request(
     return web.Response(text=xml, content_type="application/xml")
 
 
-@dataclass(frozen=True)
-class TwilioVoiceServerConfig:
-    """Settings for :func:`serve_twilio_voice_app`.
-
-    ``enable_dtmf_aggregator`` / ``enable_voicemail_detector`` are deliberately
-    absent: they live on :class:`~easycat.config.TelephonyConfig` (default
-    ``False``) and are opted in per-connection through the ``config_factory``.
-
-    ``twilio_auth_token`` is the Twilio account auth token used to validate the
-    ``X-Twilio-Signature`` header on inbound ``POST /twiml`` webhooks (distinct
-    from the browser/websocket ``serve_token`` that gates the signaling bind).
-    Because the TwiML listener defaults to a public bind
-    (``http_host="0.0.0.0"``) and every accepted request mints a media stream
-    token, the webhook is authenticated by default: serving without
-    ``twilio_auth_token`` raises unless ``unsafe_allow_unsigned_webhooks=True``
-    opts into an unauthenticated endpoint. Set ``trust_proxy_headers=True`` when
-    running behind a
-    TLS-terminating proxy/load balancer so the public URL Twilio signed is
-    reconstructed from ``X-Forwarded-Proto`` / ``X-Forwarded-Host``.
-
-    The media listener validates Twilio's ``X-Twilio-Signature`` during the
-    WebSocket handshake when an auth token is configured. The one-time token in
-    the first ``start`` frame remains an independent replay and claims check.
-    ``max_sessions`` caps concurrent media sockets and sessions, including idle
-    pre-start sockets. Invalid sockets never build an EasyCat session, and
-    ``start_timeout_s`` bounds how long a socket may hold a slot without
-    presenting an authenticated Twilio ``start`` frame.
-    """
-
-    host: str = "0.0.0.0"
-    media_port: int = 8766
-    http_host: str = "0.0.0.0"
-    http_port: int = 8000
-    stream_url: str | None = None
-    stream_token_secret: str | None = field(default=None, repr=False)
-    twilio_auth_token: str | None = field(default=None, repr=False)
-    trust_proxy_headers: bool = False
-    unsafe_allow_unsigned_webhooks: bool = False
-    max_sessions: int = 64
-    start_timeout_s: float = 10.0
-    public_twiml_url: str | None = None
-    drain_timeout_s: float = SERVER_DRAIN_TIMEOUT_S
-    force_shutdown_timeout_s: float = SERVER_FORCE_SHUTDOWN_TIMEOUT_S
-
-
-async def serve_twilio_voice_app(
-    config_factory: Callable[[Any], EasyConfig],
-    config: TwilioVoiceServerConfig,
+async def serve(
+    app: VoiceApp,
+    config: TwilioServerConfig,
+    *,
+    per_session: PerSession | None = None,
+    stop: asyncio.Event,
+    show_transcript: bool = False,
+    on_ready: Callable[[], None] | None = None,
 ) -> None:
-    """Serve a Twilio voice app: raw media WebSocket + aiohttp TwiML HTTP route.
+    """Give each caller their own session, until ``stop`` is set.
 
-    ``config_factory`` receives a per-call
-    :class:`~easycat.transports.TwilioConnectionTransport` and returns the
-    :class:`~easycat.config.EasyConfig` passed to
-    :func:`easycat.create_session`. This helper owns both listeners' lifecycle
-    and tears every session down on shutdown.
+    ``on_ready`` is called once, when the server accepts calls. When it stops, it
+    gives the bot ``config.drain_timeout_s`` to finish its sentence in each call.
 
-    ``config.stream_url`` is required — TwiML cannot be built without the
-    ``wss://`` media URL Twilio should dial back into.
-
-    The ``POST /twiml`` webhook is authenticated by default: every accepted
-    request mints a media stream token, so an unauthenticated public listener
-    would let anyone obtain a token the media WebSocket accepts. ``config``
-    must therefore carry a ``twilio_auth_token`` (validated against the
-    ``X-Twilio-Signature`` header) unless ``unsafe_allow_unsigned_webhooks=True``.
+    Twilio signs its requests, and both listeners check the signature. An unsigned webhook
+    could otherwise get a stream token, and with it a conversation with the bot.
     """
-    if not config.stream_url:
-        raise ValueError(
-            "TwilioVoiceServerConfig.stream_url is required: TwiML needs the "
-            "wss:// media URL Twilio connects back to. Set stream_url (or the "
-            "TWILIO_STREAM_URL env var when running through VoiceApp)."
-        )
-    validate_server_timeouts(config)
-
-    # aiohttp is the only thing that makes twilio mode need the telephony extra;
-    # websockets and TwilioConnectionTransport import at base. Gate it here so a
-    # missing extra surfaces as a clear, actionable error.
-    web = require_module("aiohttp.web", extra="twilio", purpose="VoiceApp twilio mode")
-
-    if not config.twilio_auth_token and not config.unsafe_allow_unsigned_webhooks:
-        raise ValueError(
-            "TwilioVoiceServerConfig.twilio_auth_token is required so POST /twiml "
-            "can validate the X-Twilio-Signature header before minting a media "
-            "stream token. Set twilio_auth_token (or the TWILIO_AUTH_TOKEN env var "
-            "when running through VoiceApp), or pass unsafe_allow_unsigned_webhooks="
-            "True to accept unauthenticated webhooks."
-        )
-
     from easycat.transports.twilio import (
         TwilioConnectionTransport,
-        TwilioTransportConfig,
         twilio_websocket_signature_process_request,
     )
 
+    raise_problems(config.problems(), "The Twilio server cannot start:")
+    assert config.stream_url is not None
+    web = require_module("aiohttp.web", extra="twilio", purpose="the Twilio webhook")
     stream_tokens = StreamTokenStore(config.stream_token_secret)
 
     async def handle_twiml(request: Any) -> Any:
@@ -227,17 +181,16 @@ async def serve_twilio_voice_app(
             stream_tokens=stream_tokens,
         )
 
-    await serve_voice_app(
-        carrier="Twilio",
-        config=config,
+    await serve_calls(
+        app,
+        config,
         web=web,
-        webhook_path="/twiml",
+        webhook_path=_WEBHOOK_PATH,
         handle_webhook=handle_twiml,
         build_transport=lambda ws: TwilioConnectionTransport(
             ws,
             config=TwilioTransportConfig(stream_token_validator=stream_tokens.consume_start),
         ),
-        config_factory=config_factory,
         process_request=(
             twilio_websocket_signature_process_request(
                 config.twilio_auth_token,
@@ -246,18 +199,8 @@ async def serve_twilio_voice_app(
             if config.twilio_auth_token
             else None
         ),
+        per_session=per_session,
+        stop=stop,
+        show_transcript=show_transcript,
+        on_ready=on_ready,
     )
-
-
-def run_twilio_voice_app(
-    config_factory: Callable[[Any], EasyConfig],
-    config: TwilioVoiceServerConfig,
-) -> None:
-    """Run a Twilio voice app from a synchronous entry point.
-
-    Thin ``asyncio.run`` wrapper around :func:`serve_twilio_voice_app`,
-    mirroring :func:`~easycat.server.browser.run_webrtc_config_server` and
-    :func:`~easycat.server.websocket.run_websocket_config_server` so the
-    loop ownership lives next to the async server rather than in the caller.
-    """
-    asyncio.run(serve_twilio_voice_app(config_factory, config))

@@ -8,11 +8,12 @@ from unittest.mock import Mock
 
 import pytest
 
+from easycat.app import VoiceApp
 from easycat.audio.noise_reduction import PassthroughNoiseReducer
 from easycat.config import EasyConfig, TextSessionConfig, create_session, create_text_session
 from easycat.journal.artifacts import InMemoryArtifactStore
 from easycat.session import _build
-from easycat.session._resolve import Description, Resolved, resolve
+from easycat.session._resolve import Resolved, resolve
 from tests.config._helpers import (
     _DummyAgent,
     _IdentitySinkTransport,
@@ -291,7 +292,7 @@ def _injected(**providers: object) -> Resolved:
         "vad": _ClosableVAD(),
         **providers,
     }
-    return resolve(Description(**settings), _IdentitySinkTransport(), {})
+    return resolve(VoiceApp(**settings), _IdentitySinkTransport(), {})
 
 
 def test_audio_pipeline_failure_closes_sync_noise_and_echo_resources(

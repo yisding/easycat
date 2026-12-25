@@ -13,6 +13,7 @@ import pytest
 
 from easycat import RunBundle
 from easycat.config import EasyConfig
+from easycat.smart_turn import SmartTurnConfig
 from tests.teaching import _script_runner as script_runner
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -80,7 +81,7 @@ def test_runtime_modes_inspect_shows_what_each_mode_changes_without_credentials(
     chapter = FEATURE_LADDER / "01-runtime-modes"
     printed = _run_offline(chapter / "main.py", "inspect")
 
-    rows = {line.split()[0]: line.split()[1:] for line in printed.splitlines()[1:]}
+    rows = {line.split()[0]: line.split()[-4:] for line in printed.splitlines()[1:]}
     # speech rate, unit, EasyCat echo cancellation, smart turn
     assert rows["local"] == ["24", "kHz", "on", "on"]
     assert rows["browser"] == ["16", "kHz", "on", "off"]
@@ -135,22 +136,21 @@ def test_conversation_controls_chapter_builds_distinct_policy_profiles() -> None
 
     vad_audio, vad_turns = profile_config("vad-only")
     assert vad_audio["smart_turn"] is False
-    assert vad_audio["enable_echo_cancellation"] is True
+    assert vad_audio["echo_cancellation"] is True
     assert vad_turns.end_of_turn_silence_ms == 700
 
     fast_audio, fast_turns = profile_config("fast")
-    assert fast_audio["smart_turn"] is True
-    assert fast_audio["smart_turn_sensitivity"] == 0.7
+    assert fast_audio["smart_turn"] == SmartTurnConfig(threshold=0.3)
     assert fast_turns.end_of_turn_silence_ms == 400
 
     clean_audio, _ = profile_config("clean")
-    assert clean_audio["enable_noise_reduction"] is True
-    assert clean_audio["enable_echo_cancellation"] is True
+    assert clean_audio["noise_reduction"] is True
+    assert clean_audio["echo_cancellation"] is True
 
     raw_audio, _ = profile_config("raw")
     assert raw_audio["smart_turn"] is False
-    assert raw_audio["enable_noise_reduction"] is False
-    assert raw_audio["enable_echo_cancellation"] is False
+    assert raw_audio["noise_reduction"] is False
+    assert raw_audio["echo_cancellation"] is False
 
 
 def test_conversation_controls_timeline_compares_the_waits_without_credentials() -> None:

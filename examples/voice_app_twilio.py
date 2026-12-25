@@ -2,9 +2,9 @@
 
 ``VoiceApp.run("twilio")`` delegates to the reusable two-listener Twilio server
 helper in ``easycat.telephony.twilio_server`` — a raw media WebSocket plus an HTTP
-``/twiml`` route. Per-call telephony behavior (DTMF aggregation, voicemail
-detection) is opted in through the ``config_factory`` via ``TelephonyConfig``,
-not through server config.
+``/twiml`` route. What the bot does on a call (DTMF aggregation, voicemail
+detection) is a setting of the app, ``telephony=TelephonyConfig(...)``, not of
+the server.
 
 Setup: export OPENAI_API_KEY=...; export TWILIO_STREAM_URL=wss://your-host:8766
        export TWILIO_AUTH_TOKEN=...  # signs/validates the POST /twiml webhook
@@ -38,29 +38,12 @@ except ImportError as exc:
         "uv sync --extra openai --extra twilio --extra openai-agents --group dev"
     ) from exc
 
-from easycat import TelephonyConfig, VoiceApp, require_env
-from easycat.config import EasyConfig
-from easycat.transports import TwilioConnectionTransport
+from easycat import TelephonyConfig, VoiceApp
 
-
-def main() -> None:
-    require_env("OPENAI_API_KEY")
-    stream_url = require_env("TWILIO_STREAM_URL")
-    twilio_auth_token = require_env("TWILIO_AUTH_TOKEN")
-
-    def config_factory(transport: TwilioConnectionTransport) -> EasyConfig:
-        return EasyConfig.phone(
-            transport=transport,
-            agent=Agent(name="assistant", instructions="You are a helpful phone assistant."),
-            telephony=TelephonyConfig(
-                enable_dtmf_aggregator=True,
-                enable_voicemail_detector=True,
-            ),
-        )
-
-    app = VoiceApp(config_factory=config_factory)
-    app.run("twilio", stream_url=stream_url, twilio_auth_token=twilio_auth_token)
-
+app = VoiceApp(
+    Agent(name="assistant", instructions="You are a helpful phone assistant."),
+    telephony=TelephonyConfig(enable_dtmf_aggregator=True, enable_voicemail_detector=True),
+)
 
 if __name__ == "__main__":
-    main()
+    app.run("twilio")  # Reads TWILIO_STREAM_URL and TWILIO_AUTH_TOKEN.

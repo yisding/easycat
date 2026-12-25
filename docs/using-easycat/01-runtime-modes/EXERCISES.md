@@ -32,8 +32,8 @@ uv run python - <<'PY'
 from agents import Agent
 from easycat import VoiceApp
 
-app = VoiceApp(agent=Agent(name="guide", instructions="Be brief."), host="0.0.0.0")
-app.run("browser")
+app = VoiceApp(Agent(name="guide", instructions="Be brief."))
+app.run("browser", host="0.0.0.0")
 PY
 ```
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 import logging
 import os
 import subprocess
@@ -12,21 +13,22 @@ from typing import Any
 
 import pytest
 
+from easycat.app import VoiceApp
 from easycat.audio.echo_cancellation import EchoCancellationConfig, PassthroughAEC
 from easycat.audio.format import PCM16_MONO_8K, PCM16_MONO_16K
 from easycat.audio.noise_reduction import NoiseReducerConfig, PassthroughNoiseReducer
 from easycat.errors import EasyCatError, EasyConfigError
 from easycat.session import _resolve
 from easycat.session._resolve import (
-    Description,
     Problem,
     Resolved,
+    describe,
+    raise_problems,
     resolve,
-    serve_token,
     unshareable_settings,
-    wired_summary,
 )
 from easycat.session._silent import NoopSTT, NoopTTS, NoopVAD
+from easycat.session.actions import SessionActions
 from easycat.session.debug import DebugConfig
 from easycat.session.turn_manager import TurnMode, TurnTakingConfig
 from easycat.smart_turn import SmartTurnConfig
@@ -60,8 +62,8 @@ class _Agent:
         return text
 
 
-def _bot(**settings: Any) -> Description:
-    return Description(**{"agent": _Agent(), **settings})
+def _bot(**settings: Any) -> VoiceApp:
+    return VoiceApp(**{"agent": _Agent(), **settings})
 
 
 def _found(resolved: Resolved, kind: str) -> dict[str, Problem]:
@@ -90,8 +92,11 @@ def test_an_empty_environment_gives_problems_and_no_error(where: Any, stt: str) 
     missing = _found(resolved, "missing-key")
     assert set(missing) == {"stt", "tts"}
     assert "ELEVENLABS_API_KEY" in str(missing["tts"])
-    # The names are still there for whoever shows the problems.
-    assert (resolved.stt, resolved.tts) == (stt, "elevenlabs")
+    # The description is as complete as with the keys, and no key is made up.
+    keys = {"OPENAI_API_KEY": "k", "DEEPGRAM_API_KEY": "k", "CARTESIA_API_KEY": "k"}
+    with_keys = resolve(_bot(stt=stt, tts="elevenlabs"), where, keys | {"ELEVENLABS_API_KEY": "k"})
+    assert describe(resolved) == describe(with_keys)
+    assert (resolved.stt.api_key, resolved.tts.api_key) == ("", "")
 
 
 def test_resolving_needs_no_optional_package_no_network_and_no_device() -> None:
@@ -112,14 +117,16 @@ def test_resolving_needs_no_optional_package_no_network_and_no_device() -> None:
 
         sys.addaudithook(refuse_sockets)
 
-        from easycat.session._resolve import _TRANSPORT_LABELS, Description, resolve
+        from easycat.app import VoiceApp
+        from easycat.session._build import TRANSPORT_CONFIGS
+        from easycat.session._resolve import resolve
 
         loaded = set(sys.modules)
-        bot = Description(
-            agent=object(), stt="deepgram/flux", vad="silero", noise_reduction=True,
+        bot = VoiceApp(
+            object(), stt="deepgram/flux", vad="silero", noise_reduction=True,
             echo_cancellation=True, smart_turn=True,
         )
-        for where in ["text", *(config() for config in _TRANSPORT_LABELS)]:
+        for where in ["text", *(config() for config in TRANSPORT_CONFIGS)]:
             resolved = resolve(bot, where, {}, shared=True)
             missing = {p.setting for p in resolved.problems if p.kind == "missing-extra"}
             if where != "text":
@@ -238,7 +245,7 @@ def test_providers_the_caller_built_pass_through() -> None:
 
 @pytest.mark.parametrize(
     ("where", "cancels"),
-    [(MIC, True), (BROWSER, False), (SOCKET, False), (TWILIO, False)],
+    [(MIC, True), (BROWSER, True), (SOCKET, False), (TWILIO, False)],
     ids=["mic", "browser", "websocket", "phone"],
 )
 def test_the_transport_decides_about_echo(where: Any, cancels: bool) -> None:
@@ -254,8 +261,8 @@ def test_the_tts_speaks_the_format_the_transport_plays() -> None:
     assert resolve(_bot(), TWILIO, KEYS).tts.output_format == PCM16_MONO_8K
     assert resolve(_bot(), SOCKET, KEYS).tts.output_format == PCM16_MONO_16K
 
-    left_alone = resolve(_bot(align_tts_to_transport=False), TWILIO, KEYS).tts
-    assert left_alone.output_format == OpenAITTSConfig().output_format
+    chosen = OpenAITTSConfig(output_format=PCM16_MONO_16K)
+    assert resolve(_bot(tts=chosen), TWILIO, KEYS).tts.output_format == PCM16_MONO_16K
 
 
 # ── Who ends the caller's turn ───────────────────────────────────────
@@ -398,11 +405,71 @@ def test_a_debug_level_is_short_for_debug_settings() -> None:
 # ── Problems ─────────────────────────────────────────────────────────
 
 
-def test_an_audio_session_needs_an_agent_and_a_text_session_does_not() -> None:
-    first, *_ = resolve(Description(), SOCKET, {}).problems
+@pytest.mark.parametrize("where", ["text", SOCKET], ids=["text", "audio"])
+def test_a_bot_needs_an_agent(where: Any) -> None:
+    first, *_ = resolve(VoiceApp(None), where, {}).problems
 
     assert (first.kind, first.setting) == ("missing-agent", "agent")
-    assert resolve(Description(), "text", {}).problems == ()
+
+
+def test_an_address_is_not_an_agent() -> None:
+    problem = _found(resolve(_bot(agent="https://agent.example"), "text", {}), "settings")
+
+    assert "RemoteResponsesAPIBridge(base_url=" in str(problem["agent"])
+
+
+def _make_agent(model: str) -> _Agent:
+    raise AssertionError("resolving calls no factory")
+
+
+async def _answer(text: str) -> str:
+    return text
+
+
+@pytest.mark.parametrize(
+    ("settings", "message"),
+    [
+        ({"agent": _make_agent}, "missing a required argument: 'model'"),
+        ({"agent": _answer}, "put it in a class"),
+        ({"stt": lambda model: NoopSTT()}, "called once per conversation"),
+    ],
+)
+def test_a_factory_that_needs_arguments_is_a_problem(
+    settings: dict[str, Any], message: str
+) -> None:
+    (setting,) = settings
+
+    problem = _found(resolve(_bot(**settings), SOCKET, KEYS), "settings")[setting]
+
+    assert message in str(problem)
+
+
+@pytest.mark.parametrize(
+    "agent", [_Agent, lambda: _make_agent("small"), functools.partial(_make_agent, "small")]
+)
+def test_a_factory_without_arguments_is_fine_and_is_not_called(agent: Any) -> None:
+    assert _found(resolve(_bot(agent=agent), "text", {}), "settings") == {}
+
+
+def test_one_problem_raises_its_own_error() -> None:
+    with pytest.raises(EasyCatError, match="OPENAI_API_KEY") as raised:
+        raise_problems(resolve(_bot(vad=NoopVAD()), SOCKET, {}).problems, "Not yet:")
+
+    assert raised.value.code == "EASYCAT_E203"
+
+
+def test_several_problems_are_listed_together(installed: set[str]) -> None:
+    problems = resolve(_bot(smart_turn=True), SOCKET, {}).problems
+
+    with pytest.raises(EasyConfigError) as raised:
+        raise_problems(problems, "Not yet:")
+
+    headline, *lines = raised.value.message.splitlines()
+    assert headline == "Not yet:"
+    assert "  - Missing API key: OPENAI_API_KEY" in lines
+    # One command installs everything that is missing.
+    assert "  - Missing extras: silero-vad, smart-turn" in lines
+    assert "uv add 'easycat[silero-vad,smart-turn]'" in raised.value.message
 
 
 @pytest.mark.parametrize(
@@ -499,6 +566,11 @@ def test_objects_that_belong_to_one_call_cannot_be_shared() -> None:
     bot = _bot(stt=NoopSTT(), tts="openai", vad=VADConfig(), noise_reduction=True)
 
     assert unshareable_settings(bot) == ["agent", "stt"]
+    # A class makes one for each call.
+    assert unshareable_settings(_bot(agent=_Agent, stt=NoopSTT, session_actions=_Agent)) == []
+    assert unshareable_settings(_bot(agent=_Agent, session_actions=SessionActions())) == [
+        "session_actions"
+    ]
     assert set(_found(resolve(bot, SOCKET, KEYS, shared=True), "not-shareable")) == {
         "agent",
         "stt",
@@ -511,7 +583,7 @@ def test_objects_that_belong_to_one_call_cannot_be_shared() -> None:
     [("agent", True), ("stt", True), ("vad", True), ("stt", VADConfig())],
 )
 def test_a_value_for_another_setting_is_not_shareable(setting: str, value: Any) -> None:
-    assert unshareable_settings(Description(**{setting: value})) == [setting]
+    assert unshareable_settings(_bot(**{"agent": None, setting: value})) == [setting]
 
 
 def test_raise_first_skips_warnings_and_other_kinds() -> None:
@@ -539,13 +611,13 @@ def _changed_later(**settings: Any) -> TelephonyConfig:
 @pytest.mark.parametrize(
     ("settings", "message"),
     [
-        ({"agent": "https://agent.example"}, "agent_model is required"),
         ({"mcp_servers": "https://tools.example"}, "wrap it in a list"),
         ({"mcp_servers": ["ftp://tools.example"]}, "Must start with one of"),
         ({"timeouts": 60}, "timeouts must be a TimeoutConfig"),
         ({"telephony": {}}, "telephony must be a TelephonyConfig"),
         ({"on_agent_failure": " "}, "must not be empty"),
         ({"telephony": _changed_later(caller_id_exposure="everyone")}, "caller_id_exposure"),
+        ({"session_actions": "end_call"}, "session_actions must be a SessionActions"),
     ],
 )
 @pytest.mark.parametrize("where", ["text", SOCKET], ids=["text", "audio"])
@@ -554,42 +626,49 @@ def test_a_wrong_value_raises(where: Any, settings: dict[str, Any], message: str
         resolve(_bot(**settings), where, KEYS)
 
 
-# ── For the servers and the terminal ─────────────────────────────────
-
-
 @pytest.mark.parametrize(
-    ("given", "environ", "expected"),
+    ("settings", "message"),
     [
-        ("mine", {"EASYCAT_SERVE_TOKEN": "env"}, "mine"),
-        (None, {"EASYCAT_SERVE_TOKEN": "env"}, "env"),
-        ("  ", {"EASYCAT_SERVE_TOKEN": "env"}, "env"),
-        (None, {"EASYCAT_SERVE_TOKEN": "  "}, None),
-        (None, {}, None),
+        ({"vad": False}, "vad cannot be a bool. Pass the name of a provider"),
+        ({"stt": 5}, "stt cannot be a int"),
+        ({"tts": VADConfig()}, "tts cannot be a VADConfig"),
+        ({"noise_reduction": 0.5}, "noise_reduction cannot be a float"),
+        ({"turn_taking": "vad"}, "turn_taking must be a TurnTakingConfig"),
     ],
 )
-def test_the_serve_token(given: str | None, environ: dict[str, str], expected: str | None) -> None:
-    def token(host: str, *, is_open: bool = False) -> str | None:
-        return serve_token(given, host=host, unsafe_allow_no_auth=is_open, environ=environ)
-
-    assert token("127.0.0.1") == token("0.0.0.0", is_open=True) == expected
-    if expected is not None:
-        assert token("0.0.0.0") == expected
-        return
-    with pytest.raises(ValueError, match="Refusing to bind '0.0.0.0' without a token"):
-        token("0.0.0.0")
+def test_a_wrong_value_raises_where_there_is_audio(settings: Any, message: str) -> None:
+    with pytest.raises(EasyConfigError, match=message):
+        resolve(_bot(**settings), SOCKET, KEYS)
 
 
-def test_the_wired_summary_names_every_part() -> None:
-    assert wired_summary(resolve(_bot(stt="deepgram/nova-2"), MIC, KEYS)) == (
-        "easycat: wired stt=deepgram, tts=openai, transport=local-mic, "
-        "noise-reduction=off, echo-cancel=on"
-    )
-    assert "stt=NoopSTT" in wired_summary(resolve(_bot(stt=NoopSTT()), BROWSER, KEYS))
+# ── What to tell the user ────────────────────────────────────────────
 
 
-def test_the_wired_summary_says_off_for_parts_that_do_nothing() -> None:
+def test_the_description_names_every_part() -> None:
+    assert describe(resolve(_bot(stt="deepgram/nova-2", vad="silero"), MIC, KEYS)) == {
+        "agent": "_Agent",
+        "stt": "deepgram/nova-2",
+        "tts": "openai/gpt-4o-mini-tts at 24 kHz",
+        "vad": "silero",
+        "smart_turn": "on",
+        "noise_reduction": "off",
+        "echo_cancellation": "on",
+        "debug": "light",
+    }
+    assert describe(resolve(_bot(), TWILIO, KEYS))["tts"] == "openai/gpt-4o-mini-tts at 8 kHz"
+    assert describe(resolve(_bot(stt=NoopSTT()), BROWSER, KEYS))["stt"] == "NoopSTT"
+    assert describe(resolve(_bot(), "text", {})) == {"agent": "_Agent", "debug": "light"}
+
+
+def test_the_description_names_a_factory_by_its_call() -> None:
+    parts = describe(resolve(_bot(agent=_Agent, stt=NoopSTT), BROWSER, KEYS))
+
+    assert (parts["agent"], parts["stt"]) == ("_Agent()", "NoopSTT()")
+
+
+def test_the_description_says_off_for_parts_that_do_nothing() -> None:
     bot = _bot(noise_reduction=PassthroughNoiseReducer(), echo_cancellation=PassthroughAEC())
 
-    summary = wired_summary(resolve(bot, MIC, KEYS))
+    parts = describe(resolve(bot, MIC, KEYS))
 
-    assert summary.endswith("noise-reduction=off, echo-cancel=off")
+    assert (parts["noise_reduction"], parts["echo_cancellation"]) == ("off", "off")

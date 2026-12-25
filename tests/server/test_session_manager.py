@@ -1,9 +1,12 @@
 from __future__ import annotations
 
 import asyncio
+import os
+from pathlib import Path
 
 import pytest
 
+from easycat import DebugConfig
 from easycat.server import session_manager as session_manager_module
 from easycat.server.session_manager import (
     SessionManager,
@@ -12,6 +15,7 @@ from easycat.server.session_manager import (
     SessionStopReport,
 )
 from easycat.session import Session
+from tests._sessions import make_session
 from tests.session._session_core_helpers import FakeTransport, _full_config
 
 
@@ -142,13 +146,29 @@ async def test_session_manager_releases_key_when_start_fails() -> None:
 
     assert manager.get("reusable") is None
     assert failed.started == 1
-    assert failed.stopped == 0
+    assert failed.stopped == 1
 
     replacement = _DummySession()
     await manager.add("reusable", replacement)  # type: ignore[arg-type]
     assert manager.get("reusable") is replacement
     await manager.remove("reusable")
     assert replacement.stopped == 1
+
+
+async def test_a_session_that_fails_to_start_closes_its_record(tmp_path: Path) -> None:
+    class Unreachable(FakeTransport):
+        async def connect(self) -> None:
+            raise RuntimeError("no network")
+
+    session = make_session(Unreachable(), debug=DebugConfig(level="full", data_dir=tmp_path))
+    manager: SessionManager[str] = SessionManager()
+
+    with pytest.raises(RuntimeError, match="no network"):
+        await manager.add("caller", session)
+
+    assert not session.is_running
+    # SQLite removes the write-ahead log on a clean close.
+    assert [name for name in os.listdir(tmp_path / "journals") if "wal" in name] == []
 
 
 @pytest.mark.asyncio
@@ -172,7 +192,7 @@ async def test_session_manager_releases_key_when_start_is_cancelled() -> None:
 
     assert manager.get("reusable") is None
     assert cancelled.started == 1
-    assert cancelled.stopped == 0
+    assert cancelled.stopped == 1
 
     replacement = _DummySession()
     await manager.add("reusable", replacement)  # type: ignore[arg-type]
@@ -509,16 +529,16 @@ async def test_force_sweep_runs_when_graceful_cancellation_raises() -> None:
 
 
 @pytest.mark.asyncio
-async def test_session_manager_connection_can_attach_runtime_feedback(
+async def test_session_manager_connection_can_print_the_transcript(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     manager: SessionManager[str] = SessionManager()
     session = _DummySession()
     attached: list[object] = []
 
-    monkeypatch.setattr("easycat.helpers.attach_runtime_feedback", attached.append)
+    monkeypatch.setattr(session_manager_module, "print_transcript", attached.append)
 
-    async with manager.connection("a", session, runtime_feedback=True):
+    async with manager.connection("a", session, show_transcript=True):
         assert manager.get("a") is session
         assert session.started == 1
 
@@ -528,14 +548,14 @@ async def test_session_manager_connection_can_attach_runtime_feedback(
 
 
 @pytest.mark.asyncio
-async def test_session_manager_connection_leaves_feedback_off_by_default(
+async def test_session_manager_connection_prints_nothing_by_default(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     manager: SessionManager[str] = SessionManager()
     session = _DummySession()
     attached: list[object] = []
 
-    monkeypatch.setattr("easycat.helpers.attach_runtime_feedback", attached.append)
+    monkeypatch.setattr(session_manager_module, "print_transcript", attached.append)
 
     async with manager.connection("a", session):
         assert manager.get("a") is session

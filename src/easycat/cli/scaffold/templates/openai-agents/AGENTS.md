@@ -32,11 +32,11 @@ which tool a model calls, so `assert_tool_called` belongs in a live or
 bundle-backed test. Build on it with the helpers in
 `easycat.testing`:
 
-- `run_text_turn(agent_or_config, "...")` drives one real text turn
+- `run_text_turn(app_or_agent, "...")` drives one real text turn
   and returns a journal-backed `TurnResult`.
-- `run_text_turns(agent_or_config, ["...", "..."])` runs several turns
+- `run_text_turns(app_or_agent, ["...", "..."])` runs several turns
   against one session and returns one `TurnResult` per input.
-- `run_scripted_audio_turn(agent)` drives one turn through the real
+- `run_scripted_audio_turn(app_or_agent)` drives one turn through the real
   audio pipeline with scripted stub I/O — it checks pipeline wiring,
   not speech quality.
 - `assert_turn_completed` / `assert_no_error` / `assert_regex` /

@@ -18,14 +18,9 @@ is opt-in. Build the session with `create_session(config)`.
 See the [session lifecycle reference](session-lifecycle.md) for what happens
 after construction.
 
-For the app-first path, `VoiceApp` wraps this surface: it resolves the matching
-`EasyConfig` preset (`EasyConfig.mic()` / `.browser()` / `.phone()`) per
-deployment mode — the `websocket` mode has no dedicated preset, so it builds a
-bare `EasyConfig` bound to the per-connection transport — then builds and runs
-the session through `create_session`. The
-high-level `VoiceApp(agent=..., stt=..., tts=...)` fields below are forwarded
-into the chosen preset. See the [public API contract](../public-api.md) for the
-`from easycat import VoiceApp` entry point.
+`VoiceApp` has the same settings without the transport, and runs in every place. Start
+there, and see the [public API contract](../public-api.md) for the
+`from easycat import VoiceApp` entry point. The defaults below are the same for both.
 
 `create_session(config)` treats the mutable dataclass as a specification: it
 copies build-normalized fields and per-session collections before allocating

@@ -19,11 +19,16 @@ from __future__ import annotations
 import re
 import time
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields, replace
 from pathlib import Path
-from typing import Any, Protocol, runtime_checkable
+from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
 from easycat.bundles.bundle import RunBundle
+from easycat.session.debug import DebugConfig
+
+if TYPE_CHECKING:
+    from easycat.app import VoiceApp
+    from easycat.session import Session
 
 __all__ = [
     "JUDGE_RUBRIC",
@@ -100,47 +105,32 @@ def load_bundle(path: str | Path) -> RunBundle:
 # ── Live text turns ──────────────────────────────────────────────
 
 
-async def run_text_turn(config_or_session: Any, user_input: str) -> TurnResult:
-    """Run one real agent-bridge turn through ``Session.send_text``.
+async def run_text_turn(bot: Any, user_input: str) -> TurnResult:
+    """Send one message to your agent as text, and return what it did.
 
-    Accepts, in order of preference:
+    ``bot`` is one of these:
 
-    - a live text-mode :class:`~easycat.session.Session` (created with
-      ``create_text_session(..., debug="light")``) — the caller owns
-      its lifecycle and can run many turns against it;
-    - a :class:`~easycat.config.TextSessionConfig` or
-      :class:`~easycat.config.EasyConfig` — a throwaway text session is
-      built around its agent settings (the audio stages are silent);
-    - any agent object ``create_text_session`` accepts (a framework
-      agent, an ``AgentBridge``, or a plain object with
-      ``async run(text) -> str``).
+    - your :class:`~easycat.app.VoiceApp`, or an agent that you could give to one. It gets
+      a session of its own, and nothing needs a microphone or a speech provider;
+    - a session that you made with ``app.session("text")``. You start and stop it, and it
+      remembers the earlier turns.
 
-    The turn's journal records are captured into the returned
-    :class:`TurnResult`, so the ``assert_*`` helpers in this module can
-    be applied to it exactly like a loaded bundle.
+    The :class:`TurnResult` has the answer and the journal of this turn, so every
+    ``assert_*`` function here accepts it like a loaded bundle::
 
-    Use :func:`run_text_turns` when a scenario needs several turns on
-    one session.
+        turn = await run_text_turn(app, "What time is it?")
+        assert_tool_called(turn, "current_time")
+
+    Use :func:`run_text_turns` for several turns of one conversation.
     """
-    return (await run_text_turns(config_or_session, [user_input]))[0]
+    return (await run_text_turns(bot, [user_input]))[0]
 
 
-async def run_text_turns(
-    config_or_session: Any,
-    user_inputs: Sequence[str],
-) -> list[TurnResult]:
-    """Run several text turns against ONE session, in order.
+async def run_text_turns(bot: Any, user_inputs: Sequence[str]) -> list[TurnResult]:
+    """Send several messages in one conversation, one after the other.
 
-    Same dispatch as :func:`run_text_turn`: a live
-    :class:`~easycat.session.Session` is used as given and left running
-    (the caller owns it); a config or bare agent gets one throwaway
-    journaled session that serves every turn and is force-stopped when
-    the sequence ends or raises.  Returns one :class:`TurnResult` per
-    input, in order; each result's records are scoped to its own turn.
-
-    A config is resolved once, at session construction — the same
-    snapshot semantics ``create_text_session`` already has, so mutating
-    the config between turns has no effect on the running session.
+    ``bot`` is the same as for :func:`run_text_turn`. Returns one :class:`TurnResult` for
+    each message, and each has only the records of its own turn.
     """
     from easycat.session import Session
 
@@ -150,10 +140,10 @@ async def run_text_turns(
     if not inputs:
         raise ValueError("run_text_turns() needs at least one user input")
 
-    if isinstance(config_or_session, Session):
-        return [await _run_turn_on_session(config_or_session, text) for text in inputs]
+    if isinstance(bot, Session):
+        return [await _run_turn_on_session(bot, text) for text in inputs]
 
-    session = _build_text_session(config_or_session)
+    session = _text_session(bot)
     try:
         return [await _run_turn_on_session(session, text) for text in inputs]
     finally:
@@ -161,41 +151,33 @@ async def run_text_turns(
 
 
 async def run_scripted_audio_turn(
-    agent: Any,
+    bot: Any,
     *,
     transcript: str = "hello",
     timeout_s: float = 10.0,
     drain_s: float = 0.25,
 ) -> TurnResult:
-    """Drive one turn through the *audio* pipeline with scripted stub I/O.
+    """Say ``transcript`` to your bot through the real audio pipeline, and return the turn.
 
-    Uses :func:`easycat.testing.scripted.scripted_turn_config` — a scripted
-    transport, VAD, STT and TTS around the caller's *agent* — so
-    transport → VAD → STT → agent → TTS really runs with no microphone,
-    no provider extra and no network.  The audio is synthetic: this
-    checks pipeline wiring, not speech quality.
+    ``bot`` is your :class:`~easycat.app.VoiceApp` or your agent. The speech providers are
+    scripted, as :func:`~easycat.testing.scripted.scripted_session` describes, so this
+    needs no microphone and no extra. It checks how the parts work together, and not how
+    speech sounds.
 
-    The AUDIO stages are what is scripted.  *agent* is passed through
-    untouched, so the turn is only key-free and offline when the agent
-    is: hand it a keyless stand-in (the scaffolded templates'
-    ``ScriptedReasoning``) and nothing leaves the process; hand it a
-    real framework agent and its bridge still needs that model's
-    credential and calls the model for real — billing the call when an
-    ambient key happens to be set.
+    Your agent is real. If it calls a model, it needs that model's key here too, and the
+    call costs money. Give it a stand-in for the model to stay offline.
 
-    The returned ``latency_ms`` is the voice pipeline's
-    turn-ended-to-first-TTS-audio interval (``turn_total_latency_ms``),
-    not :func:`run_text_turn`'s send-to-reply interval.
+    ``latency_ms`` of the result runs from the end of the turn to the first audio of the
+    answer (``turn_total_latency_ms``). In :func:`run_text_turn` it runs from the message
+    to the answer.
     """
     import asyncio
 
     from easycat.bundles.serialize import record_to_dict
-    from easycat.config import create_session
     from easycat.events import AgentFinal
-    from easycat.testing.scripted import scripted_turn_config
+    from easycat.testing.scripted import scripted_session
 
-    config = scripted_turn_config(agent=agent, transcript=transcript)
-    session = create_session(config)
+    session = scripted_session(_with_journal(bot), transcript=transcript)
     reply: dict[str, str] = {}
     done = asyncio.Event()
 
@@ -236,36 +218,28 @@ async def run_scripted_audio_turn(
     )
 
 
-def _build_text_session(config_or_agent: Any) -> Any:
-    """Build a journaled text session from a config or bare agent."""
-    import copy
+def _with_journal(bot: Any) -> VoiceApp:
+    """Return the app to test. It keeps a journal, because the results are read from it."""
+    from easycat.app import VoiceApp
 
+    app = bot if isinstance(bot, VoiceApp) else VoiceApp(bot)
+    if isinstance(app.debug, DebugConfig):
+        if app.debug.level == "off":
+            app = app.replace(debug=replace(app.debug, level="light"))
+    elif app.debug == "off":
+        app = app.replace(debug="light")
+    return app
+
+
+def _text_session(bot: Any) -> Session:
     from easycat.config import EasyConfig, TextSessionConfig, create_text_session
 
-    if isinstance(config_or_agent, TextSessionConfig):
-        cfg = config_or_agent
-        if cfg.debug == "off":
-            # A journal is what makes the TurnResult assertable; "light"
-            # is an in-memory ring buffer, so this costs nothing.
-            cfg = copy.deepcopy(cfg)
-            cfg.debug = "light"
-        return create_text_session(cfg)
-
-    if isinstance(config_or_agent, EasyConfig):
-        source = config_or_agent
-        cfg = TextSessionConfig(
-            agent=source.agent,
-            agent_model=source.agent_model,
-            remote_agent_api_key=source.remote_agent_api_key,
-            agent_runner=source.agent_runner,
-            wrap_agent=source.wrap_agent,
-            timeouts=source.timeouts,
-            mcp_servers=list(source.mcp_servers) if source.mcp_servers else None,
-            debug=source.debug if source.debug != "off" else "light",
-        )
-        return create_text_session(cfg)
-
-    return create_text_session(agent=config_or_agent, debug="light")
+    if isinstance(bot, EasyConfig):
+        shared = {field.name for field in fields(TextSessionConfig)}
+        bot = TextSessionConfig(**{name: getattr(bot, name) for name in shared})
+    if isinstance(bot, TextSessionConfig):
+        return create_text_session(replace(bot, debug="light") if bot.debug == "off" else bot)
+    return _with_journal(bot).session("text")
 
 
 async def _run_turn_on_session(session: Any, user_input: str) -> TurnResult:
@@ -274,8 +248,8 @@ async def _run_turn_on_session(session: Any, user_input: str) -> TurnResult:
     view = session.journal
     if view is None:
         raise RuntimeError(
-            "run_text_turn() needs a journal to build a TurnResult; create the "
-            'session with create_text_session(..., debug="light") (or "full").'
+            "run_text_turn() reads its result from the journal of the session, and this one "
+            'keeps none. Make it from VoiceApp(..., debug="light") or debug="full".'
         )
 
     # Sequence cursor, not list length: a full ring buffer stays the same length.
@@ -410,12 +384,17 @@ def assert_regex(
         raise AssertionError(f"{event} text did not match /{pattern}/\n  actual: {actual!r}")
 
 
-def assert_turn_completed(source: RecordSource, turn_id: str) -> None:
+def assert_turn_completed(source: RecordSource, turn_id: str | None = None) -> None:
     """Assert the given turn emitted both ``turn_started`` and ``turn_ended``.
 
     Catches pipeline hangs where a turn starts but never resolves —
-    the single most common "sessions feel broken" symptom.
+    the single most common "sessions feel broken" symptom. A :class:`TurnResult`
+    knows its turn, and for a bundle you say which one.
     """
+    if turn_id is None:
+        if not isinstance(source, TurnResult):
+            raise TypeError("assert_turn_completed() needs turn_id= to check a bundle.")
+        turn_id = source.turn_id
     records = turn_records(source, turn_id)
     names = {r.get("name") for r in records}
     if "turn_started" not in names:
