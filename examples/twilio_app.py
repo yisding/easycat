@@ -30,7 +30,7 @@ from contextlib import asynccontextmanager
 from typing import Annotated, Any
 
 import websockets
-from agents import Agent  # type: ignore[import-untyped]
+from agents import Agent
 from fastapi import Body, FastAPI, Header, HTTPException, Request, Response
 from websockets.asyncio.server import ServerConnection
 

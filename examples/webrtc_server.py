@@ -26,7 +26,7 @@ a relay too needs WEBRTC_EXPOSE_ICE_CREDENTIALS=1. Use that only with a password
 
 import os
 
-from agents import Agent  # type: ignore[import-untyped]
+from agents import Agent
 
 from easycat import VoiceApp
 

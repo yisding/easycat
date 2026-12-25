@@ -17,7 +17,7 @@ EASYCAT_SERVE_TOKEN to a password, and open the client with ``?token=<password>`
 sees that address can use your bot.
 """
 
-from agents import Agent  # type: ignore[import-untyped]
+from agents import Agent
 
 from easycat import VoiceApp
 

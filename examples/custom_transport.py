@@ -16,7 +16,7 @@ import asyncio
 from collections.abc import AsyncIterator
 from typing import Any
 
-from agents import Agent  # type: ignore[import-untyped]
+from agents import Agent
 
 from easycat import AudioChunk, AudioFormat, VoiceApp
 from easycat.transports import LocalTransport

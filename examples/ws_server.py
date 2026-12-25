@@ -18,7 +18,7 @@ on your own machine.
 
 import os
 
-from agents import Agent  # type: ignore[import-untyped]
+from agents import Agent
 
 from easycat import VoiceApp
 

@@ -19,7 +19,7 @@ Change one word in the last line to run the same bot somewhere else:
 """
 
 try:
-    from agents import Agent  # type: ignore[import-untyped]
+    from agents import Agent
 except ImportError as exc:
     raise SystemExit(
         "This example needs the OpenAI Agents SDK. In this repo, run: "

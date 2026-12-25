@@ -14,7 +14,7 @@ Run:
 
 from collections.abc import AsyncIterator
 
-from agents import Agent  # type: ignore[import-untyped]
+from agents import Agent
 
 from easycat import AudioChunk, VoiceApp
 from easycat.events import STTEvent
