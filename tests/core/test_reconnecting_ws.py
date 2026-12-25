@@ -334,6 +334,21 @@ async def test_after_the_last_failed_attempt_the_messages_end_and_a_send_fails_a
             await ws.send("hello")
 
 
+async def test_a_new_connection_that_cannot_be_prepared_ends_the_messages() -> None:
+    """The provider does not have its settings then, so the caller must hear of it."""
+    ws = await _connected(
+        FakeConnection("one", drops=True),
+        FakeConnection("two"),
+        max_retries=1,
+        on_reconnect=AsyncMock(side_effect=RuntimeError("could not prepare")),
+    )
+
+    assert await _read(ws) == ["one"]
+
+    assert ws.died_abnormally
+    assert ws.reconnect_exhaustion_reason == "failed reconnect attempts"
+
+
 async def test_a_later_connect_clears_the_failure() -> None:
     ws = await _connected(
         FakeConnection(drops=True), FakeConnection(), max_retries=0, on_reconnect=AsyncMock()
